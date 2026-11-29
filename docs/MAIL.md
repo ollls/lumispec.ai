@@ -616,3 +616,18 @@ letters named by no log were two unbroken runs of 400 (and two groups of 4 left 
 added to the operation, marked `recoveredByRange`. The 100 of the first inbox run stay unlogged.
 
 Tests: `test/mailTidy.test.js` (34).
+
+## After an undo, and the day's totals, 2026-11-29
+
+- `undo` saves the place's stored scan with `restoredSince`; the next `scan` reads the folder again
+  however recent the stored one is. Before, `undo` said "scan again" and `scan` answered from the
+  stored one, which no longer listed the restored letters.
+- `undo` of an archive batch was run on Gmail: 10 of 10 letters back in All Mail.
+- Four more archive batches (84,046 letters) were confirmed chunk by chunk, so the recovery of
+  unconfirmed moves has still run only against the tests' fake mailbox.
+- A read-only comparison at the end of the day: all 144,956 letters logged in batches not undone
+  were in Trash, none of the archive batches' letters were left in All Mail, and the stored
+  archive scan matched Gmail letter for letter (2,739: the keep and review groups). Eight letters
+  of the first archive batch are in Trash without being in its log.
+
+Tests: `test/mailTidy.test.js` (35).
