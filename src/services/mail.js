@@ -191,9 +191,13 @@ export function passwordShapeNote(password, provider = PROVIDERS.gmail) {
 async function defaultClient({ host, port, user, password, idleMs = TIMEOUT_MS }) {
   const { ImapFlow } = await import('imapflow');
   const client = new ImapFlow({
-    host, port, secure: true, auth: { user, pass: password }, logger: false,
+    host, port, secure: true, auth: { user, pass: password },
+    // Nothing is printed, but the last refusal is kept: the library answers a refused command
+    // with `false` and gives the server's reason only to its logger.
+    logger: { debug() {}, info() {}, error: (o) => note(o), warn: (o) => note(o) },
     connectionTimeout: TIMEOUT_MS, greetingTimeout: TIMEOUT_MS, socketTimeout: idleMs,
   });
+  function note(o) { client.lastWarning = String(o?.err?.responseText || o?.err?.message || o?.msg || '').replace(/\s+/g, ' ').slice(0, 200); }
   client.on('error', () => {}); // a dropped socket must not take the app down; the awaited call rejects
   return client;
 }

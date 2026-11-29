@@ -158,9 +158,13 @@ function fakeMailbox({ inbox = [], all = null, sent = [], uidValidity = 77n, tra
       connect: async () => { log.calls.push('connect'); }, logout: async () => { log.calls.push('logout'); },
       list: async () => [{ path: 'INBOX', specialUse: '\\Inbox' }, { path: '[Gmail]/Sent Mail', specialUse: '\\Sent' }, ...(trashName ? [{ path: trashName, specialUse: '\\Trash' }] : []), ...(all ? [{ path: '[Gmail]/All Mail', specialUse: '\\All' }] : [])],
       getMailboxLock: async (path, opts) => { log.locks.push({ path, readOnly: opts?.readOnly === true }); open = path; client.mailbox = { exists: boxes[path].length, uidValidity: path === trashName ? box.trashUidValidity : uidValidity }; return { release() {} }; },
-      status: async (path) => ({ path, uidValidity: path === trashName ? box.trashUidValidity : uidValidity }),
+      status: async (path) => ({ path, uidValidity: path === trashName ? box.trashUidValidity : uidValidity, uidNext: nextTrashUid }),
       search: async (criteria) => { log.calls.push('search'); const want = String(criteria.uid || '').split(',').map(Number); return boxes[open].filter(m => want.includes(m.uid)).map(m => m.uid); },
-      async *fetch(range, query, opts) { const want = opts?.uid ? String(range).split(',').map(Number) : null; for (const m of [...boxes[open]]) if (!want || want.includes(m.uid)) yield m; },
+      async *fetch(range, query, opts) {
+        const from = /^(\d+):\*$/.exec(String(range)); // "500:*" by uid: everything from that uid on
+        const want = opts?.uid && !from ? String(range).split(',').map(Number) : null;
+        for (const m of [...boxes[open]]) if (from && opts?.uid ? m.uid >= Number(from[1]) : (!want || want.includes(m.uid))) yield m;
+      },
       messageMove: async (uids, dest, opts) => {
         log.calls.push('move'); log.moves.push({ from: open, to: dest, n: uids.length, uid: opts?.uid });
         if (failMoveAt && log.moves.length === failMoveAt) throw Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }); // the connection drops on this chunk
@@ -170,7 +174,7 @@ function fakeMailbox({ inbox = [], all = null, sent = [], uidValidity = 77n, tra
           if (i < 0) continue; // already gone: the server just skips it
           const [m] = boxes[open].splice(i, 1);
           const moved = { ...m, uid: dest === 'INBOX' ? nextInboxUid++ : nextTrashUid++ };
-          boxes[dest].push(moved); if (!unconfirmed.includes(uid)) uidMap.set(uid, moved.uid); // an unconfirmed letter moves, but the server's answer leaves it out
+          boxes[dest].push(moved); if (dest === 'INBOX' || !unconfirmed.includes(uid)) uidMap.set(uid, moved.uid); // an unconfirmed letter moves, but the server's answer leaves it out
         }
         return { path: open, destination: dest, uidMap };
       },
@@ -669,4 +673,41 @@ test('a scan that is still recent is not repeated: "scan" answers from it unless
   assert.equal((await runMailTool({ action: 'scan', where: 'archive' }, {}, deps)).alreadyScanned, undefined);
   assert.equal(connects(), 4);
   assert.match(plugin.prompt.toString(), /For figures .* call "overview"/);
+});
+
+test('letters the server moved without confirming are found in Trash by their permanent id, so undo covers them', async () => {
+  // Chunks of 500. The second chunk's 500 letters move, but the server's answer names none of them.
+  const inbox = manyLetters(1200).map(m => ({ ...m, emailId: `gm-${m.uid}` }));
+  const silent = inbox.slice(500, 1000).map(m => m.uid);
+  const box = fakeMailbox({ inbox, unconfirmed: silent });
+  box.boxes['[Gmail]/Trash'].push({ uid: 499, emailId: 'gm-older', envelope: { from: [{ address: 'x@y.com' }] } }); // was in Trash before the batch
+  const dir = await tmp();
+  const ctx = { confirmFn: async () => true };
+  const deps = { cfg: on, stored, createClient: box.createClient, tidyDir: dir, now: () => new Date(NOW), await: true };
+  await runMailTool({ action: 'scan' }, ctx, deps);
+  const res = await runMailTool({ action: 'trash' }, ctx, deps);
+  assert.equal(res.moved, 1200);
+  assert.equal(res.confirmedAfterwards, 500);
+  assert.equal(res.alreadyGoneFromInbox, undefined);
+  const op = lastOperation(dir);
+  assert.equal(op.moved.length, 1200);
+  assert.deepEqual(op.chunks, [[500, 500], [500, 0], [200, 200], [0, 500]]);
+  assert.deepEqual(op.unconfirmedChunks, [{ chunk: 1, asked: 500, confirmed: 0, answer: 'accepted, no confirmation' }]);
+  assert.deepEqual(op.absent, []);
+  assert.deepEqual(box.log.locks.at(-1), { path: '[Gmail]/Trash', readOnly: true }); // Trash was only read
+  assert.equal(loadScan(dir).messages.length, 0);
+  const back = await runMailTool({ action: 'undo' }, ctx, deps);
+  assert.equal(back.restored, 1200);
+  assert.equal(box.boxes.INBOX.length, 1200);
+  assert.deepEqual(box.boxes['[Gmail]/Trash'].map(m => m.uid), [499]); // the older letter in Trash was never touched
+});
+
+test('without permanent ids an unconfirmed letter is only dropped from the scan, as before', async () => {
+  const inbox = manyLetters(10);
+  const box = fakeMailbox({ inbox, unconfirmed: [100, 101] });
+  const res = await moveToTrash(account, { uids: inbox.map(m => m.uid), uidValidity: '77' }, { createClient: box.createClient });
+  assert.equal(res.moved.length, 8);
+  assert.deepEqual(res.absent, [100, 101]);
+  assert.equal(res.recovered, 0);
+  assert.deepEqual(res.unconfirmedChunks, [{ chunk: 0, asked: 10, confirmed: 8, answer: 'partly confirmed' }]);
 });

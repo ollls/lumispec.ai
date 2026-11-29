@@ -240,6 +240,7 @@ async function runTidyAction(action, args, acct, cfg, context, deps) {
   const gone = new Set(op.moved.map(pair => pair[0]));
   const absent = new Set(res?.absent || []);
   op.absent = [...absent];
+  if (res?.unconfirmedChunks?.length) op.unconfirmedChunks = res.unconfirmedChunks; // what the server answered to each chunk it did not fully confirm
   if (failure) op.incomplete = failure; else delete op.incomplete;
   tidy.updateOperation(opId, op, dir);
   tidy.saveScan({ ...scan, messages: scan.messages.filter(r => !gone.has(r[0]) && !absent.has(r[0])) }, dir);
@@ -255,6 +256,7 @@ async function runTidyAction(action, args, acct, cfg, context, deps) {
   return {
     moved: gone.size, requested: res.requested, from: place, to: res.trash, deletedForGood: 0, operation: opId,
     ...(selection.fromReview ? { fromReviewGroup: selection.fromReview } : {}),
+    ...(res.recovered ? { confirmedAfterwards: res.recovered } : {}),
     ...(absent.size ? { alreadyGoneFromInbox: absent.size } : {}),
     ...(res.stillInInbox ? { notMovedStillInInbox: res.stillInInbox } : {}),
     remainingInThisSelection: left,

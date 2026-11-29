@@ -439,18 +439,31 @@ export function moveToTrash(account, { uids, uidValidity, onStart, onMoved, fold
       if (uidValidity && String(client.mailbox?.uidValidity ?? '') !== String(uidValidity)) {
         throw Object.assign(new Error(`${folder === 'INBOX' ? 'The inbox' : `"${folder}"`} was rebuilt by the mail server since the scan; nothing was moved. Scan again.`), { code: 'NO_FOLDER' });
       }
-      let trashUidValidity = '';
-      try { trashUidValidity = String((await client.status?.(trash, { uidValidity: true }))?.uidValidity ?? ''); } catch { /* undo then goes without the check */ }
+      let trashUidValidity = '', trashUidNext = 0;
+      try {
+        const st = await client.status?.(trash, { uidValidity: true, uidNext: true });
+        trashUidValidity = String(st?.uidValidity ?? '');
+        trashUidNext = Number(st?.uidNext) || 0;
+      } catch { /* undo then goes without the check */ }
       onStart?.({ trash, trashUidValidity });
       const moved = [];
+      const permanentId = new Map(); // source uid → the server's folder-independent id (Gmail: X-GM-MSGID)
+      const unconfirmedChunks = [];
       for (let i = 0; i < uids.length; i += MOVE_CHUNK) {
         const chunk = uids.slice(i, i + MOVE_CHUNK);
+        // Read the letters' permanent ids first: if the server moves them without saying where
+        // they went (below), this is the only way to find them in Trash afterwards.
+        try {
+          for await (const m of client.fetch(chunk.join(','), { uid: true, emailId: true }, { uid: true })) if (m.emailId) permanentId.set(m.uid, String(m.emailId));
+        } catch { /* no ids: such letters stay "absent" as before */ }
+        if (client) client.lastWarning = '';
         const res = await client.messageMove(chunk, trash, { uid: true });
         const pairs = res?.uidMap ? [...res.uidMap] : [];
         moved.push(...pairs);
+        if (pairs.length < chunk.length) unconfirmedChunks.push({ chunk: i / MOVE_CHUNK, asked: chunk.length, confirmed: pairs.length, answer: res === false ? `refused: ${client.lastWarning || 'no reason given'}` : (pairs.length ? 'partly confirmed' : 'accepted, no confirmation') });
         onMoved?.(pairs, chunk.length);
       }
-      // Letters asked for but not confirmed moved: which of them are really still in the inbox?
+      // Letters asked for but not confirmed moved: which of them are really still in the folder?
       // The rest left it some other way (moved by hand, or moved by a chunk whose confirmation
       // from the server came back incomplete) and must not stay listed in the scan — on
       // 2026-11-28 the same 100 such letters were retried, and reported missing, in every batch.
@@ -464,7 +477,31 @@ export function moveToTrash(account, { uids, uidValidity, onStart, onMoved, fold
         }
         absent = unconfirmed.filter(uid => !present.has(uid));
       }
-      return { trash, moved, requested: uids.length, absent, stillInInbox: unconfirmed.length - absent.length };
+      // Gone from the folder, never confirmed: on 2026-11-29 two chunks of an archive batch came
+      // back with no confirmation, 800 of their 1,000 letters had moved all the same, and the log
+      // — hence "undo" — could not name them. Find them among what arrived in Trash since this
+      // batch began, by permanent id.
+      let recovered = 0;
+      const sought = new Map(absent.filter(uid => permanentId.has(uid)).map(uid => [permanentId.get(uid), uid]));
+      if (sought.size && trashUidNext) {
+        lock.release();
+        const trashLock = await client.getMailboxLock(trash, { readOnly: true });
+        try {
+          const pairs = [];
+          for await (const m of client.fetch(`${trashUidNext}:*`, { uid: true, emailId: true }, { uid: true })) {
+            const from = m.emailId ? sought.get(String(m.emailId)) : undefined;
+            if (from !== undefined && m.uid >= trashUidNext) { pairs.push([from, m.uid]); sought.delete(String(m.emailId)); }
+          }
+          if (pairs.length) {
+            moved.push(...pairs);
+            recovered = pairs.length;
+            const found = new Set(pairs.map(pair => pair[0]));
+            absent = absent.filter(uid => !found.has(uid));
+            onMoved?.(pairs, 0); // [0, n] in the log: found in Trash afterwards, not confirmed by the move itself
+          }
+        } finally { trashLock.release(); }
+      }
+      return { trash, moved, requested: uids.length, absent, stillInInbox: unconfirmed.length - absent.length, recovered, unconfirmedChunks };
     } finally { lock.release(); }
   });
 }

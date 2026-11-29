@@ -587,3 +587,32 @@ is under an hour old (inbox) or under twelve hours (archive), with `alreadyScann
 about figures to `overview`.
 
 Tests: `test/mailTidy.test.js` (32).
+
+## Letters that move without a confirmation, 2026-11-29
+
+The first real archive batch (25,100 letters, 51 chunks of 500, 3.5 minutes) moved and logged
+24,100. Two chunks came back with no confirmation at all; of their 1,000 letters, 200 were still
+in the archive and 800 had moved — exactly 400 of each chunk — with the log unable to name them.
+The same thing had cost 100 letters in the first inbox run. So: the move out of All Mail works on
+Gmail, and roughly 3% of a large batch was landing in Trash outside `undo`.
+
+Now, in `moveToTrash()`:
+
+- Before a chunk moves, its letters' permanent ids are read (`emailId`, Gmail's `X-GM-MSGID`: the
+  same in every folder). Measured: 500 ids in 0.2 s.
+- Trash's next uid is noted before the batch. Afterwards, letters gone from the folder and never
+  confirmed are looked up among what arrived in Trash since then (read-only), by permanent id, and
+  logged like the rest — `[0, n]` in `chunks`, `confirmedAfterwards` in the tool result. `undo`
+  covers them.
+- What the server answered to each chunk it did not fully confirm is kept in the operation
+  (`unconfirmedChunks`: refused with the reason, accepted without confirmation, or partly
+  confirmed). The mail library returns `false` for a refused command and hands the reason only to
+  its logger, which now keeps the last one instead of discarding it.
+
+Why Gmail drops those chunks is still unknown; the next batch will record it.
+
+The 800 of that batch were recovered by hand: in Trash, inside the batch's span of uids, the
+letters named by no log were two unbroken runs of 400 (and two groups of 4 left alone). They were
+added to the operation, marked `recoveredByRange`. The 100 of the first inbox run stay unlogged.
+
+Tests: `test/mailTidy.test.js` (34).
