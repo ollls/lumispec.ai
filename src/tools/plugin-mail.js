@@ -320,6 +320,7 @@ async function runReadAction(action, args, acct, deps) {
 }
 
 const NOT_SET_UP = 'Mail is not set up: the mail address and an app password have to be entered on the Mail card (Plugins panel).';
+const EDITED_TEXT_CHARS = 4000; // of a letter the user rewrote, handed back so the model knows what was saved
 const NOT_SENT = 'Not sent. It is in the Drafts folder — the user reviews and sends it from their mail program.';
 
 function draftMarkdown({ to, cc, bcc, subject, body, folder, url }) {
@@ -415,8 +416,30 @@ export async function runMailTool(args = {}, context = {}, deps = {}) {
 
   if (typeof context?.confirmFn !== 'function') return { error: 'Saving a draft needs the user\'s approval, and no approval prompt is available in this context.' };
   const draft = { ...lists, subject, body, ...(reply ? { inReplyTo: reply.inReplyTo, references: reply.references } : {}) };
-  const approved = await context.confirmFn(mail.approvalText({ account: acct.user, ...draft, replyingTo: reply?.original }));
-  if (!approved) return { error: 'The user declined. No draft was saved.' };
+  // The user may change the subject and the text in the approval prompt itself; what they leave
+  // there is what is saved. A context that cannot offer that answers true / false as before.
+  const shown = { account: acct.user, ...draft, replyingTo: reply?.original };
+  const answer = await context.confirmFn(mail.approvalText(shown), {
+    edit: {
+      intro: mail.approvalIntro(shown),
+      approveLabel: 'Save to Drafts',
+      denyLabel: 'Don\'t save',
+      fields: [{ key: 'subject', label: 'Subject', value: subject }, { key: 'body', label: 'Letter', value: body, multiline: true }],
+    },
+  });
+  if (answer?.timedOut) return { error: 'The user did not answer the approval prompt. No draft was saved; ask whether they still want it.' };
+  if (!(answer === true || answer?.approved === true)) return { error: 'The user declined. No draft was saved.' };
+  let edited = false;
+  if (answer?.values) {
+    const theirSubject = String(answer.values.subject ?? '').replace(/\s+/g, ' ').trim();
+    const theirBody = String(answer.values.body ?? '').replace(/\r\n?/g, '\n').trim();
+    if (!theirBody) return { error: 'The user approved with the letter\'s text removed. No draft was saved; ask what they want it to say.' };
+    if (theirSubject.length > mail.MAX_SUBJECT_CHARS) return { error: `The user's subject is ${theirSubject.length} characters; the limit is ${mail.MAX_SUBJECT_CHARS}. No draft was saved.` };
+    if (theirBody.length > mail.MAX_BODY_CHARS) return { error: `The user's text is ${theirBody.length} characters; the limit is ${mail.MAX_BODY_CHARS}. No draft was saved.` };
+    edited = theirSubject !== subject || theirBody !== body;
+    draft.subject = theirSubject;
+    draft.body = theirBody;
+  }
 
   try {
     const { folder } = await mail.saveDraft(acct, draft, deps);
@@ -429,11 +452,12 @@ export async function runMailTool(args = {}, context = {}, deps = {}) {
       to: lists.to.map(a => a.address),
       ...(lists.cc.length ? { cc: lists.cc.map(a => a.address) } : {}),
       ...(lists.bcc.length ? { bcc: lists.bcc.map(a => a.address) } : {}),
-      subject,
+      subject: draft.subject,
       ...(reply ? { replyTo: String(args.replyTo), inConversation: true } : {}),
-      chars: body.length,
+      chars: draft.body.length,
+      ...(edited ? { editedByUser: true, savedText: draft.body.slice(0, EDITED_TEXT_CHARS) } : {}),
       draftsUrl: provider.draftsUrl,
-      note: NOT_SENT,
+      note: edited ? `${NOT_SENT} The user changed the subject or the text in the approval prompt: what is in Drafts is their version ("savedText"), not the one you wrote.` : NOT_SENT,
       _markdown: draftMarkdown({ ...draft, folder, url: provider.draftsUrl }),
     };
   } catch (err) {
@@ -447,8 +471,12 @@ export async function runMailTool(args = {}, context = {}, deps = {}) {
  * read. (A draft is the assistant's own text for the user and is logged like any tool argument.)
  */
 export function loggable(result) {
-  const { _markdown, letterText, ...rest } = result || {};
-  return letterText === undefined ? rest : { ...rest, letterText: `<${String(letterText).length} characters, not logged>` };
+  const { _markdown, letterText, savedText, ...rest } = result || {};
+  return {
+    ...rest,
+    ...(letterText === undefined ? {} : { letterText: `<${String(letterText).length} characters, not logged>` }),
+    ...(savedText === undefined ? {} : { savedText: `<${String(savedText).length} characters, not logged>` }),
+  };
 }
 
 async function check(deps = {}) {
@@ -644,7 +672,7 @@ export default {
     '## Mail',
     '- "mail" with action "draft" saves a letter to the user\'s Drafts folder. It does NOT send, and no tool can send, delete or move mail: the user does that in their mail program.',
     '- Use it when the user asks for an email or letter to be composed, prepared or put in their mail. Write the full letter yourself in "body" as plain text (no markdown, no HTML); give "subject"; put recipients in "to" only when the user named an address — never guess or invent one, an empty "to" is fine.',
-    '- One call per letter. The user is shown the whole letter and approves it before it is saved; if they decline, ask what to change.',
+    '- One call per letter. The user is shown the whole letter, can change the subject and the text right there, and approves it before it is saved; if they decline, ask what to change. A result with "editedByUser" means the saved letter is their wording, not yours.',
     '- Afterwards say it was saved to Drafts and is waiting to be sent by them. Never say it was sent. Do not repeat the whole letter in your answer — it is shown with the tool result.',
     '- A saved draft cannot be edited by you: a correction is a new draft, and you tell the user the earlier one is still in Drafts.',
     ...(cache.cfg.readMail ? [

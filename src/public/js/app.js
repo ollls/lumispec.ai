@@ -378,7 +378,7 @@ responseArea.addEventListener('click', (e) => {
   const sel = window.getSelection();
   if (sel && sel.toString().trim().length > 0) return; // text was selected, don't interfere
   // Skip buttons, summaries, interactive elements, and their children
-  if (e.target.closest('button, summary, a, details > summary, iframe, svg, .refine-btn')) return;
+  if (e.target.closest('button, summary, a, details > summary, iframe, svg, .refine-btn, input, textarea, label')) return;
   // Only capture from assistant bubbles (not user bubbles or other elements)
   const node = e.target.closest && e.target.closest('.justify-start > div');
   if (!node || !responseArea.contains(node)) return;
@@ -1899,6 +1899,45 @@ document.addEventListener('click', (e) => {
 }, true);
 
 // ── Streaming ─────────────────────────────────────────
+// The editable part of an approval prompt (`confirm_command.edit`): one box per field, filled with
+// what the assistant wrote. What the boxes hold when the user approves is what the tool uses.
+function buildConfirmEdit(edit) {
+  const el = document.createElement('div');
+  el.style.cssText = 'display:grid;grid-template-columns:max-content 1fr;gap:6px 10px;align-items:start;margin-bottom:10px';
+  const boxes = [];
+  for (const f of edit.fields || []) {
+    const label = document.createElement('label');
+    label.textContent = f.label || f.key;
+    label.style.cssText = 'color:#a1a1aa;padding-top:5px';
+    const box = document.createElement(f.multiline ? 'textarea' : 'input');
+    if (!f.multiline) box.type = 'text';
+    box.value = f.value || '';
+    box.spellcheck = true;
+    box.setAttribute('aria-label', f.label || f.key);
+    box.style.cssText = 'width:100%;box-sizing:border-box;background:#18181b;color:#e4e4e7;border:1px solid #3f3f46;border-radius:6px;padding:5px 8px;font:inherit;font-size:13px;line-height:1.45';
+    if (f.multiline) {
+      box.rows = Math.max(6, Math.min(24, (f.value || '').split('\n').length + 2));
+      box.style.resize = 'vertical';
+      box.style.fontFamily = 'ui-monospace, SFMono-Regular, Menlo, monospace';
+    }
+    // Keys typed here are the letter's, not the page's shortcuts
+    box.addEventListener('keydown', (e) => e.stopPropagation());
+    const id = 'confirm-edit-' + Math.random().toString(36).slice(2, 9);
+    box.id = id; label.htmlFor = id;
+    el.appendChild(label);
+    el.appendChild(box);
+    boxes.push({ key: f.key, box, original: f.value || '' });
+  }
+  return {
+    el,
+    approveLabel: edit.approveLabel || 'Approve',
+    denyLabel: edit.denyLabel || 'Deny',
+    values: () => Object.fromEntries(boxes.map(b => [b.key, b.box.value])),
+    changed: () => boxes.some(b => b.box.value !== b.original),
+    lock: () => boxes.forEach(b => { b.box.readOnly = true; b.box.style.opacity = '0.75'; }),
+  };
+}
+
 async function sendMessage(content, images, { sessionInit = false } = {}) {
   const convId = state.currentConversationId;
   if (!convId || liveStreams.has(convId)) return;
@@ -2160,15 +2199,23 @@ async function sendMessage(content, images, { sessionInit = false } = {}) {
               const confirmDiv = document.createElement('div');
               confirmDiv.className = 'my-2 p-3 bg-zinc-900 border border-zinc-700 rounded-lg text-xs';
               const cmdText = data.confirm_command.command;
-              const hasDiff = cmdText.includes('\n---') || cmdText.includes('\n@@');
-              const cmdHtml = hasDiff ? colorizeDiff(cmdText) : cmdText.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+              // An approval the user may edit first (a letter before it is saved to Drafts)
+              const editForm = data.confirm_command.edit ? buildConfirmEdit(data.confirm_command.edit) : null;
+              const hasDiff = !editForm && (cmdText.includes('\n---') || cmdText.includes('\n@@'));
+              const shownText = editForm ? (data.confirm_command.edit.intro || '') : cmdText;
+              const cmdHtml = hasDiff ? colorizeDiff(cmdText) : shownText.replace(/&/g, '&amp;').replace(/</g, '&lt;');
               confirmDiv.innerHTML = `
-                <div class="text-zinc-400 mb-2">${hasDiff ? 'Review changes:' : 'Run command:'}</div>
-                <pre class="${hasDiff ? '' : 'text-amber-400 '}mb-2 whitespace-pre-wrap text-xs">${cmdHtml}</pre>
+                <div class="text-zinc-400 mb-2">${editForm ? 'Review and edit before it is saved:' : hasDiff ? 'Review changes:' : 'Run command:'}</div>
+                <pre class="${hasDiff || editForm ? '' : 'text-amber-400 '}mb-2 whitespace-pre-wrap text-xs">${cmdHtml}</pre>
                 <div class="flex gap-2">
                   <button class="cmd-approve px-3 py-1 rounded font-medium" style="color:#4ade80">✓ Approve</button>
                   <button class="cmd-deny px-3 py-1 rounded font-medium" style="color:#f87171">✕ Deny</button>
                 </div>`;
+              if (editForm) {
+                confirmDiv.insertBefore(editForm.el, confirmDiv.querySelector('.flex'));
+                confirmDiv.querySelector('.cmd-approve').textContent = '✓ ' + editForm.approveLabel;
+                confirmDiv.querySelector('.cmd-deny').textContent = '✕ ' + editForm.denyLabel;
+              }
               toolUseContainer.appendChild(confirmDiv);
               scrollDown();
 
@@ -2178,18 +2225,22 @@ async function sendMessage(content, images, { sessionInit = false } = {}) {
                 document.removeEventListener('keydown', onEnter);
                 approveBtn.disabled = true;
                 denyBtn.disabled = true;
-                confirmDiv.querySelector('.flex').innerHTML = `<span class="${approved ? 'text-green-400' : 'text-red-400'}">${approved ? 'Approved' : 'Denied'}</span>`;
+                const values = editForm ? editForm.values() : undefined;
+                if (editForm) editForm.lock();
+                const done = editForm ? (approved ? (editForm.changed() ? 'Approved with your changes' : 'Approved') : 'Not saved') : (approved ? 'Approved' : 'Denied');
+                confirmDiv.querySelector('.flex').innerHTML = `<span class="${approved ? 'text-green-400' : 'text-red-400'}">${done}</span>`;
                 await fetch(`/api/conversations/${convId}/confirm`, {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ approved }),
+                  body: JSON.stringify(editForm && approved ? { approved, values } : { approved }),
                 });
               };
               approveBtn.addEventListener('click', () => respond(true));
               denyBtn.addEventListener('click', () => respond(false));
               const onEnter = (e) => {
-                // Enter approves only while this conversation is the one on screen
-                if (e.key === 'Enter' && visible()) { e.preventDefault(); respond(true); }
+                // Enter approves only while this conversation is the one on screen — and never an
+                // approval with text to edit: Enter there is a new line in the letter.
+                if (e.key === 'Enter' && visible() && !editForm) { e.preventDefault(); respond(true); }
               };
               document.addEventListener('keydown', onEnter);
             }
@@ -2558,15 +2609,24 @@ async function sendTasks(tasks, displayText) {
             if (data.confirm_command && currentSection) {
               const confirmDiv = document.createElement('div');
               confirmDiv.className = 'my-2 p-2 bg-zinc-800 border border-amber-500/30 rounded-lg text-sm';
-              confirmDiv.innerHTML = `<div class="text-amber-400 text-xs mb-1">Confirm command:</div><pre class="text-zinc-300 text-xs whitespace-pre-wrap mb-2">${data.confirm_command.command}</pre>`;
+              const editForm = data.confirm_command.edit ? buildConfirmEdit(data.confirm_command.edit) : null;
+              const head = document.createElement('div');
+              head.className = 'text-amber-400 text-xs mb-1';
+              head.textContent = editForm ? 'Review and edit before it is saved:' : 'Confirm command:';
+              const shown = document.createElement('pre');
+              shown.className = 'text-zinc-300 text-xs whitespace-pre-wrap mb-2';
+              shown.textContent = editForm ? (data.confirm_command.edit.intro || '') : data.confirm_command.command;
+              confirmDiv.appendChild(head);
+              confirmDiv.appendChild(shown);
+              if (editForm) confirmDiv.appendChild(editForm.el);
               const btnRow = document.createElement('div');
               btnRow.className = 'flex gap-2';
               const approveBtn = document.createElement('button');
               approveBtn.className = 'px-3 py-1 bg-green-600/20 text-green-400 border border-green-500/30 rounded text-xs hover:bg-green-600/30';
-              approveBtn.textContent = 'Approve';
+              approveBtn.textContent = editForm ? editForm.approveLabel : 'Approve';
               const denyBtn = document.createElement('button');
               denyBtn.className = 'px-3 py-1 bg-red-600/20 text-red-400 border border-red-500/30 rounded text-xs hover:bg-red-600/30';
-              denyBtn.textContent = 'Deny';
+              denyBtn.textContent = editForm ? editForm.denyLabel : 'Deny';
               btnRow.appendChild(approveBtn);
               btnRow.appendChild(denyBtn);
               confirmDiv.appendChild(btnRow);
@@ -2575,7 +2635,7 @@ async function sendTasks(tasks, displayText) {
                 await fetch(`/api/conversations/${convId}/confirm`, {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ approved }),
+                  body: JSON.stringify(editForm && approved ? { approved, values: editForm.values() } : { approved }),
                 });
                 confirmDiv.remove();
               };

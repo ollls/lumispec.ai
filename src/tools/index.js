@@ -711,33 +711,74 @@ export async function setPluginEnabled(groupName, enabled) {
 // ── Command confirmation (queue-based for parallel tool calls) ──
 const pendingConfirmations = new Map();
 const CONFIRMATION_TIMEOUT_MS = 120000;
+// An approval the user may edit (a letter before it is saved) is read and rewritten, not glanced at.
+export const EDIT_CONFIRMATION_TIMEOUT_MS = 30 * 60 * 1000;
+const MAX_EDIT_FIELDS = 6;
+const MAX_EDIT_VALUE_CHARS = 100000;
 
-export function requestConfirmation(conversationId, command) {
+/**
+ * The editable part of an approval prompt, or null: `{ intro?, approveLabel?, denyLabel?, fields:
+ * [{ key, label, value, multiline? }] }`. Only plain strings survive; anything else is dropped.
+ */
+export function normalizeEdit(edit) {
+  if (!edit || !Array.isArray(edit.fields)) return null;
+  const fields = edit.fields
+    .filter(f => f && typeof f.key === 'string' && /^[\w-]{1,40}$/.test(f.key))
+    .slice(0, MAX_EDIT_FIELDS)
+    .map(f => ({ key: f.key, label: String(f.label ?? f.key).slice(0, 80), value: String(f.value ?? '').slice(0, MAX_EDIT_VALUE_CHARS), ...(f.multiline ? { multiline: true } : {}) }));
+  if (!fields.length) return null;
+  const label = (v) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 40) : undefined);
+  return { fields, ...(typeof edit.intro === 'string' ? { intro: edit.intro } : {}), ...(label(edit.approveLabel) ? { approveLabel: label(edit.approveLabel) } : {}), ...(label(edit.denyLabel) ? { denyLabel: label(edit.denyLabel) } : {}) };
+}
+
+/** What the page receives as `confirm_command`: the text, and the editable fields when there are any. */
+export function confirmPayload(command, options) {
+  const edit = normalizeEdit(options?.edit);
+  return edit ? { command, edit } : { command };
+}
+
+/** The values the user sent back for an editable approval: declared keys only, strings only, else the original. */
+export function editedValues(edit, values) {
+  const out = {};
+  for (const f of edit.fields) {
+    const v = values && typeof values === 'object' ? values[f.key] : undefined;
+    out[f.key] = typeof v === 'string' ? v.slice(0, MAX_EDIT_VALUE_CHARS) : f.value;
+  }
+  return out;
+}
+
+/**
+ * Resolves to true / false. With `options.edit` (see normalizeEdit) it resolves to
+ * `{ approved, values, timedOut? }` instead, `values` being the fields as the user left them.
+ */
+export function requestConfirmation(conversationId, command, options = {}) {
+  const edit = normalizeEdit(options.edit);
+  const timeoutMs = options.timeoutMs || (edit ? EDIT_CONFIRMATION_TIMEOUT_MS : CONFIRMATION_TIMEOUT_MS);
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
       const queue = pendingConfirmations.get(conversationId);
       if (queue) {
         const idx = queue.findIndex(e => e.command === command && e.resolve === resolve);
         if (idx !== -1) {
-          console.warn(`[confirm] timeout after ${CONFIRMATION_TIMEOUT_MS / 1000}s for conversation ${conversationId}`);
+          console.warn(`[confirm] timeout after ${timeoutMs / 1000}s for conversation ${conversationId}`);
           queue.splice(idx, 1);
           if (queue.length === 0) pendingConfirmations.delete(conversationId);
-          resolve(false);
+          resolve(edit ? { approved: false, values: null, timedOut: true } : false);
         }
       }
-    }, CONFIRMATION_TIMEOUT_MS);
+    }, timeoutMs);
     if (!pendingConfirmations.has(conversationId)) pendingConfirmations.set(conversationId, []);
-    pendingConfirmations.get(conversationId).push({ resolve, command, timer });
+    pendingConfirmations.get(conversationId).push({ resolve, command, timer, edit });
   });
 }
 
-export function resolveConfirmation(conversationId, approved) {
+export function resolveConfirmation(conversationId, approved, values) {
   const queue = pendingConfirmations.get(conversationId);
   if (!queue || queue.length === 0) return false;
   const entry = queue.shift();
   clearTimeout(entry.timer);
   if (queue.length === 0) pendingConfirmations.delete(conversationId);
-  entry.resolve(approved);
+  entry.resolve(entry.edit ? { approved: !!approved, values: approved ? editedValues(entry.edit, values) : null } : approved);
   return true;
 }
 
@@ -747,7 +788,7 @@ export function cancelConfirmation(conversationId) {
   console.warn(`[confirm] cancelled ${queue.length} pending confirmation(s) for conversation ${conversationId}`);
   for (const entry of queue) {
     clearTimeout(entry.timer);
-    entry.resolve(false);
+    entry.resolve(entry.edit ? { approved: false, values: null } : false);
   }
   pendingConfirmations.delete(conversationId);
   return true;

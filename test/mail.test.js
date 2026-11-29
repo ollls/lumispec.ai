@@ -10,7 +10,7 @@ import {
 import { readAccount, writeAccount, forgetPassword, hasPassword, setEnvLines } from '../src/services/mailCredentials.js';
 import { parse as parseEnv } from 'dotenv';
 import { isSecretFile, redactEnv } from '../src/services/secretFiles.js';
-import plugin, { runMailTool, applyCardChange, DEFAULTS } from '../src/tools/plugin-mail.js';
+import plugin, { runMailTool, applyCardChange, DEFAULTS, loggable } from '../src/tools/plugin-mail.js';
 
 // Mail, stage 1: drafts only. No IMAP server — the client is a fake that records what it was asked.
 
@@ -356,4 +356,42 @@ test('a rejected sign-in says so when the saved password cannot be an app passwo
   const link = await applyCardChange({ ...DEFAULTS, password: 'https://myaccount.google.com/apppasswords' }, { password: 'https://myaccount.google.com/apppasswords' }, { credentialsFile: file, createClient: bad.createClient });
   assert.match(link.warning, /web link, not the app password/);
   assert.equal(await readFile(file, 'utf-8'), before); // a pasted link is never saved
+});
+
+// ── The approval prompt the user can edit ──
+
+test('draft: the approval offers the subject and the text for editing, and what the user leaves there is saved', async () => {
+  const { createClient, log: { appended } } = fakeClient();
+  const asked = [];
+  const ctx = { confirmFn: async (text, options) => { asked.push({ text, options }); return { approved: true, values: { subject: '  Friday,\n 3 pm ', body: 'Hi Anna,\r\n\r\nLet us move it to 3 pm.\n' } }; } };
+  const r = await runMailTool({ action: 'draft', to: 'anna@x.org', subject: 'Friday', body: 'Dear Anna, the meeting moves.' }, ctx, { cfg, stored, createClient });
+  const edit = asked[0].options.edit;
+  assert.deepEqual(edit.fields.map(f => [f.key, f.value]), [['subject', 'Friday'], ['body', 'Dear Anna, the meeting moves.']]);
+  assert.equal(edit.fields[1].multiline, true);
+  assert.match(edit.intro, /NOT sent/);
+  assert.match(edit.intro, /To: anna@x\.org/);
+  assert.doesNotMatch(edit.intro, /Dear Anna/);          // the text is in the box, not repeated above it
+  assert.match(asked[0].text, /Dear Anna, the meeting moves\./); // the plain text still carries the whole letter
+  assert.equal(r.saved, true);
+  assert.equal(r.editedByUser, true);
+  assert.equal(r.subject, 'Friday, 3 pm');               // one line, as typed subjects are
+  assert.equal(r.savedText, 'Hi Anna,\n\nLet us move it to 3 pm.');
+  assert.match(r.note, /their version/);
+  const saved = Buffer.from(appended[0].content.split('\r\n\r\n')[1].replace(/\r\n/g, ''), 'base64').toString('utf-8');
+  assert.equal(saved.replace(/\r\n/g, '\n').trim(), 'Hi Anna,\n\nLet us move it to 3 pm.');
+  assert.doesNotMatch(appended[0].content, /Dear Anna/);
+  assert.equal(loggable(r).savedText, '<33 characters, not logged>');
+});
+
+test('draft: approved unchanged is not reported as edited; an emptied letter and a timed-out prompt save nothing', async () => {
+  const { createClient, log: { appended } } = fakeClient();
+  const run = (answer) => runMailTool({ action: 'draft', subject: 's', body: 'text' }, { confirmFn: async () => answer }, { cfg, stored, createClient });
+  const same = await run({ approved: true, values: { subject: 's', body: 'text' } });
+  assert.equal(same.saved, true);
+  assert.equal(same.editedByUser, undefined);
+  assert.equal(same.savedText, undefined);
+  assert.match((await run({ approved: true, values: { subject: 's', body: '   ' } })).error, /text removed/);
+  assert.match((await run({ approved: false, values: null, timedOut: true })).error, /did not answer/);
+  assert.match((await run({ approved: false, values: null })).error, /declined/);
+  assert.equal(appended.length, 1);
 });

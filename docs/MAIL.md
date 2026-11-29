@@ -631,3 +631,26 @@ Tests: `test/mailTidy.test.js` (34).
   of the first archive batch are in Trash without being in its log.
 
 Tests: `test/mailTidy.test.js` (35).
+
+## Editing the letter in the approval prompt, 2026-11-29
+
+The first reply drafts showed why Approve / Deny is not enough for a letter: the assistant wrote
+the reply and the only choices were to take it as written or refuse it. Now:
+
+- The approval prompt shows the account, what the letter answers and the recipients as text, and
+  the **subject** and the **letter** in boxes filled with what the assistant wrote.
+- **Save to Drafts** saves what the boxes hold. The edited text passes the same checks as the
+  assistant's (one-line subject, length limits; an emptied letter saves nothing).
+- **Don't save** saves nothing; the assistant is told to ask what to change.
+- When the text was changed, the tool result says so (`editedByUser`) and carries the saved
+  wording (`savedText`, up to 4,000 characters, not written to the tool log), so the assistant
+  does not describe its own version as the one in Drafts.
+- Enter in the letter is a new line; it does not approve. The prompt waits 30 minutes; other
+  approvals wait 2.
+- Recipients are not editable there: change them in Gmail, or decline and say who it should go to.
+
+How it is built: `confirmFn(text, { edit })`, described in `CLAUDE.md` under Mail. Any plugin can
+use it.
+
+Checked in Chrome with the local model: the boxes, Enter, and "Don't save". Saving an edited
+letter has run only in the tests (`test/mail.test.js`, `test/confirmEdit.test.js`).

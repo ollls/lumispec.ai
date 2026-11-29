@@ -165,7 +165,8 @@ export function describeMailError(err, provider = PROVIDERS.gmail) {
 }
 
 /** The approval prompt: everything that will be written, nothing else. */
-export function approvalText({ account, to = [], cc = [], bcc = [], subject = '', body = '', replyingTo = '' }) {
+/** The part of the approval prompt the user cannot change there: account, what it answers, recipients. */
+export function approvalIntro({ account, to = [], cc = [], bcc = [], replyingTo = '' }) {
   const line = (list) => list.map(a => (a.name ? `${a.name} <${a.address}>` : a.address)).join(', ');
   return [
     `Save this draft to ${account} (it is NOT sent — you send it from your mail program):`,
@@ -173,10 +174,11 @@ export function approvalText({ account, to = [], cc = [], bcc = [], subject = ''
     `To: ${to.length ? line(to) : '(empty — fill in before sending)'}`,
     ...(cc.length ? [`Cc: ${line(cc)}`] : []),
     ...(bcc.length ? [`Bcc: ${line(bcc)}`] : []),
-    `Subject: ${subject || '(none)'}`,
-    '',
-    body,
   ].join('\n');
+}
+
+export function approvalText({ subject = '', body = '', ...rest }) {
+  return [approvalIntro(rest), `Subject: ${subject || '(none)'}`, '', body].join('\n');
 }
 
 /** Why a saved password cannot be an app password of this provider, or '' when it could be. */
