@@ -20,6 +20,7 @@ import pluginRoutes from './routes/plugins.js';
 import llamaRoutes from './routes/llama.js';
 import slots from './services/slots.js';
 import browserBridge from './services/browserBridge.js';
+import { getImage } from './services/toolImages.js';
 import { loadPlugins } from './services/tools.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -91,6 +92,14 @@ app.get('/api/yahoo', async (req, res) => {
   } catch (e) {
     res.status(502).json({ error: e.message });
   }
+});
+
+// A picture a tool handed to the chat (services/toolImages.js): memory only, random token, images only
+app.get('/api/tool-image/:file', (req, res) => {
+  const img = getImage(req.params.file);
+  if (!img) return res.status(404).type('text/plain').send('This picture is no longer kept (two hours, or the app restarted). Ask for it again.');
+  res.set({ 'Content-Type': img.mimeType, 'Content-Length': img.buffer.length, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Disposition': 'inline' });
+  res.end(img.buffer);
 });
 
 app.get('/api/config', (_req, res) => {

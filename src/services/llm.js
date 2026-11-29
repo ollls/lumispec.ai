@@ -399,3 +399,20 @@ async function* parseClaudeSSEChunks(response) {
     reader.releaseLock();
   }
 }
+
+
+// ── Does the model in use read images? ──
+// Claude does. For llama-server it is what /props reports (a model loaded with its vision
+// projector says `modalities.vision`); asked at most once a minute, false when it cannot be asked.
+let visionCache = { at: 0, value: false };
+export async function modelSeesImages({ now = Date.now(), fetchImpl = fetch } = {}) {
+  if (config.llm?.backend === 'claude') return true;
+  if (now - visionCache.at < 60_000) return visionCache.value;
+  let value = false;
+  try {
+    const res = await fetchImpl(`${config.llama.baseUrl}/props`, { signal: AbortSignal.timeout(3000) });
+    value = !!(await res.json())?.modalities?.vision;
+  } catch { /* not reachable: treat as no */ }
+  visionCache = { at: now, value };
+  return value;
+}

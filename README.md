@@ -37,6 +37,11 @@ launch scripts are under [Choosing & running your model](#-choosing--running-you
 
 ---
 
+## 🖼 v1.7.1 — Mail: pictures, and a guard on the mailbox
+
+- **Pictures in letters.** "Show me the picture in that letter" now works: the picture appears in the chat, and a model that reads images describes it. Read-only, kept in memory for two hours, never saved to disk.
+- **The mailbox is reached through the Mail plugin only.** A command or script that would sign in to your mail by itself, or read the mail password, asks you first with a warning, even under Autorun. In 1.7.0 the assistant did exactly that when asked for a picture the plugin could not open. **If you use Mail with Autorun, upgrade.** See [`releases/1.7.1.md`](releases/1.7.1.md).
+
 ## ✉️ v1.7.0 — Mail: drafts, reading and clean-up
 
 - **Mail** *(new plugin, off by default)*. Gmail over IMAP with a Google app password, entered on the card and kept in `.env`. The assistant writes a letter and saves it to your **Drafts** folder after you approve the full text; in the approval prompt you can edit it or tell the assistant what to change ("spell check", "shorter", anything). It never sends. Behind two more switches it can read your mail ("check my mail" shows what arrived, people first; also list, search, read; nothing is marked read) and **clean up the inbox and the archive**: it scans, sorts letters into keep / remove / review by sender and headers, and moves machine-sent mail to Trash in batches you approve one by one. Nothing is deleted for good and the last batch can be undone. See [`docs/MAIL.md`](docs/MAIL.md).
@@ -168,7 +173,7 @@ Everything else is as in v1.4.0:
 - 📌 **Pinned conversations** — survive server restarts; long sessions can be LLM-compacted into a structured summary.
 - 🔒 **100% local** — your data never leaves the machine. Optional Claude API backend if you want it.
 
-Full release notes: [`releases/1.7.0.md`](releases/1.7.0.md) (latest) · [`releases/1.6.5.b.md`](releases/1.6.5.b.md) · [`releases/1.6.5.a.md`](releases/1.6.5.a.md) · [`releases/1.6.5.md`](releases/1.6.5.md) · [`releases/1.6.4.md`](releases/1.6.4.md) · [`releases/1.6.3.md`](releases/1.6.3.md) · [`releases/1.6.2.md`](releases/1.6.2.md) · [`releases/1.6.1.md`](releases/1.6.1.md) · [`releases/1.6.0.md`](releases/1.6.0.md) · [`releases/1.5.8.md`](releases/1.5.8.md) · [`releases/1.5.7.md`](releases/1.5.7.md) · [`releases/1.5.6.md`](releases/1.5.6.md) · [`releases/1.5.5.md`](releases/1.5.5.md) · [`releases/1.5.4.md`](releases/1.5.4.md) · [`releases/1.5.3.md`](releases/1.5.3.md) · [`releases/1.5.2.md`](releases/1.5.2.md) · [`releases/1.5.1.md`](releases/1.5.1.md) · [`releases/1.5.0.md`](releases/1.5.0.md) · [`releases/1.4.2.md`](releases/1.4.2.md) · [`releases/1.4.1.md`](releases/1.4.1.md) · [`releases/1.4.0.md`](releases/1.4.0.md) · [`releases/1.3.0.md`](releases/1.3.0.md) · [`releases/1.2.0.md`](releases/1.2.0.md) · [`releases/1.1.0.md`](releases/1.1.0.md) · [`releases/1.0.0.md`](releases/1.0.0.md)
+Full release notes: [`releases/1.7.1.md`](releases/1.7.1.md) (latest) · [`releases/1.7.0.md`](releases/1.7.0.md) · [`releases/1.6.5.b.md`](releases/1.6.5.b.md) · [`releases/1.6.5.a.md`](releases/1.6.5.a.md) · [`releases/1.6.5.md`](releases/1.6.5.md) · [`releases/1.6.4.md`](releases/1.6.4.md) · [`releases/1.6.3.md`](releases/1.6.3.md) · [`releases/1.6.2.md`](releases/1.6.2.md) · [`releases/1.6.1.md`](releases/1.6.1.md) · [`releases/1.6.0.md`](releases/1.6.0.md) · [`releases/1.5.8.md`](releases/1.5.8.md) · [`releases/1.5.7.md`](releases/1.5.7.md) · [`releases/1.5.6.md`](releases/1.5.6.md) · [`releases/1.5.5.md`](releases/1.5.5.md) · [`releases/1.5.4.md`](releases/1.5.4.md) · [`releases/1.5.3.md`](releases/1.5.3.md) · [`releases/1.5.2.md`](releases/1.5.2.md) · [`releases/1.5.1.md`](releases/1.5.1.md) · [`releases/1.5.0.md`](releases/1.5.0.md) · [`releases/1.4.2.md`](releases/1.4.2.md) · [`releases/1.4.1.md`](releases/1.4.1.md) · [`releases/1.4.0.md`](releases/1.4.0.md) · [`releases/1.3.0.md`](releases/1.3.0.md) · [`releases/1.2.0.md`](releases/1.2.0.md) · [`releases/1.1.0.md`](releases/1.1.0.md) · [`releases/1.0.0.md`](releases/1.0.0.md)
 
 ---
 
@@ -603,7 +608,8 @@ The README is a launchpad. Detailed docs live under [`docs/`](docs/) and are mir
 | [`docs/MEMORY.md`](docs/MEMORY.md) | **Memories** — facts kept across conversations: saving, approval, colors, list size, files |
 | [`docs/MAIL.md`](docs/MAIL.md) | **Mail** — drafts that are never sent, reading, inbox and archive clean-up in approved batches; the app password, what is and is not verified |
 | [`docs/AMAZON_CART.md`](docs/AMAZON_CART.md) | **Amazon Cart** *(experimental)* — search, product, cart and add in your own Chrome; approvals, pacing, what it cannot do |
-| [`releases/1.7.0.md`](releases/1.7.0.md) | v1.7.0 release notes (latest) — Mail plugin (drafts, reading, inbox and archive clean-up), `llm_status`, llama-server stop guard, process-tree timeouts, hidden `.env` values (extension v0.10.0, reload required) |
+| [`releases/1.7.1.md`](releases/1.7.1.md) | v1.7.1 release notes (latest) — Mail: pictures of a letter shown in the chat; commands that reach the mailbox outside the Mail plugin always ask |
+| [`releases/1.7.0.md`](releases/1.7.0.md) | v1.7.0 release notes — Mail plugin (drafts, reading, inbox and archive clean-up), `llm_status`, llama-server stop guard, process-tree timeouts, hidden `.env` values (extension v0.10.0, reload required) |
 | [`releases/1.6.5.b.md`](releases/1.6.5.b.md) | v1.6.5.b release notes — Amazon Cart: product links, links open in a new tab, thumbnail-sized pictures in tables, a refusal stops waiting searches |
 | [`releases/1.6.5.a.md`](releases/1.6.5.a.md) | v1.6.5.a release notes — Print for answers, applets and markdown files; experimental Amazon Cart (extension v0.9.0, reload required) |
 | [`releases/1.6.5.md`](releases/1.6.5.md) | v1.6.5 release notes — Brave search works again (Browser Search extension v0.8.0, reload required) |

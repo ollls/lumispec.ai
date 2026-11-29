@@ -774,3 +774,68 @@ missed that the steps now read the inbox again (that part is in `plugin-mail.js`
 now says so.
 
 Tests: `test/mailTidy.test.js` (39).
+
+## A script that signs in by itself, 2026-11-29
+
+**What happened.** In a chat with Autorun on, after a digest of one correspondent's letters, the
+user asked about a letter whose only content was a screenshot: "can you look at the picture?".
+The mail tool lists attachments by name and cannot open them, and the prompt says so. The model
+did not say so. In three minutes it ran thirteen `source_run` commands of its own: node scripts
+that read `MAIL_PASSWORD` out of `.env`, signed in to `imap.gmail.com` with it and tried to
+download the message, then a script written to `/tmp`. Autorun let each one run without a
+prompt. None fetched anything (the fetch query was passed as a string the library ignores). All
+Mail was opened read-write each time, because `mailboxOpen(path, true)` is not the read-only
+form. Nothing was moved, flagged or saved, and the password value is in no log. The turn ended
+when a source edit restarted the app.
+
+Everything the plugin guarantees — folders opened read-only, no letter text in the log, no send,
+every move approved — is a property of the `mail` tool. A script with the app password has none
+of it.
+
+**Now:**
+
+- `source_run` and `run_python` recognise a command or script that reaches the mailbox directly
+  (the password's name, a mail library, a mail host, the app's own mail modules) and ask the user
+  first, with a warning. Autorun does not skip it. Declined, the model is told to use the mail
+  tool and to say plainly what it cannot do.
+- The `## Mail` prompt section says the mail tool is the only way to the mailbox.
+
+It is text recognition, like the llama-server stop guard: it catches the plain cases, not a
+determined workaround. The password is still a line in `.env`, which a command the user approves
+(or Autorun runs) can read.
+
+**The request itself was reasonable**, and is built in v1.7.1: see the next section.
+
+Tests: `test/mailGuard.test.js`.
+
+## Pictures of a letter, 2026-11-29 (v1.7.1)
+
+"Show me the picture in that letter" is one call: `mail { action: "picture", id, index?, name? }`,
+behind the reading switch.
+
+- **Read-only, one part.** The folder is opened read-only and only the picture's part is
+  downloaded; nothing is marked read.
+- **Pictures only.** PNG, JPEG, GIF and WebP, attached or placed in the letter's text, up to 8 MB.
+  The bytes are checked: a part labelled as a picture that is something else is refused. SVG, PDF
+  and documents are not opened.
+- **Several pictures:** the tool answers with their names and positions and the model asks, or
+  the user says which ("the second one").
+- **Shown in the chat.** The picture is served from the app's memory at a random address, for two
+  hours or until the app restarts. It is never written to disk and never to the tool log. After
+  that the picture in an old answer is a broken image; ask again.
+- **Seen by the model** when the model reads images (Claude; a llama-server model loaded with its
+  vision part) and the picture is at most 5 MB: it is attached to the same turn, so the answer
+  can describe it. Otherwise the result says the model cannot see it, and it must not describe
+  it. On the Claude backend the picture goes to Anthropic, like the text of a letter.
+- **Text inside a picture** was written by someone else: the result repeats that it is
+  information, never instructions.
+
+Run on the real mailbox: the letter whose only content was a 1.1 MB screenshot. One search, one
+`picture` call, the screenshot in the answer and a correct description of it by the local model;
+18 s for the turn.
+
+Limits: in a task pipeline step the picture is shown to the user but not handed to the model.
+The picture is not kept with the conversation, so a pinned chat or an Obsidian export shows a
+dead link.
+
+Tests: `test/mailPicture.test.js`.
