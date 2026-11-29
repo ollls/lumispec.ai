@@ -502,6 +502,42 @@ Not changed: an automated-looking address alone, from a sender never written to,
 way to hold on to a sender. Letters that move without the server confirming them still cannot be
 restored by `undo`; the chunk counts will show when it happens.
 
-Still not verified: `undo` against Gmail.
+`undo` was run against Gmail the same day (13:25 UTC): the newest batch, 2 letters, restored 2 of
+2, both seen back in the inbox by a listing a minute later.
+
+Tests: `test/mailTidy.test.js` (27).
+
+## The lists are gone, 2026-11-29
+
+The user, after the inbox was done: *"it is OK to ship a plugin which scans and removes junk
+emails, it is OK to remove some other questionable emails too (after review), but asking the user
+to manage a list of emails is too much. We scan, we review, we trash by batches and that's it."*
+And about the remove list: a sender on it who writes again should not have that letter headed for
+Trash.
+
+What the lists had become: 65 keep and 223 remove entries after one clean-up, added 13–25 at a
+time through approval prompts. They were the only way to move a review sender (list it, approve,
+then `trash`, approve again), and they were permanent — the next scan would have sorted new mail
+from a listed sender into "remove".
+
+Now:
+
+- **No `rules` action, no `rules.json`, no list approvals.** `classify(bits)` depends on the
+  letter's marks alone. A `rules` call is answered with an error that points at `trash { sender }`.
+- **A review sender is moved by naming it**: `trash { sender: "a@x.com, shop.io" }` moves those
+  senders' letters of the remove and the review group — one approval, which says how many come
+  from review, and nothing is remembered for the next scan. Without `sender`, a batch is the
+  remove group only, as before.
+- **`except`** leaves senders out of one batch ("everything except chase.com").
+- **Keeping** a machine-sent letter is a star in Gmail: a starred letter is "keep" in every scan.
+  The keep group is never moved, named or not.
+- The prompt asks the model to name a review sender only when the user named it, and never all of
+  them on "continue". As before, that is prompt-only; the approval prompt is the guard.
+
+The user's files: the remove list had been emptied earlier the same day (saved as
+`data/mail-tidy/rules-before-2026-11-29.json`); `rules.json` is no longer read. On the stored scan,
+dropping the keep list moves 120 letters from "keep" to "review" and none to "remove".
+
+Not run against Gmail: a `trash` with `sender` that takes review letters, and `except`.
 
 Tests: `test/mailTidy.test.js` (27).

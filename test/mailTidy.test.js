@@ -4,9 +4,9 @@ import { mkdtemp, readdir, readFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import {
-  BIT, marksOf, classify, reasonOf, parseEntries, matchesEntry, editRules, emptyRules, summarize, senderTable,
+  BIT, marksOf, classify, reasonOf, parseEntries, matchesEntry, summarize, senderTable,
   selectForRemoval, removalApprovalText, scanProblem, clampBatch, runScan, moveToTrash, restoreFromTrash,
-  loadScan, saveScan, loadRules, lastOperation, movedSoFar, SCAN_MAX_AGE_MS, DEFAULT_BATCH, MAX_BATCH, MIN_BATCH,
+  loadScan, saveScan, lastOperation, movedSoFar, SCAN_MAX_AGE_MS, DEFAULT_BATCH, MAX_BATCH, MIN_BATCH,
 } from '../src/services/mailTidy.js';
 import plugin, { runMailTool, DEFAULTS } from '../src/tools/plugin-mail.js';
 import { findSenders, senderStanding } from '../src/services/mailTidy.js';
@@ -40,48 +40,35 @@ test('marks: list header, bulk service, automated address, and what the user did
 });
 
 test('the rule: a person you never answered is kept; machines go; unknown company senders wait for you', () => {
-  const rules = emptyRules();
-  assert.equal(classify(BIT.personalHost, 'bob@yahoo.com', rules), 'keep');            // never written to, never answered — still a person
-  assert.equal(classify(BIT.known, 'anna@x.org', rules), 'keep');
-  assert.equal(classify(BIT.answered, 'jane@corp.com', rules), 'keep');
-  assert.equal(classify(BIT.list, 'news@shop.com', rules), 'remove');
-  assert.equal(classify(BIT.service, 'jane@corp.com', rules), 'remove');
-  assert.equal(classify(BIT.robot, 'noreply@bank.com', rules), 'remove');
-  assert.equal(classify(BIT.known | BIT.list, 'anna@x.org', rules), 'review');         // machine-sent, but you wrote to them: your call
-  assert.equal(classify(BIT.known | BIT.robot, 'support@shop.com', rules), 'review');  // the support desk answering your letter
-  assert.equal(classify(BIT.known | BIT.service, 'peggy@builder.com', rules), 'review'); // a person writing through the company's mail system
-  assert.equal(classify(BIT.known | BIT.list, 'coach@news.com', { keep: [], remove: ['news.com'] }), 'remove'); // …until you list them
-  assert.equal(reasonOf(BIT.known | BIT.list, 'anna@x.org', rules), 'machine-sent, but you have written to them');
-  assert.equal(classify(BIT.personalHost | BIT.service, 'promo@gmail.com', rules), 'remove');
-  assert.equal(classify(0, 'jane.doe@corp.com', rules), 'review');                      // no mark either way
-  assert.equal(classify(BIT.list | BIT.starred, 'news@shop.com', rules), 'keep');       // a star always wins
-  assert.equal(classify(BIT.list | BIT.fromMe, ME, rules), 'keep');
+  assert.equal(classify(BIT.personalHost), 'keep');            // never written to, never answered — still a person
+  assert.equal(classify(BIT.known), 'keep');
+  assert.equal(classify(BIT.answered), 'keep');
+  assert.equal(classify(BIT.list), 'remove');
+  assert.equal(classify(BIT.service), 'remove');
+  assert.equal(classify(BIT.robot), 'remove');
+  assert.equal(classify(BIT.known | BIT.list), 'review');         // machine-sent, but you wrote to them: your call
+  assert.equal(classify(BIT.known | BIT.robot), 'review');  // the support desk answering your letter
+  assert.equal(classify(BIT.known | BIT.service), 'review'); // a person writing through the company's mail system
+  assert.equal(reasonOf(BIT.known | BIT.list), 'machine-sent, but you have written to them');
+  assert.equal(classify(BIT.personalHost | BIT.service), 'remove');
+  assert.equal(classify(0), 'review');                      // no mark either way
+  assert.equal(classify(BIT.list | BIT.starred), 'keep');       // a star always wins
+  assert.equal(classify(BIT.list | BIT.fromMe), 'keep');
 });
 
-test('your lists win over the rule; keep wins over remove; a domain covers its sub-domains', () => {
-  const rules = { keep: ['bank.com', 'jane.doe@corp.com'], remove: ['corp.com', 'bob@yahoo.com'] };
-  assert.equal(classify(BIT.robot | BIT.list, 'alerts@mail.bank.com', rules), 'keep');
-  assert.equal(classify(0, 'jane.doe@corp.com', rules), 'keep');
-  assert.equal(classify(0, 'sales@corp.com', rules), 'remove');
-  assert.equal(classify(BIT.personalHost, 'bob@yahoo.com', rules), 'remove');
-  assert.equal(classify(BIT.starred, 'bob@yahoo.com', rules), 'keep');                  // …except a starred letter
-  assert.equal(classify(BIT.answered, 'sales@corp.com', rules), 'keep');                // …or one you answered
-  assert.equal(classify(BIT.answered | BIT.list, 'help@shop.com', emptyRules()), 'keep');
+test('there are no lists: the same marks always sort the same way, whoever the sender is', () => {
+  assert.equal(classify.length, 1);
+  assert.equal(reasonOf(BIT.list | BIT.service), 'mailing list');
+  assert.equal(reasonOf(0), 'unknown sender, no machine mark');
+  assert.equal(matchesEntry('alerts@mail.bank.com', ['bank.com']), true);
   assert.equal(matchesEntry('a@notbank.com', ['bank.com']), false);
-  assert.equal(reasonOf(BIT.list, 'alerts@bank.com', rules), 'on your keep list');
-  assert.equal(reasonOf(BIT.list | BIT.service, 'news@shop.com', emptyRules()), 'mailing list');
-  assert.equal(reasonOf(0, 'x@y.com', emptyRules()), 'unknown sender, no machine mark');
 });
 
-test('list entries: addresses and domains only; adding to one list takes it off the other', () => {
+test('sender filters: addresses and domains only', () => {
   assert.deepEqual(parseEntries('Anna@X.org, bank.com; @shop.io  bank.com').list, ['anna@x.org', 'bank.com', 'shop.io']);
   assert.deepEqual(parseEntries(undefined).list, []);
   assert.match(parseEntries('everything').error, /neither a mail address nor a domain/);
   assert.match(parseEntries('*@*.com').error, /neither/);
-  let rules = editRules(emptyRules(), { keep: ['bank.com'], remove: ['shop.io'] });
-  rules = editRules(rules, { remove: ['bank.com'] });
-  assert.deepEqual(rules, { keep: [], remove: ['shop.io', 'bank.com'] });
-  assert.deepEqual(editRules(rules, { forget: ['shop.io'] }), { keep: [], remove: ['bank.com'] });
   assert.equal(clampBatch(undefined), DEFAULT_BATCH);
   assert.equal(clampBatch(5), MIN_BATCH);
   assert.equal(clampBatch(9e9), MAX_BATCH);
@@ -105,37 +92,44 @@ function sampleScan() {
   return { at: NOW, user: ME, folder: 'INBOX', uidValidity: '77', correspondents: 1, senders, messages };
 }
 
-test('summary and sender tables follow the rule and the lists', () => {
+test('summary and sender tables follow the rule', () => {
   const scan = sampleScan();
   assert.deepEqual(summarize(scan), { total: 9, unread: 4, keep: { letters: 3, senders: 3 }, remove: { letters: 4, senders: 2 }, review: { letters: 2, senders: 1 } });
-  assert.deepEqual(senderTable(scan, emptyRules(), { group: 'review' }), { senders: 1, rows: [{ address: 'jane.doe@corp.com', name: 'Jane', letters: 2, unread: 1, first: '2026-05-12', last: '2026-08-20', why: 'unknown sender, no machine mark' }] });
-  const rm = senderTable(scan, emptyRules(), { group: 'remove' });
+  assert.deepEqual(senderTable(scan, { group: 'review' }), { senders: 1, rows: [{ address: 'jane.doe@corp.com', name: 'Jane', letters: 2, unread: 1, first: '2026-05-12', last: '2026-08-20', why: 'unknown sender, no machine mark' }] });
+  const rm = senderTable(scan, { group: 'remove' });
   assert.deepEqual(rm.rows.map(r => [r.address, r.letters, r.why]), [['news@shop.com', 3, 'mailing list'], ['noreply@bank.com', 1, 'automated address']]);
-  assert.deepEqual(senderTable(scan, emptyRules(), { group: 'remove', limit: 1, offset: 1 }).rows.map(r => r.address), ['noreply@bank.com']);
-  const rules = { keep: ['bank.com'], remove: ['corp.com'] };
-  assert.deepEqual(summarize(scan, rules), { total: 9, unread: 4, keep: { letters: 4, senders: 3 }, remove: { letters: 5, senders: 2 }, review: { letters: 0, senders: 0 } });
+  assert.deepEqual(senderTable(scan, { group: 'remove', limit: 1, offset: 1 }).rows.map(r => r.address), ['noreply@bank.com']);
 });
 
 test('what one step would move: only the remove group, oldest first, filters and the batch limit', () => {
   const scan = sampleScan();
-  const all = selectForRemoval(scan, emptyRules(), { now: NOW });
+  const all = selectForRemoval(scan, { now: NOW });
   assert.deepEqual(all.uids, [1, 7, 2, 3]);          // never 8 (starred), never keep or review
   assert.equal(all.matched, 4);
   assert.deepEqual(all.senders, [['news@shop.com', 3], ['noreply@bank.com', 1]]);
   assert.deepEqual([all.first, all.last], ['2024-06-11', '2026-11-18']);
-  assert.deepEqual(selectForRemoval(scan, emptyRules(), { olderThanDays: 365, now: NOW }).uids, [1, 7, 2]);
-  assert.deepEqual(selectForRemoval(scan, emptyRules(), { sender: 'shop.com', now: NOW }).uids, [1, 2, 3]);
-  assert.deepEqual(selectForRemoval(scan, emptyRules(), { newerThanDays: 30, now: NOW }).uids, [3]);        // "the last 30 days"
-  assert.deepEqual(selectForRemoval(scan, emptyRules(), { newerThanDays: 1, now: NOW }).uids, []);         // nothing from today
-  assert.deepEqual(selectForRemoval(scan, emptyRules(), { newerThanDays: 450, olderThanDays: 100, now: NOW }).uids, [2]);
-  const batch = selectForRemoval(scan, emptyRules(), { limit: 2, now: NOW });
+  assert.deepEqual(selectForRemoval(scan, { olderThanDays: 365, now: NOW }).uids, [1, 7, 2]);
+  assert.deepEqual(selectForRemoval(scan, { sender: 'shop.com', now: NOW }).uids, [1, 2, 3]);
+  assert.deepEqual(selectForRemoval(scan, { newerThanDays: 30, now: NOW }).uids, [3]);        // "the last 30 days"
+  assert.deepEqual(selectForRemoval(scan, { newerThanDays: 1, now: NOW }).uids, []);         // nothing from today
+  assert.deepEqual(selectForRemoval(scan, { newerThanDays: 450, olderThanDays: 100, now: NOW }).uids, [2]);
+  const batch = selectForRemoval(scan, { limit: 2, now: NOW });
   assert.deepEqual([batch.uids, batch.matched], [[1, 7], 4]);
-  assert.deepEqual(selectForRemoval(scan, emptyRules(), { sender: 'jane.doe@corp.com', now: NOW }).uids, []); // review is never moved…
-  assert.deepEqual(selectForRemoval(scan, { keep: [], remove: ['corp.com'] }, { sender: 'corp.com', now: NOW }).uids, [5, 6]); // …until the user lists the sender
+  // The review group moves only when its sender is named — for that step, nothing is remembered.
+  const named = selectForRemoval(scan, { sender: 'jane.doe@corp.com', now: NOW });
+  assert.deepEqual([named.uids, named.fromReview], [[5, 6], 2]);
+  assert.deepEqual(selectForRemoval(scan, { sender: 'corp.com, shop.com', limit: 9, now: NOW }).uids, [1, 2, 5, 6, 3]);
+  assert.equal(all.fromReview, 0);
+  // The keep group never moves, named or not.
+  assert.deepEqual(selectForRemoval(scan, { sender: 'anna@x.org, bob@yahoo.com', now: NOW }).uids, []);
+  assert.deepEqual(selectForRemoval(scan, { sender: 'bank.com', now: NOW }).uids, [7]); // 8 is starred
+  // "except" leaves senders out of one batch.
+  assert.deepEqual(selectForRemoval(scan, { except: 'bank.com', now: NOW }).uids, [1, 2, 3]);
+  assert.deepEqual(selectForRemoval(scan, { sender: 'shop.com', except: 'news@shop.com', now: NOW }).uids, []);
 });
 
 test('the approval prompt names the count, where they go, the senders and that nothing is deleted for good', () => {
-  const text = removalApprovalText({ account: ME, selection: selectForRemoval(sampleScan(), emptyRules(), { limit: 3, now: NOW }), samples: ['news@shop.com — Sale!'], trash: 'Trash', note: 'Limited to: older than 365 days.' });
+  const text = removalApprovalText({ account: ME, selection: selectForRemoval(sampleScan(), { limit: 3, now: NOW }), samples: ['news@shop.com — Sale!'], trash: 'Trash', note: 'Limited to: older than 365 days.' });
   assert.match(text, /^Move 3 letters from the inbox of me@gmail\.com to "Trash"\?/);
   assert.match(text, /Nothing is deleted for good.*30 days.*"undo"/);
   assert.match(text, /one batch; 1 more match/);
@@ -270,15 +264,15 @@ const tmp = () => mkdtemp(join(tmpdir(), 'mail-tidy-'));
 
 test('clean-up is off until the user turns it on, and is independent of reading', async () => {
   const box = fakeMailbox({ inbox: realisticInbox() });
-  for (const action of ['scan', 'overview', 'senders', 'rules', 'trash', 'undo']) {
-    assert.match((await runMailTool({ action, keep: 'x.org' }, { confirmFn: async () => true }, { cfg: { ...DEFAULTS, readMail: true }, stored, createClient: box.createClient, tidyDir: await tmp() })).error, /clean-up is turned off/);
+  for (const action of ['scan', 'overview', 'senders', 'preview', 'trash', 'undo']) {
+    assert.match((await runMailTool({ action }, { confirmFn: async () => true }, { cfg: { ...DEFAULTS, readMail: true }, stored, createClient: box.createClient, tidyDir: await tmp() })).error, /clean-up is turned off/);
   }
   assert.deepEqual(box.log.calls, []);
   assert.equal(plugin.defaults.tidyMail, false);
   assert.equal((await runMailTool({ action: 'status' }, {}, { cfg: on, stored })).canCleanUp, true);
 });
 
-test('scan → overview → senders → rules → trash → undo, each change approved, the mailbox ending as it began', async () => {
+test('scan → overview → senders → trash → undo, each move approved, the mailbox ending as it began', async () => {
   const box = fakeMailbox({ inbox: realisticInbox(), sent: [sentTo('anna@x.org')] });
   const dir = await tmp();
   const asked = [];
@@ -288,36 +282,35 @@ test('scan → overview → senders → rules → trash → undo, each change ap
   assert.match((await runMailTool({ action: 'trash' }, ctx, deps)).error, /not been scanned yet/); // nothing without a scan
   const overview = await runMailTool({ action: 'scan' }, ctx, deps);
   assert.deepEqual([overview.keep, overview.remove, overview.review], [{ letters: 4, senders: 4 }, { letters: 4, senders: 3 }, { letters: 1, senders: 1 }]);
-  assert.match(overview.rule, /never removed until you put the sender on a list/);
+  assert.match(overview.rule, /moved only when you name the sender/);
+  assert.equal(overview.lists, undefined);
   assert.equal(asked.length, 0); // scanning and looking need no approval
 
   const review = await runMailTool({ action: 'senders' }, ctx, deps);
   assert.equal(Object.keys(review)[0], 'caution');
   assert.deepEqual(review.rows.map(r => [r.address, r.letters]), [['jane.doe@corp.com', 1]]); // her other letter was answered → kept
 
-  const rules = await runMailTool({ action: 'rules', keep: 'bank.com', remove: 'corp.com' }, ctx, deps);
-  assert.match(asked[0], /Always keep:\n {2}bank\.com — no name, 2 letters in the inbox\nAlways remove \(to Trash, when you approve a clean-up\):\n {2}corp\.com — no name, 2 letters in the inbox/);
-  assert.deepEqual(rules.lists, { keep: ['bank.com'], remove: ['corp.com'] });
-  assert.deepEqual(rules.now, { keep: { letters: 5, senders: 4 }, remove: { letters: 4, senders: 3 }, review: { letters: 0, senders: 0 } });
-  assert.deepEqual(loadRules(dir), { keep: ['bank.com'], remove: ['corp.com'] });
+  // Nothing is kept from one step to the next: no lists, no file besides the scan and the log.
+  assert.match((await runMailTool({ action: 'rules', remove: 'corp.com' }, ctx, deps)).error, /no keep \/ remove lists any more.*"trash" with "sender"/);
+  assert.deepEqual((await readdir(dir)).sort(), ['scan.json']);
 
   const first = await runMailTool({ action: 'trash', limit: 3 }, ctx, deps);
-  assert.match(asked[1], /^Move 3 letters from the inbox of me@gmail\.com to "Trash"\?/);
-  assert.match(asked[1], /one batch; 1 more match/);
-  assert.match(asked[1], /Examples:\n {2}news@shop\.com — S11/);
+  assert.match(asked[0], /^Move 3 letters from the inbox of me@gmail\.com to "Trash"\?/);
+  assert.match(asked[0], /one batch; 1 more match/);
+  assert.match(asked[0], /Examples:\n {2}news@shop\.com — S11/);
   assert.equal(first.moved, 3);
   assert.equal(movedSoFar(ME, dir), 3);
   assert.equal(movedSoFar('other@gmail.com', dir), 0);
   assert.equal(first.deletedForGood, 0);
   assert.equal(first.remainingInThisSelection, 1);
-  assert.deepEqual(box.boxes['[Gmail]/Trash'].map(m => m.envelope.from[0].address).sort(), ['deals@travel.io', 'jane.doe@corp.com', 'news@shop.com']);
+  assert.deepEqual(box.boxes['[Gmail]/Trash'].map(m => m.envelope.from[0].address).sort(), ['deals@travel.io', 'news@shop.com', 'noreply@bank.com']);
   assert.equal(loadScan(dir).messages.length, 6); // the scan forgets what left the inbox
 
   const second = await runMailTool({ action: 'trash' }, ctx, deps);
   assert.equal(second.moved, 1);
   assert.equal(second.remainingInThisSelection, 0);
-  // What is left in the inbox: everything personal, the starred and the kept bank letter.
-  assert.deepEqual(box.boxes.INBOX.map(m => m.envelope.from[0].address).sort(), ['Anna@X.org', 'bob@yahoo.com', 'jane.doe@corp.com', 'noreply@bank.com', 'noreply@bank.com']);
+  // What is left in the inbox: everything personal, the review sender nobody named, and the starred bank letter.
+  assert.deepEqual(box.boxes.INBOX.map(m => m.envelope.from[0].address).sort(), ['Anna@X.org', 'bob@yahoo.com', 'jane.doe@corp.com', 'jane.doe@corp.com', 'noreply@bank.com']);
   assert.equal((await runMailTool({ action: 'trash' }, ctx, deps)).moved, 0);
 
   const undo = await runMailTool({ action: 'undo' }, ctx, deps);
@@ -364,26 +357,13 @@ test('nothing moves without a yes: declined, no approval prompt, Autorun', async
   await runMailTool({ action: 'scan' }, {}, deps);
   assert.match((await runMailTool({ action: 'trash' }, { autorun: true, confirmFn: async () => false }, deps)).error, /declined\. Nothing was moved/);
   assert.match((await runMailTool({ action: 'trash' }, { autorun: true }, deps)).error, /needs the user's approval/);
-  assert.match((await runMailTool({ action: 'rules', remove: 'bank.com' }, { autorun: true }, deps)).error, /needs the user's approval/);
-  assert.match((await runMailTool({ action: 'rules', remove: 'bank.com' }, { confirmFn: async () => false }, deps)).error, /lists are unchanged/);
-  assert.match((await runMailTool({ action: 'rules', remove: 'all of them' }, { confirmFn: async () => true }, deps)).error, /neither a mail address nor a domain/);
-  // Looking at the lists is not a change: a flag or "show" where a sender belongs just shows them.
-  for (const args of [{ action: 'rules' }, { action: 'rules', keep: true }, { action: 'rules', keep: 'true' }, { action: 'rules', remove: 'show' }]) {
-    const seen = await runMailTool(args, { confirmFn: async () => { throw new Error('looking must not ask'); } }, deps);
-    assert.deepEqual([seen.keepList, seen.removeList, seen.error], [[], [], undefined]);
-    assert.match(seen.note, /nothing was changed/);
-  }
-  // A change too long to read is refused before the user is asked.
-  const many = Array.from({ length: 26 }, (_, i) => `s${i}.example.com`).join(',');
-  assert.match((await runMailTool({ action: 'rules', remove: many }, { confirmFn: async () => { throw new Error('must not ask'); } }, deps)).error, /26 senders in one change; at most 25 per approval/);
-  // The prompt names each sender with what it covers.
-  let shown = '';
-  await runMailTool({ action: 'rules', remove: 'bank.com' }, { confirmFn: async (t) => { shown = t; return false; } }, deps);
-  assert.match(shown, /Always remove \(to Trash, when you approve a clean-up\):\n {2}bank\.com — no name, 2 letters in the inbox/);
+  // Naming a sender does not skip the question either.
+  assert.match((await runMailTool({ action: 'trash', sender: 'jane.doe@corp.com' }, { autorun: true }, deps)).error, /needs the user's approval/);
+  assert.match((await runMailTool({ action: 'trash', sender: 'jane.doe@corp.com' }, { confirmFn: async () => false }, deps)).error, /declined\. Nothing was moved/);
+  assert.match((await runMailTool({ action: 'trash', except: 'all of them' }, { confirmFn: async () => true }, deps)).error, /except: .*neither a mail address nor a domain/);
   assert.equal(box.boxes.INBOX.length, 9);
   assert.deepEqual(box.log.moves, []);
   assert.equal(lastOperation(dir), null);
-  assert.deepEqual(loadRules(dir), emptyRules());
 });
 
 test('an old scan is refused, and the batch size on the card caps a step', async () => {
@@ -492,24 +472,40 @@ test('letters you wrote to the sender of are held for review, not moved, until y
   assert.equal(box.boxes.INBOX.filter(m => m.envelope.from[0].address === 'support@watch.co.uk').length, 2);
 });
 
-test('nothing to move for a named sender: the answer says where its letters stand', async () => {
+test('a review sender the user names is moved in that step — the kept letter stays, nothing is remembered', async () => {
   const box = fakeMailbox({ inbox: realisticInbox(), sent: [sentTo('anna@x.org')] });
   const dir = await tmp();
   const asked = [];
   const ctx = { confirmFn: async (t) => { asked.push(t); return true; } };
   const deps = { cfg: on, stored, createClient: box.createClient, tidyDir: dir, now: () => new Date(NOW), await: true };
   await runMailTool({ action: 'scan' }, ctx, deps);
-  const review = await runMailTool({ action: 'trash', sender: 'jane.doe@corp.com' }, ctx, deps);
-  assert.equal(review.moved, 0);
-  assert.deepEqual(review.groups, { keep: 1, review: 1, remove: 0 }); // one answered (kept), one unknown
-  assert.match(review.note, /2 letters in the inbox: 1 in "keep", 1 in "review".*If the user asked for this sender to be removed, put it on the remove list/);
+  const pre = await runMailTool({ action: 'preview', sender: 'jane.doe@corp.com' }, ctx, deps);
+  assert.deepEqual([pre.wouldMove, pre.fromReviewGroup], [1, 1]);
+  assert.deepEqual(asked, []);
+  const res = await runMailTool({ action: 'trash', sender: 'jane.doe@corp.com' }, ctx, deps);
+  assert.deepEqual([res.moved, res.fromReviewGroup], [1, 1]);
+  assert.match(asked[0], /^Move 1 letters.*\n.*\nLimited to: only jane\.doe@corp\.com\.\n1 of them are from senders the sorting rule left for your review — they are included because the sender was named\./);
+  assert.deepEqual(box.boxes.INBOX.filter(m => m.envelope.from[0].address === 'jane.doe@corp.com').map(m => m.uid), [18]); // the one she was answered on
+  // Asked again: only the kept letter is left, and the answer says why it stays.
+  const again = await runMailTool({ action: 'trash', sender: 'jane.doe@corp.com' }, ctx, deps);
+  assert.equal(again.moved, 0);
+  assert.deepEqual(again.groups, { keep: 1, review: 0, remove: 0 });
+  assert.match(again.note, /1 letter in the inbox: 1 in "keep" \(you answered\)\. The "keep" group is never moved/);
+  assert.equal(asked.length, 1);
+  // An unfiltered batch never touches review; "except" holds a sender back for one batch.
+  box.boxes.INBOX.push(letter(50, 'new.person@firm.com', {}));
+  await runMailTool({ action: 'scan' }, ctx, deps);
+  const batch = await runMailTool({ action: 'trash', except: 'bank.com' }, ctx, deps);
+  assert.equal(batch.moved, 3);
+  assert.equal(batch.fromReviewGroup, undefined);
+  assert.ok(box.boxes.INBOX.some(m => m.uid === 50) && box.boxes.INBOX.some(m => m.uid === 19));
   const none = await runMailTool({ action: 'trash', sender: 'nobody@nowhere.org' }, ctx, deps);
   assert.match(none.note, /no letters from nobody@nowhere\.org/);
-  const dated = await runMailTool({ action: 'preview', sender: 'news@shop.com', newerThanDays: 1 }, ctx, deps);
+  const dated = await runMailTool({ action: 'preview', sender: 'bank.com', newerThanDays: 1 }, ctx, deps);
   assert.equal(dated.wouldMove, 0);
-  assert.match(dated.standing.note, /2 in "remove" but outside the dates asked for/);
-  assert.deepEqual(asked, []); // none of these asked the user anything
-  assert.deepEqual(senderStanding(loadScan(dir), emptyRules(), 'shop.com'), { letters: 2, keep: 0, remove: 2, review: 0, why: 'mailing list' });
+  assert.match(dated.standing.note, /1 in "keep", 1 outside the dates or exceptions asked for/);
+  assert.deepEqual(senderStanding(loadScan(dir), 'bank.com'), { letters: 2, keep: 1, remove: 1, review: 0, why: 'starred' });
+  assert.deepEqual((await readdir(dir)).filter(f => !f.startsWith('op-')), ['scan.json']);
 });
 
 test('a sender given by name is used when exactly one fits; otherwise the candidates come back', async () => {

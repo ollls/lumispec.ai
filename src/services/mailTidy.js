@@ -4,16 +4,21 @@
 // by a model reading 37,000 letters. Measured on the user's inbox 2026-11-28 (37,184 letters):
 // 94% carry a machine mark, 3% are personal by the rule, 3% (284 senders) need a person's call.
 //
-//   keep    starred · answered by the user · from the user's own address (these three always,
-//           whatever the lists say) · sender on the keep list ·
+//   keep    starred · answered by the user · from the user's own address ·
 //           no machine mark AND (the user has written to the sender · the sender is at a
 //           personal mail service)
-//   remove  sender on the remove list · any machine mark: a mailing-list / bulk header, a
-//           sending-service marker (Feedback-ID and the like), or an automated address (noreply@…)
-//           — unless the user has written to that sender, which makes it "review"
-//   review  a machine mark from someone the user has written to · the rest — no machine mark,
-//           unknown sender at a company or own domain. Never removed until the user puts the
-//           sender on one of the two lists.
+//   remove  any machine mark — a mailing-list / bulk header, a sending-service marker
+//           (Feedback-ID and the like), or an automated address (noreply@…) — from a sender the
+//           user has never written to
+//   review  a machine mark from someone the user has written to · the rest: no machine mark,
+//           unknown sender at a company or own domain. Moved only when the user names the sender
+//           in a clean-up step, never by an unfiltered one.
+//
+// There are no lists of senders to maintain (there were until 2026-11-29: a "keep" and a "remove"
+// list, 65 and 223 entries after the first clean-up. The user's verdict: managing lists is too
+// much, and a sender on the remove list would have had their future mail swept into the next
+// batch). What the user wants gone beyond the rule they name in that one step; what they want
+// kept they star in their mail program.
 //
 // A scan reads envelopes and headers only (no letter text) and stores, per letter, its uid, sender,
 // date and those marks. Removing is a MOVE to the account's Trash folder — nothing is expunged,
@@ -70,7 +75,7 @@ export function marksOf({ from = '', headers = '', flags = new Set(), me = '', c
   return bits;
 }
 
-// ── The user's two lists (pure) ──
+// ── Sender filters (pure) ──
 
 const ENTRY_RE = /^(?:[^\s@,;]+@)?[a-z0-9-]+(?:\.[a-z0-9-]+)+$/;
 
@@ -93,38 +98,11 @@ export function matchesEntry(address, entries = []) {
   return entries.some(e => (e.includes('@') ? e === a : host === e || host.endsWith(`.${e}`)));
 }
 
-export const emptyRules = () => ({ keep: [], remove: [] });
-export const MAX_RULE_ENTRIES = 25; // per approval: a list the user can actually read
-
-/** "address — Name, 12 letters" for each entry, from the scan, so an approval shows what it covers. */
-export function describeEntries(entries, scan) {
-  return entries.map((e) => {
-    if (!scan) return e;
-    let letters = 0; const names = new Set();
-    const hit = new Set(scan.senders.map((s, i) => (matchesEntry(s.address, [e]) ? i : -1)).filter(i => i >= 0));
-    for (const row of scan.messages) if (hit.has(row[1])) { letters++; const nm = scan.senders[row[1]].name; if (nm && names.size < 2) names.add(nm); }
-    return `${e} — ${[...names].join(' / ') || 'no name'}, ${letters} letter${letters === 1 ? '' : 's'} in the inbox`;
-  });
-}
-
-/** Adds entries to one list and takes them off the other; `forget` drops them from both. */
-export function editRules(rules, { keep = [], remove = [], forget = [] } = {}) {
-  const next = { keep: [...(rules.keep || [])], remove: [...(rules.remove || [])] };
-  const drop = (list, e) => { const i = list.indexOf(e); if (i >= 0) list.splice(i, 1); };
-  for (const e of keep) { drop(next.remove, e); if (!next.keep.includes(e)) next.keep.push(e); }
-  for (const e of remove) { drop(next.keep, e); if (!next.remove.includes(e)) next.remove.push(e); }
-  for (const e of forget) { drop(next.keep, e); drop(next.remove, e); }
-  return next;
-}
-
 // ── Sorting (pure) ──
 
 /** 'keep' | 'remove' | 'review' for one letter. The order of the tests is the rule. */
-export function classify(bits, address, rules = emptyRules()) {
-  // A letter the user starred or answered is theirs to keep even from a sender they later list for removal.
+export function classify(bits) {
   if (bits & (BIT.starred | BIT.answered | BIT.fromMe)) return 'keep';
-  if (matchesEntry(address, rules.keep)) return 'keep';
-  if (matchesEntry(address, rules.remove)) return 'remove';
   // Someone the user has written to, whose letter carries a machine mark: a person writing through
   // their company's mail system, or a shop that sends bulk — the rule cannot tell, so the user does.
   // (Audit of Trash 2026-11-29: 248 moved letters from 11 such senders, among them three people at
@@ -136,12 +114,10 @@ export function classify(bits, address, rules = emptyRules()) {
 }
 
 /** Why, in words, for the sender table. */
-export function reasonOf(bits, address, rules = emptyRules()) {
+export function reasonOf(bits) {
   if (bits & BIT.starred) return 'starred';
   if (bits & BIT.answered) return 'you answered';
   if (bits & BIT.fromMe) return 'your own address';
-  if (matchesEntry(address, rules.keep)) return 'on your keep list';
-  if (matchesEntry(address, rules.remove)) return 'on your remove list';
   if ((bits & MACHINE) && (bits & BIT.known)) return 'machine-sent, but you have written to them';
   if (bits & BIT.list) return 'mailing list';
   if (bits & BIT.service) return 'sent through a bulk mail service';
@@ -152,14 +128,14 @@ export function reasonOf(bits, address, rules = emptyRules()) {
 }
 
 // A scan's letters are rows [uid, senderIndex, dateSeconds, bits].
-const groupOfRow = (scan, rules, row) => classify(row[3], scan.senders[row[1]].address, rules);
+const groupOfRow = (row) => classify(row[3]);
 
 /** Letters and senders per group, plus a few counts for the overview. */
-export function summarize(scan, rules = emptyRules()) {
+export function summarize(scan) {
   const groups = { keep: { letters: 0, senders: new Set() }, remove: { letters: 0, senders: new Set() }, review: { letters: 0, senders: new Set() } };
   let unread = 0;
   for (const row of scan.messages) {
-    const g = groups[groupOfRow(scan, rules, row)];
+    const g = groups[groupOfRow(row)];
     g.letters++; g.senders.add(row[1]);
     if (row[3] & BIT.unread) unread++;
   }
@@ -171,14 +147,14 @@ export function summarize(scan, rules = emptyRules()) {
 const dayOf = (sec) => (sec ? new Date(sec * 1000).toISOString().slice(0, 10) : null);
 
 /** The senders of one group, most letters first: address, name, count, unread, first/last date, why. */
-export function senderTable(scan, rules = emptyRules(), { group = 'review', limit = 40, offset = 0 } = {}) {
+export function senderTable(scan, { group = 'review', limit = 40, offset = 0 } = {}) {
   const by = new Map();
   for (const row of scan.messages) {
-    if (groupOfRow(scan, rules, row) !== group) continue;
+    if (groupOfRow(row) !== group) continue;
     let s = by.get(row[1]);
     if (!s) by.set(row[1], s = { ...scan.senders[row[1]], letters: 0, unread: 0, first: row[2] || Infinity, last: row[2] || 0, why: new Map() });
     s.letters++;
-    const why = reasonOf(row[3], s.address, rules);
+    const why = reasonOf(row[3]);
     s.why.set(why, (s.why.get(why) || 0) + 1);
     if (row[3] & BIT.unread) s.unread++;
     if (row[2]) { s.first = Math.min(s.first, row[2]); s.last = Math.max(s.last, row[2]); }
@@ -207,7 +183,7 @@ export function findSenders(scan, text) {
 }
 
 /** Where one sender's (or domain's) letters stand: how many in each group and the usual reason. */
-export function senderStanding(scan, rules = emptyRules(), sender = '') {
+export function senderStanding(scan, sender = '') {
   const only = parseEntries(sender).list || [];
   const out = { letters: 0, keep: 0, remove: 0, review: 0, why: '' };
   const why = new Map();
@@ -215,8 +191,8 @@ export function senderStanding(scan, rules = emptyRules(), sender = '') {
     const address = scan.senders[row[1]].address;
     if (!matchesEntry(address, only)) continue;
     out.letters++;
-    out[classify(row[3], address, rules)]++;
-    const w = reasonOf(row[3], address, rules);
+    out[classify(row[3])]++;
+    const w = reasonOf(row[3]);
     why.set(w, (why.get(w) || 0) + 1);
   }
   out.why = [...why.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || '';
@@ -224,20 +200,30 @@ export function senderStanding(scan, rules = emptyRules(), sender = '') {
 }
 
 /**
- * The letters one clean-up step would move: the remove group, optionally only one sender / domain
- * and only letters older than N days or from the last N days, oldest first, at most `limit`.
- * → { uids, matched, senders: [[address, count]…], first, last }
+ * The letters one clean-up step would move, oldest first, at most `limit`:
+ * - with no `sender`: the remove group;
+ * - with `sender` (addresses / domains the user named): those senders' letters of the remove AND
+ *   the review group — naming a sender is the user's decision about it, for this step only.
+ * The keep group is never moved. `except` leaves senders out; `olderThanDays` / `newerThanDays`
+ * narrow by date.
+ * → { uids, matched, fromReview, senders: [[address, count]…], first, last }
  */
-export function selectForRemoval(scan, rules = emptyRules(), { sender = '', olderThanDays = 0, newerThanDays = 0, limit = DEFAULT_BATCH, now = Date.now() } = {}) {
+export function selectForRemoval(scan, { sender = '', except = '', olderThanDays = 0, newerThanDays = 0, limit = DEFAULT_BATCH, now = Date.now() } = {}) {
   const only = sender ? parseEntries(sender).list || [] : null;
+  const not = except ? parseEntries(except).list || [] : [];
   const before = olderThanDays > 0 ? Math.floor(now / 1000) - olderThanDays * 86400 : Infinity;
   const after = newerThanDays > 0 ? Math.floor(now / 1000) - newerThanDays * 86400 : 0; // 1 = the last 24 hours
+  const review = new Set();
   const rows = scan.messages.filter(row => {
     const address = scan.senders[row[1]].address;
-    if (classify(row[3], address, rules) !== 'remove') return false;
+    const group = classify(row[3]);
+    if (group === 'keep' || (group === 'review' && !only)) return false;
     if (only && !matchesEntry(address, only)) return false;
+    if (not.length && matchesEntry(address, not)) return false;
     if (after && !(row[2] >= after)) return false;
-    return !(row[2] && row[2] >= before);
+    if (row[2] && row[2] >= before) return false;
+    if (group === 'review') review.add(row[0]);
+    return true;
   }).sort((a, b) => a[2] - b[2] || a[0] - b[0]);
   const taken = rows.slice(0, limit);
   const count = new Map();
@@ -246,6 +232,7 @@ export function selectForRemoval(scan, rules = emptyRules(), { sender = '', olde
   return {
     uids: taken.map(r => r[0]),
     matched: rows.length,
+    fromReview: taken.filter(r => review.has(r[0])).length,
     senders: [...count.entries()].sort((a, b) => b[1] - a[1]).map(([i, n]) => [scan.senders[i].address, n]),
     first: dayOf(dates.length ? Math.min(...dates) : 0),
     last: dayOf(dates.length ? Math.max(...dates) : 0),
@@ -261,6 +248,7 @@ export function removalApprovalText({ account, selection, samples = [], trash, n
     'Nothing is deleted for good: they stay in Trash (Gmail empties it after 30 days) and "undo" moves them back.',
     ...(selection.matched > selection.uids.length ? [`This is one batch; ${(selection.matched - selection.uids.length).toLocaleString('en-US')} more match and would need another approval.`] : []),
     ...(note ? [note] : []),
+    ...(selection.fromReview ? [`${selection.fromReview.toLocaleString('en-US')} of them are from senders the sorting rule left for your review — they are included because the sender was named.`] : []),
     `Dated ${selection.first || '?'} to ${selection.last || '?'}, from ${selection.senders.length.toLocaleString('en-US')} senders:`,
     ...top,
     ...(more > 0 ? [`  … and ${more.toLocaleString('en-US')} more senders`] : []),
@@ -283,8 +271,6 @@ function writeJson(file, value) {
 
 export const loadScan = (dir = DATA_DIR) => readJson(join(dir, 'scan.json'), null);
 export const saveScan = (scan, dir = DATA_DIR) => writeJson(join(dir, 'scan.json'), scan);
-export const loadRules = (dir = DATA_DIR) => ({ ...emptyRules(), ...readJson(join(dir, 'rules.json'), {}) });
-export const saveRules = (rules, dir = DATA_DIR) => writeJson(join(dir, 'rules.json'), rules);
 
 export function saveOperation(op, dir = DATA_DIR) {
   // Numbered, so the newest is always the last by name even when two share a timestamp.
