@@ -1,9 +1,10 @@
 // Mail over IMAP (docs/MAIL.md): stage 1 saves drafts, stage 2 lists, searches and reads.
 //
 // The assistant writes a letter and it lands in the account's Drafts folder; the user sends it
-// from their mail program. Nothing here sends, moves, flags or deletes mail. The only command that
-// changes the mailbox is APPEND to Drafts; every folder that is read is opened read-only
-// (EXAMINE), so reading a message never marks it as read.
+// from their mail program. Nothing in this file sends, moves, flags or deletes mail: its only
+// command that changes the mailbox is APPEND to Drafts, and every folder that is read is opened
+// read-only (EXAMINE), so reading a message never marks it as read. (The inbox clean-up, with its
+// move to Trash, is services/mailTidy.js.)
 //
 // Generic IMAP with one entry per provider; Gmail is the first. Login is an app password — no
 // Google Cloud project, no OAuth. The pure parts (addresses, message text, folder pick, error
@@ -261,7 +262,12 @@ export const messageId = (uid, folder) => `${uid}@${folder}`;
 
 export function parseMessageId(id) {
   const m = /^\s*(\d{1,12})@(.+?)\s*$/s.exec(String(id ?? ''));
-  if (!m || /[\r\n]/.test(m[2])) throw Object.assign(new Error(`"${String(id).slice(0, 80)}" is not a message id. Use the "id" of a message from list or search (it looks like 1234@INBOX).`), { code: 'BAD_ID' });
+  if (!m || /[\r\n]/.test(m[2])) {
+    // 2026-11-29: four reads with ids like 19473779c385a5f3 — the form Gmail's web page uses. The
+    // letters had been found in an earlier turn, whose tool results the model no longer sees.
+    const webId = /^[0-9a-f]{12,20}$/i.test(String(id ?? '').trim()) ? ' That is the form of id Gmail\'s web page uses, which does not work here. Ids found in an earlier turn are no longer in view: search again, or read the earlier results back with conversation_read.' : '';
+    throw Object.assign(new Error(`"${String(id).slice(0, 80)}" is not a message id. Use the "id" of a message from list or search (it looks like 1234@INBOX).${webId}`), { code: 'BAD_ID' });
+  }
   return { uid: Number(m[1]), folder: m[2] };
 }
 

@@ -454,3 +454,54 @@ Three things the run showed:
   can restore. `moveToTrash()` now checks which unconfirmed letters are still in the inbox and
   returns the others as `absent`; the tool drops those from the scan, records them in the
   operation, and reports `alreadyGoneFromInbox` once instead of every time.
+
+## Second round, 2026-11-29 — review of the first runs
+
+A review of the code, the tool log and the 13 operation files. By then 35,834 letters had been
+moved (inbox 37,185 → 1,259) and nothing of the plugin was committed; it is now.
+
+**Audit of Trash** (read-only, envelopes and the scan headers of the letters the log names): all
+35,834 were still in Trash. 248 came from 11 senders the user had written to — 224 from one
+newsletter, the rest from people and desks at companies (a home builder's staff writing through a
+bulk mail service, a watchmaker's support, a car rental's reservations). 897 had no machine mark
+at all and went because their sender was on the remove list (the user's decision). 1,410 carried
+only an automated-looking address (noreply@, service@, info@ …) from senders never written to:
+trade alerts, payment and bank notices, delivery and booking mail.
+
+Changed:
+
+- **The rule**: a machine mark from a sender the user has written to is now **review**, not
+  remove ("machine-sent, but you have written to them"). The remove list still wins, so one
+  `rules` entry sends a newsletter back to remove.
+- **Personal mail services** are matched as whole hosts. Hosts such as `mail.shop.com` and `mail.bank.com` — 113 senders, 3,567 letters
+  among those in Trash — had the "personal address" mark because the pattern allowed anything
+  after `mail.`; they were removed anyway (a machine mark came first), but a sender like that with
+  no mark would have been kept as a person.
+- **A batch leaves a log whatever happens**: the operation file is written before the first chunk
+  and rewritten after each, with `[asked, confirmed]` per chunk. A batch cut short keeps
+  `incomplete: <reason>`; the tool reports how many moved and `undo` restores them. Before, the
+  file was written once at the end — a dropped connection in chunk 20 of 24 would have left 9,500
+  letters in Trash that no operation named. The per-chunk counts are also what was missing to
+  explain the 100 unconfirmed letters of the first run.
+- **`undo` checks Trash's `UIDVALIDITY`** against the one logged with the batch (operations logged
+  earlier have none and are restored as before).
+- **A named sender with nothing to move** is answered with where its letters stand (how many in
+  keep / review / remove, and why). Three times on 2026-11-29 `trash` answered 0, the model put
+  the sender on the remove list and called again, without knowing whether the letters existed.
+  The two approvals stay: listing a sender is a lasting rule, moving is one batch.
+- **`sender` by name**: "Railco" works when exactly one sender of the scan has it in its address or
+  name; several come back as candidates, and the approval prompt always shows the address.
+- **No `action`**: a draft only when the call carries a `body`; otherwise an error naming the actions.
+- **Invented ids**: four `read` calls used ids in the form of Gmail's web page. The letters had
+  been found in an earlier turn, whose tool results the model no longer sees; the error now says
+  so and points at a new search or `conversation_read`.
+- A `limit` above the card setting is said to have been cut.
+
+Not changed: an automated-looking address alone, from a sender never written to, is still
+"remove" (the 1,410 above) — that is where receipts and bank notices are, and the keep list is the
+way to hold on to a sender. Letters that move without the server confirming them still cannot be
+restored by `undo`; the chunk counts will show when it happens.
+
+Still not verified: `undo` against Gmail.
+
+Tests: `test/mailTidy.test.js` (27).

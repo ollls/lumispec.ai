@@ -9,6 +9,8 @@ import {
   loadScan, saveScan, loadRules, lastOperation, movedSoFar, SCAN_MAX_AGE_MS, DEFAULT_BATCH, MAX_BATCH, MIN_BATCH,
 } from '../src/services/mailTidy.js';
 import plugin, { runMailTool, DEFAULTS } from '../src/tools/plugin-mail.js';
+import { findSenders, senderStanding } from '../src/services/mailTidy.js';
+import { parseMessageId } from '../src/services/mail.js';
 
 // Mail clean-up: the keep / remove / review rule, the two lists, and the Trash move with undo —
 // against a fake IMAP client whose mailbox really changes, so "moved", "restored" and "never
@@ -29,6 +31,9 @@ test('marks: list header, bulk service, automated address, and what the user did
   assert.equal(marksOf({ from: 'No-Reply@Bank.com', headers: '', flags: flags('\\Seen') }), BIT.robot);
   assert.equal(marksOf({ from: 'Anna@X.org', headers: '', flags: flags('\\Seen', '\\Answered'), correspondents: who }), BIT.known | BIT.answered);
   assert.equal(marksOf({ from: 'bob@yahoo.co.uk', headers: '', flags: flags() }), BIT.personalHost | BIT.unread);
+  // A personal mail service is the whole host, not a name somewhere in it.
+  for (const a of ['x@gmail.com', 'x@gmx.de', 'x@mail.ru', 'x@me.com', 'x@pm.me', 'x@i.ua', 'x@ukr.net', 'x@outlook.com.au']) assert.equal(marksOf({ from: a, flags: flags('\\Seen') }) & BIT.personalHost, BIT.personalHost, a);
+  for (const a of ['jane@mail.shop.com', 'x@mail.bank.com', 'x@me.shop.io', 'x@live.nation.events.com', 'x@i.company.org', 'x@gmail.com.evil.example']) assert.equal(marksOf({ from: a, flags: flags('\\Seen') }) & BIT.personalHost, 0, a);
   assert.equal(marksOf({ from: ME, headers: '', flags: flags('\\Seen', '\\Flagged'), me: ME }), BIT.fromMe | BIT.starred | BIT.personalHost);
   assert.equal(marksOf({ from: 'jane.doe@corp.com', headers: 'X-Other: list-id: nope\r\n', flags: flags('\\Seen') }), 0); // a header name inside another line is not a mark
   assert.equal(marksOf({ from: 'informant@corp.com', headers: '', flags: flags('\\Seen') }), 0); // "info" only as a whole word
@@ -42,7 +47,11 @@ test('the rule: a person you never answered is kept; machines go; unknown compan
   assert.equal(classify(BIT.list, 'news@shop.com', rules), 'remove');
   assert.equal(classify(BIT.service, 'jane@corp.com', rules), 'remove');
   assert.equal(classify(BIT.robot, 'noreply@bank.com', rules), 'remove');
-  assert.equal(classify(BIT.known | BIT.list, 'anna@x.org', rules), 'remove');         // a shop you once wrote to still sends bulk
+  assert.equal(classify(BIT.known | BIT.list, 'anna@x.org', rules), 'review');         // machine-sent, but you wrote to them: your call
+  assert.equal(classify(BIT.known | BIT.robot, 'support@shop.com', rules), 'review');  // the support desk answering your letter
+  assert.equal(classify(BIT.known | BIT.service, 'peggy@builder.com', rules), 'review'); // a person writing through the company's mail system
+  assert.equal(classify(BIT.known | BIT.list, 'coach@news.com', { keep: [], remove: ['news.com'] }), 'remove'); // …until you list them
+  assert.equal(reasonOf(BIT.known | BIT.list, 'anna@x.org', rules), 'machine-sent, but you have written to them');
   assert.equal(classify(BIT.personalHost | BIT.service, 'promo@gmail.com', rules), 'remove');
   assert.equal(classify(0, 'jane.doe@corp.com', rules), 'review');                      // no mark either way
   assert.equal(classify(BIT.list | BIT.starred, 'news@shop.com', rules), 'keep');       // a star always wins
@@ -145,7 +154,7 @@ test('a scan can be acted on only when it is this account\'s and under a day old
 
 // ── IMAP: a fake mailbox that changes ──
 
-function fakeMailbox({ inbox, sent = [], uidValidity = 77n, trashName = '[Gmail]/Trash' } = {}) {
+function fakeMailbox({ inbox, sent = [], uidValidity = 77n, trashName = '[Gmail]/Trash', trashUidValidity = 5n, failMoveAt = 0, unconfirmed = [] } = {}) {
   const boxes = { INBOX: [...inbox], [trashName]: [], '[Gmail]/Sent Mail': [...sent] };
   let nextTrashUid = 500, nextInboxUid = 9000;
   const log = { calls: [], locks: [], moves: [] };
@@ -154,25 +163,28 @@ function fakeMailbox({ inbox, sent = [], uidValidity = 77n, trashName = '[Gmail]
     const client = {
       connect: async () => { log.calls.push('connect'); }, logout: async () => { log.calls.push('logout'); },
       list: async () => [{ path: 'INBOX', specialUse: '\\Inbox' }, { path: '[Gmail]/Sent Mail', specialUse: '\\Sent' }, ...(trashName ? [{ path: trashName, specialUse: '\\Trash' }] : [])],
-      getMailboxLock: async (path, opts) => { log.locks.push({ path, readOnly: opts?.readOnly === true }); open = path; client.mailbox = { exists: boxes[path].length, uidValidity }; return { release() {} }; },
+      getMailboxLock: async (path, opts) => { log.locks.push({ path, readOnly: opts?.readOnly === true }); open = path; client.mailbox = { exists: boxes[path].length, uidValidity: path === trashName ? box.trashUidValidity : uidValidity }; return { release() {} }; },
+      status: async (path) => ({ path, uidValidity: path === trashName ? box.trashUidValidity : uidValidity }),
       search: async (criteria) => { log.calls.push('search'); const want = String(criteria.uid || '').split(',').map(Number); return boxes[open].filter(m => want.includes(m.uid)).map(m => m.uid); },
       async *fetch(range, query, opts) { const want = opts?.uid ? String(range).split(',').map(Number) : null; for (const m of [...boxes[open]]) if (!want || want.includes(m.uid)) yield m; },
       messageMove: async (uids, dest, opts) => {
         log.calls.push('move'); log.moves.push({ from: open, to: dest, n: uids.length, uid: opts?.uid });
+        if (failMoveAt && log.moves.length === failMoveAt) throw Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }); // the connection drops on this chunk
         const uidMap = new Map();
         for (const uid of uids) {
           const i = boxes[open].findIndex(m => m.uid === uid);
           if (i < 0) continue; // already gone: the server just skips it
           const [m] = boxes[open].splice(i, 1);
           const moved = { ...m, uid: dest === 'INBOX' ? nextInboxUid++ : nextTrashUid++ };
-          boxes[dest].push(moved); uidMap.set(uid, moved.uid);
+          boxes[dest].push(moved); if (!unconfirmed.includes(uid)) uidMap.set(uid, moved.uid); // an unconfirmed letter moves, but the server's answer leaves it out
         }
         return { path: open, destination: dest, uidMap };
       },
     };
     return client;
   };
-  return { boxes, log, createClient };
+  const box = { boxes, log, createClient, trashUidValidity };
+  return box;
 }
 
 const letter = (uid, address, { headers = '', seen = true, answered = false, starred = false, daysAgo = 30, name = '', subject = `S${uid}` } = {}) => ({
@@ -385,4 +397,163 @@ test('an old scan is refused, and the batch size on the card caps a step', async
   saveScan({ ...scan, messages: Array.from({ length: 250 }, (_, i) => [1000 + i, 0, at(100), BIT.list]) }, dir);
   const capped = await runMailTool({ action: 'trash', limit: 99999 }, ctx, { cfg: { ...on, tidyBatch: 100 }, stored, createClient: box.createClient, tidyDir: dir, now: () => new Date(NOW) });
   assert.equal(capped.requested, 100);
+});
+
+// ── Second round, 2026-11-29 ──
+
+const manyLetters = (count) => Array.from({ length: count }, (_, i) => letter(100 + i, `news${i % 3}@shop.com`, { headers: LIST, daysAgo: 2000 - i }));
+
+test('a batch that fails part-way leaves a log of what moved, and undo brings exactly that back', async () => {
+  const box = fakeMailbox({ inbox: manyLetters(1200), failMoveAt: 3 }); // chunks of 500: two move, the third drops the connection
+  const dir = await tmp();
+  const ctx = { confirmFn: async () => true };
+  const deps = { cfg: on, stored, createClient: box.createClient, tidyDir: dir, now: () => new Date(NOW), await: true };
+  await runMailTool({ action: 'scan' }, ctx, deps);
+  const res = await runMailTool({ action: 'trash' }, ctx, deps);
+  assert.equal(res.moved, 1000);
+  assert.equal(res.requested, 1200);
+  assert.match(res.interrupted, /could not be reached/);
+  assert.match(res.note, /1,000 of 1,200 letters are in Trash and logged/);
+  assert.equal(res.error, undefined);
+  assert.equal(box.boxes['[Gmail]/Trash'].length, 1000);
+  const op = lastOperation(dir);
+  assert.equal(op.moved.length, 1000);
+  assert.deepEqual(op.chunks, [[500, 500], [500, 500]]);
+  assert.match(op.incomplete, /could not be reached/);
+  assert.equal(op.trashUidValidity, '5');
+  assert.equal(loadScan(dir).messages.length, 200);   // the moved ones are out of the scan, the rest still listed
+  assert.equal(movedSoFar(ME, dir), 1000);
+  const back = await runMailTool({ action: 'undo' }, ctx, deps);
+  assert.equal(back.restored, 1000);
+  assert.equal(box.boxes.INBOX.length, 1200);
+});
+
+test('the operation is on disk before the first chunk and after each one', async () => {
+  const box = fakeMailbox({ inbox: manyLetters(1200) });
+  const dir = await tmp();
+  const seen = [];
+  const peek = async () => { const names = (await readdir(dir)).filter(x => /^op-/.test(x)); seen.push(names.length ? JSON.parse(await readFile(join(dir, names[0]), 'utf-8')) : null); };
+  const scan = await runScan(account, {}, { createClient: box.createClient, now: () => new Date(NOW) });
+  saveScan(scan, dir);
+  const make = async (...a) => { const c = await box.createClient(...a); const move = c.messageMove; c.messageMove = async (...m) => { await peek(); return move(...m); }; return c; };
+  const res = await runMailTool({ action: 'trash' }, { confirmFn: async () => true }, { cfg: on, stored, createClient: make, tidyDir: dir, now: () => new Date(NOW) });
+  assert.equal(res.moved, 1200);
+  assert.deepEqual(seen.map(o => [o.moved.length, o.incomplete]), [[0, 'started, not finished'], [500, 'started, not finished'], [1000, 'started, not finished']]);
+  const done = lastOperation(dir);
+  assert.equal(done.incomplete, undefined);
+  assert.deepEqual(done.chunks, [[500, 500], [500, 500], [200, 200]]);
+  assert.equal((await readdir(dir)).filter(x => /^op-/.test(x)).length, 1);
+});
+
+test('a batch that fails before anything moved leaves nothing to undo', async () => {
+  const box = fakeMailbox({ inbox: manyLetters(10), failMoveAt: 1 });
+  const dir = await tmp();
+  const ctx = { confirmFn: async () => true };
+  const deps = { cfg: on, stored, createClient: box.createClient, tidyDir: dir, now: () => new Date(NOW), await: true };
+  await runMailTool({ action: 'scan' }, ctx, deps);
+  const res = await runMailTool({ action: 'trash' }, ctx, deps);
+  assert.equal(res.moved, 0);
+  assert.match(res.interrupted, /could not be reached/);
+  assert.equal(lastOperation(dir), null);
+  assert.match((await runMailTool({ action: 'undo' }, ctx, deps)).error, /no clean-up to undo/);
+  assert.equal(loadScan(dir).messages.length, 10);
+});
+
+test('undo refuses when Trash is no longer the folder the log was written against', async () => {
+  const box = fakeMailbox({ inbox: realisticInbox() });
+  const dir = await tmp();
+  const ctx = { confirmFn: async () => true };
+  const deps = { cfg: on, stored, createClient: box.createClient, tidyDir: dir, now: () => new Date(NOW), await: true };
+  await runMailTool({ action: 'scan' }, ctx, deps);
+  assert.equal((await runMailTool({ action: 'trash' }, ctx, deps)).moved, 4);
+  box.trashUidValidity = 6n;
+  const res = await runMailTool({ action: 'undo' }, ctx, deps);
+  assert.match(res.error, /Trash folder was rebuilt.*nothing was moved back/);
+  assert.equal(box.boxes['[Gmail]/Trash'].length, 4);
+  assert.ok(lastOperation(dir)); // still there to undo, not marked undone
+  // An operation logged before 2026-11-29 has no such value and is restored as before.
+  const old = fakeMailbox({ inbox: realisticInbox() });
+  const moved = await moveToTrash(account, { uids: [11], uidValidity: '77' }, { createClient: old.createClient });
+  assert.equal((await restoreFromTrash(account, { trash: moved.trash, moved: moved.moved }, { createClient: old.createClient })).restored, 1);
+});
+
+test('letters you wrote to the sender of are held for review, not moved, until you list the sender', async () => {
+  const inbox = [...realisticInbox(), letter(30, 'support@watch.co.uk', { headers: LIST, name: 'Katie (Support)' }), letter(31, 'support@watch.co.uk', {})];
+  const box = fakeMailbox({ inbox, sent: [sentTo('anna@x.org'), sentTo('support@watch.co.uk')] });
+  const dir = await tmp();
+  const ctx = { confirmFn: async () => true };
+  const deps = { cfg: on, stored, createClient: box.createClient, tidyDir: dir, now: () => new Date(NOW), await: true };
+  const over = await runMailTool({ action: 'scan' }, ctx, deps);
+  assert.equal(over.review.letters, 3); // jane's one + the two from support
+  assert.match(over.rule, /machine-marked letters from senders you have written to/);
+  const rows = (await runMailTool({ action: 'senders', group: 'review' }, ctx, deps)).rows;
+  assert.deepEqual(rows.find(r => r.address === 'support@watch.co.uk').why, 'machine-sent, but you have written to them');
+  await runMailTool({ action: 'trash' }, ctx, deps);
+  assert.equal(box.boxes.INBOX.filter(m => m.envelope.from[0].address === 'support@watch.co.uk').length, 2);
+});
+
+test('nothing to move for a named sender: the answer says where its letters stand', async () => {
+  const box = fakeMailbox({ inbox: realisticInbox(), sent: [sentTo('anna@x.org')] });
+  const dir = await tmp();
+  const asked = [];
+  const ctx = { confirmFn: async (t) => { asked.push(t); return true; } };
+  const deps = { cfg: on, stored, createClient: box.createClient, tidyDir: dir, now: () => new Date(NOW), await: true };
+  await runMailTool({ action: 'scan' }, ctx, deps);
+  const review = await runMailTool({ action: 'trash', sender: 'jane.doe@corp.com' }, ctx, deps);
+  assert.equal(review.moved, 0);
+  assert.deepEqual(review.groups, { keep: 1, review: 1, remove: 0 }); // one answered (kept), one unknown
+  assert.match(review.note, /2 letters in the inbox: 1 in "keep", 1 in "review".*If the user asked for this sender to be removed, put it on the remove list/);
+  const none = await runMailTool({ action: 'trash', sender: 'nobody@nowhere.org' }, ctx, deps);
+  assert.match(none.note, /no letters from nobody@nowhere\.org/);
+  const dated = await runMailTool({ action: 'preview', sender: 'news@shop.com', newerThanDays: 1 }, ctx, deps);
+  assert.equal(dated.wouldMove, 0);
+  assert.match(dated.standing.note, /2 in "remove" but outside the dates asked for/);
+  assert.deepEqual(asked, []); // none of these asked the user anything
+  assert.deepEqual(senderStanding(loadScan(dir), emptyRules(), 'shop.com'), { letters: 2, keep: 0, remove: 2, review: 0, why: 'mailing list' });
+});
+
+test('a sender given by name is used when exactly one fits; otherwise the candidates come back', async () => {
+  const inbox = [...realisticInbox(), letter(40, 'news@mailing.railco.it', { headers: LIST, name: 'RAILCO' }), letter(41, 'promo@shop.com', { headers: LIST, name: 'Shop deals' })];
+  const box = fakeMailbox({ inbox });
+  const dir = await tmp();
+  const asked = [];
+  const ctx = { confirmFn: async (t) => { asked.push(t); return true; } };
+  const deps = { cfg: on, stored, createClient: box.createClient, tidyDir: dir, now: () => new Date(NOW), await: true };
+  await runMailTool({ action: 'scan' }, ctx, deps);
+  assert.deepEqual(findSenders(loadScan(dir), 'RAILCO').map(s => s.address), ['news@mailing.railco.it']);
+  const pre = await runMailTool({ action: 'preview', sender: 'RAILCO' }, ctx, deps);
+  assert.equal(pre.wouldMove, 1);
+  assert.equal(pre.limitedTo, 'only news@mailing.railco.it');
+  const many = await runMailTool({ action: 'trash', sender: 'shop' }, ctx, deps);
+  assert.match(many.error, /"shop" matches 2 senders/);
+  assert.deepEqual(many.candidates.map(c => c.address), ['news@shop.com', 'promo@shop.com']);
+  assert.match((await runMailTool({ action: 'trash', sender: 'zzz' }, ctx, deps)).error, /No sender in the scanned inbox has "zzz"/);
+  assert.deepEqual(asked, []);
+  const moved = await runMailTool({ action: 'trash', sender: 'Railco' }, ctx, deps);
+  assert.equal(moved.moved, 1);
+  assert.match(asked[0], /Limited to: only news@mailing\.railco\.it/); // the approval names the address, not the word
+});
+
+test('a limit above the card setting is said to have been cut', async () => {
+  const box = fakeMailbox({ inbox: manyLetters(150) });
+  const dir = await tmp();
+  const ctx = { confirmFn: async () => true };
+  const deps = { cfg: { ...on, tidyBatch: 100 }, stored, createClient: box.createClient, tidyDir: dir, now: () => new Date(NOW), await: true };
+  await runMailTool({ action: 'scan' }, ctx, deps);
+  const res = await runMailTool({ action: 'trash', limit: 35021 }, ctx, deps);
+  assert.equal(res.moved, 100);
+  assert.match(res.note, /^"limit" 35,021 is above the user's setting; one approval moves at most 100\./);
+});
+
+test('a call without an action is a draft only when it brings a letter', async () => {
+  const res = await runMailTool({ search: 'newer_than:1d', folder: 'inbox' }, {}, { cfg: on, stored });
+  assert.match(res.error, /^"action" is missing\. Use draft/);
+  const draft = await runMailTool({ to: 'anna@x.org', subject: 'Hi', body: 'Hello' }, {}, { cfg: on, stored });
+  assert.match(draft.error, /Saving a draft needs the user's approval/); // it went down the draft path
+});
+
+test('an id in the form of Gmail\'s web page is answered with where real ids come from', () => {
+  assert.throws(() => parseMessageId('19473779c385a5f3'), /form of id Gmail's web page uses.*search again, or read the earlier results back with conversation_read/);
+  assert.throws(() => parseMessageId('hello'), (e) => /is not a message id/.test(e.message) && !/web page/.test(e.message));
+  assert.deepEqual(parseMessageId('1234@INBOX'), { uid: 1234, folder: 'INBOX' });
 });

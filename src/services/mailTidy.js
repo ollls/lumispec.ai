@@ -10,8 +10,10 @@
 //           personal mail service)
 //   remove  sender on the remove list · any machine mark: a mailing-list / bulk header, a
 //           sending-service marker (Feedback-ID and the like), or an automated address (noreply@…)
-//   review  the rest — no machine mark, unknown sender at a company or own domain. Never removed
-//           until the user puts the sender on one of the two lists.
+//           — unless the user has written to that sender, which makes it "review"
+//   review  a machine mark from someone the user has written to · the rest — no machine mark,
+//           unknown sender at a company or own domain. Never removed until the user puts the
+//           sender on one of the two lists.
 //
 // A scan reads envelopes and headers only (no letter text) and stores, per letter, its uid, sender,
 // date and those marks. Removing is a MOVE to the account's Trash folder — nothing is expunged,
@@ -45,7 +47,11 @@ export const SCAN_HEADERS = [
 const LIST_RE = /\n(?:list-unsubscribe|list-id):|\nprecedence:\s*(?:bulk|list|junk)|\nauto-submitted:\s*auto/;
 const SERVICE_RE = /\n(?:feedback-id|x-ses-outgoing|x-mailgun-sid|x-sg-eid|x-mandrill-user|x-mc-user|x-campaign|x-sfmc-stack|x-msfbl|x-csa-complaints|x-report-abuse|x-entity-id):/;
 const ROBOT_RE = /(^|[._+-])(no-?reply|do-?not-?reply|donotreply|notifications?|notify|news|newsletter|mailer|bounce|info|support|alerts?|updates?|marketing|promo|offers?|billing|receipts?|orders?|service|hello|team|admin|system|automated)([._+-]|@)/;
-const PERSONAL_HOST_RE = /@(gmail|googlemail|yahoo|ymail|outlook|hotmail|live|msn|icloud|me|mac|aol|proton|protonmail|pm|gmx|mail|yandex|ukr|i|meta|rambler|fastmail|hey|zoho)\.[a-z.]+$/;
+// A personal mail service: a big brand directly under a top-level domain (yahoo.co.uk, gmx.de),
+// or one of a few exact hosts with short names. The host is matched whole — until 2026-11-29 the
+// pattern allowed anything after the name, so mail.shop.com and mail.bank.com counted as
+// "personal" because of mail.ru.
+const PERSONAL_HOST_RE = /@(?:(?:gmail|googlemail|yahoo|ymail|outlook|hotmail|live|msn|icloud|aol|proton|protonmail|gmx|yandex|rambler|fastmail|zoho)\.[a-z]{2,3}(?:\.[a-z]{2})?|mail\.ru|mail\.com|me\.com|mac\.com|pm\.me|i\.ua|meta\.ua|ukr\.net|hey\.com)$/;
 
 /** The marks of one letter, from its sender address, flags and the SCAN_HEADERS block. */
 export function marksOf({ from = '', headers = '', flags = new Set(), me = '', correspondents = new Set() }) {
@@ -119,6 +125,11 @@ export function classify(bits, address, rules = emptyRules()) {
   if (bits & (BIT.starred | BIT.answered | BIT.fromMe)) return 'keep';
   if (matchesEntry(address, rules.keep)) return 'keep';
   if (matchesEntry(address, rules.remove)) return 'remove';
+  // Someone the user has written to, whose letter carries a machine mark: a person writing through
+  // their company's mail system, or a shop that sends bulk — the rule cannot tell, so the user does.
+  // (Audit of Trash 2026-11-29: 248 moved letters from 11 such senders, among them three people at
+  // a home builder and a watchmaker's support desk.)
+  if ((bits & MACHINE) && (bits & BIT.known)) return 'review';
   if (bits & MACHINE) return 'remove';
   if (bits & (BIT.known | BIT.personalHost)) return 'keep';
   return 'review';
@@ -131,6 +142,7 @@ export function reasonOf(bits, address, rules = emptyRules()) {
   if (bits & BIT.fromMe) return 'your own address';
   if (matchesEntry(address, rules.keep)) return 'on your keep list';
   if (matchesEntry(address, rules.remove)) return 'on your remove list';
+  if ((bits & MACHINE) && (bits & BIT.known)) return 'machine-sent, but you have written to them';
   if (bits & BIT.list) return 'mailing list';
   if (bits & BIT.service) return 'sent through a bulk mail service';
   if (bits & BIT.robot) return 'automated address';
@@ -180,6 +192,35 @@ export function senderTable(scan, rules = emptyRules(), { group = 'review', limi
       why: [...s.why.entries()].sort((a, b) => b[1] - a[1])[0][0], // the reason most of this sender's letters share
     })),
   };
+}
+
+/** Senders of the scan whose address or name contains `text` — for a sender given by name ("Railco"). */
+export function findSenders(scan, text) {
+  const want = String(text ?? '').trim().toLowerCase();
+  if (!want) return [];
+  const letters = new Map();
+  for (const row of scan.messages) letters.set(row[1], (letters.get(row[1]) || 0) + 1);
+  return scan.senders
+    .map((s, i) => ({ address: s.address, name: s.name || '', letters: letters.get(i) || 0 }))
+    .filter(s => s.letters && (s.address.includes(want) || s.name.toLowerCase().includes(want)))
+    .sort((a, b) => b.letters - a.letters || a.address.localeCompare(b.address));
+}
+
+/** Where one sender's (or domain's) letters stand: how many in each group and the usual reason. */
+export function senderStanding(scan, rules = emptyRules(), sender = '') {
+  const only = parseEntries(sender).list || [];
+  const out = { letters: 0, keep: 0, remove: 0, review: 0, why: '' };
+  const why = new Map();
+  for (const row of scan.messages) {
+    const address = scan.senders[row[1]].address;
+    if (!matchesEntry(address, only)) continue;
+    out.letters++;
+    out[classify(row[3], address, rules)]++;
+    const w = reasonOf(row[3], address, rules);
+    why.set(w, (why.get(w) || 0) + 1);
+  }
+  out.why = [...why.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || '';
+  return out;
 }
 
 /**
@@ -254,13 +295,16 @@ export function saveOperation(op, dir = DATA_DIR) {
   return id;
 }
 
+/** Rewrites an operation as a batch goes on, so what has moved is on disk before the next chunk. */
+export const updateOperation = (id, op, dir = DATA_DIR) => writeJson(join(dir, `${id}.json`), { id, ...op });
+
 /** The newest operation that has not been undone, or null. */
 export function lastOperation(dir = DATA_DIR) {
   let names = [];
   try { names = readdirSync(dir).filter(n => /^op-.*\.json$/.test(n)).sort(); } catch { return null; }
   for (const name of names.reverse()) {
     const op = readJson(join(dir, name), null);
-    if (op && !op.undoneAt) return op;
+    if (op && !op.undoneAt && op.moved?.length) return op; // a batch that failed before its first chunk has nothing to undo
   }
   return null;
 }
@@ -353,8 +397,13 @@ export function sampleLines(account, uids, deps = {}) {
  * Moves the letters to Trash, in chunks. The inbox must still be the one that was scanned
  * (same UIDVALIDITY), otherwise the uids would mean other letters and nothing is moved.
  * → { trash, moved: [[inboxUid, trashUid]…], requested, absent: [uid…] (asked for, not in the inbox any more), stillInInbox }
+ *
+ * `onStart({ trash, trashUidValidity })` is called once before anything moves and
+ * `onMoved(pairs, asked)` after every chunk, so the caller can keep its log current: when the
+ * connection drops or the time limit ends the job mid-batch, this function throws and those
+ * calls are the only record of the chunks already in Trash.
  */
-export function moveToTrash(account, { uids, uidValidity }, deps = {}) {
+export function moveToTrash(account, { uids, uidValidity, onStart, onMoved }, deps = {}) {
   return withClient(account, long(deps), async (client) => {
     const trash = specialPath(await client.list(), '\\Trash');
     if (!trash) throw Object.assign(new Error('This account has no Trash folder; nothing was moved.'), { code: 'NO_FOLDER' });
@@ -363,10 +412,16 @@ export function moveToTrash(account, { uids, uidValidity }, deps = {}) {
       if (uidValidity && String(client.mailbox?.uidValidity ?? '') !== String(uidValidity)) {
         throw Object.assign(new Error('The inbox was rebuilt by the mail server since the scan; nothing was moved. Scan again.'), { code: 'NO_FOLDER' });
       }
+      let trashUidValidity = '';
+      try { trashUidValidity = String((await client.status?.(trash, { uidValidity: true }))?.uidValidity ?? ''); } catch { /* undo then goes without the check */ }
+      onStart?.({ trash, trashUidValidity });
       const moved = [];
       for (let i = 0; i < uids.length; i += MOVE_CHUNK) {
-        const res = await client.messageMove(uids.slice(i, i + MOVE_CHUNK), trash, { uid: true });
-        if (res?.uidMap) for (const [from, to] of res.uidMap) moved.push([from, to]);
+        const chunk = uids.slice(i, i + MOVE_CHUNK);
+        const res = await client.messageMove(chunk, trash, { uid: true });
+        const pairs = res?.uidMap ? [...res.uidMap] : [];
+        moved.push(...pairs);
+        onMoved?.(pairs, chunk.length);
       }
       // Letters asked for but not confirmed moved: which of them are really still in the inbox?
       // The rest left it some other way (moved by hand, or moved by a chunk whose confirmation
@@ -392,6 +447,10 @@ export function restoreFromTrash(account, op, deps = {}) {
   return withClient(account, long(deps), async (client) => {
     const lock = await client.getMailboxLock(op.trash);
     try {
+      // The uids in the log mean these letters only while Trash is the folder it was then.
+      if (op.trashUidValidity && String(client.mailbox?.uidValidity ?? '') !== String(op.trashUidValidity)) {
+        throw Object.assign(new Error('The Trash folder was rebuilt by the mail server since that clean-up; nothing was moved back. The letters can still be found in Trash by sender.'), { code: 'NO_FOLDER' });
+      }
       let restored = 0;
       const uids = op.moved.map(pair => pair[1]);
       for (let i = 0; i < uids.length; i += MOVE_CHUNK) {
