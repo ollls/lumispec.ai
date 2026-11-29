@@ -5,6 +5,7 @@ import config from '../config.js';
 import { fixPythonBooleans, fixEscapedNewlines, tagLineCount } from './index.js';
 import { killTree, track, describeTimeout } from '../services/shellRun.js';
 import { findLlamaStop, llamaStopWarning, LLAMA_STOP_DENIED } from '../services/llamaGuard.js';
+import { findMailboxAccess, mailboxWarning, MAILBOX_DENIED } from '../services/mailGuard.js';
 import { getPythonEnv, toolEnv, missingModuleHint, pythonEnvPromptLine } from '../services/pythonEnv.js';
 
 // Which Python (services/pythonEnv.js): PYTHON_VENV's interpreter, or python3 on PATH. Probed once.
@@ -39,9 +40,14 @@ export default {
         let approved = true;
         // Stopping llama-server ends the turn that asked for it: always the user's call, Autorun or not
         const stop = await findLlamaStop(code, { scripts: false });
+        const mailbox = stop ? null : await findMailboxAccess(code, { scripts: false });
         if (stop) {
           approved = await context.confirmFn(`${llamaStopWarning(stop)}\n\nPython script:\n${code}`);
           if (!approved) return { denied: true, message: LLAMA_STOP_DENIED };
+        } else if (mailbox) {
+          // The mailbox is reached through the mail tool only: a script that signs in by itself always asks
+          approved = await context.confirmFn(`${mailboxWarning(mailbox)}\n\nPython script:\n${code}`);
+          if (!approved) return { denied: true, message: MAILBOX_DENIED };
         } else if (context.autorun) {
           console.log(`[run_python] autorun enabled, skipping confirmation (${elapsed()})`);
         } else {

@@ -774,3 +774,37 @@ missed that the steps now read the inbox again (that part is in `plugin-mail.js`
 now says so.
 
 Tests: `test/mailTidy.test.js` (39).
+
+## A script that signs in by itself, 2026-11-29
+
+**What happened.** In a chat with Autorun on, after a digest of one correspondent's letters, the
+user asked about a letter whose only content was a screenshot: "can you look at the picture?".
+The mail tool lists attachments by name and cannot open them, and the prompt says so. The model
+did not say so. In three minutes it ran thirteen `source_run` commands of its own: node scripts
+that read `MAIL_PASSWORD` out of `.env`, signed in to `imap.gmail.com` with it and tried to
+download the message, then a script written to `/tmp`. Autorun let each one run without a
+prompt. None fetched anything (the fetch query was passed as a string the library ignores). All
+Mail was opened read-write each time, because `mailboxOpen(path, true)` is not the read-only
+form. Nothing was moved, flagged or saved, and the password value is in no log. The turn ended
+when a source edit restarted the app.
+
+Everything the plugin guarantees — folders opened read-only, no letter text in the log, no send,
+every move approved — is a property of the `mail` tool. A script with the app password has none
+of it.
+
+**Now:**
+
+- `source_run` and `run_python` recognise a command or script that reaches the mailbox directly
+  (the password's name, a mail library, a mail host, the app's own mail modules) and ask the user
+  first, with a warning. Autorun does not skip it. Declined, the model is told to use the mail
+  tool and to say plainly what it cannot do.
+- The `## Mail` prompt section says the mail tool is the only way to the mailbox.
+
+It is text recognition, like the llama-server stop guard: it catches the plain cases, not a
+determined workaround. The password is still a line in `.env`, which a command the user approves
+(or Autorun runs) can read.
+
+**Still open:** the request itself was reasonable. Showing a picture attachment in the chat — to
+the user, and to a model that reads images — is not built.
+
+Tests: `test/mailGuard.test.js`.

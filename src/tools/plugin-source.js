@@ -7,6 +7,7 @@ import { getPythonEnv, toolEnv, pipRedirect } from '../services/pythonEnv.js';
 import { summarizeTree } from '../services/toolResultLimits.js';
 import { runShell } from '../services/shellRun.js';
 import { findLlamaStop, llamaStopWarning, LLAMA_STOP_DENIED } from '../services/llamaGuard.js';
+import { findMailboxAccess, mailboxWarning, MAILBOX_DENIED } from '../services/mailGuard.js';
 import { isSecretFile, redactEnv, grepRedacted, REDACTION_NOTE } from '../services/secretFiles.js';
 import { fixPythonBooleans, tagLineCount, extractAddedLines, detectUncitedClaims, validateCitations } from './index.js';
 
@@ -737,10 +738,15 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         const sourceRoot = resolve(config.sourceDir);
         // Stopping llama-server ends the turn that asked for it: always the user's call, Autorun or not
         const stop = await findLlamaStop(command, { cwd: sourceRoot });
+        const mailbox = stop ? null : await findMailboxAccess(command, { cwd: sourceRoot });
         let approved;
         if (stop) {
           approved = await context.confirmFn(`${llamaStopWarning(stop)}\n\nRun in ${sourceRoot}:\n${command}`);
           if (!approved) return { denied: true, message: LLAMA_STOP_DENIED };
+        } else if (mailbox) {
+          // The mailbox is reached through the mail tool only: a command that signs in by itself always asks
+          approved = await context.confirmFn(`${mailboxWarning(mailbox)}\n\nRun in ${sourceRoot}:\n${command}`);
+          if (!approved) return { denied: true, message: MAILBOX_DENIED };
         } else if (context.autorun) {
           console.log(`[source_run] autorun enabled, skipping confirmation`);
           approved = true;
