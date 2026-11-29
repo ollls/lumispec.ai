@@ -646,3 +646,27 @@ test('the card offers both scans and says which one is running', async () => {
   assert.match(plugin.prompt.toString(), /pass where "archive" on EVERY clean-up call/);
   assert.match(plugin.tools.mail.parameters.where, /inbox \(default\) \| archive/);
 });
+
+test('a scan that is still recent is not repeated: "scan" answers from it unless a fresh one is asked for', async () => {
+  const box = fakeMailbox({ inbox: realisticInbox(), all: realisticArchive() });
+  const dir = await tmp();
+  let clock = NOW;
+  const deps = { cfg: on, stored, createClient: box.createClient, tidyDir: dir, now: () => new Date(clock), await: true };
+  const first = await runMailTool({ action: 'scan', where: 'archive' }, {}, deps);
+  assert.equal(first.alreadyScanned, undefined);
+  const connects = () => box.log.calls.filter(c => c === 'connect').length;
+  assert.equal(connects(), 1);
+  clock += 3 * 60 * 1000; // the user scanned with the card button; three minutes later the model is asked for figures
+  const again = await runMailTool({ action: 'scan', where: 'archive' }, {}, deps);
+  assert.equal(again.archived, 6);
+  assert.match(again.alreadyScanned, /^3 minutes ago — not scanned again/);
+  assert.equal(connects(), 1);                                   // nothing was read from the server
+  assert.match((await runMailTool({ action: 'scan' }, {}, deps)).scanned, /UTC/); // the inbox has no scan yet: that one runs
+  assert.equal(connects(), 2);
+  await runMailTool({ action: 'scan', where: 'archive', again: true }, {}, deps); // asked for a fresh one
+  assert.equal(connects(), 3);
+  clock += 13 * 60 * 60 * 1000;                                  // half a day later the archive is read again
+  assert.equal((await runMailTool({ action: 'scan', where: 'archive' }, {}, deps)).alreadyScanned, undefined);
+  assert.equal(connects(), 4);
+  assert.match(plugin.prompt.toString(), /For figures .* call "overview"/);
+});

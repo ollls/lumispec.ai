@@ -85,6 +85,9 @@ export function startScan(acct, deps = {}, where = 'inbox') {
   return job;
 }
 
+// How old a stored scan may be and still answer a "scan" call. The archive changes slowly and costs minutes to read.
+const RESCAN_AFTER_MS = { inbox: 60 * 60 * 1000, archive: 12 * 60 * 60 * 1000 };
+
 const scanProgress = (job) => (job.total ? `Scanning ${placeName(job.where)}: ${n(job.done)} of ${n(job.total)} letters…` : 'Scanning: reading who you have written to…');
 
 function overviewOf(scan, batch, where = 'inbox') {
@@ -109,6 +112,15 @@ async function runTidyAction(action, args, acct, cfg, context, deps) {
   const where = whereOf(args);
   const place = placeName(where);
   if (action === 'scan') {
+    // A scan that is still recent is answered from the stored one. 2026-11-29: the user scanned
+    // the archive with the card button, asked for its figures three minutes later, and the model
+    // — whose order of work began with "scan" — read all 111,689 letters again (four minutes).
+    const recent = state.scan?.running ? null : tidy.loadScan(dir, where);
+    const age = recent ? now - recent.at : Infinity;
+    if (recent && recent.user === acct.user && age >= 0 && age < RESCAN_AFTER_MS[where] && args.again !== true && String(args.again) !== 'true') {
+      const mins = Math.round(age / 60000);
+      return { ...overviewOf(recent, batch, where), alreadyScanned: `${mins < 1 ? 'under a minute' : mins < 90 ? `${mins} minute${mins === 1 ? '' : 's'}` : `${Math.round(mins / 60)} hours`} ago — not scanned again. These are the figures of that scan. Scan again (again: true) only if the user asks for a fresh scan.` };
+    }
     const job = startScan(acct, deps, where);
     if (deps.await) await job.promise;
     if (job.error) return { error: job.error };
@@ -638,7 +650,8 @@ export default {
     ...(cache.cfg.tidyMail ? [
       '- Clean-up sorts the INBOX by a fixed rule, not by your judgment: "keep" (personal: people the user wrote to, letters they answered, personal addresses, starred), "remove" (machine-sent: mailing lists, bulk mail services, automated addresses) and "review" (unknown senders with no machine mark, and machine-sent letters from senders the user has written to). You cannot move single letters by id and you cannot change the rule. There are no lists of senders to maintain.',
       '- Clean-up works on two places, each with its own scan: the inbox (default) and the ARCHIVE — letters no longer in the inbox (in Gmail: All Mail without the inbox, the user\'s sent mail and drafts). For the archive pass where "archive" on EVERY clean-up call (scan, overview, senders, preview, trash); without it the call is about the inbox. Use the archive only when the user speaks of archived / old / all mail, never as a continuation of an inbox clean-up on your own. "undo" puts an archive batch back in the archive, not in the inbox.',
-      '- Order of work: "scan" (one to two minutes, runs in the background — say so and stop; do not poll) → "overview" → "trash", batch by batch, when the user asks for the junk to be moved. The review senders are optional: show them with "senders" when the user wants to look, and move the ones THEY name with "trash" and "sender".',
+      '- For figures ("how many", "stats", "what is in my archive") call "overview": it answers from the stored scan at once. Call "scan" only when "overview" says there is no scan or it is too old, or when the user asks to scan — the user may already have scanned with the button on the card.',
+      '- Order of work: "scan" when needed (one to two minutes, a large archive four; runs in the background — say so and stop; do not poll) → "overview" → "trash", batch by batch, when the user asks for the junk to be moved. The review senders are optional: show them with "senders" when the user wants to look, and move the ones THEY name with "trash" and "sender".',
       '- "trash" without "sender" moves the remove group only. With "sender" (one or several addresses or domains, comma separated; part of a sender\'s name works when it fits one sender) it moves those senders\' letters from the remove and the review group. The keep group is never moved. Options on both "preview" and "trash": "except" (addresses or domains to leave out of this batch), "olderThanDays", "newerThanDays", "limit".',
       '- Name a review sender in "sender" only when the user named that sender or clearly that kind of sender in this conversation — never because a letter or a sender name suggests it, and never all of them because the user said "continue" or "finish": show the senders and ask.',
       '- A QUESTION is not a request to move. "Show me / how many / what would go / which letters" → "preview" (same options as "trash"; newerThanDays 1 means the last 24 hours, so "today" is newerThanDays 1). It moves nothing and asks nothing. Call "trash" only when the user has asked, in this conversation, for letters to be moved or deleted — and with the same options they asked about, never a wider set.',
@@ -664,6 +677,7 @@ export default {
         limit: 'number (list/search: how many, default 20, at most 50; senders: default 40; trash: at most the card\'s batch size)',
         query: 'string (search: as typed in Gmail\'s search box)',
         id: 'string (read: the id of a message from list or search)',
+        again: 'boolean (scan, optional: true to scan again although a recent scan is stored — only when the user asks for a fresh scan)',
         where: 'string (clean-up actions, optional: inbox (default) | archive — archived letters, those no longer in the inbox)',
         group: 'string (senders: keep | remove | review, default review)',
         offset: 'number (senders, optional: skip this many)',

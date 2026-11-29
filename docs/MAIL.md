@@ -578,4 +578,12 @@ the way to delete a letter from every folder), and `undo` for such a batch — i
 whether a letter restored from Trash comes back with the labels it had. The first real step
 should be one small sender, checked in Gmail, then undone.
 
-Tests: `test/mailTidy.test.js` (31).
+**A recent scan is not repeated** (same day). The user scanned the archive with the card button
+(done 14:48 UTC) and asked the model for the archive's figures; at 14:51 the model called `scan`
+with `where: "archive"` and all 111,689 letters were read again. Two causes: the prompt's order of
+work began with "scan", and `scan` always scanned. Now `scan` answers from the stored scan when it
+is under an hour old (inbox) or under twelve hours (archive), with `alreadyScanned` saying so;
+`again: true` forces a fresh one, and the card buttons always scan. The prompt sends questions
+about figures to `overview`.
+
+Tests: `test/mailTidy.test.js` (32).
