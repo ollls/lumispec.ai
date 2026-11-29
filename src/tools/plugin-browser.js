@@ -26,7 +26,7 @@ import config from '../config.js';
 import bridge from '../services/browserBridge.js';
 import { readPluginConfig, logToolCall } from './index.js';
 import { webFetchRedirect } from './plugin-amazon.js';
-import { runWebSearch, runWebFetch, htmlToMarkdown, parseDdgHtml, FETCH_MAX_CHARS, getFetchMaxChars, fetchMaxCharsField, getResearchLimits, cachedResearchLimits, researchLimitLine, researchLimitFields, visibleText, renderedText } from './plugin-web.js';
+import { runWebSearch, runWebFetch, fileKindOfUrl, BINARY_URL_ERROR, htmlToMarkdown, parseDdgHtml, FETCH_MAX_CHARS, getFetchMaxChars, fetchMaxCharsField, getResearchLimits, cachedResearchLimits, researchLimitLine, researchLimitFields, visibleText, renderedText } from './plugin-web.js';
 export { visibleText } from './plugin-web.js'; // kept for callers/tests that import it from here
 
 // Version of the extension source shipped in this checkout. Compared with the version the
@@ -836,6 +836,18 @@ export default {
         // While Amazon Cart is on, Amazon pages go through its tool only (docs/AMAZON_CART.md).
         const amazon = webFetchRedirect(url);
         if (amazon) return amazon;
+        // An address that is a file is never opened in Chrome: the browser would download it into
+        // the user's Downloads folder and the hidden tab would never finish loading.
+        const fileKind = fileKindOfUrl(url);
+        if (fileKind === 'binary') return { url, error: BINARY_URL_ERROR };
+        if (fileKind === 'data') {
+          try {
+            const res = await runWebFetch(url, { view });
+            return { ...res, _tier: `${res._tier || 'http'} (a data file: fetched directly, not opened in the browser)` };
+          } catch (err) {
+            return { url, error: `Could not fetch that file: ${err.message}` };
+          }
+        }
         const offline = offlineReason();
         if (offline) return fallbackFetch(url, offline, null, view);
 

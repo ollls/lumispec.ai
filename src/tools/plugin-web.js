@@ -234,10 +234,50 @@ const FETCHERS = { regular: fetchRegular, stealth: fetchStealth, browser: fetchB
 const JS_WALL = /(enable js\b|enable javascript|just a moment|checking your browser|verify you are human|attention required)/i;
 const MIN_USEFUL_CHARS = 200;
 
+// ── Addresses that are files, not pages ──
+// 2026-11-29: the model fetched FRED's `fredgraph.csv?id=SP500…` four times. Through the Browser
+// Search extension each one made Chrome DOWNLOAD the file (four CSVs appeared in ~/Downloads) and
+// the hidden tab never finished loading — 20–25 s each — and the HTTP fallback then ran the CSV
+// through the HTML extractor and returned empty content. It ended up fetching with run_python.
+
+const DATA_EXT = new Set(['csv', 'tsv', 'json', 'jsonl', 'ndjson', 'geojson', 'xml', 'rss', 'atom', 'txt', 'text', 'md', 'markdown', 'yaml', 'yml', 'log', 'ini', 'toml']);
+const BINARY_EXT = new Set(['zip', 'gz', 'tgz', 'bz2', 'xz', '7z', 'rar', 'tar', 'xls', 'xlsx', 'xlsm', 'doc', 'docx', 'ppt', 'pptx', 'odt', 'ods', 'parquet', 'feather', 'sqlite', 'db', 'exe', 'msi', 'dmg', 'pkg', 'deb', 'rpm', 'apk', 'iso', 'bin', 'mp3', 'mp4', 'mkv', 'mov', 'avi', 'wav', 'flac', 'lha', 'lzh']);
+
+/** 'data' (text a tool can read as it is), 'binary' (a download nothing here can read) or null (a page), from the address alone. */
+export function fileKindOfUrl(url) {
+  let path = '';
+  try { path = new URL(url).pathname; } catch { return null; }
+  const m = /\.([a-z0-9]{1,8})$/i.exec(path);
+  if (!m) return null;
+  const ext = m[1].toLowerCase();
+  return DATA_EXT.has(ext) ? 'data' : BINARY_EXT.has(ext) ? 'binary' : null;
+}
+
+/** True when the text is markup; a CSV, JSON or plain-text body is not. */
+export function looksLikeHtml(text) {
+  return /<(?:!doctype\s+html|html|head|body|div|span|p|a|table|script|meta|title|h[1-6])[\s>]/i.test(String(text || '').slice(0, 4000));
+}
+
+/** A body that is not markup, handed over as it is (up to the fetch cap) instead of through the page extractor. */
+export function plainTextResult(url, text, { maxChars, tier, view = 'article' } = {}) {
+  const body = String(text || '').replace(/\r\n?/g, '\n');
+  if (/[\u0000-\u0008\u000e-\u001f]/.test(body.slice(0, 2000))) {
+    return { url, error: 'That address returned a binary file, not a page or text. web_fetch cannot read it.', _tier: tier };
+  }
+  const lines = body.split('\n').length;
+  return {
+    url, title: '', content: body.slice(0, maxChars), ...(view === 'text' ? { view: 'text' } : {}), _tier: tier,
+    format: 'plain text (not a web page): returned as it is',
+    chars: body.length, lines,
+    ...(body.length > maxChars ? { truncated: true, note: `Only the first ${maxChars} of ${body.length} characters are shown. For the whole file, download and parse it with run_python.` } : {}),
+  };
+}
+
 async function fetchTier(tier, url, view = 'article') {
   const fetcher = FETCHERS[tier] || fetchRegular;
   const html = await fetcher(url);
   const maxChars = await getFetchMaxChars();
+  if (!looksLikeHtml(html) && String(html || '').trim()) return plainTextResult(url, html, { maxChars, tier, view });
   if (view === 'text') {
     const { document } = parseHTML(html);
     const title = (document.querySelector('title')?.textContent || '').trim();
@@ -562,9 +602,15 @@ export async function runWebSearch(query) {
 }
 
 /** Fetch a page with the saved fetch mode (auto = stealth, then browser if blocked). */
+export const BINARY_URL_ERROR = 'That address is a file download (an archive, a spreadsheet, a program or media), not a page. web_fetch does not download files; if the data is needed, fetch and parse it with run_python.';
+
 export async function runWebFetch(url, { view = 'article' } = {}) {
   getResearchLimits().catch(() => {});
+  const kind = fileKindOfUrl(url);
+  if (kind === 'binary') return { url, error: BINARY_URL_ERROR };
   const { mode } = await getWebConfig();
+  // A data file needs no browser: one plain request, never the Chrome tier (it would download it)
+  if (kind === 'data') return fetchTier(mode === 'regular' ? 'regular' : 'stealth', url, view);
   if (mode !== 'auto') return fetchTier(mode, url, view);
 
   // Tier A — one HTTP request, no JS. Serves the large majority of pages.
