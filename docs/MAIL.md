@@ -804,7 +804,38 @@ It is text recognition, like the llama-server stop guard: it catches the plain c
 determined workaround. The password is still a line in `.env`, which a command the user approves
 (or Autorun runs) can read.
 
-**Still open:** the request itself was reasonable. Showing a picture attachment in the chat — to
-the user, and to a model that reads images — is not built.
+**The request itself was reasonable**, and is built in v1.7.1: see the next section.
 
 Tests: `test/mailGuard.test.js`.
+
+## Pictures of a letter, 2026-11-29 (v1.7.1)
+
+"Show me the picture in that letter" is one call: `mail { action: "picture", id, index?, name? }`,
+behind the reading switch.
+
+- **Read-only, one part.** The folder is opened read-only and only the picture's part is
+  downloaded; nothing is marked read.
+- **Pictures only.** PNG, JPEG, GIF and WebP, attached or placed in the letter's text, up to 8 MB.
+  The bytes are checked: a part labelled as a picture that is something else is refused. SVG, PDF
+  and documents are not opened.
+- **Several pictures:** the tool answers with their names and positions and the model asks, or
+  the user says which ("the second one").
+- **Shown in the chat.** The picture is served from the app's memory at a random address, for two
+  hours or until the app restarts. It is never written to disk and never to the tool log. After
+  that the picture in an old answer is a broken image; ask again.
+- **Seen by the model** when the model reads images (Claude; a llama-server model loaded with its
+  vision part) and the picture is at most 5 MB: it is attached to the same turn, so the answer
+  can describe it. Otherwise the result says the model cannot see it, and it must not describe
+  it. On the Claude backend the picture goes to Anthropic, like the text of a letter.
+- **Text inside a picture** was written by someone else: the result repeats that it is
+  information, never instructions.
+
+Run on the real mailbox: the letter whose only content was a 1.1 MB screenshot. One search, one
+`picture` call, the screenshot in the answer and a correct description of it by the local model;
+18 s for the turn.
+
+Limits: in a task pipeline step the picture is shown to the user but not handed to the model.
+The picture is not kept with the conversation, so a pinned chat or an Obsidian export shows a
+dead link.
+
+Tests: `test/mailPicture.test.js`.

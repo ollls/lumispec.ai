@@ -386,6 +386,70 @@ export function searchMessages(account, { query, folder, limit } = {}, deps = {}
   });
 }
 
+async function streamBuffer(stream, maxBytes) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of stream) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size += buf.length;
+    if (size > maxBytes) throw Object.assign(new Error('The picture is larger than the limit.'), { code: 'TOO_BIG' });
+    chunks.push(buf);
+  }
+  return Buffer.concat(chunks);
+}
+
+export const MAX_PICTURE_BYTES = 8 * 1024 * 1024;
+const PICTURE_TYPE_RE = /^image\/(png|jpe?g|gif|webp)$/i;
+
+/** The pictures of a message, attached or placed in the text: [{ part, name, type, size }], in the letter's order. */
+export function picturesOf(structure) {
+  const out = [];
+  walkParts(structure, (n) => {
+    if (n.childNodes || !PICTURE_TYPE_RE.test(String(n.type || ''))) return;
+    out.push({ part: n.part || '1', name: oneLine(fileNameOf(n)) || `picture ${out.length + 1}`, type: String(n.type).toLowerCase(), size: Number(n.size) || 0 });
+  });
+  return out;
+}
+
+/** Which picture is meant: by position (1 = first), by name, by part of a name that fits one — else the only one. → { picture } | { error, pictures } */
+export function pickPicture(pictures, { name, index } = {}) {
+  const names = pictures.map((p, i) => ({ index: i + 1, name: p.name, type: p.type }));
+  if (!pictures.length) return { error: 'This letter has no picture (PNG, JPEG, GIF or WebP).', pictures: names };
+  const n = Math.round(Number(index));
+  if (index !== undefined && index !== null && index !== '') {
+    return n >= 1 && n <= pictures.length ? { picture: pictures[n - 1] } : { error: `The letter has ${pictures.length} picture${pictures.length === 1 ? '' : 's'}; "index" ${index} is not one of them.`, pictures: names };
+  }
+  const want = String(name ?? '').trim().toLowerCase();
+  if (want) {
+    const exact = pictures.filter(p => p.name.toLowerCase() === want);
+    const found = exact.length ? exact : pictures.filter(p => p.name.toLowerCase().includes(want));
+    if (found.length === 1) return { picture: found[0] };
+    return { error: found.length ? `"${name}" fits ${found.length} pictures of this letter. Give "index".` : `No picture of this letter is called "${name}".`, pictures: names };
+  }
+  if (pictures.length === 1) return { picture: pictures[0] };
+  return { error: `The letter has ${pictures.length} pictures. Say which with "index" (1 to ${pictures.length}) or "name".`, pictures: names };
+}
+
+/**
+ * One picture of a letter, downloaded read-only. Only the part named by the message structure is
+ * fetched; what the bytes really are is the caller's check (the sender's label is not trusted).
+ * → { ...summary, picture: { name, type, bytes, of }, buffer }
+ */
+export function readPicture(account, { id, name, index } = {}, deps = {}) {
+  const { uid, folder } = parseMessageId(id);
+  return inFolder(account, deps, (folders) => (folders.find(f => f.path === folder) || {}).path, async (client, path) => {
+    const msg = await fetchOneOrThrow(client, uid, path, LIST_QUERY);
+    const pictures = picturesOf(msg.bodyStructure);
+    const pick = pickPicture(pictures, { name, index });
+    if (pick.error) throw Object.assign(new Error(pick.error), { code: 'NO_PICTURE', pictures: pick.pictures });
+    // The size in the structure is of the encoded part (base64: about 4/3 of the picture)
+    if (pick.picture.size > MAX_PICTURE_BYTES * 1.4) throw Object.assign(new Error(`That picture is about ${Math.round(pick.picture.size * 0.75 / 1048576)} MB; the limit is ${MAX_PICTURE_BYTES / 1048576} MB.`), { code: 'TOO_BIG' });
+    const dl = await client.download(String(uid), pick.picture.part, { uid: true, maxBytes: MAX_PICTURE_BYTES + 1 });
+    const buffer = dl?.content ? await streamBuffer(dl.content, MAX_PICTURE_BYTES) : Buffer.alloc(0);
+    return { ...summarizeMessage(msg, path), picture: { name: pick.picture.name, type: pick.picture.type, bytes: buffer.length, of: pictures.length }, buffer };
+  });
+}
+
 async function streamText(stream, maxBytes) {
   const chunks = [];
   let size = 0;

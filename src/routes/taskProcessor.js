@@ -721,8 +721,9 @@ function buildToolResultText(toolName, result) {
       }
       return truncatedMd + (Object.keys(summary).length ? '\n\n' + JSON.stringify(summary) : '');
     }
-    if (parsed._images || parsed._rateMap || parsed._diff || parsed._citeWarnings) {
-      const { _images, _rateMap, _diff, _citeWarnings, ...rest } = parsed;
+    if (parsed._images || parsed._rateMap || parsed._diff || parsed._citeWarnings || parsed._modelImages) {
+      const { _images, _rateMap, _diff, _citeWarnings, _modelImages, ...rest } = parsed; // a pipeline step does not receive pictures; the page still shows them
+      if (_modelImages) rest.youSeeIt = false;
       if (_images) rest.imageCount = Array.isArray(_images) ? _images.length : 0;
       if (_rateMap) rest.rateCount = Object.keys(_rateMap).length;
       return `Tool "${toolName}" result: ${JSON.stringify(rest)}`;

@@ -3,6 +3,7 @@ import conversations from '../services/conversations.js';
 import { replaceApplets, appletPlaceholder, echoedAppletPlaceholder, APPLET_PLACEHOLDER_REPAIR } from '../services/applets.js';
 import slots from '../services/slots.js';
 import { streamChatCompletion, parseSSEChunks, collectChatCompletion, countPromptTokens, trimOldToolResults, hitCompletionCap } from '../services/llm.js';
+import { modelImageParts } from '../services/toolImages.js';
 import { fitToolResultsToContext } from '../services/toolResultLimits.js';
 import { getSystemPrompt, getDatetimeStamp, parseToolCalls, detectArgFixes, capToolCalls, droppedCallsNote, executeTool, requestConfirmation, confirmPayload, resolveConfirmation, cancelConfirmation, isToolGroupEnabled, getTaskmasterPrompt } from '../services/tools.js';
 import { getTemplateByName } from '../services/templates.js';
@@ -563,6 +564,7 @@ router.post('/:id/messages', async (req, res) => {
         );
         console.log(`[tool-loop] round ${round + 1}: all tools finished in ${((Date.now() - roundStart) / 1000).toFixed(1)}s`);
         const resultParts = [];
+        const roundImages = [];
         for (let i = 0; i < toolCallsFound.length; i++) {
           toolUses.push({ name: toolCallsFound[i].name, result: results[i] });
           res.write(`data: ${JSON.stringify({ tool_use: { name: toolCallsFound[i].name, result: results[i] } })}\n\n`);
@@ -591,8 +593,10 @@ router.post('/:id/messages', async (req, res) => {
             // Strip heavy or UI-only data from LLM context (kept for frontend via SSE).
             // _citeWarnings is the diff-preview claim highlighter output — purely a UI
             // affordance for the human approver, not something the LLM should reason about.
-            if (parsed._images || parsed._rateMap || parsed._diff || parsed._citeWarnings || parsed._tier) {
-              const { _images, _rateMap, _diff, _citeWarnings, _tier, ...rest } = parsed;
+            if (parsed._images || parsed._rateMap || parsed._diff || parsed._citeWarnings || parsed._tier || parsed._modelImages) {
+              const { _images, _rateMap, _diff, _citeWarnings, _tier, _modelImages, ...rest } = parsed;
+              // A picture a tool wants the model to look at (Mail's "picture"): attached to this round's results below
+              if (_modelImages) roundImages.push(...modelImageParts(_modelImages));
               if (_images) rest.imageCount = Array.isArray(_images) ? _images.length : 0;
               if (_rateMap) rest.rateCount = Object.keys(_rateMap).length;
               llmResult = JSON.stringify(rest);
@@ -628,7 +632,8 @@ router.post('/:id/messages', async (req, res) => {
         }
 
         const toolReminder = `\n\nRounds left: ${roundsLeft}.${directive} REMINDER: tool calls MUST use <tool_call></tool_call> tags.`;
-        llmMessages.push({ role: 'user', content: resultParts.join('\n\n') + droppedCallsNote(droppedCalls, MAX_PARALLEL_TOOLS) + toolReminder });
+        const resultsText = resultParts.join('\n\n') + droppedCallsNote(droppedCalls, MAX_PARALLEL_TOOLS) + toolReminder;
+        llmMessages.push({ role: 'user', content: roundImages.length ? [{ type: 'text', text: resultsText }, ...roundImages.slice(0, 2)] : resultsText });
       } else {
         // Final answer — no tool call found by parser
         // Finance-specific guards: chain continuation + fabrication detection (only when finance group enabled)
