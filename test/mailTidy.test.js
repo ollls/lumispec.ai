@@ -370,12 +370,15 @@ test('nothing moves without a yes: declined, no approval prompt, Autorun', async
   assert.equal(lastOperation(dir), null);
 });
 
-test('an old scan is refused, and the batch size on the card caps a step', async () => {
+test('an old scan of a big inbox is refused, and the batch size on the card caps a step', async () => {
   const box = fakeMailbox({ inbox: realisticInbox() });
   const dir = await tmp();
   const ctx = { confirmFn: async () => true };
   await runMailTool({ action: 'scan' }, ctx, { cfg: on, stored, createClient: box.createClient, tidyDir: dir, now: () => new Date(NOW), await: true });
   const later = { cfg: on, stored, createClient: box.createClient, tidyDir: dir, now: () => new Date(NOW + SCAN_MAX_AGE_MS + 60000) };
+  // a big inbox is not read again by itself: its day-old scan is refused
+  const small = loadScan(dir);
+  saveScan({ ...small, messages: Array.from({ length: 5001 }, (_, i) => [1000 + i, 0, at(100), BIT.list]) }, dir);
   assert.match((await runMailTool({ action: 'trash' }, ctx, later)).error, /more than a day old/);
   const scan = loadScan(dir);
   saveScan({ ...scan, messages: Array.from({ length: 250 }, (_, i) => [1000 + i, 0, at(100), BIT.list]) }, dir);
@@ -729,4 +732,42 @@ test('after an undo the next scan reads the folder again, however recent the sto
   assert.equal(fresh.alreadyScanned, undefined);                       // …until this scan, which really ran
   assert.equal(fresh.archived, 6);
   assert.equal(loadScan(dir, 'archive').restoredSince, undefined);
+});
+
+// ── A scan that is not fresh, 2026-11-29 ──
+
+test('inbox steps read the inbox again when the scan is older than five minutes, so newer letters are sorted too', async () => {
+  const box = fakeMailbox({ inbox: realisticInbox() });
+  const dir = await tmp();
+  const ctx = { confirmFn: async () => true };
+  const base = { cfg: on, stored, createClient: box.createClient, tidyDir: dir, timeZone: 'UTC' };
+  await runMailTool({ action: 'scan' }, ctx, { ...base, now: () => new Date(NOW), await: true });
+  // 71 minutes later three promotions have arrived
+  box.boxes.INBOX.push(letter(51, 'deals@outdoor.com', { headers: LIST, daysAgo: 0 }), letter(52, 'cruise@sea.com', { headers: LIST, daysAgo: 0 }), letter(53, 'store@toys.com', { headers: SERVICE, daysAgo: 0 }));
+  const later = { ...base, now: () => new Date(NOW + 71 * 60000) };
+  const pre = await runMailTool({ action: 'preview' }, ctx, later);
+  assert.match(pre.scanRefreshed, /read again/);
+  assert.equal(pre.notInThisScan, undefined);
+  assert.ok(pre.topSenders.some(s => s.address === 'deals@outdoor.com'));
+  const moved = await runMailTool({ action: 'trash' }, ctx, { ...base, now: () => new Date(NOW + 72 * 60000) });
+  assert.equal(moved.scanRefreshed, undefined);            // a minute later the scan is still fresh
+  assert.match(moved.scanned, /1 minute ago/);
+  assert.deepEqual(box.boxes.INBOX.filter(m => [51, 52, 53].includes(m.uid)), []); // the newcomers went with the batch
+  assert.equal(moved.stillIn.remove, 0);
+  assert.equal(moved.stillIn.keep + moved.stillIn.review, box.boxes.INBOX.length);
+});
+
+test('a scan that is not read again says when it was made and that newer letters are in no group', async () => {
+  const all = [letter(21, 'news@shop.com', { headers: LIST, daysAgo: 500 }), letter(22, 'anna@x.org', { daysAgo: 400 })];
+  const box = fakeMailbox({ inbox: [], all, sent: [sentTo('anna@x.org')] });
+  const dir = await tmp();
+  const base = { cfg: on, stored, createClient: box.createClient, tidyDir: dir, timeZone: 'UTC' };
+  await runMailTool({ action: 'scan', where: 'archive' }, {}, { ...base, now: () => new Date(NOW), await: true });
+  const scans = box.log.locks.length;
+  const pre = await runMailTool({ action: 'preview', where: 'archive' }, {}, { ...base, now: () => new Date(NOW + 3 * 3600000) });
+  assert.equal(pre.scanRefreshed, undefined);
+  assert.equal(box.log.locks.length, scans);               // the archive was not read again
+  assert.match(pre.scanned, /\(3 hours ago\)/);
+  assert.match(pre.notInThisScan, /NOT in "keep"/);
+  assert.match(plugin.prompt(), /Never explain from memory/);
 });

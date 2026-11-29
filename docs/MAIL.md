@@ -710,3 +710,39 @@ the period are only counted. A period with more than 300 letters is cut to the n
 the answer says so. What the model writes from the result is still the model's.
 
 Tests: `test/mailCheck.test.js`.
+
+## A scan that is not fresh, 2026-11-29
+
+**What happened.** "check my emails" listed 13 automated letters. "trash all automated letters"
+moved 10. The other three (three promotions) had arrived after the scan the clean-up was working
+from, which was 71 minutes old, so the step never saw them; the result said "10 moved, 0
+remaining". The assistant told the user they were "in the keep group (senders you've corresponded
+with)". Asked why, it repeated that as fact. Asked to check, it ran 24 searches of Sent and the
+inbox, found no such mail, withdrew the claim, and offered another: a "prior customer
+relationship" the scan could see. No such rule exists. The `check` results had shown all three
+as automated mail from senders never written to, the whole time.
+
+Two causes in the app: `check` reads the inbox live while the clean-up reads a stored scan, and
+the `trash` result gave the model nothing true to explain a leftover with.
+
+**Now:**
+
+- On the inbox, `overview`, `senders`, `preview` and `trash` read the inbox again first when the
+  stored scan is more than five minutes old (or follows an undo), for inboxes of up to 5,000
+  letters. The result says so (`scanRefreshed`).
+- A bigger inbox and the archive are not read again by themselves (minutes, not seconds).
+- Every `preview` and `trash` result says when the scan was made, in local time, and — when it is
+  older than five minutes — that letters which arrived since are in no group: not sorted, not
+  counted, not moved, and not "kept".
+- A `trash` result says what the scan still lists in that place, by group (`stillIn`).
+- The prompt tells the model never to explain from memory why a letter stayed: the result says
+  it, `preview` with `sender` says where one sender stands, and otherwise the answer is "I do not
+  know", with an offer to scan again.
+
+Measured on the real inbox afterwards: `preview` read 1,077 letters again in 4.7 s and counted
+the three leftover promotions (and one that had arrived since) in the remove group.
+
+What this does not fix: the model can still explain a result wrongly. The rule above is an
+instruction, not something the app enforces.
+
+Tests: `test/mailTidy.test.js` (37).
