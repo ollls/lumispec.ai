@@ -674,3 +674,39 @@ prompt has a third answer, **Ask the assistant**: a box for the instruction, a *
 Checked in Chrome with the local model: a misspelling typed into the box, then "sign it as Sam
 instead of the placeholder" → new prompt with the signature changed and the misspelling kept; the
 **Spell check** suggestion → the misspelling corrected; "Don't save" → nothing saved.
+
+## "Check my mail", 2026-11-29
+
+**What happened.** "check my emails" in a new chat made the model call `list` with a limit of 15.
+The answer read well, and it was fragile in four ways: the one letter from a person was 14th of
+15 behind that morning's promotions (two more and it would have been gone without a word); read
+and unread letters were mixed and no unread count was given; the tool returned UTC and the model
+converted two times to local time and left that letter's as it was; and who is a person was the
+model's guess from names and subjects.
+
+**Now**, with the reading switch on, `mail { action: "check", hours? }`:
+
+- Counts first: letters and unread letters in the inbox, and how many arrived in the period
+  (24 hours unless `hours` says otherwise, at most 168).
+- The whole period is looked at, up to the newest 300 letters, so the number of promotions does
+  not decide whether a personal letter is seen.
+- Each letter is sorted by the clean-up's marks (`kindOf()`): from a person (no machine mark, and
+  someone you have written to, a personal mail address, or yourself), from an unknown sender (no
+  machine mark, never written to), automated from a sender you have written to, or automated.
+- The first three groups are listed letter by letter with sender, subject, local time and unread
+  flag; automated mail is a count with its senders, most letters first.
+- Times are given in the time zone of the machine the app runs on (`when`), also in `list` and
+  `search` rows now.
+- Read-only like the other reading actions: senders, subjects, flags and a few headers. No letter
+  is opened or marked read.
+
+Measured on the real inbox: 3.3 s; 1,083 letters, 37 unread, 14 arrived in 24 hours — 1 from a
+person, 13 automated. In a new chat with the local model: one call, the answer in 12 s in that
+order, the personal letter at "Sun, Nov 29, 2:00 AM".
+
+Limits: the sorting rule can be wrong about a letter (a company writing from a plain address
+shows as "unknown sender", which is why that group is listed in full). Unread letters older than
+the period are only counted. A period with more than 300 letters is cut to the newest 300 and
+the answer says so. What the model writes from the result is still the model's.
+
+Tests: `test/mailCheck.test.js`.

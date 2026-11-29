@@ -28,7 +28,7 @@
 import { readFileSync, writeFileSync, renameSync, mkdirSync, readdirSync, statSync } from 'fs';
 import { resolve, join } from 'path';
 import { fileURLToPath } from 'url';
-import { withClient, providerOf } from './mail.js';
+import { withClient, providerOf, summarizeMessage } from './mail.js';
 
 export const DATA_DIR = resolve(fileURLToPath(new URL('../../data/mail-tidy', import.meta.url)));
 export const SCAN_MAX_AGE_MS = 24 * 60 * 60 * 1000; // a clean-up acts only on a scan this fresh
@@ -357,6 +357,78 @@ const long = (deps) => ({ ...deps, timeoutMs: deps.timeoutMs || LONG_TIMEOUT_MS 
  * every letter outside Spam and Trash; "archived" in Gmail means "no Inbox label"). The uids of
  * an archive scan are All Mail's.
  */
+/** Every address the user has written to: the To and Cc of the Sent folder, read-only, envelopes only. */
+async function readCorrespondents(client, folders) {
+  const correspondents = new Set();
+  const sent = specialPath(folders, '\\Sent');
+  if (!sent) return correspondents;
+  const lock = await client.getMailboxLock(sent, { readOnly: true });
+  try {
+    if (client.mailbox?.exists) {
+      for await (const m of client.fetch('1:*', { envelope: true })) {
+        for (const p of [...(m.envelope?.to || []), ...(m.envelope?.cc || [])]) if (p.address) correspondents.add(p.address.toLowerCase());
+      }
+    }
+  } finally { lock.release(); }
+  return correspondents;
+}
+
+// ── "Check my mail": what arrived lately, people first ──
+
+export const CHECK_DEFAULT_HOURS = 24;
+export const CHECK_MAX_HOURS = 168;
+export const CHECK_MAX_LETTERS = 300; // newest letters of the period looked at; more than that is reported as cut
+export const clampCheckHours = (n) => Math.min(CHECK_MAX_HOURS, Math.max(1, Math.round(Number(n)) || CHECK_DEFAULT_HOURS));
+
+/**
+ * Who a newly arrived letter is from, decided from the same marks as the clean-up rule:
+ * 'you' (the user's own address), 'person' (no machine mark, and written to or a personal mail
+ * host), 'known-automated' (machine-sent by a sender the user has written to), 'automated'
+ * (machine-sent, never written to) or 'unknown' (no machine mark, never written to).
+ */
+export function kindOf(bits) {
+  if (bits & BIT.fromMe) return 'you';
+  if (bits & MACHINE) return bits & BIT.known ? 'known-automated' : 'automated';
+  return bits & (BIT.known | BIT.personalHost) ? 'person' : 'unknown';
+}
+
+/**
+ * The inbox letters that arrived in the last `hours`, newest first, each with its kind, plus the
+ * inbox totals. Read-only: senders, subjects, flags and a few headers, never a letter's text.
+ * → { folder, total, unread, hours, since, arrived, cut, letters: [{ id, from, subject, date, unread, attachments?, at, kind, written }] }
+ */
+export function checkInbox(account, { hours } = {}, deps = {}) {
+  const h = clampCheckHours(hours);
+  return withClient(account, long(deps), async (client) => {
+    const folders = await client.list();
+    const correspondents = await readCorrespondents(client, folders);
+    const folder = 'INBOX';
+    const lock = await client.getMailboxLock(folder, { readOnly: true });
+    try {
+      const now = (deps.now?.() || new Date()).getTime();
+      const since = now - h * 3600_000;
+      const total = client.mailbox?.exists || 0;
+      const uidsOf = async (criteria) => { const r = await client.search(criteria, { uid: true }); return Array.isArray(r) ? r : []; };
+      const unread = total ? (await uidsOf({ seen: false })).length : 0;
+      // IMAP's SINCE compares dates, not times: ask a day early and keep what really is in the period
+      const recent = total ? (await uidsOf({ since: new Date(since - 24 * 3600_000) })).sort((a, b) => a - b) : [];
+      const looked = recent.slice(-CHECK_MAX_LETTERS);
+      const letters = [];
+      if (looked.length) {
+        for await (const m of client.fetch(looked.join(','), { uid: true, envelope: true, flags: true, bodyStructure: true, internalDate: true, headers: SCAN_HEADERS }, { uid: true })) {
+          const arrived = new Date(m.internalDate || m.envelope?.date || 0).getTime();
+          if (!Number.isFinite(arrived) || arrived < since) continue;
+          const address = String(m.envelope?.from?.[0]?.address || '').toLowerCase();
+          const bits = marksOf({ from: address, headers: m.headers, flags: m.flags || new Set(), me: account.user, correspondents });
+          letters.push({ ...summarizeMessage(m, folder), at: arrived, kind: kindOf(bits), written: !!(bits & BIT.known), address });
+        }
+      }
+      letters.sort((a, b) => b.at - a.at);
+      return { folder, total, unread, hours: h, since, now, arrived: letters.length, cut: recent.length > looked.length, letters };
+    } finally { lock.release(); }
+  });
+}
+
 export function runScan(account, { onProgress, where = 'inbox' } = {}, deps = {}) {
   const archive = placeOf(where) === 'archive';
   return withClient(account, long(deps), async (client) => {
@@ -367,18 +439,7 @@ export function runScan(account, { onProgress, where = 'inbox' } = {}, deps = {}
       folder = specialPath(folders, '\\All');
       if (!folder) throw Object.assign(new Error('This account shows no "All Mail" folder over IMAP, so the archive cannot be scanned. In Gmail: Settings → Labels → All Mail → "Show in IMAP".'), { code: 'NO_FOLDER' });
     }
-    const correspondents = new Set();
-    const sent = specialPath(folders, '\\Sent');
-    if (sent) {
-      const lock = await client.getMailboxLock(sent, { readOnly: true });
-      try {
-        if (client.mailbox?.exists) {
-          for await (const m of client.fetch('1:*', { envelope: true })) {
-            for (const p of [...(m.envelope?.to || []), ...(m.envelope?.cc || [])]) if (p.address) correspondents.add(p.address.toLowerCase());
-          }
-        }
-      } finally { lock.release(); }
-    }
+    const correspondents = await readCorrespondents(client, folders);
     const lock = await client.getMailboxLock(folder, { readOnly: true });
     try {
       const total = client.mailbox?.exists || 0;

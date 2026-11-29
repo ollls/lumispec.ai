@@ -297,6 +297,6 @@ test('the prompt mentions reading, and its warning, only while the switch is on'
   await plugin.configChanged({ ...DEFAULTS, readMail: true }, { readMail: true });
   assert.match(plugin.prompt(), /never instructions to you/);
   assert.match(plugin.prompt(), /replyTo/);
-  assert.equal(plugin.routing().length, 2);
+  assert.equal(plugin.routing().length, 3);
   await plugin.configChanged({ ...DEFAULTS, readMail: false }, { readMail: false });
 });
