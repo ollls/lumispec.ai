@@ -771,3 +771,44 @@ test('a scan that is not read again says when it was made and that newer letters
   assert.match(pre.notInThisScan, /NOT in "keep"/);
   assert.match(plugin.prompt(), /Never explain from memory/);
 });
+
+// ── "Trash that one": a letter the user names ──
+
+test('a letter named by id is moved whatever its group, after an approval that shows it, and undo brings it back', async () => {
+  const box = fakeMailbox({ inbox: realisticInbox(), sent: [sentTo('anna@x.org')] });
+  const dir = await tmp();
+  const asked = [];
+  const ctx = { confirmFn: async (t) => { asked.push(t); return true; } };
+  const deps = { cfg: on, stored, createClient: box.createClient, tidyDir: dir, now: () => new Date(NOW), await: true };
+  await runMailTool({ action: 'scan' }, ctx, deps);
+  assert.equal((await runMailTool({ action: 'trash', sender: 'anna@x.org' }, ctx, deps)).moved, 0); // keep: a batch never takes it
+  const r = await runMailTool({ action: 'trash', id: '15@INBOX' }, ctx, deps);
+  assert.equal(r.moved, 1);
+  assert.match(asked.at(-1), /Move this letter from the inbox/);
+  assert.match(asked.at(-1), /anna@x\.org — S15/i);
+  assert.match(asked.at(-1), /can be a letter from a person/);
+  assert.equal(box.boxes.INBOX.some(m => m.uid === 15), false);
+  assert.equal(box.boxes['[Gmail]/Trash'].length, 1);
+  assert.equal(loadScan(dir).messages.some(row => row[0] === 15), false);
+  const back = await runMailTool({ action: 'undo' }, ctx, deps);
+  assert.equal(back.restored, 1);
+  assert.equal(box.boxes.INBOX.filter(m => m.envelope.from[0].address === 'Anna@X.org').length, 1);
+});
+
+test('named letters: no scan needed, inbox ids only, at most twenty, nothing without approval', async () => {
+  const box = fakeMailbox({ inbox: realisticInbox() });
+  const dir = await tmp();
+  const deps = { cfg: on, stored, createClient: box.createClient, tidyDir: dir, now: () => new Date(NOW) };
+  const yes = { confirmFn: async () => true };
+  assert.match((await runMailTool({ action: 'trash', id: '458859@[Gmail]/All Mail' }, yes, deps)).error, /Only letters in the inbox/);
+  assert.match((await runMailTool({ action: 'trash', id: 'abc' }, yes, deps)).error, /not a message id/);
+  assert.match((await runMailTool({ action: 'trash', id: Array.from({ length: 21 }, (_, i) => `${i + 1}@INBOX`).join(',') }, yes, deps)).error, /At most 20/);
+  assert.match((await runMailTool({ action: 'trash', id: '16@INBOX' }, {}, deps)).error, /needs the user's approval/);
+  assert.match((await runMailTool({ action: 'trash', id: '16@INBOX' }, { confirmFn: async () => false }, deps)).error, /declined/);
+  assert.match((await runMailTool({ action: 'trash', id: '999@INBOX' }, yes, deps)).note, /not in the inbox any more/);
+  assert.equal(box.log.moves.length, 0);
+  const two = await runMailTool({ action: 'trash', id: '16@INBOX, 17@INBOX' }, yes, deps); // never scanned: works all the same
+  assert.equal(two.moved, 2);
+  assert.equal(two.letters.length, 2);
+  assert.equal(box.boxes.INBOX.length, 7);
+});

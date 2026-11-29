@@ -746,3 +746,31 @@ What this does not fix: the model can still explain a result wrongly. The rule a
 instruction, not something the app enforces.
 
 Tests: `test/mailTidy.test.js` (37).
+
+## "Trash that one", 2026-11-29
+
+After `check`, the user said of the one personal letter: "trash it, I read it already". The
+assistant answered that the keep group is never moved and the tool cannot address one letter:
+true to the rule, and no help. The rule exists to keep a *batch* away from personal mail; a
+letter the user names is their own decision.
+
+- `trash` with `id` moves the named inbox letters (1 to 20 ids, from `check` or `list`), whatever
+  group they are in. No scan is needed.
+- The approval prompt lists each letter by sender and subject and says the clean-up rule does not
+  apply. Autorun does not skip it.
+- The move is logged like a batch, so `undo` restores it; nothing is deleted for good.
+- Inbox ids only. A letter moved by its All Mail id would come back from an undo archived rather
+  than in the inbox, so those ids are refused with a pointer to `check` / `list`.
+- The prompt limits this to letters the user pointed at: never the assistant's own pick, never as
+  a way to do "all of …".
+
+Run against the tests' fake mailbox only.
+
+The rest of that conversation (check → read one newsletter → "drop all AD robo mails" → check)
+went as intended: the inbox was read again before the batch, so the five automated letters,
+three of them newer than the stored scan, all went. Asked how the keep group is built, the
+assistant read `mailTidy.js` with the source tools and described the rule correctly, though it
+missed that the steps now read the inbox again (that part is in `plugin-mail.js`); a prompt line
+now says so.
+
+Tests: `test/mailTidy.test.js` (39).
