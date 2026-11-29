@@ -839,3 +839,17 @@ The picture is not kept with the conversation, so a pinned chat or an Obsidian e
 dead link.
 
 Tests: `test/mailPicture.test.js`.
+
+## Two steps in one round, 2026-11-29
+
+"check my mail" showed three automated letters; "drop bots letters" moved nothing. The model had
+asked for `senders` and `trash` in the same round. Both run at once: `senders` started the
+automatic re-read of the inbox, and `trash`, arriving a moment later, found a scan running and
+answered "The scan is still running… do not call again right away". The re-read finished three
+seconds later. The assistant told the user to wait a minute or two and ask again.
+
+Now a clean-up step that finds the inbox being read again waits for it (an ordinary inbox, the
+same 5,000-letter limit) and then carries on: the approval prompt appears in that same turn. A
+first scan, a big inbox and the archive still answer "scanning", because those take minutes.
+
+Tests: `test/mailTidy.test.js` (40).

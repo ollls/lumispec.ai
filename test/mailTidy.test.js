@@ -812,3 +812,21 @@ test('named letters: no scan needed, inbox ids only, at most twenty, nothing wit
   assert.equal(two.letters.length, 2);
   assert.equal(box.boxes.INBOX.length, 7);
 });
+
+test('two steps asked for in one round: the second waits for the re-read the first started, and the batch moves', async () => {
+  const box = fakeMailbox({ inbox: realisticInbox() });
+  const dir = await tmp();
+  const ctx = { confirmFn: async () => true };
+  const base = { cfg: on, stored, createClient: box.createClient, tidyDir: dir, timeZone: 'UTC' };
+  await runMailTool({ action: 'scan' }, ctx, { ...base, now: () => new Date(NOW), await: true });
+  box.boxes.INBOX.push(letter(61, 'deals@outdoor.com', { headers: LIST, daysAgo: 0 }));
+  const later = { ...base, now: () => new Date(NOW + 30 * 60000) };
+  const [senders, moved] = await Promise.all([
+    runMailTool({ action: 'senders', group: 'remove' }, ctx, later),
+    runMailTool({ action: 'trash' }, ctx, later),
+  ]);
+  assert.equal(senders.scanning, undefined);
+  assert.equal(moved.scanning, undefined);
+  assert.ok(moved.moved > 0);
+  assert.equal(box.boxes.INBOX.some(m => m.uid === 61), false); // the newcomer went too
+});

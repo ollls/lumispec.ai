@@ -207,7 +207,19 @@ async function runTidyAction(action, args, acct, cfg, context, deps) {
     if (job.error) return { error: job.error };
     if (job.running) return { scanning: true, progress: scanProgress(job), note: 'A scan takes one to two minutes (a large archive: three or four) and reads no letter text. Tell the user it is running; call "overview" when they ask again.' };
   }
-  if (state.scan?.running) return { scanning: true, progress: scanProgress(state.scan), note: 'The scan is still running. Tell the user; do not call again right away.' };
+  if (state.scan?.running) {
+    // A step that finds the inbox being read again waits for it instead of answering "still
+    // scanning": the re-read of an ordinary inbox takes seconds. 2026-11-29: the model called
+    // "senders" and "trash" in one round; the first started the re-read, the second was told a
+    // scan was running, and the user was asked to wait "a minute or two" for a scan that ended
+    // three seconds later — nothing was moved.
+    const job = state.scan;
+    const known = tidy.loadScan(dir, 'inbox');
+    const quick = job.where === 'inbox' && where === 'inbox' && REFRESHING.has(action) && known && known.messages.length <= AUTO_RESCAN_MAX_LETTERS;
+    if (!quick) return { scanning: true, progress: scanProgress(job), note: 'The scan is still running. Tell the user; do not call again right away.' };
+    await job.promise;
+    if (job.error) return { error: `The inbox could not be read again before this step: ${job.error}` };
+  }
 
   let scan = tidy.loadScan(dir, where);
   const zone = zoneOf(deps);
