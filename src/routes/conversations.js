@@ -143,8 +143,8 @@ router.post('/:id/compact', async (req, res) => {
 
 // Confirm/deny a pending command
 router.post('/:id/confirm', (req, res) => {
-  const { approved, values } = req.body || {};
-  const resolved = resolveConfirmation(req.params.id, !!approved, values);
+  const { approved, values, revise } = req.body || {};
+  const resolved = resolveConfirmation(req.params.id, !!approved, values, revise);
   if (!resolved) return res.status(404).json({ error: 'No pending confirmation' });
   res.json({ ok: true });
 });

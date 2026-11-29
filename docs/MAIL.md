@@ -654,3 +654,23 @@ use it.
 
 Checked in Chrome with the local model: the boxes, Enter, and "Don't save". Saving an edited
 letter has run only in the tests (`test/mail.test.js`, `test/confirmEdit.test.js`).
+
+### Asking the assistant for another version
+
+Editing by hand is not always what is wanted ("spell check", "rephrase", "make it shorter"). The
+prompt has a third answer, **Ask the assistant**: a box for the instruction, a **Rewrite** button
+(Enter works too) and four suggestions (Spell check, Shorter, More formal, Friendlier).
+
+- Nothing is saved. The tool answers the model with the instruction (`changesRequested`) and the
+  subject and text as they stand in the boxes (`currentSubject`, `currentText`), so edits the user
+  made by hand are the starting point, not the model's first version.
+- The model applies the change and calls `draft` again; the user gets a new prompt and can save,
+  decline, edit or ask again. Each round is one tool call of the same turn.
+- It is the same assistant in the same conversation, so it still knows the letter being answered.
+  An in-place rewrite by a separate request was considered and not built: it would run a second
+  completion on the slot the waiting turn holds.
+- Whether the model changes only what was asked is up to the model. In the run below it did.
+
+Checked in Chrome with the local model: a misspelling typed into the box, then "sign it as Sam
+instead of the placeholder" → new prompt with the signature changed and the misspelling kept; the
+**Spell check** suggestion → the misspelling corrected; "Don't save" → nothing saved.

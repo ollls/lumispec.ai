@@ -395,3 +395,19 @@ test('draft: approved unchanged is not reported as edited; an emptied letter and
   assert.match((await run({ approved: false, values: null })).error, /declined/);
   assert.equal(appended.length, 1);
 });
+
+test('draft: "ask the assistant" saves nothing and hands the instruction and the current text back', async () => {
+  const { createClient, log: { appended } } = fakeClient();
+  const asked = [];
+  const ctx = { confirmFn: async (text, options) => { asked.push(options); return { approved: false, values: { subject: 'Friday', body: 'Hi Anna,\nmy own frist line.' }, revise: 'spell check' }; } };
+  const r = await runMailTool({ action: 'draft', to: 'anna@x.org', subject: 'Friday', body: 'Dear Anna.' }, ctx, { cfg, stored, createClient });
+  assert.equal(asked[0].edit.revise.label, 'Ask the assistant');
+  assert.ok(asked[0].edit.revise.suggestions.includes('Spell check'));
+  assert.equal(r.saved, false);
+  assert.equal(r.error, undefined);                       // not a failure: the model is to try again
+  assert.equal(r.changesRequested, 'spell check');
+  assert.equal(r.currentText, 'Hi Anna,\nmy own frist line.'); // the user's own edit, not the model's first text
+  assert.match(r.note, /call draft again/);
+  assert.equal(appended.length, 0);
+  assert.match(loggable(r).currentText, /not logged/);
+});

@@ -1928,13 +1928,61 @@ function buildConfirmEdit(edit) {
     el.appendChild(box);
     boxes.push({ key: f.key, box, original: f.value || '' });
   }
+  // A third answer: say what the assistant should change and get a new version to approve.
+  let onRevise = null;
+  if (edit.revise) {
+    const label = document.createElement('label');
+    label.textContent = edit.revise.label || 'Ask for changes';
+    label.style.cssText = 'color:#a1a1aa;padding-top:5px';
+    const cell = document.createElement('div');
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;gap:6px';
+    const ask = document.createElement('input');
+    ask.type = 'text';
+    ask.placeholder = edit.revise.placeholder || '';
+    ask.maxLength = 1000;
+    ask.setAttribute('aria-label', edit.revise.label || 'Ask for changes');
+    ask.style.cssText = 'flex:1;min-width:0;background:#18181b;color:#e4e4e7;border:1px solid #3f3f46;border-radius:6px;padding:5px 8px;font:inherit;font-size:13px';
+    const go = document.createElement('button');
+    go.type = 'button';
+    go.textContent = 'Rewrite';
+    go.title = 'The assistant changes the letter as you say and shows it again. Nothing is saved yet.';
+    go.style.cssText = 'padding:4px 12px;border:1px solid #3f3f46;border-radius:6px;color:#93c5fd;font-weight:500;white-space:nowrap';
+    const send = (text) => { const t = (text || '').trim(); if (t && onRevise) onRevise(t); else ask.focus(); };
+    go.addEventListener('click', () => send(ask.value));
+    ask.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); send(ask.value); } });
+    row.appendChild(ask); row.appendChild(go);
+    cell.appendChild(row);
+    if ((edit.revise.suggestions || []).length) {
+      const chips = document.createElement('div');
+      chips.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin-top:6px';
+      for (const s of edit.revise.suggestions) {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.textContent = s;
+        chip.style.cssText = 'padding:2px 10px;border:1px solid #3f3f46;border-radius:999px;color:#a1a1aa;font-size:12px';
+        chip.addEventListener('click', () => send(s));
+        chips.appendChild(chip);
+      }
+      cell.appendChild(chips);
+    }
+    const id = 'confirm-ask-' + Math.random().toString(36).slice(2, 9);
+    ask.id = id; label.htmlFor = id;
+    el.appendChild(label);
+    el.appendChild(cell);
+    boxes.revise = cell;
+  }
   return {
     el,
+    set onRevise(fn) { onRevise = fn; },
     approveLabel: edit.approveLabel || 'Approve',
     denyLabel: edit.denyLabel || 'Deny',
     values: () => Object.fromEntries(boxes.map(b => [b.key, b.box.value])),
     changed: () => boxes.some(b => b.box.value !== b.original),
-    lock: () => boxes.forEach(b => { b.box.readOnly = true; b.box.style.opacity = '0.75'; }),
+    lock: () => {
+      boxes.forEach(b => { b.box.readOnly = true; b.box.style.opacity = '0.75'; });
+      if (boxes.revise) boxes.revise.querySelectorAll('input, button').forEach(n => { n.disabled = true; n.style.opacity = '0.5'; });
+    },
   };
 }
 
@@ -2221,20 +2269,25 @@ async function sendMessage(content, images, { sessionInit = false } = {}) {
 
               const approveBtn = confirmDiv.querySelector('.cmd-approve');
               const denyBtn = confirmDiv.querySelector('.cmd-deny');
-              const respond = async (approved) => {
+              let answered = false;
+              const respond = async (approved, revise) => {
+                if (answered) return;
+                answered = true;
                 document.removeEventListener('keydown', onEnter);
                 approveBtn.disabled = true;
                 denyBtn.disabled = true;
                 const values = editForm ? editForm.values() : undefined;
                 if (editForm) editForm.lock();
-                const done = editForm ? (approved ? (editForm.changed() ? 'Approved with your changes' : 'Approved') : 'Not saved') : (approved ? 'Approved' : 'Denied');
-                confirmDiv.querySelector('.flex').innerHTML = `<span class="${approved ? 'text-green-400' : 'text-red-400'}">${done}</span>`;
+                const done = revise ? 'Asked the assistant: ' + revise.replace(/&/g, '&amp;').replace(/</g, '&lt;')
+                  : editForm ? (approved ? (editForm.changed() ? 'Approved with your changes' : 'Approved') : 'Not saved') : (approved ? 'Approved' : 'Denied');
+                confirmDiv.querySelector('.flex').innerHTML = `<span class="${revise ? 'text-blue-300' : approved ? 'text-green-400' : 'text-red-400'}">${done}</span>`;
                 await fetch(`/api/conversations/${convId}/confirm`, {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify(editForm && approved ? { approved, values } : { approved }),
+                  body: JSON.stringify(revise ? { approved: false, values, revise } : editForm && approved ? { approved, values } : { approved }),
                 });
               };
+              if (editForm) editForm.onRevise = (text) => respond(false, text);
               approveBtn.addEventListener('click', () => respond(true));
               denyBtn.addEventListener('click', () => respond(false));
               const onEnter = (e) => {
@@ -2631,14 +2684,15 @@ async function sendTasks(tasks, displayText) {
               btnRow.appendChild(denyBtn);
               confirmDiv.appendChild(btnRow);
               currentSection.section.insertBefore(confirmDiv, currentSection.contentSpan);
-              const respond = async (approved) => {
+              const respond = async (approved, revise) => {
                 await fetch(`/api/conversations/${convId}/confirm`, {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify(editForm && approved ? { approved, values: editForm.values() } : { approved }),
+                  body: JSON.stringify(revise ? { approved: false, values: editForm.values(), revise } : editForm && approved ? { approved, values: editForm.values() } : { approved }),
                 });
                 confirmDiv.remove();
               };
+              if (editForm) editForm.onRevise = (text) => respond(false, text);
               approveBtn.addEventListener('click', () => respond(true));
               denyBtn.addEventListener('click', () => respond(false));
             }

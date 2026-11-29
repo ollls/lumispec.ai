@@ -41,3 +41,18 @@ test('the page receives only well-formed fields', () => {
   assert.equal(normalizeEdit({ fields: [] }), null);
   assert.equal(normalizeEdit(null), null);
 });
+
+test('a prompt that offers "revise" can be answered with what the assistant should change', async () => {
+  const withRevise = { ...edit, revise: { label: 'Ask the assistant', suggestions: ['Spell check', 7, 'Shorter'] } };
+  assert.deepEqual(confirmPayload('t', { edit: withRevise }).edit.revise, { label: 'Ask the assistant', placeholder: '', suggestions: ['Spell check', 'Shorter'] });
+  const p = requestConfirmation('c-rev', 't', { edit: withRevise });
+  resolveConfirmation('c-rev', false, { subject: 'Hi', body: 'my own edit' }, '  spell\n check  ');
+  assert.deepEqual(await p, { approved: false, values: { subject: 'Hi', body: 'my own edit' }, revise: 'spell check' });
+  // an approval wins over a stray instruction; a prompt without "revise" ignores one
+  const a = requestConfirmation('c-rev2', 't', { edit: withRevise });
+  resolveConfirmation('c-rev2', true, { subject: 'S', body: 'B' }, 'shorter');
+  assert.deepEqual(await a, { approved: true, values: { subject: 'S', body: 'B' } });
+  const n = requestConfirmation('c-rev3', 't', { edit });
+  resolveConfirmation('c-rev3', false, { subject: 'S', body: 'B' }, 'shorter');
+  assert.deepEqual(await n, { approved: false, values: null });
+});

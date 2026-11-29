@@ -728,8 +728,16 @@ export function normalizeEdit(edit) {
     .map(f => ({ key: f.key, label: String(f.label ?? f.key).slice(0, 80), value: String(f.value ?? '').slice(0, MAX_EDIT_VALUE_CHARS), ...(f.multiline ? { multiline: true } : {}) }));
   if (!fields.length) return null;
   const label = (v) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 40) : undefined);
-  return { fields, ...(typeof edit.intro === 'string' ? { intro: edit.intro } : {}), ...(label(edit.approveLabel) ? { approveLabel: label(edit.approveLabel) } : {}), ...(label(edit.denyLabel) ? { denyLabel: label(edit.denyLabel) } : {}) };
+  // `revise`: a third answer — the user types what the assistant should change and gets a new version.
+  const revise = edit.revise ? {
+    label: label(edit.revise.label) || 'Ask for changes',
+    placeholder: String(edit.revise.placeholder ?? '').slice(0, 120),
+    suggestions: (Array.isArray(edit.revise.suggestions) ? edit.revise.suggestions : []).map(label).filter(Boolean).slice(0, 6),
+  } : null;
+  return { fields, ...(typeof edit.intro === 'string' ? { intro: edit.intro } : {}), ...(label(edit.approveLabel) ? { approveLabel: label(edit.approveLabel) } : {}), ...(label(edit.denyLabel) ? { denyLabel: label(edit.denyLabel) } : {}), ...(revise ? { revise } : {}) };
 }
+
+export const MAX_REVISE_CHARS = 1000;
 
 /** What the page receives as `confirm_command`: the text, and the editable fields when there are any. */
 export function confirmPayload(command, options) {
@@ -749,7 +757,9 @@ export function editedValues(edit, values) {
 
 /**
  * Resolves to true / false. With `options.edit` (see normalizeEdit) it resolves to
- * `{ approved, values, timedOut? }` instead, `values` being the fields as the user left them.
+ * `{ approved, values, timedOut? }` instead, `values` being the fields as the user left them —
+ * or, when the prompt offers `revise` and the user asked for a change, to
+ * `{ approved: false, values, revise: '<what they typed>' }`.
  */
 export function requestConfirmation(conversationId, command, options = {}) {
   const edit = normalizeEdit(options.edit);
@@ -772,13 +782,15 @@ export function requestConfirmation(conversationId, command, options = {}) {
   });
 }
 
-export function resolveConfirmation(conversationId, approved, values) {
+export function resolveConfirmation(conversationId, approved, values, revise) {
   const queue = pendingConfirmations.get(conversationId);
   if (!queue || queue.length === 0) return false;
   const entry = queue.shift();
   clearTimeout(entry.timer);
   if (queue.length === 0) pendingConfirmations.delete(conversationId);
-  entry.resolve(entry.edit ? { approved: !!approved, values: approved ? editedValues(entry.edit, values) : null } : approved);
+  const asked = entry.edit?.revise && !approved && typeof revise === 'string' ? revise.replace(/\s+/g, ' ').trim().slice(0, MAX_REVISE_CHARS) : '';
+  if (asked) entry.resolve({ approved: false, values: editedValues(entry.edit, values), revise: asked });
+  else entry.resolve(entry.edit ? { approved: !!approved, values: approved ? editedValues(entry.edit, values) : null } : approved);
   return true;
 }
 

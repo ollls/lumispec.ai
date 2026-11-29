@@ -320,6 +320,7 @@ async function runReadAction(action, args, acct, deps) {
 }
 
 const NOT_SET_UP = 'Mail is not set up: the mail address and an app password have to be entered on the Mail card (Plugins panel).';
+const REVISE_SUGGESTIONS = ['Spell check', 'Shorter', 'More formal', 'Friendlier'];
 const EDITED_TEXT_CHARS = 4000; // of a letter the user rewrote, handed back so the model knows what was saved
 const NOT_SENT = 'Not sent. It is in the Drafts folder — the user reviews and sends it from their mail program.';
 
@@ -425,8 +426,21 @@ export async function runMailTool(args = {}, context = {}, deps = {}) {
       approveLabel: 'Save to Drafts',
       denyLabel: 'Don\'t save',
       fields: [{ key: 'subject', label: 'Subject', value: subject }, { key: 'body', label: 'Letter', value: body, multiline: true }],
+      revise: { label: 'Ask the assistant', placeholder: 'What should change? e.g. spell check, shorter, mention I am away on Monday', suggestions: REVISE_SUGGESTIONS },
     },
   });
+  // The user asked for another version: nothing is saved, the model gets the instruction and the
+  // text as it stands in the boxes (their own edits included) and calls draft again.
+  if (answer?.revise) {
+    return {
+      saved: false,
+      changesRequested: answer.revise,
+      currentSubject: String(answer.values?.subject ?? subject).replace(/\s+/g, ' ').trim(),
+      currentText: String(answer.values?.body ?? body).replace(/\r\n?/g, '\n').trim().slice(0, mail.MAX_BODY_CHARS),
+      note: 'Nothing was saved. The user read the letter and asks for the change in "changesRequested". Apply it to "currentText" (it already holds any edits they made themselves — keep those) and call draft again with the same recipients'
+        + (reply ? ' and the same replyTo' : '') + '; they will be shown the new version. Change nothing they did not ask for, and do not answer in chat instead of calling draft.',
+    };
+  }
   if (answer?.timedOut) return { error: 'The user did not answer the approval prompt. No draft was saved; ask whether they still want it.' };
   if (!(answer === true || answer?.approved === true)) return { error: 'The user declined. No draft was saved.' };
   let edited = false;
@@ -471,9 +485,10 @@ export async function runMailTool(args = {}, context = {}, deps = {}) {
  * read. (A draft is the assistant's own text for the user and is logged like any tool argument.)
  */
 export function loggable(result) {
-  const { _markdown, letterText, savedText, ...rest } = result || {};
+  const { _markdown, letterText, savedText, currentText, ...rest } = result || {};
   return {
     ...rest,
+    ...(currentText === undefined ? {} : { currentText: `<${String(currentText).length} characters, not logged>` }),
     ...(letterText === undefined ? {} : { letterText: `<${String(letterText).length} characters, not logged>` }),
     ...(savedText === undefined ? {} : { savedText: `<${String(savedText).length} characters, not logged>` }),
   };
@@ -672,7 +687,7 @@ export default {
     '## Mail',
     '- "mail" with action "draft" saves a letter to the user\'s Drafts folder. It does NOT send, and no tool can send, delete or move mail: the user does that in their mail program.',
     '- Use it when the user asks for an email or letter to be composed, prepared or put in their mail. Write the full letter yourself in "body" as plain text (no markdown, no HTML); give "subject"; put recipients in "to" only when the user named an address — never guess or invent one, an empty "to" is fine.',
-    '- One call per letter. The user is shown the whole letter, can change the subject and the text right there, and approves it before it is saved; if they decline, ask what to change. A result with "editedByUser" means the saved letter is their wording, not yours.',
+    '- One call per letter. The user is shown the whole letter, can change the subject and the text right there, and approves it before it is saved; if they decline, ask what to change. A result with "editedByUser" means the saved letter is their wording, not yours. A result with "changesRequested" means they asked for another version from that prompt: apply exactly that change to "currentText" and call draft again at once.',
     '- Afterwards say it was saved to Drafts and is waiting to be sent by them. Never say it was sent. Do not repeat the whole letter in your answer — it is shown with the tool result.',
     '- A saved draft cannot be edited by you: a correction is a new draft, and you tell the user the earlier one is still in Drafts.',
     ...(cache.cfg.readMail ? [
