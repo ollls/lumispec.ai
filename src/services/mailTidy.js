@@ -25,10 +25,10 @@
 // Gmail empties Trash after 30 days — and every move is written to an operations log with the
 // letters' new uids in Trash, which is what `undo` moves back.
 
-import { readFileSync, writeFileSync, renameSync, mkdirSync, readdirSync } from 'fs';
+import { readFileSync, writeFileSync, renameSync, mkdirSync, readdirSync, statSync } from 'fs';
 import { resolve, join } from 'path';
 import { fileURLToPath } from 'url';
-import { withClient } from './mail.js';
+import { withClient, providerOf } from './mail.js';
 
 export const DATA_DIR = resolve(fileURLToPath(new URL('../../data/mail-tidy', import.meta.url)));
 export const SCAN_MAX_AGE_MS = 24 * 60 * 60 * 1000; // a clean-up acts only on a scan this fresh
@@ -42,7 +42,7 @@ export const clampBatch = (n) => Math.min(MAX_BATCH, Math.max(MIN_BATCH, Math.ro
 
 // ── Marks (pure) ──
 
-export const BIT = { list: 1, service: 2, robot: 4, answered: 8, starred: 16, unread: 32, known: 64, personalHost: 128, fromMe: 256 };
+export const BIT = { list: 1, service: 2, robot: 4, answered: 8, starred: 16, unread: 32, known: 64, personalHost: 128, fromMe: 256, labeled: 512 };
 const MACHINE = BIT.list | BIT.service | BIT.robot;
 
 export const SCAN_HEADERS = [
@@ -59,7 +59,7 @@ const ROBOT_RE = /(^|[._+-])(no-?reply|do-?not-?reply|donotreply|notifications?|
 const PERSONAL_HOST_RE = /@(?:(?:gmail|googlemail|yahoo|ymail|outlook|hotmail|live|msn|icloud|aol|proton|protonmail|gmx|yandex|rambler|fastmail|zoho)\.[a-z]{2,3}(?:\.[a-z]{2})?|mail\.ru|mail\.com|me\.com|mac\.com|pm\.me|i\.ua|meta\.ua|ukr\.net|hey\.com)$/;
 
 /** The marks of one letter, from its sender address, flags and the SCAN_HEADERS block. */
-export function marksOf({ from = '', headers = '', flags = new Set(), me = '', correspondents = new Set() }) {
+export function marksOf({ from = '', headers = '', flags = new Set(), me = '', correspondents = new Set(), labels = null }) {
   const address = String(from).toLowerCase();
   const h = `\n${String(headers).toLowerCase()}`;
   let bits = 0;
@@ -72,6 +72,7 @@ export function marksOf({ from = '', headers = '', flags = new Set(), me = '', c
   if (correspondents.has(address)) bits |= BIT.known;
   if (PERSONAL_HOST_RE.test(address)) bits |= BIT.personalHost;
   if (address && address === String(me).toLowerCase()) bits |= BIT.fromMe;
+  if (labels) for (const l of labels) if (!String(l).startsWith('\\')) { bits |= BIT.labeled; break; } // a label of the user's own, not \\Important and the like
   return bits;
 }
 
@@ -107,7 +108,8 @@ export function classify(bits) {
   // their company's mail system, or a shop that sends bulk — the rule cannot tell, so the user does.
   // (Audit of Trash 2026-11-29: 248 moved letters from 11 such senders, among them three people at
   // a home builder and a watchmaker's support desk.)
-  if ((bits & MACHINE) && (bits & BIT.known)) return 'review';
+  // The same for a machine-sent letter the user (or a filter of theirs) filed under a label.
+  if ((bits & MACHINE) && (bits & (BIT.known | BIT.labeled))) return 'review';
   if (bits & MACHINE) return 'remove';
   if (bits & (BIT.known | BIT.personalHost)) return 'keep';
   return 'review';
@@ -119,6 +121,7 @@ export function reasonOf(bits) {
   if (bits & BIT.answered) return 'you answered';
   if (bits & BIT.fromMe) return 'your own address';
   if ((bits & MACHINE) && (bits & BIT.known)) return 'machine-sent, but you have written to them';
+  if ((bits & MACHINE) && (bits & BIT.labeled)) return 'machine-sent, but filed under one of your labels';
   if (bits & BIT.list) return 'mailing list';
   if (bits & BIT.service) return 'sent through a bulk mail service';
   if (bits & BIT.robot) return 'automated address';
@@ -240,11 +243,11 @@ export function selectForRemoval(scan, { sender = '', except = '', olderThanDays
 }
 
 /** What the user is shown before anything moves. */
-export function removalApprovalText({ account, selection, samples = [], trash, note = '' }) {
+export function removalApprovalText({ account, selection, samples = [], trash, note = '', place = 'the inbox' }) {
   const top = selection.senders.slice(0, 12).map(([a, n]) => `  ${String(n).padStart(6)}  ${a}`);
   const more = selection.senders.length - 12;
   return [
-    `Move ${selection.uids.length.toLocaleString('en-US')} letters from the inbox of ${account} to "${trash}"?`,
+    `Move ${selection.uids.length.toLocaleString('en-US')} letters from ${place} of ${account} to "${trash}"?`,
     'Nothing is deleted for good: they stay in Trash (Gmail empties it after 30 days) and "undo" moves them back.',
     ...(selection.matched > selection.uids.length ? [`This is one batch; ${(selection.matched - selection.uids.length).toLocaleString('en-US')} more match and would need another approval.`] : []),
     ...(note ? [note] : []),
@@ -269,8 +272,28 @@ function writeJson(file, value) {
   renameSync(tmp, file);
 }
 
-export const loadScan = (dir = DATA_DIR) => readJson(join(dir, 'scan.json'), null);
-export const saveScan = (scan, dir = DATA_DIR) => writeJson(join(dir, 'scan.json'), scan);
+// Two scans are kept apart: the inbox, and the archive (letters that are in no inbox any more).
+export const PLACES = { inbox: { file: 'scan.json', name: 'the inbox' }, archive: { file: 'scan-archive.json', name: 'the archive' } };
+export const placeOf = (where) => (PLACES[where] ? where : 'inbox');
+
+// An archive scan is megabytes (111,689 letters on the user's account) and the card reads it on
+// every refresh: parsed once per change of the file.
+const scanCache = new Map();
+export function loadScan(dir = DATA_DIR, where = 'inbox') {
+  const file = join(dir, PLACES[placeOf(where)].file);
+  let mtime = 0;
+  try { mtime = statSync(file).mtimeMs; } catch { scanCache.delete(file); return null; }
+  const hit = scanCache.get(file);
+  if (hit && hit.mtime === mtime) return hit.scan;
+  const scan = readJson(file, null);
+  scanCache.set(file, { mtime, scan });
+  return scan;
+}
+export function saveScan(scan, dir = DATA_DIR) {
+  const file = join(dir, PLACES[placeOf(scan.where)].file);
+  writeJson(file, scan);
+  scanCache.delete(file);
+}
 
 export function saveOperation(op, dir = DATA_DIR) {
   // Numbered, so the newest is always the last by name even when two share a timestamp.
@@ -310,25 +333,40 @@ export function movedSoFar(user, dir = DATA_DIR) {
 export const markUndone = (op, at, dir = DATA_DIR) => writeJson(join(dir, `${op.id}.json`), { ...op, undoneAt: at });
 
 /** A scan is usable for a clean-up while it is of this account and under a day old. */
-export function scanProblem(scan, user, now = Date.now()) {
-  if (!scan) return 'The inbox has not been scanned yet. Run action "scan" first (it takes a minute or two).';
-  if (scan.user !== user) return 'The stored scan is of another mail account. Run action "scan" again.';
-  if (now - scan.at > SCAN_MAX_AGE_MS) return `The scan is from ${new Date(scan.at).toISOString().slice(0, 16).replace('T', ' ')} UTC, more than a day old. Run action "scan" again before removing anything.`;
+export function scanProblem(scan, user, now = Date.now(), where = 'inbox') {
+  const place = PLACES[placeOf(where)].name;
+  const how = where === 'archive' ? 'action "scan" with where "archive"' : 'action "scan"';
+  if (!scan) return `${place[0].toUpperCase()}${place.slice(1)} has not been scanned yet. Run ${how} first (it takes a minute or two).`;
+  if (scan.user !== user) return `The stored scan is of another mail account. Run ${how} again.`;
+  if (now - scan.at > SCAN_MAX_AGE_MS) return `The scan is from ${new Date(scan.at).toISOString().slice(0, 16).replace('T', ' ')} UTC, more than a day old. Run ${how} again before removing anything.`;
   return '';
 }
 
 // ── IMAP ──
 
 const specialPath = (folders, flag) => (folders.find(f => String(f.specialUse || '').toLowerCase() === flag.toLowerCase()) || {}).path;
+const NOT_ARCHIVED = new Set(['\\inbox', '\\sent', '\\draft', '\\drafts']);
 const long = (deps) => ({ ...deps, timeoutMs: deps.timeoutMs || LONG_TIMEOUT_MS });
 
 /**
- * Reads who the user has written to (Sent), then every inbox letter's sender, date, flags and
- * mark headers — never its text. Read-only. `onProgress(done, total)` per thousand letters.
+ * Reads who the user has written to (Sent), then every letter's sender, date, flags and mark
+ * headers — never its text. Read-only. `onProgress(done, total)` per thousand letters.
+ *
+ * `where: 'inbox'` reads INBOX. `where: 'archive'` reads the letters that are in no inbox any
+ * more: on Gmail, All Mail minus what still carries the Inbox, Sent or Draft label (All Mail is
+ * every letter outside Spam and Trash; "archived" in Gmail means "no Inbox label"). The uids of
+ * an archive scan are All Mail's.
  */
-export function runScan(account, { onProgress } = {}, deps = {}) {
+export function runScan(account, { onProgress, where = 'inbox' } = {}, deps = {}) {
+  const archive = placeOf(where) === 'archive';
   return withClient(account, long(deps), async (client) => {
     const folders = await client.list();
+    let folder = 'INBOX';
+    if (archive) {
+      if (providerOf(account.provider).archive !== 'all-mail') throw Object.assign(new Error('Cleaning up the archive is available for Gmail only.'), { code: 'NO_FOLDER' });
+      folder = specialPath(folders, '\\All');
+      if (!folder) throw Object.assign(new Error('This account shows no "All Mail" folder over IMAP, so the archive cannot be scanned. In Gmail: Settings → Labels → All Mail → "Show in IMAP".'), { code: 'NO_FOLDER' });
+    }
     const correspondents = new Set();
     const sent = specialPath(folders, '\\Sent');
     if (sent) {
@@ -341,33 +379,36 @@ export function runScan(account, { onProgress } = {}, deps = {}) {
         }
       } finally { lock.release(); }
     }
-    const lock = await client.getMailboxLock('INBOX', { readOnly: true });
+    const lock = await client.getMailboxLock(folder, { readOnly: true });
     try {
       const total = client.mailbox?.exists || 0;
       const senders = [];
       const index = new Map();
       const messages = [];
+      let seen = 0;
       if (total) {
-        for await (const m of client.fetch('1:*', { uid: true, envelope: true, flags: true, headers: SCAN_HEADERS })) {
+        for await (const m of client.fetch('1:*', { uid: true, envelope: true, flags: true, headers: SCAN_HEADERS, ...(archive ? { labels: true } : {}) })) {
+          seen++;
+          if (onProgress && seen % 1000 === 0) onProgress(seen, total);
+          if (archive && [...(m.labels || [])].some(l => NOT_ARCHIVED.has(String(l).toLowerCase()))) continue; // still in the inbox, or the user's own sent mail or draft
           const who = m.envelope?.from?.[0] || {};
           const address = String(who.address || '').toLowerCase();
           let i = index.get(address);
           if (i === undefined) { i = senders.length; index.set(address, i); senders.push({ address, name: String(who.name || '').replace(/\s+/g, ' ').trim().slice(0, 80) }); }
           const date = m.envelope?.date ? Math.floor(new Date(m.envelope.date).getTime() / 1000) : 0;
-          messages.push([m.uid, i, Number.isFinite(date) ? date : 0, marksOf({ from: address, headers: m.headers, flags: m.flags || new Set(), me: account.user, correspondents })]);
-          if (onProgress && messages.length % 1000 === 0) onProgress(messages.length, total);
+          messages.push([m.uid, i, Number.isFinite(date) ? date : 0, marksOf({ from: address, headers: m.headers, flags: m.flags || new Set(), me: account.user, correspondents, labels: archive ? m.labels : null })]);
         }
       }
-      return { at: (deps.now?.() || new Date()).getTime(), user: account.user, folder: 'INBOX', uidValidity: String(client.mailbox?.uidValidity ?? ''), correspondents: correspondents.size, senders, messages };
+      return { at: (deps.now?.() || new Date()).getTime(), user: account.user, where: archive ? 'archive' : 'inbox', folder, uidValidity: String(client.mailbox?.uidValidity ?? ''), correspondents: correspondents.size, senders, messages };
     } finally { lock.release(); }
   });
 }
 
 /** "sender — subject" of a few letters, for the approval prompt. Read-only. */
-export function sampleLines(account, uids, deps = {}) {
+export function sampleLines(account, uids, deps = {}, folder = 'INBOX') {
   if (!uids.length) return Promise.resolve([]);
   return withClient(account, deps, async (client) => {
-    const lock = await client.getMailboxLock('INBOX', { readOnly: true });
+    const lock = await client.getMailboxLock(folder, { readOnly: true });
     try {
       const lines = [];
       for await (const m of client.fetch(uids.join(','), { uid: true, envelope: true }, { uid: true })) {
@@ -389,14 +430,14 @@ export function sampleLines(account, uids, deps = {}) {
  * connection drops or the time limit ends the job mid-batch, this function throws and those
  * calls are the only record of the chunks already in Trash.
  */
-export function moveToTrash(account, { uids, uidValidity, onStart, onMoved }, deps = {}) {
+export function moveToTrash(account, { uids, uidValidity, onStart, onMoved, folder = 'INBOX' }, deps = {}) {
   return withClient(account, long(deps), async (client) => {
     const trash = specialPath(await client.list(), '\\Trash');
     if (!trash) throw Object.assign(new Error('This account has no Trash folder; nothing was moved.'), { code: 'NO_FOLDER' });
-    const lock = await client.getMailboxLock('INBOX');
+    const lock = await client.getMailboxLock(folder);
     try {
       if (uidValidity && String(client.mailbox?.uidValidity ?? '') !== String(uidValidity)) {
-        throw Object.assign(new Error('The inbox was rebuilt by the mail server since the scan; nothing was moved. Scan again.'), { code: 'NO_FOLDER' });
+        throw Object.assign(new Error(`${folder === 'INBOX' ? 'The inbox' : `"${folder}"`} was rebuilt by the mail server since the scan; nothing was moved. Scan again.`), { code: 'NO_FOLDER' });
       }
       let trashUidValidity = '';
       try { trashUidValidity = String((await client.status?.(trash, { uidValidity: true }))?.uidValidity ?? ''); } catch { /* undo then goes without the check */ }
@@ -428,7 +469,7 @@ export function moveToTrash(account, { uids, uidValidity, onStart, onMoved }, de
   });
 }
 
-/** Moves an operation's letters back from Trash to the inbox. → { restored } */
+/** Moves an operation's letters back from Trash to where they came from (the inbox, or All Mail for an archive clean-up). → { restored } */
 export function restoreFromTrash(account, op, deps = {}) {
   return withClient(account, long(deps), async (client) => {
     const lock = await client.getMailboxLock(op.trash);
@@ -440,7 +481,7 @@ export function restoreFromTrash(account, op, deps = {}) {
       let restored = 0;
       const uids = op.moved.map(pair => pair[1]);
       for (let i = 0; i < uids.length; i += MOVE_CHUNK) {
-        const res = await client.messageMove(uids.slice(i, i + MOVE_CHUNK), 'INBOX', { uid: true });
+        const res = await client.messageMove(uids.slice(i, i + MOVE_CHUNK), op.from || 'INBOX', { uid: true });
         restored += res?.uidMap ? res.uidMap.size : 0;
       }
       return { restored };

@@ -21,6 +21,7 @@ export const PROVIDERS = {
     passwordHelp: 'https://myaccount.google.com/apppasswords',
     passwordShape: /^[a-z]{16}$/,   // what Google issues; anything else is some other password
     search: 'gmraw',                // queries are Gmail's own search syntax (X-GM-RAW)
+    archive: 'all-mail',            // archived letters are All Mail minus the Inbox / Sent / Draft labels
   },
 };
 

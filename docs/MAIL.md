@@ -541,3 +541,41 @@ dropping the keep list moves 120 letters from "keep" to "review" and none to "re
 Not run against Gmail: a `trash` with `sender` that takes review letters, and `except`.
 
 Tests: `test/mailTidy.test.js` (27).
+
+## Archive clean-up, 2026-11-29
+
+Asked for by the user once the inbox was done: the same clean-up for archived mail.
+
+**What "archive" is.** In Gmail an archived letter is one without the Inbox label. Over IMAP that
+is `[Gmail]/All Mail` (every letter outside Spam and Trash) minus the letters labelled `\Inbox`,
+`\Sent` or `\Draft`. Measured read-only on the user's account: All Mail 114,034, of which
+111,689 archived, 1,101 in the inbox, 1,470 sent.
+
+**How it is built.** One more parameter, not a second tool: every clean-up action takes
+`where: "inbox" | "archive"` (default inbox).
+
+- Two scans, kept apart: `scan.json` and `scan-archive.json`. An inbox scan says nothing about the
+  archive and an inbox batch never touches it, and the other way round. Each has its own 24-hour
+  limit and its own `UIDVALIDITY` check (the archive's uids are All Mail's).
+- The archive scan reads All Mail once, read-only, with Gmail's labels, and skips what is not
+  archived. One pass was chosen over a search plus fetches by uid: 111,689 uids would not fit in
+  a command.
+- A label of the user's own on a machine-sent letter makes it **review** (57 letters on this
+  account): something filed deliberately is not swept by an unfiltered batch. Gmail's own labels
+  (`\Important`, `\Starred`) do not count.
+- A batch is `MOVE` from All Mail to Trash; the operation records where the letters came from and
+  `undo` moves them back there — to the archive, not into the inbox.
+- Card: **Scan my archive** next to **Scan my inbox**; the status line shows both scans.
+- The parsed scan is cached by the file's modification time: the archive scan is 3.1 MB and the
+  card's status line used to parse the scan on every 4-second refresh.
+
+**First real scan** (read-only, 226 s): keep 1,312 (1,191 of them the user's own address), remove
+108,950 from 2,486 senders (102,223 older than a year), review 1,427 from 224 senders. At the
+current "most letters per approval" of 14,600 that is eight approvals.
+
+**Not verified on Gmail**: any move out of All Mail (Gmail documents a move to `[Gmail]/Trash` as
+the way to delete a letter from every folder), and `undo` for such a batch — in particular
+whether a letter restored from Trash comes back with the labels it had. The first real step
+should be one small sender, checked in Gmail, then undone.
+
+Tests: `test/mailTidy.test.js` (31).

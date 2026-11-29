@@ -148,15 +148,15 @@ test('a scan can be acted on only when it is this account\'s and under a day old
 
 // ── IMAP: a fake mailbox that changes ──
 
-function fakeMailbox({ inbox, sent = [], uidValidity = 77n, trashName = '[Gmail]/Trash', trashUidValidity = 5n, failMoveAt = 0, unconfirmed = [] } = {}) {
-  const boxes = { INBOX: [...inbox], [trashName]: [], '[Gmail]/Sent Mail': [...sent] };
+function fakeMailbox({ inbox = [], all = null, sent = [], uidValidity = 77n, trashName = '[Gmail]/Trash', trashUidValidity = 5n, failMoveAt = 0, unconfirmed = [] } = {}) {
+  const boxes = { INBOX: [...inbox], [trashName]: [], '[Gmail]/Sent Mail': [...sent], ...(all ? { '[Gmail]/All Mail': [...all] } : {}) };
   let nextTrashUid = 500, nextInboxUid = 9000;
   const log = { calls: [], locks: [], moves: [] };
   const createClient = async () => {
     let open = null;
     const client = {
       connect: async () => { log.calls.push('connect'); }, logout: async () => { log.calls.push('logout'); },
-      list: async () => [{ path: 'INBOX', specialUse: '\\Inbox' }, { path: '[Gmail]/Sent Mail', specialUse: '\\Sent' }, ...(trashName ? [{ path: trashName, specialUse: '\\Trash' }] : [])],
+      list: async () => [{ path: 'INBOX', specialUse: '\\Inbox' }, { path: '[Gmail]/Sent Mail', specialUse: '\\Sent' }, ...(trashName ? [{ path: trashName, specialUse: '\\Trash' }] : []), ...(all ? [{ path: '[Gmail]/All Mail', specialUse: '\\All' }] : [])],
       getMailboxLock: async (path, opts) => { log.locks.push({ path, readOnly: opts?.readOnly === true }); open = path; client.mailbox = { exists: boxes[path].length, uidValidity: path === trashName ? box.trashUidValidity : uidValidity }; return { release() {} }; },
       status: async (path) => ({ path, uidValidity: path === trashName ? box.trashUidValidity : uidValidity }),
       search: async (criteria) => { log.calls.push('search'); const want = String(criteria.uid || '').split(',').map(Number); return boxes[open].filter(m => want.includes(m.uid)).map(m => m.uid); },
@@ -340,7 +340,7 @@ test('a question gets a preview: counts and senders, no approval prompt, nothing
   assert.equal(today.limitedTo, 'from the last 1 day');
   assert.deepEqual(today.topSenders.map(t => `${t.address}:${t.letters}`).sort(), ['deals@travel.io:1', 'news@shop.com:1']);
   assert.match(today.note, /Nothing was moved and nothing was asked.*arrived after it are not included/);
-  assert.match(today._markdown, /Would go to Trash \(from the last 1 day\): 2 letters/);
+  assert.match(today._markdown, /Would go to Trash from the inbox \(from the last 1 day\): 2 letters/);
   const all = await runMailTool({ action: 'preview' }, ctx, deps);
   assert.equal(all.wouldMove, 6);
   assert.equal(all.batches, 1);
@@ -523,7 +523,7 @@ test('a sender given by name is used when exactly one fits; otherwise the candid
   const many = await runMailTool({ action: 'trash', sender: 'shop' }, ctx, deps);
   assert.match(many.error, /"shop" matches 2 senders/);
   assert.deepEqual(many.candidates.map(c => c.address), ['news@shop.com', 'promo@shop.com']);
-  assert.match((await runMailTool({ action: 'trash', sender: 'zzz' }, ctx, deps)).error, /No sender in the scanned inbox has "zzz"/);
+  assert.match((await runMailTool({ action: 'trash', sender: 'zzz' }, ctx, deps)).error, /No sender in the scan of the inbox has "zzz"/);
   assert.deepEqual(asked, []);
   const moved = await runMailTool({ action: 'trash', sender: 'Railco' }, ctx, deps);
   assert.equal(moved.moved, 1);
@@ -552,4 +552,97 @@ test('an id in the form of Gmail\'s web page is answered with where real ids com
   assert.throws(() => parseMessageId('19473779c385a5f3'), /form of id Gmail's web page uses.*search again, or read the earlier results back with conversation_read/);
   assert.throws(() => parseMessageId('hello'), (e) => /is not a message id/.test(e.message) && !/web page/.test(e.message));
   assert.deepEqual(parseMessageId('1234@INBOX'), { uid: 1234, folder: 'INBOX' });
+});
+
+// ── The archive ──
+
+const labeled = (m, ...labels) => ({ ...m, labels: new Set(labels) });
+function realisticArchive() {
+  return [
+    labeled(letter(201, 'news@shop.com', { headers: LIST, daysAgo: 1500 }), '\\Important'),
+    labeled(letter(202, 'news@shop.com', { headers: LIST, daysAgo: 1400 })),
+    labeled(letter(203, 'deals@travel.io', { headers: SERVICE, daysAgo: 900 }), 'Trips'),          // filed under a label of the user's
+    labeled(letter(204, 'Anna@X.org', { name: 'Anna Lee', daysAgo: 700 })),
+    labeled(letter(205, 'noreply@bank.com', { daysAgo: 600, starred: true })),
+    labeled(letter(206, 'jane.doe@corp.com', { daysAgo: 500 })),
+    labeled(letter(207, 'news@shop.com', { headers: LIST, daysAgo: 3 }), '\\Inbox'),               // still in the inbox: not archived
+    labeled(letter(208, ME, { daysAgo: 2 }), '\\Sent'),                                            // the user's own sent mail
+    labeled(letter(209, ME, { daysAgo: 1 }), '\\Draft'),
+  ];
+}
+
+test('marks and rule: a machine-sent letter under one of the user\'s labels waits for review', () => {
+  assert.equal(marksOf({ from: 'deals@travel.io', headers: SERVICE, flags: flags('\\Seen'), labels: new Set(['Trips', '\\Important']) }), BIT.service | BIT.labeled);
+  assert.equal(marksOf({ from: 'deals@travel.io', headers: SERVICE, flags: flags('\\Seen'), labels: new Set(['\\Important', '\\Starred']) }), BIT.service); // Gmail's own labels do not count
+  assert.equal(classify(BIT.service | BIT.labeled), 'review');
+  assert.equal(reasonOf(BIT.list | BIT.labeled), 'machine-sent, but filed under one of your labels');
+  assert.equal(classify(BIT.labeled), 'review'); // a label alone changes nothing: unknown sender, no machine mark
+});
+
+test('the archive is scanned apart from the inbox: All Mail without inbox, sent and drafts — read-only', async () => {
+  const box = fakeMailbox({ inbox: realisticInbox(), all: realisticArchive(), sent: [sentTo('anna@x.org')] });
+  const scan = await runScan(account, { where: 'archive' }, { createClient: box.createClient, now: () => new Date(NOW) });
+  assert.deepEqual(box.log.locks, [{ path: '[Gmail]/Sent Mail', readOnly: true }, { path: '[Gmail]/All Mail', readOnly: true }]);
+  assert.deepEqual([scan.where, scan.folder], ['archive', '[Gmail]/All Mail']);
+  assert.deepEqual(scan.messages.map(r => r[0]), [201, 202, 203, 204, 205, 206]);
+  assert.deepEqual(summarize(scan), { total: 6, unread: 0, keep: { letters: 2, senders: 2 }, remove: { letters: 2, senders: 1 }, review: { letters: 2, senders: 2 } });
+  // An account that shows no All Mail folder over IMAP is told how to turn it on.
+  const hidden = fakeMailbox({ inbox: realisticInbox() });
+  await assert.rejects(() => runScan(account, { where: 'archive' }, { createClient: hidden.createClient }), /no "All Mail" folder over IMAP.*Show in IMAP/);
+});
+
+test('archive clean-up end to end: its own scan, moves out of All Mail, undo puts them back there', async () => {
+  const box = fakeMailbox({ inbox: realisticInbox(), all: realisticArchive(), sent: [sentTo('anna@x.org')] });
+  const dir = await tmp();
+  const asked = [];
+  const ctx = { confirmFn: async (t) => { asked.push(t); return true; } };
+  const deps = { cfg: on, stored, createClient: box.createClient, tidyDir: dir, now: () => new Date(NOW), await: true };
+
+  assert.match((await runMailTool({ action: 'preview', where: 'archive' }, ctx, deps)).error, /The archive has not been scanned yet\. Run action "scan" with where "archive"/);
+  const inboxOverview = await runMailTool({ action: 'scan' }, ctx, deps);
+  assert.equal(inboxOverview.inbox, 9);
+  // The inbox scan says nothing about the archive: that needs its own.
+  assert.match((await runMailTool({ action: 'trash', where: 'archive' }, ctx, deps)).error, /archive has not been scanned yet/);
+  const over = await runMailTool({ action: 'scan', where: 'archive' }, ctx, deps);
+  assert.deepEqual([over.where, over.archived, over.inbox], ['archive', 6, undefined]);
+  assert.match(over._markdown, /^\*\*Archive clean-up\*\*/);
+  assert.deepEqual((await readdir(dir)).sort(), ['scan-archive.json', 'scan.json']);
+  assert.equal(loadScan(dir).messages.length, 9);            // the inbox scan is untouched
+  assert.equal(loadScan(dir, 'archive').messages.length, 6);
+
+  const review = await runMailTool({ action: 'senders', where: 'archive' }, ctx, deps);
+  assert.deepEqual(review.rows.map(r => [r.address, r.why]), [['deals@travel.io', 'machine-sent, but filed under one of your labels'], ['jane.doe@corp.com', 'unknown sender, no machine mark']]);
+  const pre = await runMailTool({ action: 'preview', where: 'archive' }, ctx, deps);
+  assert.deepEqual([pre.where, pre.wouldMove], ['archive', 2]);
+  assert.equal(asked.length, 0);
+
+  const res = await runMailTool({ action: 'trash', where: 'archive' }, ctx, deps);
+  assert.match(asked[0], /^Move 2 letters from the archive of me@gmail\.com to "Trash"\?/);
+  assert.deepEqual([res.moved, res.from], [2, 'the archive']);
+  assert.deepEqual(box.log.moves.at(-1), { from: '[Gmail]/All Mail', to: '[Gmail]/Trash', n: 2, uid: true });
+  assert.deepEqual(box.boxes['[Gmail]/All Mail'].map(m => m.uid), [203, 204, 205, 206, 207, 208, 209]); // labeled, personal, starred, review, inbox, sent, draft all stay
+  assert.equal(box.boxes.INBOX.length, 9);                    // an archive clean-up never touches the inbox
+  assert.equal(loadScan(dir).messages.length, 9);
+  assert.equal(loadScan(dir, 'archive').messages.length, 4);
+  const op = lastOperation(dir);
+  assert.deepEqual([op.where, op.from], ['archive', '[Gmail]/All Mail']);
+
+  // And the inbox clean-up still works on the inbox scan.
+  const inboxBatch = await runMailTool({ action: 'trash' }, ctx, deps);
+  assert.match(asked[1], /^Move 4 letters from the inbox of/);
+  assert.equal(inboxBatch.from, 'the inbox');
+
+  assert.equal((await runMailTool({ action: 'undo' }, ctx, deps)).restored, 4); // the inbox batch
+  const undo = await runMailTool({ action: 'undo' }, ctx, deps);                // the archive batch
+  assert.match(asked.at(-1), /^Move 2 letters back from "\[Gmail\]\/Trash" to the archive\? \(the archive clean-up of/);
+  assert.equal(undo.restored, 2);
+  assert.match(undo.note, /back in the archive \(All Mail\), not in the inbox/);
+  assert.equal(box.boxes['[Gmail]/All Mail'].length, 9);
+  assert.equal(box.boxes.INBOX.length, 9);
+  assert.equal(box.boxes['[Gmail]/Trash'].length, 0);
+});
+
+test('the card offers both scans and says which one is running', async () => {
+  assert.match(plugin.prompt.toString(), /pass where "archive" on EVERY clean-up call/);
+  assert.match(plugin.tools.mail.parameters.where, /inbox \(default\) \| archive/);
 });
