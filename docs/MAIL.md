@@ -1,6 +1,6 @@
 # Mail — an IMAP card, Gmail first
 
-*Design and implementation plan, 2026-11-28. Status: **stages 1 and 2 built the same day**; stage 3 (Send button) not started. Sign-in, listing, search and reading were run against the user's real mailbox; a real draft has not yet been saved and sent from Gmail. What was built and what differs from the plan is at the end.*
+*Design and implementation plan, 2026-11-28. Status at v1.7.0 (2026-11-29): **stages 1 and 2 built**, plus inbox and archive clean-up, "check my mail", and a draft approval you can edit or send back to the assistant; stage 3 (Send button) not started. Run against a real mailbox: sign-in, listing, search, reading, checking, clean-up batches and undo. Not yet: a draft saved and sent from Gmail, trashing one named letter. The sections below are in the order things were built; the later ones correct the earlier ones. For how to use it, see the Mail paragraph of [`HELP.md`](HELP.md).*
 
 ## Why
 
