@@ -1,0 +1,404 @@
+// Mail clean-up (docs/MAIL.md, "Clean-up"): keep personal letters, move the rest to Trash.
+//
+// The sorting is done by code over each letter's sender, flags and a few technical headers — not
+// by a model reading 37,000 letters. Measured on the user's inbox 2026-11-28 (37,184 letters):
+// 94% carry a machine mark, 3% are personal by the rule, 3% (284 senders) need a person's call.
+//
+//   keep    starred · answered by the user · from the user's own address (these three always,
+//           whatever the lists say) · sender on the keep list ·
+//           no machine mark AND (the user has written to the sender · the sender is at a
+//           personal mail service)
+//   remove  sender on the remove list · any machine mark: a mailing-list / bulk header, a
+//           sending-service marker (Feedback-ID and the like), or an automated address (noreply@…)
+//   review  the rest — no machine mark, unknown sender at a company or own domain. Never removed
+//           until the user puts the sender on one of the two lists.
+//
+// A scan reads envelopes and headers only (no letter text) and stores, per letter, its uid, sender,
+// date and those marks. Removing is a MOVE to the account's Trash folder — nothing is expunged,
+// Gmail empties Trash after 30 days — and every move is written to an operations log with the
+// letters' new uids in Trash, which is what `undo` moves back.
+
+import { readFileSync, writeFileSync, renameSync, mkdirSync, readdirSync } from 'fs';
+import { resolve, join } from 'path';
+import { fileURLToPath } from 'url';
+import { withClient } from './mail.js';
+
+export const DATA_DIR = resolve(fileURLToPath(new URL('../../data/mail-tidy', import.meta.url)));
+export const SCAN_MAX_AGE_MS = 24 * 60 * 60 * 1000; // a clean-up acts only on a scan this fresh
+export const DEFAULT_BATCH = 5000;
+export const MIN_BATCH = 100;
+export const MAX_BATCH = 50_000;
+const MOVE_CHUNK = 500;
+const LONG_TIMEOUT_MS = 15 * 60 * 1000;
+
+export const clampBatch = (n) => Math.min(MAX_BATCH, Math.max(MIN_BATCH, Math.round(Number(n)) || DEFAULT_BATCH));
+
+// ── Marks (pure) ──
+
+export const BIT = { list: 1, service: 2, robot: 4, answered: 8, starred: 16, unread: 32, known: 64, personalHost: 128, fromMe: 256 };
+const MACHINE = BIT.list | BIT.service | BIT.robot;
+
+export const SCAN_HEADERS = [
+  'list-unsubscribe', 'list-id', 'precedence', 'auto-submitted',
+  'feedback-id', 'x-ses-outgoing', 'x-mailgun-sid', 'x-sg-eid', 'x-mandrill-user', 'x-mc-user', 'x-campaign', 'x-sfmc-stack', 'x-msfbl', 'x-csa-complaints', 'x-report-abuse', 'x-entity-id',
+];
+const LIST_RE = /\n(?:list-unsubscribe|list-id):|\nprecedence:\s*(?:bulk|list|junk)|\nauto-submitted:\s*auto/;
+const SERVICE_RE = /\n(?:feedback-id|x-ses-outgoing|x-mailgun-sid|x-sg-eid|x-mandrill-user|x-mc-user|x-campaign|x-sfmc-stack|x-msfbl|x-csa-complaints|x-report-abuse|x-entity-id):/;
+const ROBOT_RE = /(^|[._+-])(no-?reply|do-?not-?reply|donotreply|notifications?|notify|news|newsletter|mailer|bounce|info|support|alerts?|updates?|marketing|promo|offers?|billing|receipts?|orders?|service|hello|team|admin|system|automated)([._+-]|@)/;
+const PERSONAL_HOST_RE = /@(gmail|googlemail|yahoo|ymail|outlook|hotmail|live|msn|icloud|me|mac|aol|proton|protonmail|pm|gmx|mail|yandex|ukr|i|meta|rambler|fastmail|hey|zoho)\.[a-z.]+$/;
+
+/** The marks of one letter, from its sender address, flags and the SCAN_HEADERS block. */
+export function marksOf({ from = '', headers = '', flags = new Set(), me = '', correspondents = new Set() }) {
+  const address = String(from).toLowerCase();
+  const h = `\n${String(headers).toLowerCase()}`;
+  let bits = 0;
+  if (LIST_RE.test(h)) bits |= BIT.list;
+  if (SERVICE_RE.test(h)) bits |= BIT.service;
+  if (ROBOT_RE.test(address)) bits |= BIT.robot;
+  if (flags.has('\\Answered')) bits |= BIT.answered;
+  if (flags.has('\\Flagged')) bits |= BIT.starred;
+  if (!flags.has('\\Seen')) bits |= BIT.unread;
+  if (correspondents.has(address)) bits |= BIT.known;
+  if (PERSONAL_HOST_RE.test(address)) bits |= BIT.personalHost;
+  if (address && address === String(me).toLowerCase()) bits |= BIT.fromMe;
+  return bits;
+}
+
+// ── The user's two lists (pure) ──
+
+const ENTRY_RE = /^(?:[^\s@,;]+@)?[a-z0-9-]+(?:\.[a-z0-9-]+)+$/;
+
+/** "anna@x.org, bank.com; @shop.io" → ['anna@x.org', 'bank.com', 'shop.io'], or { error }. */
+export function parseEntries(value) {
+  const out = [];
+  for (const raw of (Array.isArray(value) ? value.join(',') : String(value ?? '')).split(/[,;\s]+/)) {
+    const entry = raw.trim().toLowerCase().replace(/^@/, '');
+    if (!entry) continue;
+    if (!ENTRY_RE.test(entry)) return { error: `"${raw}" is neither a mail address nor a domain (anna@example.org, example.org).` };
+    if (!out.includes(entry)) out.push(entry);
+  }
+  return { list: out };
+}
+
+/** An entry is a whole address, or a domain that covers its sub-domains too. */
+export function matchesEntry(address, entries = []) {
+  const a = String(address).toLowerCase();
+  const host = a.split('@')[1] || '';
+  return entries.some(e => (e.includes('@') ? e === a : host === e || host.endsWith(`.${e}`)));
+}
+
+export const emptyRules = () => ({ keep: [], remove: [] });
+export const MAX_RULE_ENTRIES = 25; // per approval: a list the user can actually read
+
+/** "address — Name, 12 letters" for each entry, from the scan, so an approval shows what it covers. */
+export function describeEntries(entries, scan) {
+  return entries.map((e) => {
+    if (!scan) return e;
+    let letters = 0; const names = new Set();
+    const hit = new Set(scan.senders.map((s, i) => (matchesEntry(s.address, [e]) ? i : -1)).filter(i => i >= 0));
+    for (const row of scan.messages) if (hit.has(row[1])) { letters++; const nm = scan.senders[row[1]].name; if (nm && names.size < 2) names.add(nm); }
+    return `${e} — ${[...names].join(' / ') || 'no name'}, ${letters} letter${letters === 1 ? '' : 's'} in the inbox`;
+  });
+}
+
+/** Adds entries to one list and takes them off the other; `forget` drops them from both. */
+export function editRules(rules, { keep = [], remove = [], forget = [] } = {}) {
+  const next = { keep: [...(rules.keep || [])], remove: [...(rules.remove || [])] };
+  const drop = (list, e) => { const i = list.indexOf(e); if (i >= 0) list.splice(i, 1); };
+  for (const e of keep) { drop(next.remove, e); if (!next.keep.includes(e)) next.keep.push(e); }
+  for (const e of remove) { drop(next.keep, e); if (!next.remove.includes(e)) next.remove.push(e); }
+  for (const e of forget) { drop(next.keep, e); drop(next.remove, e); }
+  return next;
+}
+
+// ── Sorting (pure) ──
+
+/** 'keep' | 'remove' | 'review' for one letter. The order of the tests is the rule. */
+export function classify(bits, address, rules = emptyRules()) {
+  // A letter the user starred or answered is theirs to keep even from a sender they later list for removal.
+  if (bits & (BIT.starred | BIT.answered | BIT.fromMe)) return 'keep';
+  if (matchesEntry(address, rules.keep)) return 'keep';
+  if (matchesEntry(address, rules.remove)) return 'remove';
+  if (bits & MACHINE) return 'remove';
+  if (bits & (BIT.known | BIT.personalHost)) return 'keep';
+  return 'review';
+}
+
+/** Why, in words, for the sender table. */
+export function reasonOf(bits, address, rules = emptyRules()) {
+  if (bits & BIT.starred) return 'starred';
+  if (bits & BIT.answered) return 'you answered';
+  if (bits & BIT.fromMe) return 'your own address';
+  if (matchesEntry(address, rules.keep)) return 'on your keep list';
+  if (matchesEntry(address, rules.remove)) return 'on your remove list';
+  if (bits & BIT.list) return 'mailing list';
+  if (bits & BIT.service) return 'sent through a bulk mail service';
+  if (bits & BIT.robot) return 'automated address';
+  if (bits & BIT.known) return 'you have written to them';
+  if (bits & BIT.personalHost) return 'personal mail address';
+  return 'unknown sender, no machine mark';
+}
+
+// A scan's letters are rows [uid, senderIndex, dateSeconds, bits].
+const groupOfRow = (scan, rules, row) => classify(row[3], scan.senders[row[1]].address, rules);
+
+/** Letters and senders per group, plus a few counts for the overview. */
+export function summarize(scan, rules = emptyRules()) {
+  const groups = { keep: { letters: 0, senders: new Set() }, remove: { letters: 0, senders: new Set() }, review: { letters: 0, senders: new Set() } };
+  let unread = 0;
+  for (const row of scan.messages) {
+    const g = groups[groupOfRow(scan, rules, row)];
+    g.letters++; g.senders.add(row[1]);
+    if (row[3] & BIT.unread) unread++;
+  }
+  const out = { total: scan.messages.length, unread };
+  for (const [k, g] of Object.entries(groups)) out[k] = { letters: g.letters, senders: g.senders.size };
+  return out;
+}
+
+const dayOf = (sec) => (sec ? new Date(sec * 1000).toISOString().slice(0, 10) : null);
+
+/** The senders of one group, most letters first: address, name, count, unread, first/last date, why. */
+export function senderTable(scan, rules = emptyRules(), { group = 'review', limit = 40, offset = 0 } = {}) {
+  const by = new Map();
+  for (const row of scan.messages) {
+    if (groupOfRow(scan, rules, row) !== group) continue;
+    let s = by.get(row[1]);
+    if (!s) by.set(row[1], s = { ...scan.senders[row[1]], letters: 0, unread: 0, first: row[2] || Infinity, last: row[2] || 0, why: new Map() });
+    s.letters++;
+    const why = reasonOf(row[3], s.address, rules);
+    s.why.set(why, (s.why.get(why) || 0) + 1);
+    if (row[3] & BIT.unread) s.unread++;
+    if (row[2]) { s.first = Math.min(s.first, row[2]); s.last = Math.max(s.last, row[2]); }
+  }
+  const all = [...by.values()].sort((a, b) => b.letters - a.letters || a.address.localeCompare(b.address));
+  return {
+    senders: all.length,
+    rows: all.slice(offset, offset + limit).map(s => ({
+      address: s.address, name: s.name || '', letters: s.letters, unread: s.unread,
+      first: dayOf(Number.isFinite(s.first) ? s.first : 0), last: dayOf(s.last),
+      why: [...s.why.entries()].sort((a, b) => b[1] - a[1])[0][0], // the reason most of this sender's letters share
+    })),
+  };
+}
+
+/**
+ * The letters one clean-up step would move: the remove group, optionally only one sender / domain
+ * and only letters older than N days or from the last N days, oldest first, at most `limit`.
+ * → { uids, matched, senders: [[address, count]…], first, last }
+ */
+export function selectForRemoval(scan, rules = emptyRules(), { sender = '', olderThanDays = 0, newerThanDays = 0, limit = DEFAULT_BATCH, now = Date.now() } = {}) {
+  const only = sender ? parseEntries(sender).list || [] : null;
+  const before = olderThanDays > 0 ? Math.floor(now / 1000) - olderThanDays * 86400 : Infinity;
+  const after = newerThanDays > 0 ? Math.floor(now / 1000) - newerThanDays * 86400 : 0; // 1 = the last 24 hours
+  const rows = scan.messages.filter(row => {
+    const address = scan.senders[row[1]].address;
+    if (classify(row[3], address, rules) !== 'remove') return false;
+    if (only && !matchesEntry(address, only)) return false;
+    if (after && !(row[2] >= after)) return false;
+    return !(row[2] && row[2] >= before);
+  }).sort((a, b) => a[2] - b[2] || a[0] - b[0]);
+  const taken = rows.slice(0, limit);
+  const count = new Map();
+  for (const row of taken) count.set(row[1], (count.get(row[1]) || 0) + 1);
+  const dates = taken.map(r => r[2]).filter(Boolean);
+  return {
+    uids: taken.map(r => r[0]),
+    matched: rows.length,
+    senders: [...count.entries()].sort((a, b) => b[1] - a[1]).map(([i, n]) => [scan.senders[i].address, n]),
+    first: dayOf(dates.length ? Math.min(...dates) : 0),
+    last: dayOf(dates.length ? Math.max(...dates) : 0),
+  };
+}
+
+/** What the user is shown before anything moves. */
+export function removalApprovalText({ account, selection, samples = [], trash, note = '' }) {
+  const top = selection.senders.slice(0, 12).map(([a, n]) => `  ${String(n).padStart(6)}  ${a}`);
+  const more = selection.senders.length - 12;
+  return [
+    `Move ${selection.uids.length.toLocaleString('en-US')} letters from the inbox of ${account} to "${trash}"?`,
+    'Nothing is deleted for good: they stay in Trash (Gmail empties it after 30 days) and "undo" moves them back.',
+    ...(selection.matched > selection.uids.length ? [`This is one batch; ${(selection.matched - selection.uids.length).toLocaleString('en-US')} more match and would need another approval.`] : []),
+    ...(note ? [note] : []),
+    `Dated ${selection.first || '?'} to ${selection.last || '?'}, from ${selection.senders.length.toLocaleString('en-US')} senders:`,
+    ...top,
+    ...(more > 0 ? [`  … and ${more.toLocaleString('en-US')} more senders`] : []),
+    ...(samples.length ? ['Examples:', ...samples.map(s => `  ${s}`)] : []),
+  ].join('\n');
+}
+
+// ── Stored state ──
+
+function readJson(file, fallback) {
+  try { return JSON.parse(readFileSync(file, 'utf-8')); } catch { return fallback; }
+}
+
+function writeJson(file, value) {
+  mkdirSync(resolve(file, '..'), { recursive: true });
+  const tmp = `${file}.tmp`;
+  writeFileSync(tmp, JSON.stringify(value), { mode: 0o600 });
+  renameSync(tmp, file);
+}
+
+export const loadScan = (dir = DATA_DIR) => readJson(join(dir, 'scan.json'), null);
+export const saveScan = (scan, dir = DATA_DIR) => writeJson(join(dir, 'scan.json'), scan);
+export const loadRules = (dir = DATA_DIR) => ({ ...emptyRules(), ...readJson(join(dir, 'rules.json'), {}) });
+export const saveRules = (rules, dir = DATA_DIR) => writeJson(join(dir, 'rules.json'), rules);
+
+export function saveOperation(op, dir = DATA_DIR) {
+  // Numbered, so the newest is always the last by name even when two share a timestamp.
+  let count = 0;
+  try { count = readdirSync(dir).filter(n => /^op-.*\.json$/.test(n)).length; } catch { /* first one */ }
+  const id = `op-${String(count + 1).padStart(6, '0')}-${new Date(op.at).toISOString().replace(/[:.]/g, '-')}`;
+  writeJson(join(dir, `${id}.json`), { id, ...op });
+  return id;
+}
+
+/** The newest operation that has not been undone, or null. */
+export function lastOperation(dir = DATA_DIR) {
+  let names = [];
+  try { names = readdirSync(dir).filter(n => /^op-.*\.json$/.test(n)).sort(); } catch { return null; }
+  for (const name of names.reverse()) {
+    const op = readJson(join(dir, name), null);
+    if (op && !op.undoneAt) return op;
+  }
+  return null;
+}
+
+/** How many letters this account's clean-ups have moved to Trash and not moved back. */
+export function movedSoFar(user, dir = DATA_DIR) {
+  let names = [];
+  try { names = readdirSync(dir).filter(n => /^op-.*\.json$/.test(n)); } catch { return 0; }
+  let total = 0;
+  for (const name of names) {
+    const op = readJson(join(dir, name), null);
+    if (op && op.user === user && !op.undoneAt) total += op.moved?.length || 0;
+  }
+  return total;
+}
+
+export const markUndone = (op, at, dir = DATA_DIR) => writeJson(join(dir, `${op.id}.json`), { ...op, undoneAt: at });
+
+/** A scan is usable for a clean-up while it is of this account and under a day old. */
+export function scanProblem(scan, user, now = Date.now()) {
+  if (!scan) return 'The inbox has not been scanned yet. Run action "scan" first (it takes a minute or two).';
+  if (scan.user !== user) return 'The stored scan is of another mail account. Run action "scan" again.';
+  if (now - scan.at > SCAN_MAX_AGE_MS) return `The scan is from ${new Date(scan.at).toISOString().slice(0, 16).replace('T', ' ')} UTC, more than a day old. Run action "scan" again before removing anything.`;
+  return '';
+}
+
+// ── IMAP ──
+
+const specialPath = (folders, flag) => (folders.find(f => String(f.specialUse || '').toLowerCase() === flag.toLowerCase()) || {}).path;
+const long = (deps) => ({ ...deps, timeoutMs: deps.timeoutMs || LONG_TIMEOUT_MS });
+
+/**
+ * Reads who the user has written to (Sent), then every inbox letter's sender, date, flags and
+ * mark headers — never its text. Read-only. `onProgress(done, total)` per thousand letters.
+ */
+export function runScan(account, { onProgress } = {}, deps = {}) {
+  return withClient(account, long(deps), async (client) => {
+    const folders = await client.list();
+    const correspondents = new Set();
+    const sent = specialPath(folders, '\\Sent');
+    if (sent) {
+      const lock = await client.getMailboxLock(sent, { readOnly: true });
+      try {
+        if (client.mailbox?.exists) {
+          for await (const m of client.fetch('1:*', { envelope: true })) {
+            for (const p of [...(m.envelope?.to || []), ...(m.envelope?.cc || [])]) if (p.address) correspondents.add(p.address.toLowerCase());
+          }
+        }
+      } finally { lock.release(); }
+    }
+    const lock = await client.getMailboxLock('INBOX', { readOnly: true });
+    try {
+      const total = client.mailbox?.exists || 0;
+      const senders = [];
+      const index = new Map();
+      const messages = [];
+      if (total) {
+        for await (const m of client.fetch('1:*', { uid: true, envelope: true, flags: true, headers: SCAN_HEADERS })) {
+          const who = m.envelope?.from?.[0] || {};
+          const address = String(who.address || '').toLowerCase();
+          let i = index.get(address);
+          if (i === undefined) { i = senders.length; index.set(address, i); senders.push({ address, name: String(who.name || '').replace(/\s+/g, ' ').trim().slice(0, 80) }); }
+          const date = m.envelope?.date ? Math.floor(new Date(m.envelope.date).getTime() / 1000) : 0;
+          messages.push([m.uid, i, Number.isFinite(date) ? date : 0, marksOf({ from: address, headers: m.headers, flags: m.flags || new Set(), me: account.user, correspondents })]);
+          if (onProgress && messages.length % 1000 === 0) onProgress(messages.length, total);
+        }
+      }
+      return { at: (deps.now?.() || new Date()).getTime(), user: account.user, folder: 'INBOX', uidValidity: String(client.mailbox?.uidValidity ?? ''), correspondents: correspondents.size, senders, messages };
+    } finally { lock.release(); }
+  });
+}
+
+/** "sender — subject" of a few letters, for the approval prompt. Read-only. */
+export function sampleLines(account, uids, deps = {}) {
+  if (!uids.length) return Promise.resolve([]);
+  return withClient(account, deps, async (client) => {
+    const lock = await client.getMailboxLock('INBOX', { readOnly: true });
+    try {
+      const lines = [];
+      for await (const m of client.fetch(uids.join(','), { uid: true, envelope: true }, { uid: true })) {
+        const who = m.envelope?.from?.[0] || {};
+        lines.push(`${who.address || '?'} — ${String(m.envelope?.subject || '(no subject)').replace(/\s+/g, ' ').slice(0, 80)}`);
+      }
+      return lines;
+    } finally { lock.release(); }
+  });
+}
+
+/**
+ * Moves the letters to Trash, in chunks. The inbox must still be the one that was scanned
+ * (same UIDVALIDITY), otherwise the uids would mean other letters and nothing is moved.
+ * → { trash, moved: [[inboxUid, trashUid]…], requested, absent: [uid…] (asked for, not in the inbox any more), stillInInbox }
+ */
+export function moveToTrash(account, { uids, uidValidity }, deps = {}) {
+  return withClient(account, long(deps), async (client) => {
+    const trash = specialPath(await client.list(), '\\Trash');
+    if (!trash) throw Object.assign(new Error('This account has no Trash folder; nothing was moved.'), { code: 'NO_FOLDER' });
+    const lock = await client.getMailboxLock('INBOX');
+    try {
+      if (uidValidity && String(client.mailbox?.uidValidity ?? '') !== String(uidValidity)) {
+        throw Object.assign(new Error('The inbox was rebuilt by the mail server since the scan; nothing was moved. Scan again.'), { code: 'NO_FOLDER' });
+      }
+      const moved = [];
+      for (let i = 0; i < uids.length; i += MOVE_CHUNK) {
+        const res = await client.messageMove(uids.slice(i, i + MOVE_CHUNK), trash, { uid: true });
+        if (res?.uidMap) for (const [from, to] of res.uidMap) moved.push([from, to]);
+      }
+      // Letters asked for but not confirmed moved: which of them are really still in the inbox?
+      // The rest left it some other way (moved by hand, or moved by a chunk whose confirmation
+      // from the server came back incomplete) and must not stay listed in the scan — on
+      // 2026-11-28 the same 100 such letters were retried, and reported missing, in every batch.
+      const done = new Set(moved.map(pair => pair[0]));
+      const unconfirmed = uids.filter(uid => !done.has(uid));
+      let absent = [];
+      if (unconfirmed.length) {
+        const present = new Set();
+        for (let i = 0; i < unconfirmed.length; i += MOVE_CHUNK) {
+          for (const uid of (await client.search({ uid: unconfirmed.slice(i, i + MOVE_CHUNK).join(',') }, { uid: true })) || []) present.add(uid);
+        }
+        absent = unconfirmed.filter(uid => !present.has(uid));
+      }
+      return { trash, moved, requested: uids.length, absent, stillInInbox: unconfirmed.length - absent.length };
+    } finally { lock.release(); }
+  });
+}
+
+/** Moves an operation's letters back from Trash to the inbox. → { restored } */
+export function restoreFromTrash(account, op, deps = {}) {
+  return withClient(account, long(deps), async (client) => {
+    const lock = await client.getMailboxLock(op.trash);
+    try {
+      let restored = 0;
+      const uids = op.moved.map(pair => pair[1]);
+      for (let i = 0; i < uids.length; i += MOVE_CHUNK) {
+        const res = await client.messageMove(uids.slice(i, i + MOVE_CHUNK), 'INBOX', { uid: true });
+        restored += res?.uidMap ? res.uidMap.size : 0;
+      }
+      return { restored };
+    } finally { lock.release(); }
+  });
+}
