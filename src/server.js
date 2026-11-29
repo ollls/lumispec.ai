@@ -1,3 +1,4 @@
+import { killActive } from './services/shellRun.js';
 import express from 'express';
 import { fileURLToPath } from 'url';
 import { dirname, join, resolve, extname } from 'path';
@@ -186,8 +187,12 @@ browserBridge.attach(server);
 // closing it first rejected every pending browser search with "Bridge closed" and left the rest
 // of the turn without an extension while the new process took over. Hard cap so a client that
 // never closes its stream cannot keep the old process alive forever.
+// Ctrl-C: the same for tool subprocesses, which no longer share the terminal's process group
+process.on('SIGINT', () => { killActive(); process.exit(130); });
+
 process.on('SIGTERM', () => {
   slots.stopPolling();
+  killActive();   // tool subprocesses run in their own process groups: end them with the app
   const forceExit = setTimeout(() => { browserBridge.close(); process.exit(0); }, 90_000);
   forceExit.unref();
   server.close(() => {

@@ -514,4 +514,60 @@ export async function getDashboard({ checkUpdates = false } = {}) {
   };
 }
 
+// ── What the `llm_status` tool tells the model ─────────
+
+const gb = bytes => (Number.isFinite(bytes) && bytes > 0 ? Math.round(bytes / 1e8) / 10 : null);
+
+/**
+ * The dashboard reduced to what answers "which model are we running, on what, how fast": pure, so
+ * test/llamaDashboard.test.js covers it. `host` = { cpu, threads, ramBytes } of the app's machine.
+ * Sections the dashboard could not read are left out rather than reported as null.
+ */
+export function runtimeSummary(dash, { host = null, claudeModel = null } = {}) {
+  const out = { backend: dash.backend };
+  if (dash.backend === 'claude') {
+    out.model = claudeModel;
+    out.note = 'Answers come from the Anthropic API; no local speed or GPU figures apply to them. The local llama-server below is not the model answering.';
+  }
+  const s = dash.server;
+  if (!s?.reachable) {
+    out.server = { reachable: false, url: dash.url, error: s?.error || null };
+  } else {
+    out.server = {
+      model: s.model, quantization: s.quant || null,
+      parameters: s.params ? `${Math.round(s.params / 1e8) / 10}B` : null,
+      weightsGB: gb(s.sizeBytes),
+      contextWindow: s.nCtx, trainedContext: s.nCtxTrain || null, slots: s.totalSlots,
+      llamaCppBuild: s.buildInfo || null, url: dash.url,
+    };
+    if (dash.backend !== 'claude') out.model = s.model;
+  }
+  if (dash.process) {
+    out.process = { command: dash.process.command, uptimeSec: dash.process.uptimeSec, ramGB: gb(dash.process.rssBytes) };
+  }
+  const slot = (dash.slots || [])[0];
+  if (slot) out.sampling = { ...slot.sampling, speculative: slot.speculative || null };
+  if (dash.gpu?.gpus?.length) {
+    out.gpu = dash.gpu.gpus.map(g => ({
+      name: g.name, vramUsedMiB: g.memUsedMiB, vramTotalMiB: g.memTotalMiB,
+      tempC: g.tempC, powerW: g.powerW, driver: g.driver,
+    }));
+    if (dash.gpu.llamaMiB != null) out.llamaServerVramMiB = dash.gpu.llamaMiB;
+  }
+  if (host) out.host = { cpu: host.cpu, threads: host.threads, ramGB: gb(host.ramBytes), platform: dash.platform };
+  const sp = dash.speed;
+  if (sp?.answers) {
+    out.speed = {
+      measured: `${sp.answers} answers since ${sp.since}`,
+      generationTokPerSec: sp.genTps || null,
+      promptTokPerSec: sp.promptTps?.median ?? null,
+      promptCacheSharePct: sp.cacheSharePct ?? null,
+      draftAcceptancePct: sp.draft?.acceptPct ?? null,
+    };
+  } else {
+    out.speed = { measured: 'no answers recorded since the app started' };
+  }
+  return out;
+}
+
 export default { getDashboard, recordTimings, resetSpeed };

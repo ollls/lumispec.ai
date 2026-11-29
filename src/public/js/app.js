@@ -4040,8 +4040,20 @@ function renderPluginHelper(p, help) {
           }
           const res = await fetch(`/api/plugins/${p.group}/action/${b.id}`, { method: 'POST' });
           const result = await res.json().catch(() => ({}));
-          if (res.ok && result.ok !== false) showPluginToast(result.message || 'Done');
-          else showPluginToast(result.message || result.error || `${b.label} failed`, true);
+          const failed = !(res.ok && result.ok !== false);
+          const text = result.message || result.error || (failed ? `${b.label} failed` : 'Done');
+          showPluginToast(text, failed);
+          // The toast is at the top of the panel; a card further down shows the answer here too
+          // (2026-11-28: Test connection on the Mail card looked like it did nothing).
+          let line = box.querySelector('[data-action-result]');
+          if (!line) {
+            line = document.createElement('div');
+            line.dataset.actionResult = '1';
+            Object.assign(line.style, { marginTop: '8px', fontSize: '12px', lineHeight: '1.4' });
+            box.appendChild(line);
+          }
+          line.style.color = failed ? '#fca5a5' : '#86efac';
+          line.textContent = `${b.label}: ${text}`;
         } finally {
           btn.disabled = false;
           btn.style.opacity = '1';
@@ -4294,9 +4306,13 @@ function renderPluginList(p, container) {
 }
 
 // Generic per-plugin fields declared by configUi() → { fields: [{ key, label, type, options?, placeholder?, note?, disabled?, min?, max?, step?, group?, value? }] }.
-// type: 'select' | 'text' | 'boolean' | 'number'. Each change POSTs { config: { [key]: value } } to the
+// type: 'select' | 'text' | 'boolean' | 'number' | 'password' (write-only, see below). Each change POSTs { config: { [key]: value } } to the
 // card's own group, or to `group` when the field edits another group's entry (the fetch cap lives on
 // `web` and is also shown on the Browser Search card); `value` then supplies the current value.
+// Open/closed state of each card's disclosure row (see renderPluginFields), remembered across reloads.
+let pluginMoreOpen = {};
+try { pluginMoreOpen = JSON.parse(localStorage.getItem('pluginMoreOpen') || '{}') || {}; } catch { pluginMoreOpen = {}; }
+
 function renderPluginFields(p, container) {
   // One grid per card — label · control, with the note on its own full-width line beneath — so
   // every checkbox, select and input lines up in the same column however long the labels get
@@ -4306,14 +4322,68 @@ function renderPluginFields(p, container) {
   const grid = document.createElement('div');
   Object.assign(grid.style, {
     display: 'grid', gridTemplateColumns: 'max-content minmax(0, 1fr)',
-    columnGap: '14px', rowGap: '2px', alignItems: 'center', marginTop: '10px', marginBottom: '10px',
+    columnGap: '14px', rowGap: '2px', alignItems: 'center', marginTop: '0', marginBottom: '6px', // the section above already pads 12px under its divider
   });
   container.appendChild(grid);
-  for (const f of p.config.fields) {
+  // Fields marked `more: true` sit behind one disclosure row (configUi().more = { label, summary?,
+  // open? }): a real button with aria-expanded, a chevron that turns, and a one-line summary of
+  // what is inside while it is closed. They stay in the same grid, so labels still line up. The
+  // user's choice is remembered per card; until they make one the plugin's `open` decides (the
+  // Mail card opens itself while the account is not set up).
+  const more = p.config.more || null;
+  const mainFields = p.config.fields.filter(f => !(more && f.more));
+  const moreFields = more ? p.config.fields.filter(f => f.more) : [];
+  const folded = [];
+  let moreOpen = false;
+  const addMoreRow = () => {
+    const saved = pluginMoreOpen[p.group];
+    moreOpen = typeof saved === 'boolean' ? saved : !!more.open;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    Object.assign(btn.style, {
+      gridColumn: '1 / -1', display: 'flex', alignItems: 'center', gap: '8px', width: '100%',
+      padding: '5px 6px', margin: '2px 0 6px -6px', borderRadius: '6px', cursor: 'pointer',
+      background: 'transparent', border: 'none', color: '#d4d4d8', fontSize: '12px', textAlign: 'left',
+    });
+    const chevron = document.createElement('span');
+    chevron.textContent = '›';
+    chevron.setAttribute('aria-hidden', 'true');
+    Object.assign(chevron.style, { display: 'inline-block', width: '10px', fontSize: '15px', lineHeight: '1', color: '#a1a1aa', transition: 'transform 120ms ease' });
+    const label = document.createElement('span');
+    label.textContent = more.label || 'More settings';
+    label.style.fontWeight = '500';
+    const summary = document.createElement('span');
+    Object.assign(summary.style, { color: '#71717a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: '0' });
+    summary.textContent = more.summary || '';
+    btn.append(chevron, label, summary);
+    const paint = () => {
+      btn.setAttribute('aria-expanded', String(moreOpen));
+      btn.title = moreOpen ? 'Hide these settings' : 'Show these settings';
+      chevron.style.transform = moreOpen ? 'rotate(90deg)' : 'none';
+      summary.style.display = moreOpen ? 'none' : '';
+      for (const el of folded) el.style.display = moreOpen ? '' : 'none';
+    };
+    btn.addEventListener('mouseenter', () => { btn.style.background = '#27272a'; });
+    btn.addEventListener('mouseleave', () => { btn.style.background = 'transparent'; });
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      moreOpen = !moreOpen;
+      pluginMoreOpen[p.group] = moreOpen;
+      try { localStorage.setItem('pluginMoreOpen', JSON.stringify(pluginMoreOpen)); } catch { /* private mode */ }
+      paint();
+    });
+    grid.appendChild(btn);
+    return paint;
+  };
+  let paintMore = null;
+  for (const f of [...mainFields, ...moreFields]) {
+    if (f.more && more && !paintMore) paintMore = addMoreRow();
+    const inMore = !!(f.more && more);
     const lbl = document.createElement('span');
     Object.assign(lbl.style, { fontSize: '12px', color: '#a1a1aa', maxWidth: '340px' });
     lbl.textContent = f.label || f.key;
     grid.appendChild(lbl);
+    if (inMore) folded.push(lbl);
     const cell = document.createElement('div');
     cell.className = 'flex items-center';
     const row = cell; // controls append here
@@ -4355,6 +4425,29 @@ function renderPluginFields(p, container) {
       cb.disabled = !!f.disabled;
       cb.addEventListener('change', () => save(cb.checked));
       row.appendChild(cb);
+    } else if (f.type === 'password') {
+      // Write-only: the box is always empty (the server never sends the value back; `f.saved`
+      // says whether one is stored), and a typed value is sent once on Enter / leaving the box.
+      const inp = document.createElement('input');
+      inp.type = 'password';
+      inp.autocomplete = 'new-password';
+      inp.spellcheck = false;
+      inp.placeholder = f.placeholder || (f.saved ? 'saved — type a new one to replace' : '');
+      Object.assign(inp.style, { ...ctlStyle, width: '260px' });
+      inp.disabled = !!f.disabled;
+      inp.addEventListener('change', () => {
+        const value = inp.value;
+        inp.value = '';
+        if (value.trim()) save(value);
+      });
+      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } });
+      row.appendChild(inp);
+      if (f.saved) {
+        const ok = document.createElement('span');
+        Object.assign(ok.style, { fontSize: '11px', color: '#4ade80', marginLeft: '8px' });
+        ok.textContent = 'saved';
+        row.appendChild(ok);
+      }
     } else {
       const inp = document.createElement('input');
       const isNumber = f.type === 'number';
@@ -4374,11 +4467,15 @@ function renderPluginFields(p, container) {
       row.appendChild(inp);
     }
     grid.appendChild(cell);
+    if (inMore) folded.push(cell);
     const note = document.createElement('div');
-    Object.assign(note.style, { fontSize: '11px', color: '#71717a', lineHeight: '1.35', gridColumn: '1 / -1', marginBottom: '8px' });
+    // A field without a note still gets this row as the gap to the next field — a smaller one.
+    Object.assign(note.style, { fontSize: '11px', color: '#71717a', lineHeight: '1.35', gridColumn: '1 / -1', marginBottom: f.note ? '8px' : '4px' });
     note.textContent = f.note || '';
     grid.appendChild(note);
+    if (inMore) folded.push(note);
   }
+  if (paintMore) paintMore();
 }
 
 function renderPluginConfig(plugins) {

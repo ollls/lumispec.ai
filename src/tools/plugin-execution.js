@@ -3,6 +3,8 @@ import { join, resolve } from 'path';
 import { spawn } from 'child_process';
 import config from '../config.js';
 import { fixPythonBooleans, fixEscapedNewlines, tagLineCount } from './index.js';
+import { killTree, track, describeTimeout } from '../services/shellRun.js';
+import { findLlamaStop, llamaStopWarning, LLAMA_STOP_DENIED } from '../services/llamaGuard.js';
 import { getPythonEnv, toolEnv, missingModuleHint, pythonEnvPromptLine } from '../services/pythonEnv.js';
 
 // Which Python (services/pythonEnv.js): PYTHON_VENV's interpreter, or python3 on PATH. Probed once.
@@ -10,6 +12,7 @@ const pythonEnv = () => getPythonEnv(config.python.venvPath);
 
 const PROMPT = `## Code Execution
 - You are a LOCAL assistant running on the user's machine. You have real shell access via the source_run tool. When the user asks you to run commands, install packages, list files, or perform any shell operation — use source_run. NEVER say you cannot run commands or don't have access to the user's system.
+- You are running on the local llama-server. NEVER stop, kill or restart it, and never free its GPU memory, from a tool (pkill, kill, systemctl, a script that does it): the answer you are writing cannot be finished without it. For work that needs the GPU to itself or takes longer than ${describeTimeout(config.toolTimeoutSec)} (benchmarking other models, long builds), write the script, give the user the exact command to run, and read its output in a later turn.
 - run_python code quality — MANDATORY rules:
   1. FORBIDDEN: iterrows(), itertuples(), for-loops over DataFrame rows, iloc[0] inside loops. Use ONLY vectorized pandas: groupby().agg(), merge(), df[condition]['col'].sum(). Any script using iterrows WILL FAIL.
   2. Keep scripts under 40 lines. One task per script.
@@ -34,7 +37,12 @@ export default {
         if (!context?.confirmFn) return { error: 'No confirmation channel available' };
 
         let approved = true;
-        if (context.autorun) {
+        // Stopping llama-server ends the turn that asked for it: always the user's call, Autorun or not
+        const stop = await findLlamaStop(code, { scripts: false });
+        if (stop) {
+          approved = await context.confirmFn(`${llamaStopWarning(stop)}\n\nPython script:\n${code}`);
+          if (!approved) return { denied: true, message: LLAMA_STOP_DENIED };
+        } else if (context.autorun) {
           console.log(`[run_python] autorun enabled, skipping confirmation (${elapsed()})`);
         } else {
           console.log(`[run_python] requesting user confirmation...`);
@@ -54,20 +62,22 @@ export default {
         const env = pythonEnv();
         if (env.kind === 'missing') { await unlink(tmpFile).catch(() => {}); return { error: `No Python interpreter: ${env.note}` }; }
         const pythonBin = env.bin;
-        console.log(`[run_python] spawning: ${pythonBin} ${tmpFile} cwd=${projectDir} (timeout=120s) (${elapsed()})`);
-        const TIMEOUT_MS = 120000;
+        console.log(`[run_python] spawning: ${pythonBin} ${tmpFile} cwd=${projectDir} (timeout=${config.toolTimeoutSec}s) (${elapsed()})`);
+        const TIMEOUT_MS = config.toolTimeoutSec * 1000;
         const { exitCode, stdout, stderr, timedOut } = await new Promise((resolve) => {
           let out = '', err = '', resolved = false;
           const finish = (result) => { if (!resolved) { resolved = true; resolve(result); } };
-          const proc = spawn(pythonBin, [tmpFile], {
+          // Own process group, so the timeout ends the script AND whatever it started (services/shellRun.js)
+          const proc = track(spawn(pythonBin, [tmpFile], {
             cwd: projectDir,
             env: toolEnv(env), // the venv "activated": PATH + VIRTUAL_ENV, so subprocess calls see it too
             stdio: ['ignore', 'pipe', 'pipe'],
-          });
+            detached: process.platform !== 'win32',
+          }));
           const killTimer = setTimeout(() => {
             console.warn(`[run_python] TIMEOUT after ${TIMEOUT_MS / 1000}s — killing pid ${proc.pid}`);
-            proc.kill('SIGKILL');
-            finish({ exitCode: 137, stdout: out, stderr: err + '\n[run_python] Process killed: exceeded 120s timeout', timedOut: true });
+            killTree(proc, 'SIGKILL');
+            finish({ exitCode: 137, stdout: out, stderr: err + `\n[run_python] Process killed: exceeded ${config.toolTimeoutSec}s timeout`, timedOut: true });
           }, TIMEOUT_MS);
           proc.stdout.on('data', (d) => { if (out.length < 2 * 1024 * 1024) out += d; });
           proc.stderr.on('data', (d) => { if (err.length < 2 * 1024 * 1024) err += d; });

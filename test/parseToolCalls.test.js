@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseToolCalls, detectArgFixes } from '../src/tools/index.js';
+import { parseToolCalls, detectArgFixes, pythonLiteralsToJson } from '../src/tools/index.js';
 
 // Shapes Qwen3.8 produced on 2026-10-29 (logs/routes_2026-10-29.jsonl): the opening quote of
 // "arguments" dropped after a comma + newline, and the tool named under "function" instead of
@@ -91,4 +91,30 @@ test('detectArgFixes names the run_python auto-fixes and ignores other tools', (
   assert.deepEqual(detectArgFixes([{ name: 'run_python', arguments: { code: 'ok = true' } }]), ['python-booleans']);
   assert.deepEqual(detectArgFixes([{ name: 'run_python', arguments: { code: 'print("a\\\nb")' } }]), ['escaped-newlines']);
   assert.deepEqual(detectArgFixes([{ name: 'web_search', arguments: { query: 'null true' } }]), []);
+});
+
+// 2026-11-28: a source_run command with `python3 -c "… is not None …"` ran as `is not null`.
+test('Python literals inside string values are left alone', () => {
+  const command = 'python3 -c "import json; d = None; print(d is not None, True, False)"';
+  const fixes = [];
+  const calls = parseToolCalls(`<tool_call>\n${JSON.stringify({ name: 'source_run', arguments: { command } })}\n</tool_call>`, fixes);
+  assert.deepEqual(calls, [{ name: 'source_run', arguments: { command } }]);
+  assert.deepEqual(fixes, []);
+});
+
+test('a bare Python literal is fixed without touching the strings around it', () => {
+  const fixes = [];
+  const calls = parseToolCalls('<tool_call>\n{"name": "wiki_index", "arguments": {"path": "None of the above.md", "force": True, "note": None}}\n</tool_call>', fixes);
+  assert.deepEqual(calls, [{ name: 'wiki_index', arguments: { path: 'None of the above.md', force: true, note: null } }]);
+  assert.deepEqual(fixes, ['python-literals']);
+});
+
+test('a broken key quote and a bare literal in one block', () => {
+  const calls = parseToolCalls('<tool_call>\n{"name": "source_run",\narguments": {"command": "echo None", "background": False}}\n</tool_call>');
+  assert.deepEqual(calls, [{ name: 'source_run', arguments: { command: 'echo None', background: false } }]);
+});
+
+test('pythonLiteralsToJson: escapes, word boundaries', () => {
+  assert.equal(pythonLiteralsToJson('{"a": "say \\"None\\" True", "b": None, "c": [True, False]}'), '{"a": "say \\"None\\" True", "b": null, "c": [true, false]}');
+  assert.equal(pythonLiteralsToJson('{"a": NoneType, "b": isTrue}'), '{"a": NoneType, "b": isTrue}');
 });

@@ -11,8 +11,8 @@
 // rendered HTML. Search-engine URLs and result parsing live in tools/plugin-browser.js.
 //
 // Protocol (JSON text frames):
-//   ext → srv  { type: 'hello', version, capabilities: ['fetch', 'tabs', 'read', 'resolve', 'act'], ua }
-//   srv → ext  { type: 'fetch',  id, url, maxChars?, settleMs?, retryDelays?, openTabs?, reuseTabId?, resolveLinks?, actions? }
+//   ext → srv  { type: 'hello', version, capabilities: ['fetch', 'tabs', 'read', 'resolve', 'act', 'navigate'], ua }
+//   srv → ext  { type: 'fetch',  id, url, maxChars?, settleMs?, retryDelays?, openTabs?, reuseTabId?, navigateTabId?, resolveLinks?, actions? }
 //   ext → srv  { type: 'result', id, page: { title, url, html, htmlChars, text, textSource, textChars, domChars, wall, wallText?, truncated, reads }, ms, openTabs?, tab?, reused? }
 //   srv → ext  { type: 'tabs',   id }                      → { type: 'result', id, tabs: [...] }
 //   srv → ext  { type: 'read',   id, tabId, maxChars? }    → { type: 'result', id, page, tab, ms }
@@ -184,7 +184,7 @@ class BrowserBridge {
     });
   }
 
-  /** Whether the connected extension advertised a capability ('fetch' | 'tabs' | 'read' | 'resolve' | 'act'). */
+  /** Whether the connected extension advertised a capability ('fetch' | 'tabs' | 'read' | 'resolve' | 'act' | 'navigate'). */
   hasCapability(name) {
     return this.connected && Array.isArray(this.#hello?.capabilities) && this.#hello.capabilities.includes(name);
   }
@@ -197,6 +197,8 @@ class BrowserBridge {
    *   retryDelays: extra waits while the page is still a bot wall / thin ([] = read once);
    *   openTabs: also report the user's open tabs on the same host (`openTabs` on the result);
    *   reuseTabId: read that user tab in place instead of opening a hidden one (`tab`, `reused` on the result);
+   *   navigateTabId: load the address in that user tab (same site only) instead of a hidden one — the user sees it
+   *     load; the tab is not activated or closed (`tab`, `navigated` on the result; needs capability 'navigate', 0.10.0+);
    *   resolveLinks: { selector, limit? } — resolve redirect links before the page is read (`links` on the result);
    *   actions: steps performed on the page before it is read (`actions` on the result; needs capability 'act');
    *   timeoutMs: wait this long instead of BROWSER_SEARCH_TIMEOUT_MS (a page with actions loads twice).
@@ -205,12 +207,17 @@ class BrowserBridge {
   async fetchPage(url, opts = {}) {
     const { timeoutMs, ...rest } = opts;
     if (rest.actions?.length && !this.hasCapability('act')) throw new Error(this.connected ? 'The connected extension cannot act on pages — reload it at chrome://extensions (0.9.0 or later)' : 'Browser extension not connected');
+    if (Number.isFinite(rest.navigateTabId)) {
+      if (rest.actions?.length) throw new Error('Actions are never performed in a tab the user opened');
+      if (!this.hasCapability('navigate')) throw new Error(this.connected ? 'The connected extension cannot load pages in your open tabs — reload it at chrome://extensions (0.10.0 or later)' : 'Browser extension not connected');
+    }
     const msg = await this.#request({ type: 'fetch', url, ...rest }, Number.isFinite(timeoutMs) ? timeoutMs : config.browserSearch.timeoutMs);
     if (!msg.page || typeof msg.page.html !== 'string') throw new Error('Extension returned no page content');
     const out = { ...msg.page, ms: msg.ms };
     if (Array.isArray(msg.openTabs)) out.openTabs = msg.openTabs;
     if (msg.tab) out.tab = msg.tab;
     if (msg.reused) out.reused = true;
+    if (msg.navigated) out.navigated = true;
     return out;
   }
 

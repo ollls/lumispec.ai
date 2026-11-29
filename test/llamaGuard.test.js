@@ -1,0 +1,73 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, writeFile, rm } from 'fs/promises';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import { stopsLlamaServer, scriptsNamedIn, findLlamaStop, llamaStopWarning } from '../src/services/llamaGuard.js';
+import { describeLlamaFetchError } from '../src/services/llm.js';
+
+const server = { pids: [7134], port: '8080' };
+
+test('commands that stop llama-server are recognised', () => {
+  for (const cmd of [
+    "pkill -f 'llama.cpp/build/bin/llama-server'",
+    'killall llama-server',
+    'sudo pkill -9 llama-server && sleep 5',
+    'kill -9 7134',
+    'kill 7134; echo done',
+    'kill $(pgrep -f llama-server)',
+    'pgrep -f llama | xargs kill',
+    'systemctl --user restart llama-server.service',
+    'fuser -k 8080/tcp',
+    'kill $(lsof -t -i:8080)',
+    'PID=$(pgrep -f llama-server)\nsleep 1\nkill "$PID"',
+    'import os, signal\nos.kill(7134, signal.SIGTERM)',
+    "subprocess.run(['pkill', '-f', 'llama-server'])",
+  ]) assert.ok(stopsLlamaServer(cmd, server), cmd);
+});
+
+test('ordinary commands are not', () => {
+  for (const cmd of [
+    'ps aux | grep llama-server',
+    'curl -s http://localhost:8080/v1/models',
+    '/home/u/llama.cpp/build/bin/llama-bench --help',
+    'pkill -f my_script.py',
+    'kill 71340',
+    'kill 4321',
+    'nvidia-smi; ls ~/llama.cpp',
+    '# pkill llama-server\necho hello',
+    'npm run build && echo "llama skill"',
+    'python3 -c "print(1)"',
+  ]) assert.equal(stopsLlamaServer(cmd, server), null, cmd);
+});
+
+test('a script the command names is read: the 2026-11-28 benchmark', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'guard-'));
+  try {
+    await writeFile(join(dir, 'bench_all.sh'), "#!/bin/bash\nset -u\npkill -f 'run-defiance-server-5090-p1.sh' 2>/dev/null\npkill -f 'llama.cpp/build/bin/llama-server' 2>/dev/null\nsleep 6\n");
+    await writeFile(join(dir, 'ok.sh'), '#!/bin/bash\necho fine\n');
+    assert.deepEqual((await scriptsNamedIn('bash bench_all.sh; echo "EXIT=$?"', dir)).map(s => s.path), [join(dir, 'bench_all.sh')]);
+
+    const found = await findLlamaStop(`bash ${join(dir, 'bench_all.sh')}; echo "EXIT=$?"`, { cwd: '/', server });
+    assert.equal(found.file, join(dir, 'bench_all.sh'));
+    assert.match(found.line, /llama-server/);
+    assert.match(llamaStopWarning(found), /STOP llama-server[\s\S]*bench_all\.sh/);
+
+    assert.equal(await findLlamaStop('bash ok.sh && ls', { cwd: dir, server }), null);
+    assert.deepEqual(await findLlamaStop('pkill llama-server', { cwd: dir, server }), { line: 'pkill llama-server', file: null });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('describeLlamaFetchError: "fetch failed" becomes a sentence, the rest passes through', () => {
+  const refused = Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } });
+  const said = describeLlamaFetchError(refused, 'http://localhost:8080');
+  assert.match(said.message, /llama-server is not reachable at http:\/\/localhost:8080 \(.*not running.*ECONNREFUSED\)/);
+  assert.equal(said.cause, refused);
+
+  const abort = Object.assign(new Error('This operation was aborted'), { name: 'AbortError' });
+  assert.equal(describeLlamaFetchError(abort, 'x'), abort);
+  const other = new Error('llama-server 400: too long');
+  assert.equal(describeLlamaFetchError(other, 'x'), other);
+});

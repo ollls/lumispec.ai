@@ -94,4 +94,33 @@ router.post('/browser-engines', async (req, res) => {
   }
 });
 
+// Experimental-branch probe: what the Browser Search extension gets back from one address (hidden
+// tab) or from one of the user's open tabs (read in place), before any parser is written for a
+// site. The page is saved under logs/browser-debug/ and only a summary is returned.
+// Body: { tabs: true } → open tabs · { tabId } → read that tab · { url, settleMs?, retryDelays?, actions? } → hidden fetch.
+router.post('/browser-probe', async (req, res) => {
+  try {
+    const { default: bridge } = await import('../services/browserBridge.js');
+    const { mkdir, writeFile } = await import('fs/promises');
+    const { resolve, dirname } = await import('path');
+    const { fileURLToPath } = await import('url');
+    const body = req.body || {};
+    if (body.tabs) return res.json({ tabs: (await bridge.listTabs()).map(t => ({ id: t.id, title: t.title, url: t.url, current: t.current })) });
+    const page = Number.isInteger(body.tabId)
+      ? await bridge.readTab(body.tabId)
+      : await bridge.fetchPage(String(body.url), { ...(Number.isFinite(body.settleMs) ? { settleMs: body.settleMs } : {}), ...(Array.isArray(body.retryDelays) ? { retryDelays: body.retryDelays } : {}), ...(Array.isArray(body.actions) ? { actions: body.actions } : {}), timeoutMs: 90000 });
+    const dir = resolve(dirname(fileURLToPath(import.meta.url)), '../../logs/browser-debug');
+    await mkdir(dir, { recursive: true });
+    let host = 'page';
+    try { host = new URL(page.url).hostname.replace(/[^a-z0-9.-]/gi, ''); } catch { /* keep the default */ }
+    const file = resolve(dir, `probe-${host}-${new Date().toISOString().replace(/[:.]/g, '-')}.html`);
+    await writeFile(file, page.html, 'utf-8');
+    if (typeof page.text === 'string') await writeFile(file.replace(/\.html$/, '.txt'), page.text, 'utf-8');
+    const { html, text, ...meta } = page;
+    res.json({ ...meta, htmlChars: html.length, file, textStart: (text || '').slice(0, 1500) });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 export default router;

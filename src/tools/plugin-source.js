@@ -5,6 +5,9 @@ import { listTemplates, getTemplateByName } from '../services/templates.js';
 import { renderTemplateFile } from '../services/templateExpansion.js';
 import { getPythonEnv, toolEnv, pipRedirect } from '../services/pythonEnv.js';
 import { summarizeTree } from '../services/toolResultLimits.js';
+import { runShell } from '../services/shellRun.js';
+import { findLlamaStop, llamaStopWarning, LLAMA_STOP_DENIED } from '../services/llamaGuard.js';
+import { isSecretFile, redactEnv, grepRedacted, REDACTION_NOTE } from '../services/secretFiles.js';
 import { fixPythonBooleans, tagLineCount, extractAddedLines, detectUncitedClaims, validateCitations } from './index.js';
 
 // Single source of truth for "what counts as source": used by the tree action
@@ -252,9 +255,11 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
             if (!full.startsWith(sourceRoot)) return { error: 'Path escapes source directory' };
             try {
               let content = await readFile(full, 'utf-8');
+              const secret = isSecretFile(full);
+              if (secret) content = redactEnv(content);
               const lines = content.split('\n').length;
               if (content.length > 15000) content = content.slice(0, 15000) + '\n...[truncated]';
-              return { path: filePath, lines, content };
+              return secret ? { path: filePath, lines, content, note: REDACTION_NOTE } : { path: filePath, lines, content };
             } catch (err) {
               if (err.code === 'ENOENT') {
                 const dirName = basename(sourceRoot);
@@ -275,9 +280,19 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
               // and silently matches nothing for globs containing "/").
               const all = await listSourceFiles(sourceRoot);
               const globStr = fileGlob?.trim();
-              const files = globStr
+              const matched = globStr
                 ? all.filter(f => matchGlob(globStr, f))
                 : all.filter(f => GREP_DEFAULT_EXTS.includes(extname(f)));
+              // .env files are searched here, over their redacted text, never by grep itself
+              const secretFiles = matched.filter(isSecretFile);
+              const files = matched.filter(f => !isSecretFile(f));
+              const secretLines = [];
+              for (const f of secretFiles) {
+                try { secretLines.push(...grepRedacted(f, await readFile(resolve(sourceRoot, f), 'utf-8'), pattern)); } catch { /* unreadable: skip */ }
+              }
+              if (!files.length && secretFiles.length) {
+                return { pattern, glob: globStr || null, filesSearched: secretFiles.length, matchCount: secretLines.length, matches: secretLines.slice(0, 50), note: REDACTION_NOTE };
+              }
               if (!files.length) {
                 return {
                   pattern, glob: globStr || null, filesSearched: 0, matchCount: 0, matches: [],
@@ -286,7 +301,7 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
                     : 'no source files with a searchable extension found',
                 };
               }
-              const lines = [];
+              const lines = [...secretLines];
               const CHUNK = 500;
               const MAX_OUT = 4 * 1024 * 1024;
               let overflowed = false;
@@ -315,7 +330,8 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
                   throw err;
                 }
               }
-              const base = { pattern, glob: globStr || null, filesSearched: files.length, matchCount: lines.length };
+              const base = { pattern, glob: globStr || null, filesSearched: matched.length, matchCount: lines.length };
+              if (secretFiles.length) base.note = REDACTION_NOTE;
               if (overflowed) {
                 base.matchCount = `${lines.length}+`;
                 base.warning = `output exceeded ${MAX_OUT / 1024 / 1024}MB; matchCount is a lower bound. Narrow the pattern or add a glob.`;
@@ -719,8 +735,13 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         if (!context?.confirmFn) return { error: 'No confirmation channel available' };
 
         const sourceRoot = resolve(config.sourceDir);
+        // Stopping llama-server ends the turn that asked for it: always the user's call, Autorun or not
+        const stop = await findLlamaStop(command, { cwd: sourceRoot });
         let approved;
-        if (context.autorun) {
+        if (stop) {
+          approved = await context.confirmFn(`${llamaStopWarning(stop)}\n\nRun in ${sourceRoot}:\n${command}`);
+          if (!approved) return { denied: true, message: LLAMA_STOP_DENIED };
+        } else if (context.autorun) {
           console.log(`[source_run] autorun enabled, skipping confirmation`);
           approved = true;
         } else {
@@ -728,27 +749,15 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         }
         if (!approved) return { denied: true, message: 'User denied command.' };
 
-        const { exec } = await import('child_process');
-        return new Promise((res) => {
-          exec(command, {
-            cwd: sourceRoot,
-            env: toolEnv(pyEnv), // PYTHON_VENV "activated" for the shell: python3 is run_python's interpreter
-            encoding: 'utf-8',
-            timeout: 120000,
-            maxBuffer: 2 * 1024 * 1024,
-          }, (err, stdout, stderr) => {
-            if (err) {
-              res({
-                command,
-                exitCode: typeof err.code === 'number' ? err.code : 1,
-                stdout: tagLineCount(stdout, 8000),
-                stderr: ((stderr || '') + (err.killed ? '\n[source_run] killed: exceeded 120s timeout' : '')).slice(0, 4000),
-              });
-            } else {
-              res({ command, exitCode: 0, stdout: tagLineCount(stdout, 8000), stderr: (stderr || '').slice(0, 4000) });
-            }
-          });
-        });
+        // PYTHON_VENV "activated" for the shell: python3 is run_python's interpreter
+        const { exitCode, stdout, stderr, timedOut } = await runShell(command, { cwd: sourceRoot, env: toolEnv(pyEnv), timeoutMs: config.toolTimeoutSec * 1000 });
+        const result = { command, exitCode, stdout: tagLineCount(stdout, 8000), stderr: (stderr || '').slice(0, 4000) };
+        if (timedOut) {
+          result.timedOut = true;
+          result.stderr = (result.stderr + `\n[source_run] stopped: exceeded the ${config.toolTimeoutSec}s limit; the command and everything it started were ended. `
+            + 'For a longer job, give the user the command to run and read its output in a later turn.').slice(-4000);
+        }
+        return result;
       },
     },
     source_test: {
@@ -761,26 +770,16 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         if (!config.sourceTest) return { error: 'SOURCE_TEST not configured in .env — set it to your project\'s test command (e.g. "npm test", "pytest -x", "cargo test", "go test ./...")' };
 
         const sourceRoot = resolve(config.sourceDir);
-        const { exec } = await import('child_process');
-        return new Promise((res) => {
-          exec(config.sourceTest, {
-            cwd: sourceRoot,
-            env: toolEnv(getPythonEnv(config.python.venvPath)),
-            encoding: 'utf-8',
-            timeout: 120000,
-            maxBuffer: 2 * 1024 * 1024,
-          }, (err, stdout, stderr) => {
-            const exitCode = err ? (typeof err.code === 'number' ? err.code : 1) : 0;
-            const timedOut = err?.killed || false;
-            res({
-              command: config.sourceTest,
-              exitCode,
-              passed: exitCode === 0,
-              stdout: tagLineCount(stdout, 8000),
-              stderr: ((stderr || '') + (timedOut ? '\n[source_test] killed: exceeded 120s timeout' : '')).slice(0, 4000),
-            });
-          });
+        const { exitCode, stdout, stderr, timedOut } = await runShell(config.sourceTest, {
+          cwd: sourceRoot, env: toolEnv(getPythonEnv(config.python.venvPath)), timeoutMs: config.toolTimeoutSec * 1000,
         });
+        return {
+          command: config.sourceTest,
+          exitCode,
+          passed: exitCode === 0,
+          stdout: tagLineCount(stdout, 8000),
+          stderr: ((stderr || '') + (timedOut ? `\n[source_test] killed: exceeded ${config.toolTimeoutSec}s timeout` : '')).slice(0, 4000),
+        };
       },
     },
   },

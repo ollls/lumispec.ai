@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   parseBuildInfo, parseCmdline, flagsFromArgv, flagValue, parsePrometheus, parseNvidiaSmi,
   parseXidLines, isRelevantCommit, summarizeCommits, githubRepoOf, speedOf, summarizeSpeed,
-  buildAlerts, isLocalHost,
+  buildAlerts, isLocalHost, runtimeSummary,
 } from '../src/services/llamaDashboard.js';
 
 test('parseBuildInfo reads build number and commit', () => {
@@ -136,4 +136,38 @@ test('isLocalHost', () => {
   assert.equal(isLocalHost('localhost'), true);
   assert.equal(isLocalHost('127.0.0.1'), true);
   assert.equal(isLocalHost('192.168.1.20'), false);
+});
+
+test('runtimeSummary: model, hardware and speed in one object', () => {
+  const dash = {
+    backend: 'llama', url: 'http://localhost:8080', platform: 'linux',
+    server: { reachable: true, model: 'org/Qwen-27B:Q6_K', quant: 'Q6_K', params: 27320697856, sizeBytes: 25913155584, nCtx: 96768, nCtxTrain: 262144, totalSlots: 1, buildInfo: 'b12621-e50c254a2' },
+    process: { command: './llama-server --port 8080', uptimeSec: 60, rssBytes: 10594357248 },
+    slots: [{ id: 0, speculative: 'draft-mtp', sampling: { temperature: 0.7 } }],
+    gpu: { gpus: [{ name: 'RTX 5090', memUsedMiB: 31139, memTotalMiB: 32607, tempC: 45, powerW: 14, driver: '595' }], llamaMiB: 30456 },
+    speed: { since: '2026-11-28T15:44:59.790Z', answers: 29, genTps: { median: 101.9, min: 84.1, max: 130, last: 99.9 }, promptTps: { median: 2065.9 }, cacheSharePct: 89.4, draft: { acceptPct: 60.2 } },
+  };
+  const out = runtimeSummary(dash, { host: { cpu: 'Ryzen 9 9950X', threads: 32, ramBytes: 128e9 } });
+  assert.equal(out.model, 'org/Qwen-27B:Q6_K');
+  assert.equal(out.server.parameters, '27.3B');
+  assert.equal(out.server.weightsGB, 25.9);
+  assert.equal(out.server.contextWindow, 96768);
+  assert.deepEqual(out.sampling, { temperature: 0.7, speculative: 'draft-mtp' });
+  assert.equal(out.gpu[0].name, 'RTX 5090');
+  assert.equal(out.llamaServerVramMiB, 30456);
+  assert.deepEqual(out.host, { cpu: 'Ryzen 9 9950X', threads: 32, ramGB: 128, platform: 'linux' });
+  assert.equal(out.speed.generationTokPerSec.median, 101.9);
+  assert.equal(out.speed.draftAcceptancePct, 60.2);
+});
+
+test('runtimeSummary: server down, nothing measured, Claude backend', () => {
+  const down = runtimeSummary({ backend: 'llama', url: 'http://localhost:8080', server: { reachable: false, error: 'ECONNREFUSED' }, speed: { answers: 0 } });
+  assert.deepEqual(down.server, { reachable: false, url: 'http://localhost:8080', error: 'ECONNREFUSED' });
+  assert.equal(down.model, undefined);
+  assert.equal(down.gpu, undefined);
+  assert.match(down.speed.measured, /no answers/);
+
+  const claude = runtimeSummary({ backend: 'claude', url: 'http://localhost:8080', server: { reachable: true, model: 'local-model', nCtx: 1000, totalSlots: 1 }, speed: { answers: 0 } }, { claudeModel: 'claude-sonnet-5-5' });
+  assert.equal(claude.model, 'claude-sonnet-5-5');
+  assert.match(claude.note, /Anthropic/);
 });

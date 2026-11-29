@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { asinOf, quantityOf, cleanSite, buildAddSteps, blockReason, parseProduct, parseCart, parseSearch, runAmazonCart, ADD_BUTTON, MAX_QUANTITY,
-  imageUrl, isAmazonUrl, webFetchRedirect, createPacer, coolDownLeft, clearCoolDown, COOLDOWN_MS, clampPacing, randomGapMs, nextPageOf, clearSearchMemory, SEARCH_TTL_MS } from '../src/tools/plugin-amazon.js';
+  imageUrl, isAmazonUrl, webFetchRedirect, coolDownLeft, clearCoolDown, COOLDOWN_MS, nextPageOf, clearSearchMemory, SEARCH_TTL_MS, pickAmazonTab } from '../src/tools/plugin-amazon.js';
 
 // A pause recorded by the running app (data/amazon-state.json) must not decide these tests;
 // cleared in memory only, the file is left alone.
@@ -251,19 +251,6 @@ test('web_fetch is turned away from Amazon pages while the plugin is on, and onl
   assert.equal(webFetchRedirect('https://www.bestbuy.com/site/x', true), null);
 });
 
-test('createPacer: a gap between loads and a cap per window', async () => {
-  let t = 1_000_000;
-  const slept = [];
-  const p = createPacer({ gapMs: 4000, max: 3, windowMs: 60000, now: () => t, sleep: async (ms) => { slept.push(ms); t += ms; } });
-  await p.wait();                      // first load: no wait
-  t += 1000; await p.wait();           // 1 s later: waits the remaining 3 s
-  t += 10000; await p.wait();          // long after: no wait
-  assert.deepEqual(slept, [3000]);
-  await assert.rejects(p.wait(), /page limit reached \(3 pages in 1 minutes\).*in \d+s/);
-  t += 61000; await p.wait();          // the window moved on
-  assert.equal(p.count, 1);
-});
-
 test('a refusal page stops everything: cool-down, no further page loads, said plainly', async () => {
   clearCoolDown();
   let t = 5_000_000;
@@ -285,32 +272,6 @@ test('a refusal page stops everything: cool-down, no further page loads, said pl
   clearCoolDown();
   // a real product page that merely mentions the words is not a refusal
   assert.equal(blockReason(page(productHtml() + '<p>Access restricted to members. ' + 'x '.repeat(900) + '</p>')), null);
-});
-
-test('the page limit is reported as such, not as a connection failure', async () => {
-  const b = fakeBrowser();
-  const pacer = { wait: async () => { throw Object.assign(new Error('Amazon page limit reached (8 pages in 5 minutes).'), { paced: true }); } };
-  const r = await runAmazonCart({ action: 'view' }, {}, { ...b.deps, pacer });
-  assert.equal(r.paced, true);
-  assert.match(r.error, /^Amazon page limit reached/);
-  assert.equal(b.calls.length, 0);
-});
-
-test('pacing settings: clamped, max never below min, a fresh random wait per load', async () => {
-  assert.deepEqual(clampPacing(), { minDelaySec: 4, maxDelaySec: 9, maxLoads: 8 });
-  assert.deepEqual(clampPacing({ minDelaySec: 0, maxDelaySec: 999, maxLoads: 0 }), { minDelaySec: 2, maxDelaySec: 120, maxLoads: 1 });
-  assert.deepEqual(clampPacing({ minDelaySec: 20, maxDelaySec: 5, maxLoads: 'x' }), { minDelaySec: 20, maxDelaySec: 20, maxLoads: 8 });
-  const cfg = { minDelaySec: 4, maxDelaySec: 10 };
-  assert.equal(randomGapMs(cfg, () => 0), 4000);
-  assert.equal(randomGapMs(cfg, () => 0.5), 7000);
-  assert.equal(randomGapMs(cfg, () => 0.999), 9994);
-  // the pacer draws the gap again at every load
-  let t = 0;
-  const draws = [5000, 9000];
-  const slept = [];
-  const p = createPacer({ gapMs: () => draws.shift() ?? 4000, max: () => 5, now: () => t, sleep: async (ms) => { slept.push(ms); t += ms; } });
-  await p.wait(); await p.wait(); await p.wait();
-  assert.deepEqual(slept, [9000, 4000]); // first load never waits; its draw (5000) is unused
 });
 
 test('parseSearch: a brand line ahead of the title does not become the title; glued delivery lines are split', () => {
@@ -368,13 +329,6 @@ test('search paging: ten at a time, the rest of a page from memory, Next only wh
   clearSearchMemory();
 });
 
-test('createPacer: calls arriving together are spaced a gap apart, not started together', async () => {
-  const slept = [];                    // the clock stands still: all four calls arrive at the same moment
-  const p = createPacer({ gapMs: 7000, max: 8, now: () => 0, sleep: async (ms) => { slept.push(ms); } });
-  await Promise.all([1, 2, 3, 4].map(() => p.wait()));
-  assert.deepEqual(slept, [7000, 14000, 21000]);   // was [7000, 7000, 7000]
-});
-
 test('search: screens asked for in one round share the loads; a screen asked for too early says which one to ask for', async () => {
   clearSearchMemory();
   const id = (a, n) => `B${a}` + String(n).padStart(8, '0');
@@ -415,9 +369,9 @@ test('experimental and session-only: off after every restart, other settings kep
   assert.equal(amazon.experimental, true);
   assert.equal(amazon.sessionOnly, true);
   const modules = { amazon: { plugin: amazon }, books: { plugin: { group: 'books', tools: {} } } };
-  const cfg = { amazon: { enabled: true, site: 'www.amazon.de', minDelaySec: 7 }, books: { enabled: true } };
+  const cfg = { amazon: { enabled: true, site: 'www.amazon.de', useOpenTab: true }, books: { enabled: true } };
   assert.deepEqual(turnOffSessionOnly(cfg, modules), ['amazon']);
-  assert.deepEqual(cfg, { amazon: { enabled: false, site: 'www.amazon.de', minDelaySec: 7 }, books: { enabled: true } });
+  assert.deepEqual(cfg, { amazon: { enabled: false, site: 'www.amazon.de', useOpenTab: true }, books: { enabled: true } });
   assert.deepEqual(turnOffSessionOnly(cfg, modules), []);          // already off: nothing to write
   assert.deepEqual(turnOffSessionOnly({}, modules), []);           // never configured: the default (off) stands
 });
@@ -432,4 +386,77 @@ test('a refusal stops the calls already waiting their turn, not only later ones'
   assert.match(out[0].error, /refused automated access/);
   assert.deepEqual(out.slice(1).map(o => o.refused), [true, true]);
   clearCoolDown();
+});
+
+test('pages load one at a time, so a refusal also stops product and cart calls made in the same round', async () => {
+  clearCoolDown();
+  let loads = 0, open = 0, most = 0;
+  const refused = page('<h4>Access restricted</h4><p>Continued access by an unauthorized AI agent violates Amazon\'s Conditions of Use.</p>');
+  const deps = { connected: true, site: SITE, fetchPage: async () => { loads++; most = Math.max(most, ++open); await new Promise(r => setTimeout(r, 5)); open--; return refused; } };
+  const out = await Promise.all([{ action: 'view' }, { action: 'product', item: ASIN }, { action: 'view' }].map(a => runAmazonCart(a, {}, deps)));
+  assert.equal(loads, 1);
+  assert.equal(most, 1);
+  assert.match(out[0].error, /refused automated access/);
+  assert.deepEqual(out.slice(1).map(o => o.refused), [true, true]);
+  clearCoolDown();
+  // and without a refusal the three still never overlap
+  loads = 0; most = 0;
+  const ok = { ...deps, fetchPage: async () => { loads++; most = Math.max(most, ++open); await new Promise(r => setTimeout(r, 5)); open--; return page(cartHtml()); } };
+  await Promise.all([1, 2, 3].map(() => runAmazonCart({ action: 'view' }, {}, ok)));
+  assert.equal(loads, 3);
+  assert.equal(most, 1);
+});
+
+test('pickAmazonTab: a tab on the storefront, never checkout or sign-in, the last one used first', () => {
+  const tabs = [
+    { id: 1, url: 'https://www.amazon.com/gp/buy/spc/handlers/display.html', lastAccessed: 900 },
+    { id: 2, url: 'https://www.amazon.com/dp/B088NRLMPV', lastAccessed: 100 },
+    { id: 3, url: 'https://amazon.com/s?k=usb', lastAccessed: 500 },
+    { id: 4, url: 'https://www.amazon.de/', lastAccessed: 950 },
+    { id: 5, url: 'https://aws.amazon.com/console', lastAccessed: 990 },
+    { id: 6, url: 'https://www.amazon.com/ap/signin', lastAccessed: 999 },
+  ];
+  assert.equal(pickAmazonTab(tabs, SITE).id, 3);          // most recently used of the two that fit
+  assert.equal(pickAmazonTab(tabs, SITE, 2).id, 2);       // the one used last time stays
+  assert.equal(pickAmazonTab(tabs, SITE, 1).id, 3);       // …unless it has moved to checkout
+  assert.equal(pickAmazonTab(tabs, 'www.amazon.de').id, 4);
+  assert.equal(pickAmazonTab(tabs.filter(t => ![2, 3].includes(t.id)), SITE), null);
+  assert.equal(pickAmazonTab([], SITE), null);
+});
+
+test('use my open Amazon tab: pages load in that tab; with none open nothing is loaded', async () => {
+  clearSearchMemory();
+  const sent = [];
+  const fetchPage = async (url, opts) => { sent.push({ url, opts }); return page(cartHtml()); };
+  const tabs = [{ id: 7, url: 'https://www.amazon.com/', lastAccessed: 1 }];
+  const on = { connected: true, canAct: true, canNavigate: true, site: SITE, useOpenTab: true, fetchPage };
+  const v = await runAmazonCart({ action: 'view' }, {}, { ...on, listTabs: async () => tabs });
+  assert.deepEqual(v.items, []);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].opts.navigateTabId, 7);
+
+  const none = await runAmazonCart({ action: 'search', query: 'usb stick' }, {}, { ...on, listTabs: async () => [{ id: 9, url: 'https://www.amazon.com/gp/buy/spc/x' }] });
+  assert.equal(none.needsTab, true);
+  assert.match(none.error, /No Amazon tab is open/);
+  assert.equal(sent.length, 1, 'nothing was loaded, hidden or otherwise');
+
+  const old = await runAmazonCart({ action: 'view' }, {}, { ...on, canNavigate: false, listTabs: async () => tabs });
+  assert.match(old.error, /0\.10\.0 or later/);
+  assert.equal(sent.length, 1);
+
+  // off (the default): a hidden tab, as before
+  await runAmazonCart({ action: 'view' }, {}, { ...on, useOpenTab: false, listTabs: async () => { throw new Error('tabs must not be listed'); } });
+  assert.equal(sent[1].opts?.navigateTabId, undefined);
+});
+
+test('use my open Amazon tab: an add reads in the open tab and clicks only in a hidden one', async () => {
+  const b = fakeBrowser();
+  const sent = [];
+  const fetchPage = async (url, opts) => { sent.push(opts || {}); return b.deps.fetchPage(url, opts); };
+  const r = await runAmazonCart({ action: 'add', item: ASIN }, approve(true), { ...b.deps, fetchPage, canNavigate: true, useOpenTab: true, listTabs: async () => [{ id: 7, url: 'https://www.amazon.com/' }] });
+  assert.equal(r.verified, true);
+  const clicks = sent.filter(o => o.actions);
+  assert.equal(clicks.length, 1);
+  assert.equal(clicks[0].navigateTabId, undefined);
+  assert.ok(sent.filter(o => !o.actions).every(o => o.navigateTabId === 7));
 });

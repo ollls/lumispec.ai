@@ -833,7 +833,7 @@ export default {
         const wantsTab = tab !== undefined && tab !== null && tab !== '' && tab !== false;
         if (wantsTab) return readUserTab({ spec: tab === true ? (url || 'active') : tab, url, view, context });
         if (!isHttp(url || '')) return { error: `Invalid URL: ${url}` };
-        // While Amazon Cart is on, Amazon pages go through its paced tool only (docs/AMAZON_CART.md).
+        // While Amazon Cart is on, Amazon pages go through its tool only (docs/AMAZON_CART.md).
         const amazon = webFetchRedirect(url);
         if (amazon) return amazon;
         const offline = offlineReason();

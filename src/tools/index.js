@@ -1264,6 +1264,38 @@ function repairToolCallJson(raw, note = () => {}) {
 // True when a block is already a well-formed call: strict JSON with a "name". Only blocks that
 // fail this are reported as patched — the tolerant replacements below also touch valid calls
 // (a query containing the word True), and that is not a model error.
+function parsesAsJson(text) {
+  try { JSON.parse(text); return true; } catch { return false; }
+}
+
+/**
+ * Python's True / False / None → JSON literals, outside string values only. Text inside a quoted
+ * string (code, a shell command, a search query) is the model's payload and is never touched.
+ */
+export function pythonLiteralsToJson(text) {
+  const literal = /(True|False|None)\b/y;
+  const json = { True: 'true', False: 'false', None: 'null' };
+  let out = '';
+  let inString = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (ch === '\\' && i + 1 < text.length) { out += ch + text[++i]; continue; }
+      if (ch === '"') inString = false;
+      out += ch;
+      continue;
+    }
+    if (ch === '"') { inString = true; out += ch; continue; }
+    if ((ch === 'T' || ch === 'F' || ch === 'N') && !/\w/.test(text[i - 1] || '')) {
+      literal.lastIndex = i;
+      const m = literal.exec(text);
+      if (m) { out += json[m[1]]; i += m[1].length - 1; continue; }
+    }
+    out += ch;
+  }
+  return out;
+}
+
 function isStrictToolCall(raw) {
   try {
     const parsed = JSON.parse(raw);
@@ -1294,11 +1326,23 @@ export function parseToolCalls(text, fixes = null) {
   for (const match of text.matchAll(/<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/g)) {
     const raw = match[1];
     if (!raw.trim()) { note('empty-block'); continue; }   // empty block — Claude emitted one after its <invoke> blocks on 2026-11-04
-    const literals = raw.replace(/\bTrue\b/g, 'true').replace(/\bFalse\b/g, 'false').replace(/\bNone\b/g, 'null');
-    const normalized = normalizeToolCallKeys(literals);
+    // A block that is already valid JSON is taken exactly as written. Until 2026-11-28 True / False /
+    // None were rewritten everywhere, string values included: a source_run command holding
+    // `python3 -c "… is not None …"` ran as `is not null` and failed with its stderr discarded.
+    let normalized = raw;
     if (!isStrictToolCall(raw)) {
-      if (literals !== raw) note('python-literals');
-      if (normalized !== literals) note('key-normalized');
+      const keyed = normalizeToolCallKeys(raw);
+      normalized = pythonLiteralsToJson(keyed);
+      if (normalized !== keyed) note('python-literals');
+      if (keyed !== raw) note('key-normalized');
+      // Quotes too damaged for the string scan: the blanket rewrite, as before, if that is what parses.
+      if (!parsesAsJson(normalized)) {
+        const blunt = keyed.replace(/\bTrue\b/g, 'true').replace(/\bFalse\b/g, 'false').replace(/\bNone\b/g, 'null');
+        if (blunt !== normalized && parsesAsJson(blunt)) {
+          if (normalized === keyed) note('python-literals');
+          normalized = blunt;
+        }
+      }
     }
     try {
       const parsed = JSON.parse(normalized);
