@@ -24,34 +24,10 @@ const GROUP = 'amazon';
 export const DEFAULTS = {
   enabled: false,
   site: 'www.amazon.com',
-  minDelaySec: 4,     // wait between two Amazon page loads: a random time from min …
-  maxDelaySec: 9,     // … to max seconds
-  maxLoads: 8,        // Amazon page loads per 5 minutes (an add costs three)
+  useOpenTab: false,  // load Amazon pages in a tab the user already has open on the site, never a hidden one
 };
-const LIMITS = { minDelaySec: [2, 60], maxDelaySec: [2, 120], maxLoads: [1, 20] };
-
-/** The pacing settings as saved, clamped to sane bounds; max is never below min. */
-export function clampPacing(saved = {}) {
-  const pick = (key) => {
-    const n = Number(saved[key]);
-    const [lo, hi] = LIMITS[key];
-    return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : DEFAULTS[key];
-  };
-  const minDelaySec = pick('minDelaySec');
-  return { minDelaySec, maxDelaySec: Math.max(minDelaySec, pick('maxDelaySec')), maxLoads: Math.round(pick('maxLoads')) };
-}
-
-/** A wait between min and max seconds, in ms. `random` is injectable for tests. */
-export function randomGapMs({ minDelaySec, maxDelaySec }, random = Math.random) {
-  return Math.round((minDelaySec + (maxDelaySec - minDelaySec) * random()) * 1000);
-}
-
 export const MAX_QUANTITY = 10;       // per add; more than this is a typo or an injected number
 const SEARCH_LIMIT = 10;
-// Amazon answered a turn of ~60 requests in four minutes (13 hidden tabs here, the rest scraped by
-// the model from run_python) with "Access restricted … unauthorized AI agent" on 2026-11-25.
-// The gap and the cap are card settings (DEFAULTS above); the window is fixed.
-export const LOAD_WINDOW_MS = 5 * 60 * 1000;
 export const COOLDOWN_MS = 30 * 60 * 1000;    // no Amazon page is loaded after a refusal
 const IMAGE_SIZE = 500;                       // px, longest side, of the "image" address handed to the model
 const GALLERY_SIZE = 1000;
@@ -70,11 +46,11 @@ export function cleanSite(value) {
   return v.startsWith('www.') ? v : `www.${v}`;
 }
 
-const cache = { site: DEFAULTS.site, ...clampPacing() };
+const cache = { site: DEFAULTS.site, useOpenTab: false };
 async function refresh() {
   const saved = (await readPluginConfig())[GROUP] || {};
   cache.site = cleanSite(saved.site);
-  Object.assign(cache, clampPacing(saved));
+  cache.useOpenTab = saved.useOpenTab === true;
   return cache;
 }
 
@@ -129,36 +105,42 @@ export function imageUrl(src, size = IMAGE_SIZE) {
   return m ? `https://m.media-amazon.com/images/I/${m[1]}._SL${size}_.${m[2].toLowerCase()}` : null;
 }
 
-/**
- * Paces page loads: `gapMs` between two, at most `max` per `windowMs`. Both may be functions,
- * read at each load — the gap is then drawn afresh every time (a random wait), and a card edit
- * applies to the next load. `wait()` resolves once the next load may start, or throws with how
- * long to wait when the window is full.
- */
-export function createPacer({ gapMs = DEFAULTS.minDelaySec * 1000, max = DEFAULTS.maxLoads, windowMs = LOAD_WINDOW_MS, now = Date.now, sleep = (ms) => new Promise(r => setTimeout(r, ms)) } = {}) {
-  let loads = [];
-  return {
-    async wait() {
-      let t = now();
-      loads = loads.filter(x => t - x < windowMs);
-      const cap = typeof max === 'function' ? max() : max;
-      const gap = typeof gapMs === 'function' ? gapMs() : gapMs;
-      if (loads.length >= cap) {
-        const secs = Math.ceil((windowMs - (t - loads[0])) / 1000);
-        throw Object.assign(new Error(`Amazon page limit reached (${cap} pages in ${Math.round(windowMs / 60000)} minutes). Answer with what you have; more pages can be loaded in ${secs}s.`), { paced: true });
-      }
-      // The start time is booked before the wait, so calls arriving together (one round's
-      // parallel tool calls) queue up a gap apart. 2026-11-26: booked after the wait, three
-      // waiters all measured from the same last load and started together.
-      const last = loads.at(-1);
-      const start = last === undefined ? t : Math.max(t, last + gap);
-      loads.push(start);
-      if (start > t) await sleep(start - t);
-    },
-    get count() { return loads.length; },
-  };
+// Amazon pages are loaded one at a time, in the order asked. The app starts a round's tool calls
+// together, and the pause after a refusal has to be seen by the calls still waiting: 2026-11-26,
+// the first of three searches drew a refusal and the other two loaded Amazon 6 and 15 s into it.
+// There is no wait between loads and no cap on them (both removed 2026-11-28: the refusals on
+// record did not follow the request rate — one came after 15 loads spaced 8-13 s apart).
+let loadTurn = Promise.resolve();
+function oneLoadAtATime(fn) {
+  const run = loadTurn.then(fn, fn);
+  loadTurn = run.catch(() => {});
+  return run;
 }
-const pacer = createPacer({ gapMs: () => randomGapMs(cache), max: () => cache.maxLoads });
+
+// ── "Use my open Amazon tab" ────────────────────────
+// 2026-11-28: every refusal on record followed page views nobody was looking at — hidden tabs that
+// close seconds after loading. With the option on, Amazon pages load in a tab the user opened on
+// the Amazon site (they see each one load) and nothing is loaded when no such tab is open.
+
+// Pages the user is in the middle of: a tab on one of these is never taken.
+const BUSY_PATH_RE = /^\/(?:gp\/buy|checkout|ap|ax)\//;
+const bareHost = (u) => { try { return new URL(u).hostname.toLowerCase().replace(/^www\./, ''); } catch { return ''; } };
+let lastTabId = null;
+
+/**
+ * The user's tab Amazon pages are loaded in: one open on `site`, not on a checkout or sign-in
+ * page; the one used last time if it still qualifies, else the most recently used. Null when
+ * there is none.
+ */
+export function pickAmazonTab(tabs, site, preferId = null) {
+  const host = bareHost(`https://${site}/`);
+  const fits = (tabs || []).filter(t => {
+    if (!Number.isFinite(t?.id) || bareHost(t.url) !== host) return false;
+    try { return !BUSY_PATH_RE.test(new URL(t.url).pathname); } catch { return false; }
+  });
+  return fits.find(t => t.id === preferId) || fits.sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0))[0] || null;
+}
+const noTabMessage = (site) => `No Amazon tab is open, and "Use my open Amazon tab" is on, so nothing was loaded. Ask the user to open https://${site} in Chrome (any page except checkout or sign-in) and then ask again. Do not try to reach Amazon any other way.`;
 
 // Amazon's refusal page. While the cool-down runs no Amazon page is loaded at all.
 // Kept in data/amazon-state.json so a server restart (every source edit under `npm run dev`) does
@@ -457,25 +439,33 @@ export async function runAmazonCart(args = {}, context = {}, deps = {}) {
   const now = deps.now || Date.now;
   if (coolDownLeft(now())) return { error: refusalMessage(coolDownLeft(now())), refused: true };
   const rawFetch = deps.fetchPage || ((url, opts) => bridge.fetchPage(url, opts));
-  // Every Amazon page load is paced; tests that bring their own pages are not, unless they bring a pacer.
-  const pace = deps.pacer || (deps.fetchPage ? null : pacer);
-  // The pause is checked again right before every load, not only when the call arrives: calls
-  // made in one round are all accepted before the first of them has loaded anything.
-  // 2026-11-26: the first of three searches drew a refusal and the other two, already waiting
-  // their turn, loaded Amazon 6 and 15 seconds into the pause.
+  // The pause is checked right before every load, not only when the call arrives: calls made in
+  // one round are all accepted before the first of them has loaded anything.
   const stopIfPaused = () => { if (coolDownLeft(now())) throw Object.assign(new Error(refusalMessage(coolDownLeft(now()))), { refused: true }); };
-  const fetchPage = async (url, opts) => {
+  // The answer is read for a refusal inside the turn, so the next call in line sees the pause.
+  const fetchPage = (url, opts) => oneLoadAtATime(async () => {
     stopIfPaused();
-    if (pace) await pace.wait();
-    stopIfPaused();
-    return rawFetch(url, opts);
+    const page = await rawFetch(url, opts);
+    if (blockReason(page) === REFUSED) startCoolDown(now(), COOLDOWN_MS, { persist: !deps.fetchPage });
+    return page;
+  });
+
+  // Reads go to the user's open Amazon tab when they asked for that; with none open, nothing loads.
+  // (The click of an add still runs in a hidden tab: nothing is ever clicked in a tab the user opened.)
+  const useOpenTab = deps.useOpenTab ?? (deps.fetchPage ? false : cache.useOpenTab);
+  const openTab = async () => {
+    if (!(deps.canNavigate ?? bridge.hasCapability('navigate'))) throw new Error('"Use my open Amazon tab" needs Browser Search extension 0.10.0 or later — reload it at chrome://extensions');
+    const tab = pickAmazonTab(await (deps.listTabs ? deps.listTabs() : bridge.listTabs()), site, lastTabId);
+    if (!tab) throw Object.assign(new Error(noTabMessage(site)), { needsTab: true });
+    lastTabId = tab.id;
+    return tab;
   };
 
   const load = async (url, opts) => {
-    const page = await fetchPage(url, opts);
+    const page = await fetchPage(url, useOpenTab ? { ...opts, navigateTabId: (await openTab()).id } : opts);
     const document = docOf(page);
     let blocked = blockReason(page, document);
-    if (blocked === REFUSED) { startCoolDown(now(), COOLDOWN_MS, { persist: !deps.fetchPage }); blocked = refusalMessage(COOLDOWN_MS); }
+    if (blocked === REFUSED) blocked = refusalMessage(COOLDOWN_MS);
     return { page, document, blocked };
   };
 
@@ -591,8 +581,8 @@ export async function runAmazonCart(args = {}, context = {}, deps = {}) {
 
     return { error: `Unknown action "${action}". Use search, product, view or add. There is no remove, checkout or buy action — the user does those on Amazon.` };
   } catch (err) {
-    if (err.paced) return { error: err.message, paced: true };
     if (err.refused) return { error: err.message, refused: true };
+    if (err.needsTab) return { error: err.message, needsTab: true };
     return { error: `Amazon could not be reached through the browser: ${err.message}` };
   }
 }
@@ -608,9 +598,7 @@ export default {
   beforeCard: async () => { await refresh(); },
   configUi: () => ({
     fields: [
-      { key: 'minDelaySec', label: 'Shortest wait between pages (s)', type: 'number', min: LIMITS.minDelaySec[0], max: LIMITS.minDelaySec[1], step: 1, note: 'Each Amazon page is loaded a random time after the previous one, between this and the longest wait. Adding an item loads three pages.' },
-      { key: 'maxDelaySec', label: 'Longest wait between pages (s)', type: 'number', min: LIMITS.maxDelaySec[0], max: LIMITS.maxDelaySec[1], step: 1, note: 'Never below the shortest wait. Longer waits make every Amazon answer slower.' },
-      { key: 'maxLoads', label: 'Amazon pages per 5 minutes', type: 'number', min: LIMITS.maxLoads[0], max: LIMITS.maxLoads[1], step: 1, note: 'Past this the assistant is told to answer with what it has.' },
+      { key: 'useOpenTab', label: 'Use my open Amazon tab', type: 'boolean', note: 'Off: Amazon pages load in a hidden tab that closes by itself. On: they load in a tab you already have open on the Amazon site — you see each page load there, and the page that was in it is replaced (Back returns to it). With no Amazon tab open nothing is loaded and the assistant asks you to open one. A tab on checkout or sign-in is never used. The Add to Cart click itself still runs in a hidden tab.' },
       { key: 'site', label: 'Amazon site', type: 'text', placeholder: DEFAULTS.site, note: 'The storefront you shop on, e.g. www.amazon.com or www.amazon.de. Anything that is not an Amazon storefront is read as www.amazon.com.' },
     ],
   }),
@@ -618,7 +606,8 @@ export default {
     if (!bridge.connected) return { ok: false, text: 'Needs the Browser Search extension connected (see the Browser Search card)' };
     if (!bridge.hasCapability('act')) return { ok: false, text: 'The connected extension can read Amazon but not add to the cart — reload it at chrome://extensions (0.9.0 or later)' };
     if (coolDownLeft()) return { ok: false, text: `Amazon refused automated access — paused for ${Math.ceil(coolDownLeft() / 60000)} more min. Open Amazon in Chrome yourself and press Continue on its notice.` };
-    return { ok: true, text: `Ready on ${cache.site} — adds ask for approval, checkout stays with you` };
+    if (cache.useOpenTab && !bridge.hasCapability('navigate')) return { ok: false, text: '"Use my open Amazon tab" needs extension 0.10.0 or later — reload it at chrome://extensions' };
+    return { ok: true, text: `Ready on ${cache.site}${cache.useOpenTab ? ' · pages load in your open Amazon tab' : ''} — adds ask for approval, checkout stays with you` };
   },
   enableWarning: () => (bridge.connected ? null : 'Amazon Cart is on, but no browser extension is connected. It works only through the Browser Search extension in the Chrome where you are signed in to Amazon.'),
   routing: ['- Shopping on Amazon, "add X to my cart", "what is in my Amazon cart" → use "amazon_cart" (search, product, view, add) — never web_fetch or run_python for Amazon'],

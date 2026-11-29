@@ -711,33 +711,86 @@ export async function setPluginEnabled(groupName, enabled) {
 // ── Command confirmation (queue-based for parallel tool calls) ──
 const pendingConfirmations = new Map();
 const CONFIRMATION_TIMEOUT_MS = 120000;
+// An approval the user may edit (a letter before it is saved) is read and rewritten, not glanced at.
+export const EDIT_CONFIRMATION_TIMEOUT_MS = 30 * 60 * 1000;
+const MAX_EDIT_FIELDS = 6;
+const MAX_EDIT_VALUE_CHARS = 100000;
 
-export function requestConfirmation(conversationId, command) {
+/**
+ * The editable part of an approval prompt, or null: `{ intro?, approveLabel?, denyLabel?, fields:
+ * [{ key, label, value, multiline? }] }`. Only plain strings survive; anything else is dropped.
+ */
+export function normalizeEdit(edit) {
+  if (!edit || !Array.isArray(edit.fields)) return null;
+  const fields = edit.fields
+    .filter(f => f && typeof f.key === 'string' && /^[\w-]{1,40}$/.test(f.key))
+    .slice(0, MAX_EDIT_FIELDS)
+    .map(f => ({ key: f.key, label: String(f.label ?? f.key).slice(0, 80), value: String(f.value ?? '').slice(0, MAX_EDIT_VALUE_CHARS), ...(f.multiline ? { multiline: true } : {}) }));
+  if (!fields.length) return null;
+  const label = (v) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 40) : undefined);
+  // `revise`: a third answer — the user types what the assistant should change and gets a new version.
+  const revise = edit.revise ? {
+    label: label(edit.revise.label) || 'Ask for changes',
+    placeholder: String(edit.revise.placeholder ?? '').slice(0, 120),
+    suggestions: (Array.isArray(edit.revise.suggestions) ? edit.revise.suggestions : []).map(label).filter(Boolean).slice(0, 6),
+  } : null;
+  return { fields, ...(typeof edit.intro === 'string' ? { intro: edit.intro } : {}), ...(label(edit.approveLabel) ? { approveLabel: label(edit.approveLabel) } : {}), ...(label(edit.denyLabel) ? { denyLabel: label(edit.denyLabel) } : {}), ...(revise ? { revise } : {}) };
+}
+
+export const MAX_REVISE_CHARS = 1000;
+
+/** What the page receives as `confirm_command`: the text, and the editable fields when there are any. */
+export function confirmPayload(command, options) {
+  const edit = normalizeEdit(options?.edit);
+  return edit ? { command, edit } : { command };
+}
+
+/** The values the user sent back for an editable approval: declared keys only, strings only, else the original. */
+export function editedValues(edit, values) {
+  const out = {};
+  for (const f of edit.fields) {
+    const v = values && typeof values === 'object' ? values[f.key] : undefined;
+    out[f.key] = typeof v === 'string' ? v.slice(0, MAX_EDIT_VALUE_CHARS) : f.value;
+  }
+  return out;
+}
+
+/**
+ * Resolves to true / false. With `options.edit` (see normalizeEdit) it resolves to
+ * `{ approved, values, timedOut? }` instead, `values` being the fields as the user left them —
+ * or, when the prompt offers `revise` and the user asked for a change, to
+ * `{ approved: false, values, revise: '<what they typed>' }`.
+ */
+export function requestConfirmation(conversationId, command, options = {}) {
+  const edit = normalizeEdit(options.edit);
+  const timeoutMs = options.timeoutMs || (edit ? EDIT_CONFIRMATION_TIMEOUT_MS : CONFIRMATION_TIMEOUT_MS);
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
       const queue = pendingConfirmations.get(conversationId);
       if (queue) {
         const idx = queue.findIndex(e => e.command === command && e.resolve === resolve);
         if (idx !== -1) {
-          console.warn(`[confirm] timeout after ${CONFIRMATION_TIMEOUT_MS / 1000}s for conversation ${conversationId}`);
+          console.warn(`[confirm] timeout after ${timeoutMs / 1000}s for conversation ${conversationId}`);
           queue.splice(idx, 1);
           if (queue.length === 0) pendingConfirmations.delete(conversationId);
-          resolve(false);
+          resolve(edit ? { approved: false, values: null, timedOut: true } : false);
         }
       }
-    }, CONFIRMATION_TIMEOUT_MS);
+    }, timeoutMs);
     if (!pendingConfirmations.has(conversationId)) pendingConfirmations.set(conversationId, []);
-    pendingConfirmations.get(conversationId).push({ resolve, command, timer });
+    pendingConfirmations.get(conversationId).push({ resolve, command, timer, edit });
   });
 }
 
-export function resolveConfirmation(conversationId, approved) {
+export function resolveConfirmation(conversationId, approved, values, revise) {
   const queue = pendingConfirmations.get(conversationId);
   if (!queue || queue.length === 0) return false;
   const entry = queue.shift();
   clearTimeout(entry.timer);
   if (queue.length === 0) pendingConfirmations.delete(conversationId);
-  entry.resolve(approved);
+  const asked = entry.edit?.revise && !approved && typeof revise === 'string' ? revise.replace(/\s+/g, ' ').trim().slice(0, MAX_REVISE_CHARS) : '';
+  if (asked) entry.resolve({ approved: false, values: editedValues(entry.edit, values), revise: asked });
+  else entry.resolve(entry.edit ? { approved: !!approved, values: approved ? editedValues(entry.edit, values) : null } : approved);
   return true;
 }
 
@@ -747,7 +800,7 @@ export function cancelConfirmation(conversationId) {
   console.warn(`[confirm] cancelled ${queue.length} pending confirmation(s) for conversation ${conversationId}`);
   for (const entry of queue) {
     clearTimeout(entry.timer);
-    entry.resolve(false);
+    entry.resolve(entry.edit ? { approved: false, values: null } : false);
   }
   pendingConfirmations.delete(conversationId);
   return true;
@@ -1264,6 +1317,38 @@ function repairToolCallJson(raw, note = () => {}) {
 // True when a block is already a well-formed call: strict JSON with a "name". Only blocks that
 // fail this are reported as patched — the tolerant replacements below also touch valid calls
 // (a query containing the word True), and that is not a model error.
+function parsesAsJson(text) {
+  try { JSON.parse(text); return true; } catch { return false; }
+}
+
+/**
+ * Python's True / False / None → JSON literals, outside string values only. Text inside a quoted
+ * string (code, a shell command, a search query) is the model's payload and is never touched.
+ */
+export function pythonLiteralsToJson(text) {
+  const literal = /(True|False|None)\b/y;
+  const json = { True: 'true', False: 'false', None: 'null' };
+  let out = '';
+  let inString = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (ch === '\\' && i + 1 < text.length) { out += ch + text[++i]; continue; }
+      if (ch === '"') inString = false;
+      out += ch;
+      continue;
+    }
+    if (ch === '"') { inString = true; out += ch; continue; }
+    if ((ch === 'T' || ch === 'F' || ch === 'N') && !/\w/.test(text[i - 1] || '')) {
+      literal.lastIndex = i;
+      const m = literal.exec(text);
+      if (m) { out += json[m[1]]; i += m[1].length - 1; continue; }
+    }
+    out += ch;
+  }
+  return out;
+}
+
 function isStrictToolCall(raw) {
   try {
     const parsed = JSON.parse(raw);
@@ -1294,11 +1379,23 @@ export function parseToolCalls(text, fixes = null) {
   for (const match of text.matchAll(/<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/g)) {
     const raw = match[1];
     if (!raw.trim()) { note('empty-block'); continue; }   // empty block — Claude emitted one after its <invoke> blocks on 2026-11-04
-    const literals = raw.replace(/\bTrue\b/g, 'true').replace(/\bFalse\b/g, 'false').replace(/\bNone\b/g, 'null');
-    const normalized = normalizeToolCallKeys(literals);
+    // A block that is already valid JSON is taken exactly as written. Until 2026-11-28 True / False /
+    // None were rewritten everywhere, string values included: a source_run command holding
+    // `python3 -c "… is not None …"` ran as `is not null` and failed with its stderr discarded.
+    let normalized = raw;
     if (!isStrictToolCall(raw)) {
-      if (literals !== raw) note('python-literals');
-      if (normalized !== literals) note('key-normalized');
+      const keyed = normalizeToolCallKeys(raw);
+      normalized = pythonLiteralsToJson(keyed);
+      if (normalized !== keyed) note('python-literals');
+      if (keyed !== raw) note('key-normalized');
+      // Quotes too damaged for the string scan: the blanket rewrite, as before, if that is what parses.
+      if (!parsesAsJson(normalized)) {
+        const blunt = keyed.replace(/\bTrue\b/g, 'true').replace(/\bFalse\b/g, 'false').replace(/\bNone\b/g, 'null');
+        if (blunt !== normalized && parsesAsJson(blunt)) {
+          if (normalized === keyed) note('python-literals');
+          normalized = blunt;
+        }
+      }
     }
     try {
       const parsed = JSON.parse(normalized);

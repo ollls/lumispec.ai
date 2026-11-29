@@ -3,7 +3,7 @@ import conversations from '../services/conversations.js';
 import slots from '../services/slots.js';
 import { streamChatCompletion, parseSSEChunks, countPromptTokens, trimOldToolResults, hitCompletionCap } from '../services/llm.js';
 import { fitToolResultsToContext } from '../services/toolResultLimits.js';
-import { getSystemPrompt, getDatetimeStamp, parseToolCalls, detectArgFixes, capToolCalls, droppedCallsNote, executeTool, requestConfirmation, cancelConfirmation, isToolGroupEnabled } from '../services/tools.js';
+import { getSystemPrompt, getDatetimeStamp, parseToolCalls, detectArgFixes, capToolCalls, droppedCallsNote, executeTool, requestConfirmation, confirmPayload, cancelConfirmation, isToolGroupEnabled } from '../services/tools.js';
 import { evalPredicates, logRouteDecision } from '../services/routeLog.js';
 import { recordTimings } from '../services/llamaDashboard.js';
 import config from '../config.js';
@@ -694,9 +694,9 @@ function buildToolContext(autorun, cite, conv, res) {
     session: conv.session || null,
     autorun,
     cite,
-    confirmFn: (command) => {
-      res.write(`data: ${JSON.stringify({ confirm_command: { command } })}\n\n`);
-      return requestConfirmation(conv.id, command);
+    confirmFn: (command, options) => {
+      res.write(`data: ${JSON.stringify({ confirm_command: confirmPayload(command, options) })}\n\n`);
+      return requestConfirmation(conv.id, command, options);
     },
   };
 }

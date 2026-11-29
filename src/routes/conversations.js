@@ -4,7 +4,7 @@ import { replaceApplets, appletPlaceholder, echoedAppletPlaceholder, APPLET_PLAC
 import slots from '../services/slots.js';
 import { streamChatCompletion, parseSSEChunks, collectChatCompletion, countPromptTokens, trimOldToolResults, hitCompletionCap } from '../services/llm.js';
 import { fitToolResultsToContext } from '../services/toolResultLimits.js';
-import { getSystemPrompt, getDatetimeStamp, parseToolCalls, detectArgFixes, capToolCalls, droppedCallsNote, executeTool, requestConfirmation, resolveConfirmation, cancelConfirmation, isToolGroupEnabled, getTaskmasterPrompt } from '../services/tools.js';
+import { getSystemPrompt, getDatetimeStamp, parseToolCalls, detectArgFixes, capToolCalls, droppedCallsNote, executeTool, requestConfirmation, confirmPayload, resolveConfirmation, cancelConfirmation, isToolGroupEnabled, getTaskmasterPrompt } from '../services/tools.js';
 import { getTemplateByName } from '../services/templates.js';
 import { expandTemplateTags, TEMPLATE_TAG_RE } from '../services/templateExpansion.js';
 import config from '../config.js';
@@ -143,8 +143,8 @@ router.post('/:id/compact', async (req, res) => {
 
 // Confirm/deny a pending command
 router.post('/:id/confirm', (req, res) => {
-  const { approved } = req.body;
-  const resolved = resolveConfirmation(req.params.id, !!approved);
+  const { approved, values, revise } = req.body || {};
+  const resolved = resolveConfirmation(req.params.id, !!approved, values, revise);
   if (!resolved) return res.status(404).json({ error: 'No pending confirmation' });
   res.json({ ok: true });
 });
@@ -493,9 +493,9 @@ router.post('/:id/messages', async (req, res) => {
           session: conv.session || null,
               autorun,
               cite,
-              confirmFn: (command) => {
-                res.write(`data: ${JSON.stringify({ confirm_command: { command } })}\n\n`);
-                return requestConfirmation(conv.id, command);
+              confirmFn: (command, options) => {
+                res.write(`data: ${JSON.stringify({ confirm_command: confirmPayload(command, options) })}\n\n`);
+                return requestConfirmation(conv.id, command, options);
               },
             };
             const results = await Promise.all(
@@ -541,9 +541,9 @@ router.post('/:id/messages', async (req, res) => {
           session: conv.session || null,
           autorun,
           cite,
-          confirmFn: (command) => {
-            res.write(`data: ${JSON.stringify({ confirm_command: { command } })}\n\n`);
-            return requestConfirmation(conv.id, command);
+          confirmFn: (command, options) => {
+            res.write(`data: ${JSON.stringify({ confirm_command: confirmPayload(command, options) })}\n\n`);
+            return requestConfirmation(conv.id, command, options);
           },
         };
         // Send status indicators for slow operations (booking tools)
@@ -727,9 +727,9 @@ router.post('/:id/messages', async (req, res) => {
           session: conv.session || null,
           autorun,
           cite,
-          confirmFn: (command) => {
-            res.write(`data: ${JSON.stringify({ confirm_command: { command } })}\n\n`);
-            return requestConfirmation(conv.id, command);
+          confirmFn: (command, options) => {
+            res.write(`data: ${JSON.stringify({ confirm_command: confirmPayload(command, options) })}\n\n`);
+            return requestConfirmation(conv.id, command, options);
           },
         };
         const results = await Promise.all(
@@ -768,9 +768,9 @@ router.post('/:id/messages', async (req, res) => {
           session: conv.session || null,
           autorun,
           cite,
-          confirmFn: (command) => {
-            res.write(`data: ${JSON.stringify({ confirm_command: { command } })}\n\n`);
-            return requestConfirmation(conv.id, command);
+          confirmFn: (command, options) => {
+            res.write(`data: ${JSON.stringify({ confirm_command: confirmPayload(command, options) })}\n\n`);
+            return requestConfirmation(conv.id, command, options);
           },
         };
         const results = await Promise.all(

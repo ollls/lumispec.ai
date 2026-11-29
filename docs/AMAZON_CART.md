@@ -6,7 +6,7 @@ and check out on Amazon yourself.
 
 **Experimental** — the card says so in red. Off by default, and off again after every restart of
 the app: its on/off state is deliberately not kept, so you enable it each time you want to use it
-(your site and pacing settings are kept). Turn on **Amazon Cart** in the Plugins panel (it switches
+(your other settings are kept). Turn on **Amazon Cart** in the Plugins panel (it switches
 Browser Search on with it). Needs extension 0.9.0 or later: after updating, reload the extension at `chrome://extensions`.
 
 ## What you can ask
@@ -48,9 +48,7 @@ model had no way to ask for the rest, and that needless load drew Amazon's third
 
 **Several screens asked for at once.** The assistant may ask for screens 1, 2 and 3 in a single
 step, and the app starts those calls together. Searches therefore run one after the other
-(`oneSearchAtATime()`), each seeing what the one before it loaded, and the wait between Amazon
-pages is booked before it is slept (`createPacer()`), so calls arriving together are spaced a full
-wait apart. Before this (2026-11-26) three screens of one query each loaded the same Amazon page,
+(`oneSearchAtATime()`), each seeing what the one before it loaded. Before this (2026-11-26) three screens of one query each loaded the same Amazon page,
 about 3 s apart: 7 page loads in 50 s where 4 were needed, and three products appeared on two
 screens.
 
@@ -89,16 +87,14 @@ Since then:
 - **One door.** While this plugin is on, `web_fetch` refuses Amazon storefront addresses and points
   at `amazon_cart` (`webFetchRedirect()`); the prompt forbids reaching Amazon from `run_python`.
   That last rule is a prompt rule only — code cannot see what a Python script requests.
-- **Pacing.** Each Amazon page is loaded a random time after the previous one — between 4 and 9 s
-  by default — and at most 8 pages are loaded in 5 minutes (`createPacer()`, `randomGapMs()`); past
-  that the tool answers "page limit reached" with the wait. An add costs three loads, so it takes
-  8–18 s longer than the pages themselves. Three card fields set this: **Shortest wait between
-  pages** (2–60 s), **Longest wait between pages** (2–120 s, never below the shortest) and
-  **Amazon pages per 5 minutes** (1–20); `clampPacing()` applies the bounds, and a change takes
-  effect at the next page load. The wait cannot be set to zero.
+- **One page at a time, no added waits.** Amazon pages are loaded one after the other in the
+  order asked (`oneLoadAtATime()`), with nothing else slowing them down. Until 2026-11-28 a random
+  4–9 s wait separated two pages and at most 8 loaded in 5 minutes, set by three card fields; both
+  were removed with the fields. The refusals on record did not follow the request rate — one came
+  seven hours after 15 pages loaded 8–13 s apart — so the waits made every answer slower without
+  preventing the notice.
 - **No imitation of a person.** The tool does not scroll, move a pointer, type, or visit pages it
-  does not need in order to look human. The wait exists to keep the request rate low, not to
-  disguise what is making the requests.
+  does not need in order to look human.
 - **A refusal stops everything.** When Amazon serves that notice the tool says so plainly and
   loads no Amazon page for 30 minutes (`startCoolDown()`; the card turns amber and counts down).
   Open Amazon yourself and press Continue on the notice. The pause is written to
@@ -160,3 +156,23 @@ something you did not want. That is what the approval prompt is for: read it bef
   falls back to any Amazon picture in the row) and the rating / feature selectors.
 - Tests: `test/amazonCart.test.js` (parsers on pages reduced by hand from the 2026-11-25 markup,
   the step list, the add flow with a fake extension), `test/browserBridge.test.js` (actions).
+
+## Use my open Amazon tab
+
+Off by default. With **Use my open Amazon tab** on (Plugins → Amazon Cart), Amazon pages are no
+longer loaded in a hidden tab. They load in a tab you already have open on the Amazon site:
+
+- You see each page load there. The page that was in the tab is replaced; Back returns to it.
+- The tab is not brought to the front and is never closed.
+- With no Amazon tab open, nothing is loaded and the assistant asks you to open one.
+- A tab on checkout or sign-in is never used. If you have several Amazon tabs, the one used last
+  time is used again, otherwise the one you looked at most recently.
+- The 30-minute pause after a refusal is unchanged.
+- Adding to the cart reads the product and the cart in your tab; the Add to Cart click itself still
+  runs in a hidden tab, because nothing is ever clicked in a tab you opened.
+
+It needs Browser Search extension 0.10.0 or later (reload it at `chrome://extensions`).
+
+Why it exists: every refusal on record (2026-11-25, -26, -28) followed page views in hidden tabs
+that closed seconds after loading. Whether loading in an open tab changes how Amazon treats them is
+not known — it has not been measured.

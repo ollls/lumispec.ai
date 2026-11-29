@@ -378,7 +378,7 @@ responseArea.addEventListener('click', (e) => {
   const sel = window.getSelection();
   if (sel && sel.toString().trim().length > 0) return; // text was selected, don't interfere
   // Skip buttons, summaries, interactive elements, and their children
-  if (e.target.closest('button, summary, a, details > summary, iframe, svg, .refine-btn')) return;
+  if (e.target.closest('button, summary, a, details > summary, iframe, svg, .refine-btn, input, textarea, label')) return;
   // Only capture from assistant bubbles (not user bubbles or other elements)
   const node = e.target.closest && e.target.closest('.justify-start > div');
   if (!node || !responseArea.contains(node)) return;
@@ -1899,6 +1899,93 @@ document.addEventListener('click', (e) => {
 }, true);
 
 // ── Streaming ─────────────────────────────────────────
+// The editable part of an approval prompt (`confirm_command.edit`): one box per field, filled with
+// what the assistant wrote. What the boxes hold when the user approves is what the tool uses.
+function buildConfirmEdit(edit) {
+  const el = document.createElement('div');
+  el.style.cssText = 'display:grid;grid-template-columns:max-content 1fr;gap:6px 10px;align-items:start;margin-bottom:10px';
+  const boxes = [];
+  for (const f of edit.fields || []) {
+    const label = document.createElement('label');
+    label.textContent = f.label || f.key;
+    label.style.cssText = 'color:#a1a1aa;padding-top:5px';
+    const box = document.createElement(f.multiline ? 'textarea' : 'input');
+    if (!f.multiline) box.type = 'text';
+    box.value = f.value || '';
+    box.spellcheck = true;
+    box.setAttribute('aria-label', f.label || f.key);
+    box.style.cssText = 'width:100%;box-sizing:border-box;background:#18181b;color:#e4e4e7;border:1px solid #3f3f46;border-radius:6px;padding:5px 8px;font:inherit;font-size:13px;line-height:1.45';
+    if (f.multiline) {
+      box.rows = Math.max(6, Math.min(24, (f.value || '').split('\n').length + 2));
+      box.style.resize = 'vertical';
+      box.style.fontFamily = 'ui-monospace, SFMono-Regular, Menlo, monospace';
+    }
+    // Keys typed here are the letter's, not the page's shortcuts
+    box.addEventListener('keydown', (e) => e.stopPropagation());
+    const id = 'confirm-edit-' + Math.random().toString(36).slice(2, 9);
+    box.id = id; label.htmlFor = id;
+    el.appendChild(label);
+    el.appendChild(box);
+    boxes.push({ key: f.key, box, original: f.value || '' });
+  }
+  // A third answer: say what the assistant should change and get a new version to approve.
+  let onRevise = null;
+  if (edit.revise) {
+    const label = document.createElement('label');
+    label.textContent = edit.revise.label || 'Ask for changes';
+    label.style.cssText = 'color:#a1a1aa;padding-top:5px';
+    const cell = document.createElement('div');
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;gap:6px';
+    const ask = document.createElement('input');
+    ask.type = 'text';
+    ask.placeholder = edit.revise.placeholder || '';
+    ask.maxLength = 1000;
+    ask.setAttribute('aria-label', edit.revise.label || 'Ask for changes');
+    ask.style.cssText = 'flex:1;min-width:0;background:#18181b;color:#e4e4e7;border:1px solid #3f3f46;border-radius:6px;padding:5px 8px;font:inherit;font-size:13px';
+    const go = document.createElement('button');
+    go.type = 'button';
+    go.textContent = 'Rewrite';
+    go.title = 'The assistant changes the letter as you say and shows it again. Nothing is saved yet.';
+    go.style.cssText = 'padding:4px 12px;border:1px solid #3f3f46;border-radius:6px;color:#93c5fd;font-weight:500;white-space:nowrap';
+    const send = (text) => { const t = (text || '').trim(); if (t && onRevise) onRevise(t); else ask.focus(); };
+    go.addEventListener('click', () => send(ask.value));
+    ask.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); send(ask.value); } });
+    row.appendChild(ask); row.appendChild(go);
+    cell.appendChild(row);
+    if ((edit.revise.suggestions || []).length) {
+      const chips = document.createElement('div');
+      chips.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin-top:6px';
+      for (const s of edit.revise.suggestions) {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.textContent = s;
+        chip.style.cssText = 'padding:2px 10px;border:1px solid #3f3f46;border-radius:999px;color:#a1a1aa;font-size:12px';
+        chip.addEventListener('click', () => send(s));
+        chips.appendChild(chip);
+      }
+      cell.appendChild(chips);
+    }
+    const id = 'confirm-ask-' + Math.random().toString(36).slice(2, 9);
+    ask.id = id; label.htmlFor = id;
+    el.appendChild(label);
+    el.appendChild(cell);
+    boxes.revise = cell;
+  }
+  return {
+    el,
+    set onRevise(fn) { onRevise = fn; },
+    approveLabel: edit.approveLabel || 'Approve',
+    denyLabel: edit.denyLabel || 'Deny',
+    values: () => Object.fromEntries(boxes.map(b => [b.key, b.box.value])),
+    changed: () => boxes.some(b => b.box.value !== b.original),
+    lock: () => {
+      boxes.forEach(b => { b.box.readOnly = true; b.box.style.opacity = '0.75'; });
+      if (boxes.revise) boxes.revise.querySelectorAll('input, button').forEach(n => { n.disabled = true; n.style.opacity = '0.5'; });
+    },
+  };
+}
+
 async function sendMessage(content, images, { sessionInit = false } = {}) {
   const convId = state.currentConversationId;
   if (!convId || liveStreams.has(convId)) return;
@@ -2160,36 +2247,53 @@ async function sendMessage(content, images, { sessionInit = false } = {}) {
               const confirmDiv = document.createElement('div');
               confirmDiv.className = 'my-2 p-3 bg-zinc-900 border border-zinc-700 rounded-lg text-xs';
               const cmdText = data.confirm_command.command;
-              const hasDiff = cmdText.includes('\n---') || cmdText.includes('\n@@');
-              const cmdHtml = hasDiff ? colorizeDiff(cmdText) : cmdText.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+              // An approval the user may edit first (a letter before it is saved to Drafts)
+              const editForm = data.confirm_command.edit ? buildConfirmEdit(data.confirm_command.edit) : null;
+              const hasDiff = !editForm && (cmdText.includes('\n---') || cmdText.includes('\n@@'));
+              const shownText = editForm ? (data.confirm_command.edit.intro || '') : cmdText;
+              const cmdHtml = hasDiff ? colorizeDiff(cmdText) : shownText.replace(/&/g, '&amp;').replace(/</g, '&lt;');
               confirmDiv.innerHTML = `
-                <div class="text-zinc-400 mb-2">${hasDiff ? 'Review changes:' : 'Run command:'}</div>
-                <pre class="${hasDiff ? '' : 'text-amber-400 '}mb-2 whitespace-pre-wrap text-xs">${cmdHtml}</pre>
+                <div class="text-zinc-400 mb-2">${editForm ? 'Review and edit before it is saved:' : hasDiff ? 'Review changes:' : 'Run command:'}</div>
+                <pre class="${hasDiff || editForm ? '' : 'text-amber-400 '}mb-2 whitespace-pre-wrap text-xs">${cmdHtml}</pre>
                 <div class="flex gap-2">
                   <button class="cmd-approve px-3 py-1 rounded font-medium" style="color:#4ade80">✓ Approve</button>
                   <button class="cmd-deny px-3 py-1 rounded font-medium" style="color:#f87171">✕ Deny</button>
                 </div>`;
+              if (editForm) {
+                confirmDiv.insertBefore(editForm.el, confirmDiv.querySelector('.flex'));
+                confirmDiv.querySelector('.cmd-approve').textContent = '✓ ' + editForm.approveLabel;
+                confirmDiv.querySelector('.cmd-deny').textContent = '✕ ' + editForm.denyLabel;
+              }
               toolUseContainer.appendChild(confirmDiv);
               scrollDown();
 
               const approveBtn = confirmDiv.querySelector('.cmd-approve');
               const denyBtn = confirmDiv.querySelector('.cmd-deny');
-              const respond = async (approved) => {
+              let answered = false;
+              const respond = async (approved, revise) => {
+                if (answered) return;
+                answered = true;
                 document.removeEventListener('keydown', onEnter);
                 approveBtn.disabled = true;
                 denyBtn.disabled = true;
-                confirmDiv.querySelector('.flex').innerHTML = `<span class="${approved ? 'text-green-400' : 'text-red-400'}">${approved ? 'Approved' : 'Denied'}</span>`;
+                const values = editForm ? editForm.values() : undefined;
+                if (editForm) editForm.lock();
+                const done = revise ? 'Asked the assistant: ' + revise.replace(/&/g, '&amp;').replace(/</g, '&lt;')
+                  : editForm ? (approved ? (editForm.changed() ? 'Approved with your changes' : 'Approved') : 'Not saved') : (approved ? 'Approved' : 'Denied');
+                confirmDiv.querySelector('.flex').innerHTML = `<span class="${revise ? 'text-blue-300' : approved ? 'text-green-400' : 'text-red-400'}">${done}</span>`;
                 await fetch(`/api/conversations/${convId}/confirm`, {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ approved }),
+                  body: JSON.stringify(revise ? { approved: false, values, revise } : editForm && approved ? { approved, values } : { approved }),
                 });
               };
+              if (editForm) editForm.onRevise = (text) => respond(false, text);
               approveBtn.addEventListener('click', () => respond(true));
               denyBtn.addEventListener('click', () => respond(false));
               const onEnter = (e) => {
-                // Enter approves only while this conversation is the one on screen
-                if (e.key === 'Enter' && visible()) { e.preventDefault(); respond(true); }
+                // Enter approves only while this conversation is the one on screen — and never an
+                // approval with text to edit: Enter there is a new line in the letter.
+                if (e.key === 'Enter' && visible() && !editForm) { e.preventDefault(); respond(true); }
               };
               document.addEventListener('keydown', onEnter);
             }
@@ -2558,27 +2662,37 @@ async function sendTasks(tasks, displayText) {
             if (data.confirm_command && currentSection) {
               const confirmDiv = document.createElement('div');
               confirmDiv.className = 'my-2 p-2 bg-zinc-800 border border-amber-500/30 rounded-lg text-sm';
-              confirmDiv.innerHTML = `<div class="text-amber-400 text-xs mb-1">Confirm command:</div><pre class="text-zinc-300 text-xs whitespace-pre-wrap mb-2">${data.confirm_command.command}</pre>`;
+              const editForm = data.confirm_command.edit ? buildConfirmEdit(data.confirm_command.edit) : null;
+              const head = document.createElement('div');
+              head.className = 'text-amber-400 text-xs mb-1';
+              head.textContent = editForm ? 'Review and edit before it is saved:' : 'Confirm command:';
+              const shown = document.createElement('pre');
+              shown.className = 'text-zinc-300 text-xs whitespace-pre-wrap mb-2';
+              shown.textContent = editForm ? (data.confirm_command.edit.intro || '') : data.confirm_command.command;
+              confirmDiv.appendChild(head);
+              confirmDiv.appendChild(shown);
+              if (editForm) confirmDiv.appendChild(editForm.el);
               const btnRow = document.createElement('div');
               btnRow.className = 'flex gap-2';
               const approveBtn = document.createElement('button');
               approveBtn.className = 'px-3 py-1 bg-green-600/20 text-green-400 border border-green-500/30 rounded text-xs hover:bg-green-600/30';
-              approveBtn.textContent = 'Approve';
+              approveBtn.textContent = editForm ? editForm.approveLabel : 'Approve';
               const denyBtn = document.createElement('button');
               denyBtn.className = 'px-3 py-1 bg-red-600/20 text-red-400 border border-red-500/30 rounded text-xs hover:bg-red-600/30';
-              denyBtn.textContent = 'Deny';
+              denyBtn.textContent = editForm ? editForm.denyLabel : 'Deny';
               btnRow.appendChild(approveBtn);
               btnRow.appendChild(denyBtn);
               confirmDiv.appendChild(btnRow);
               currentSection.section.insertBefore(confirmDiv, currentSection.contentSpan);
-              const respond = async (approved) => {
+              const respond = async (approved, revise) => {
                 await fetch(`/api/conversations/${convId}/confirm`, {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ approved }),
+                  body: JSON.stringify(revise ? { approved: false, values: editForm.values(), revise } : editForm && approved ? { approved, values: editForm.values() } : { approved }),
                 });
                 confirmDiv.remove();
               };
+              if (editForm) editForm.onRevise = (text) => respond(false, text);
               approveBtn.addEventListener('click', () => respond(true));
               denyBtn.addEventListener('click', () => respond(false));
             }
@@ -4040,8 +4154,20 @@ function renderPluginHelper(p, help) {
           }
           const res = await fetch(`/api/plugins/${p.group}/action/${b.id}`, { method: 'POST' });
           const result = await res.json().catch(() => ({}));
-          if (res.ok && result.ok !== false) showPluginToast(result.message || 'Done');
-          else showPluginToast(result.message || result.error || `${b.label} failed`, true);
+          const failed = !(res.ok && result.ok !== false);
+          const text = result.message || result.error || (failed ? `${b.label} failed` : 'Done');
+          showPluginToast(text, failed);
+          // The toast is at the top of the panel; a card further down shows the answer here too
+          // (2026-11-28: Test connection on the Mail card looked like it did nothing).
+          let line = box.querySelector('[data-action-result]');
+          if (!line) {
+            line = document.createElement('div');
+            line.dataset.actionResult = '1';
+            Object.assign(line.style, { marginTop: '8px', fontSize: '12px', lineHeight: '1.4' });
+            box.appendChild(line);
+          }
+          line.style.color = failed ? '#fca5a5' : '#86efac';
+          line.textContent = `${b.label}: ${text}`;
         } finally {
           btn.disabled = false;
           btn.style.opacity = '1';
@@ -4294,9 +4420,13 @@ function renderPluginList(p, container) {
 }
 
 // Generic per-plugin fields declared by configUi() → { fields: [{ key, label, type, options?, placeholder?, note?, disabled?, min?, max?, step?, group?, value? }] }.
-// type: 'select' | 'text' | 'boolean' | 'number'. Each change POSTs { config: { [key]: value } } to the
+// type: 'select' | 'text' | 'boolean' | 'number' | 'password' (write-only, see below). Each change POSTs { config: { [key]: value } } to the
 // card's own group, or to `group` when the field edits another group's entry (the fetch cap lives on
 // `web` and is also shown on the Browser Search card); `value` then supplies the current value.
+// Open/closed state of each card's disclosure row (see renderPluginFields), remembered across reloads.
+let pluginMoreOpen = {};
+try { pluginMoreOpen = JSON.parse(localStorage.getItem('pluginMoreOpen') || '{}') || {}; } catch { pluginMoreOpen = {}; }
+
 function renderPluginFields(p, container) {
   // One grid per card — label · control, with the note on its own full-width line beneath — so
   // every checkbox, select and input lines up in the same column however long the labels get
@@ -4306,14 +4436,68 @@ function renderPluginFields(p, container) {
   const grid = document.createElement('div');
   Object.assign(grid.style, {
     display: 'grid', gridTemplateColumns: 'max-content minmax(0, 1fr)',
-    columnGap: '14px', rowGap: '2px', alignItems: 'center', marginTop: '10px', marginBottom: '10px',
+    columnGap: '14px', rowGap: '2px', alignItems: 'center', marginTop: '0', marginBottom: '6px', // the section above already pads 12px under its divider
   });
   container.appendChild(grid);
-  for (const f of p.config.fields) {
+  // Fields marked `more: true` sit behind one disclosure row (configUi().more = { label, summary?,
+  // open? }): a real button with aria-expanded, a chevron that turns, and a one-line summary of
+  // what is inside while it is closed. They stay in the same grid, so labels still line up. The
+  // user's choice is remembered per card; until they make one the plugin's `open` decides (the
+  // Mail card opens itself while the account is not set up).
+  const more = p.config.more || null;
+  const mainFields = p.config.fields.filter(f => !(more && f.more));
+  const moreFields = more ? p.config.fields.filter(f => f.more) : [];
+  const folded = [];
+  let moreOpen = false;
+  const addMoreRow = () => {
+    const saved = pluginMoreOpen[p.group];
+    moreOpen = typeof saved === 'boolean' ? saved : !!more.open;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    Object.assign(btn.style, {
+      gridColumn: '1 / -1', display: 'flex', alignItems: 'center', gap: '8px', width: '100%',
+      padding: '5px 6px', margin: '2px 0 6px -6px', borderRadius: '6px', cursor: 'pointer',
+      background: 'transparent', border: 'none', color: '#d4d4d8', fontSize: '12px', textAlign: 'left',
+    });
+    const chevron = document.createElement('span');
+    chevron.textContent = '›';
+    chevron.setAttribute('aria-hidden', 'true');
+    Object.assign(chevron.style, { display: 'inline-block', width: '10px', fontSize: '15px', lineHeight: '1', color: '#a1a1aa', transition: 'transform 120ms ease' });
+    const label = document.createElement('span');
+    label.textContent = more.label || 'More settings';
+    label.style.fontWeight = '500';
+    const summary = document.createElement('span');
+    Object.assign(summary.style, { color: '#71717a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: '0' });
+    summary.textContent = more.summary || '';
+    btn.append(chevron, label, summary);
+    const paint = () => {
+      btn.setAttribute('aria-expanded', String(moreOpen));
+      btn.title = moreOpen ? 'Hide these settings' : 'Show these settings';
+      chevron.style.transform = moreOpen ? 'rotate(90deg)' : 'none';
+      summary.style.display = moreOpen ? 'none' : '';
+      for (const el of folded) el.style.display = moreOpen ? '' : 'none';
+    };
+    btn.addEventListener('mouseenter', () => { btn.style.background = '#27272a'; });
+    btn.addEventListener('mouseleave', () => { btn.style.background = 'transparent'; });
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      moreOpen = !moreOpen;
+      pluginMoreOpen[p.group] = moreOpen;
+      try { localStorage.setItem('pluginMoreOpen', JSON.stringify(pluginMoreOpen)); } catch { /* private mode */ }
+      paint();
+    });
+    grid.appendChild(btn);
+    return paint;
+  };
+  let paintMore = null;
+  for (const f of [...mainFields, ...moreFields]) {
+    if (f.more && more && !paintMore) paintMore = addMoreRow();
+    const inMore = !!(f.more && more);
     const lbl = document.createElement('span');
     Object.assign(lbl.style, { fontSize: '12px', color: '#a1a1aa', maxWidth: '340px' });
     lbl.textContent = f.label || f.key;
     grid.appendChild(lbl);
+    if (inMore) folded.push(lbl);
     const cell = document.createElement('div');
     cell.className = 'flex items-center';
     const row = cell; // controls append here
@@ -4355,6 +4539,29 @@ function renderPluginFields(p, container) {
       cb.disabled = !!f.disabled;
       cb.addEventListener('change', () => save(cb.checked));
       row.appendChild(cb);
+    } else if (f.type === 'password') {
+      // Write-only: the box is always empty (the server never sends the value back; `f.saved`
+      // says whether one is stored), and a typed value is sent once on Enter / leaving the box.
+      const inp = document.createElement('input');
+      inp.type = 'password';
+      inp.autocomplete = 'new-password';
+      inp.spellcheck = false;
+      inp.placeholder = f.placeholder || (f.saved ? 'saved — type a new one to replace' : '');
+      Object.assign(inp.style, { ...ctlStyle, width: '260px' });
+      inp.disabled = !!f.disabled;
+      inp.addEventListener('change', () => {
+        const value = inp.value;
+        inp.value = '';
+        if (value.trim()) save(value);
+      });
+      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } });
+      row.appendChild(inp);
+      if (f.saved) {
+        const ok = document.createElement('span');
+        Object.assign(ok.style, { fontSize: '11px', color: '#4ade80', marginLeft: '8px' });
+        ok.textContent = 'saved';
+        row.appendChild(ok);
+      }
     } else {
       const inp = document.createElement('input');
       const isNumber = f.type === 'number';
@@ -4374,11 +4581,15 @@ function renderPluginFields(p, container) {
       row.appendChild(inp);
     }
     grid.appendChild(cell);
+    if (inMore) folded.push(cell);
     const note = document.createElement('div');
-    Object.assign(note.style, { fontSize: '11px', color: '#71717a', lineHeight: '1.35', gridColumn: '1 / -1', marginBottom: '8px' });
+    // A field without a note still gets this row as the gap to the next field — a smaller one.
+    Object.assign(note.style, { fontSize: '11px', color: '#71717a', lineHeight: '1.35', gridColumn: '1 / -1', marginBottom: f.note ? '8px' : '4px' });
     note.textContent = f.note || '';
     grid.appendChild(note);
+    if (inMore) folded.push(note);
   }
+  if (paintMore) paintMore();
 }
 
 function renderPluginConfig(plugins) {

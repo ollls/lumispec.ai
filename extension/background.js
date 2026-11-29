@@ -8,8 +8,8 @@
 // requires reloading this extension.
 //
 // Protocol (JSON text frames over one WebSocket):
-//   ext → srv  { type: 'hello', version, capabilities: ['fetch', 'tabs', 'read', 'resolve', 'act'], ua }
-//   srv → ext  { type: 'fetch', id, url, maxChars?, settleMs?, retryDelays?, openTabs?, reuseTabId?, resolveLinks?, actions? }
+//   ext → srv  { type: 'hello', version, capabilities: ['fetch', 'tabs', 'read', 'resolve', 'act', 'navigate'], ua }
+//   srv → ext  { type: 'fetch', id, url, maxChars?, settleMs?, retryDelays?, openTabs?, reuseTabId?, navigateTabId?, resolveLinks?, actions? }
 //   ext → srv  { type: 'result', id, page: { title, url, html, htmlChars, text, textSource, textChars, domChars, wall, wallText?, truncated, reads }, ms, openTabs?, tab?, reused? }
 //     html is the live DOM minus script/style/noscript/template/svg (the server discards those
 //     anyway, and on Gmail / NYT they were 75-100% of the bytes); htmlChars is the raw size.
@@ -395,6 +395,42 @@ function runActions(steps) {
 }
 
 /**
+ * Wait for a loaded page to hold its real content: settle, then re-probe while it is a bot wall
+ * or thin (retryDelays), then until the visible text stops growing. Returns the number of reads
+ * and the last probe.
+ */
+async function settleProbe(run, { how, settleMs, retryDelays }) {
+  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+  // A page accepted before "complete" is still rendering; keep the settle wait in that case.
+  await sleep(how === 'complete' ? settleMs : Math.max(settleMs, 500));
+  let probe = await run(probeReady, FETCH_MIN_TEXT_CHARS);
+  let reads = 1;
+  const retries = [...retryDelays];
+  let stableBudget = FETCH_STABLE_MAX_MS;
+  for (;;) {
+    if (probe.wall || probe.textChars < FETCH_MIN_TEXT_CHARS) {
+      const delay = retries.shift();
+      if (delay === undefined) break;             // thin/walled and out of retries: return as is
+      await sleep(delay);
+    } else {
+      if (stableBudget <= 0) break;
+      await sleep(FETCH_STABLE_PROBE_MS);
+      stableBudget -= FETCH_STABLE_PROBE_MS;
+    }
+    const next = await run(probeReady, FETCH_MIN_TEXT_CHARS);
+    reads++;
+    // Most of the DOM still hidden means the app is mid-paint: keep probing within the budget.
+    const stillPainting = next.domChars > 0 && next.textChars < next.domChars * FETCH_MIN_VISIBLE_SHARE;
+    const settled = !next.wall && next.textChars >= FETCH_MIN_TEXT_CHARS && !stillPainting
+      && Math.abs(next.textChars - probe.textChars) < Math.max(FETCH_STABLE_MIN_GROWTH, next.textChars * 0.02)
+      && probe.textChars >= FETCH_MIN_TEXT_CHARS;  // the previous read must also have been a real page
+    probe = next;
+    if (settled) break;
+  }
+  return { reads, probe };
+}
+
+/**
  * Open `url` in an inactive tab, wait for load + settleMs, then:
  *   - while the page is thin (under FETCH_MIN_TEXT_CHARS of text) or a bot wall, wait each delay
  *     in retryDelays and probe again (same tab — no second load);
@@ -421,32 +457,7 @@ function runFetch(url, { maxChars = FETCH_MAX_CHARS_DEFAULT, settleMs = FETCH_SE
     };
     try {
       const how = await waitForTabLoad(tab.id, PAGE_LOAD_TIMEOUT_MS, FETCH_MIN_TEXT_CHARS);
-      // A page accepted before "complete" is still rendering; keep the settle wait in that case.
-      await sleep(how === 'complete' ? settleMs : Math.max(settleMs, 500));
-      let probe = await run(probeReady, FETCH_MIN_TEXT_CHARS);
-      let reads = 1;
-      const retries = [...retryDelays];
-      let stableBudget = FETCH_STABLE_MAX_MS;
-      for (;;) {
-        if (probe.wall || probe.textChars < FETCH_MIN_TEXT_CHARS) {
-          const delay = retries.shift();
-          if (delay === undefined) break;             // thin/walled and out of retries: return as is
-          await sleep(delay);
-        } else {
-          if (stableBudget <= 0) break;
-          await sleep(FETCH_STABLE_PROBE_MS);
-          stableBudget -= FETCH_STABLE_PROBE_MS;
-        }
-        const next = await run(probeReady, FETCH_MIN_TEXT_CHARS);
-        reads++;
-        // Most of the DOM still hidden means the app is mid-paint: keep probing within the budget.
-        const stillPainting = next.domChars > 0 && next.textChars < next.domChars * FETCH_MIN_VISIBLE_SHARE;
-        const settled = !next.wall && next.textChars >= FETCH_MIN_TEXT_CHARS && !stillPainting
-          && Math.abs(next.textChars - probe.textChars) < Math.max(FETCH_STABLE_MIN_GROWTH, next.textChars * 0.02)
-          && probe.textChars >= FETCH_MIN_TEXT_CHARS;  // the previous read must also have been a real page
-        probe = next;
-        if (settled) break;
-      }
+      const { reads, probe } = await settleProbe(run, { how, settleMs, retryDelays });
       let links = null;
       if (resolveSpec && !probe.wall) {
         // Page world: the frames' Navigation API objects are the page's own. A failure here costs
@@ -559,6 +570,65 @@ function readTab(tabId, { maxChars = FETCH_MAX_CHARS_DEFAULT } = {}) {
   });
 }
 
+/** A navigation in one tab: resolves once the tab reports "complete" after it started loading. */
+function waitForNavigation(tabId, timeoutMs) {
+  let cancel = () => {};
+  const done = new Promise((resolve, reject) => {
+    let loading = false;
+    const stop = () => { clearTimeout(timer); chrome.tabs.onUpdated.removeListener(onUpdated); };
+    // A page that never reaches "complete" (trackers, long-polling) is read as it stands.
+    const timer = setTimeout(() => { stop(); loading ? resolve('timeout') : reject(new Error(`The tab did not start loading within ${timeoutMs / 1000}s`)); }, timeoutMs);
+    function onUpdated(id, info) {
+      if (id !== tabId) return;
+      if (info.status === 'loading') loading = true;
+      else if (info.status === 'complete' && loading) { stop(); resolve('complete'); }
+    }
+    chrome.tabs.onUpdated.addListener(onUpdated);
+    cancel = stop;
+  });
+  return { done, cancel };
+}
+
+/**
+ * Load `url` in one of the user's tabs and read it: the tab is not activated, moved or closed,
+ * and the user sees the page change. Only within the site the tab is already on — the server
+ * cannot send a tab somewhere else — and never with actions (nothing is clicked in a user tab).
+ */
+function navigateTab(tabId, url, { maxChars = FETCH_MAX_CHARS_DEFAULT, settleMs = FETCH_SETTLE_MS, retryDelays = FETCH_RETRY_DELAYS_MS } = {}) {
+  return serialized(async () => {
+    const started = Date.now();
+    if (!/^https?:\/\//i.test(url || '')) throw new Error(`Invalid URL: ${url}`);
+    if (!Number.isFinite(tabId)) throw new Error('Invalid tab id');
+    if (ownTabs.has(tabId)) throw new Error('That tab belongs to the extension, not the user');
+    let tab;
+    try { tab = await chrome.tabs.get(tabId); } catch { throw new Error('tab closed'); }
+    if (!isWebUrl(tab.url)) throw new Error('That tab is not a web page (chrome:// or extension page)');
+    if (tab.incognito) throw new Error('Incognito tabs are not used');
+    if (!hostOf(url) || hostOf(tab.url) !== hostOf(url)) throw new Error(`That tab is on ${hostOf(tab.url) || 'another page'}, not ${hostOf(url)} — a tab is only loaded within the site it is on`);
+    const run = async (func, ...args) => {
+      const [{ result } = {}] = await chrome.scripting.executeScript({ target: { tabId }, func, args });
+      if (!result) throw new Error('Page script returned nothing');
+      if (result.error) throw new Error(result.error);
+      return result;
+    };
+    // Listen before asking: the "loading" event can arrive before tabs.update() resolves.
+    const nav = waitForNavigation(tabId, PAGE_LOAD_TIMEOUT_MS);
+    try { await chrome.tabs.update(tabId, { url }); } catch (e) { nav.cancel(); nav.done.catch(() => {}); throw e; }
+    const how = await nav.done;
+    const { reads } = await settleProbe(run, { how, settleMs, retryDelays });
+    const page = await run(extractPage, maxChars, FETCH_TEXT_MAX_CHARS);
+    page.reads = reads;
+    let now = tab, current = false;
+    try { now = await chrome.tabs.get(tabId); } catch {}
+    try { const [cur] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }); current = cur?.id === tabId; } catch {}
+    return {
+      page,
+      tab: { id: tabId, windowId: now.windowId, active: !!now.active, current, title: now.title || '', url: now.url || '', lastAccessed: Number.isFinite(now.lastAccessed) ? Math.round(now.lastAccessed) : null },
+      ms: Date.now() - started,
+    };
+  });
+}
+
 // ── WebSocket client ────────────────────────────────
 
 let ws = null;
@@ -628,7 +698,7 @@ async function connect() {
     send({
       type: 'hello',
       version: chrome.runtime.getManifest().version,
-      capabilities: ['fetch', 'tabs', 'read', 'resolve', 'act'],
+      capabilities: ['fetch', 'tabs', 'read', 'resolve', 'act', 'navigate'],
       ua: navigator.userAgent,
     });
   };
@@ -672,8 +742,14 @@ async function handleServerMessage(raw) {
         const actions = Array.isArray(msg.actions) ? msg.actions.filter(a => a && typeof a === 'object') : [];
         if (actions.length) {
           // Steps run only in a hidden tab of our own — never in one the user opened.
-          if (Number.isFinite(msg.reuseTabId)) throw new Error('Actions are never performed in a tab you opened');
+          if (Number.isFinite(msg.reuseTabId) || Number.isFinite(msg.navigateTabId)) throw new Error('Actions are never performed in a tab you opened');
           opts.actions = actions;
+        }
+        if (Number.isFinite(msg.navigateTabId)) {
+          // The user asked for this site's pages to load in a tab they opened, not a hidden one.
+          const { page, tab, ms } = await navigateTab(msg.navigateTabId, msg.url, opts);
+          send({ type: 'result', id: msg.id, page, ms, tab, navigated: true });
+          return;
         }
         if (Number.isFinite(msg.reuseTabId)) {
           // The server found the address already open in a user tab: read it in place.

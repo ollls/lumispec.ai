@@ -11,6 +11,7 @@ export {
   droppedCallsNote,
   executeTool,
   requestConfirmation,
+  confirmPayload,
   resolveConfirmation,
   cancelConfirmation,
   isToolGroupEnabled,

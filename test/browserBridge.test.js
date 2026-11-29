@@ -33,6 +33,7 @@ const connectFakeExtension = (capabilities) => new Promise((resolve, reject) => 
     received.push(msg);
     if (msg.type === 'ping') return ws.send(JSON.stringify({ type: 'pong', id: msg.id }));
     if (msg.type === 'fetch') {
+      if (Number.isFinite(msg.navigateTabId)) return ws.send(JSON.stringify({ type: 'result', id: msg.id, page: { ...PAGE, url: msg.url }, ms: 9, tab: { ...TABS[0], url: msg.url }, navigated: true }));
       if (Number.isFinite(msg.reuseTabId)) return ws.send(JSON.stringify({ type: 'result', id: msg.id, page: PAGE, ms: 5, tab: TABS[0], reused: true }));
       const reply = { type: 'result', id: msg.id, page: PAGE, ms: 7 };
       if (msg.resolveLinks) reply.page = { ...PAGE, links: { asked: 8, resolved: 8, ms: 140 } };
@@ -128,4 +129,20 @@ test('actions need the act capability, travel to the extension, and their report
   assert.deepEqual(sent.actions, steps);
   assert.equal('timeoutMs' in sent, false); // a server-side wait, not part of the protocol
   assert.deepEqual(page.actions, { asked: 2, done: 2 });
+});
+
+test('navigateTabId needs the navigate capability, never carries actions, and comes back as a navigated tab', async () => {
+  // the fake connected by the test above advertises fetch + act only
+  received = [];
+  await assert.rejects(bridge.fetchPage('https://shop.example.com/s?k=x', { navigateTabId: 11 }), /0\.10\.0 or later/);
+  assert.equal(received.length, 0);
+  ext.close();
+  await new Promise(r => setTimeout(r, 30));
+  ext = await connectFakeExtension(['fetch', 'tabs', 'act', 'navigate']);
+  await assert.rejects(bridge.fetchPage('https://shop.example.com/dp/X', { navigateTabId: 11, actions: [{ click: '#buy' }] }), /never performed in a tab the user opened/);
+  assert.equal(received.filter(m => m.type === 'fetch').length, 0);
+  const page = await bridge.fetchPage('https://shop.example.com/s?k=x', { navigateTabId: 11 });
+  assert.equal(received.find(m => m.type === 'fetch').navigateTabId, 11);
+  assert.equal(page.navigated, true);
+  assert.equal(page.tab.url, 'https://shop.example.com/s?k=x');
 });

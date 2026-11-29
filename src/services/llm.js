@@ -1,6 +1,32 @@
 import config from '../config.js';
 import { recordTimings } from './llamaDashboard.js';
 
+/**
+ * A failed connection to llama-server in words. Node's fetch reports every network failure as
+ * "fetch failed" with the reason on `cause`; on 2026-11-28 a turn whose own tool had stopped the
+ * server ended with just that. Aborts and everything else pass through untouched.
+ */
+export function describeLlamaFetchError(err, baseUrl) {
+  if (!err || err.name === 'AbortError' || err.message !== 'fetch failed') return err;
+  const code = err.cause?.code || err.cause?.errors?.[0]?.code || '';
+  const why = {
+    ECONNREFUSED: 'nothing is listening there: the server is not running, or was stopped during this turn',
+    ECONNRESET: 'the connection was cut: the server stopped or crashed while answering',
+    UND_ERR_SOCKET: 'the connection was cut: the server stopped or crashed while answering',
+    ENOTFOUND: 'the host name does not resolve',
+    EAI_AGAIN: 'the host name does not resolve',
+    ETIMEDOUT: 'the connection timed out',
+    UND_ERR_CONNECT_TIMEOUT: 'the connection timed out',
+    EHOSTUNREACH: 'the host is unreachable',
+  }[code] || err.cause?.message || 'network error';
+  const out = new Error(`llama-server is not reachable at ${baseUrl} (${why}${code ? `, ${code}` : ''}). Start it again and resend.`);
+  out.cause = err;
+  return out;
+}
+
+const llamaFetch = (path, init) => fetch(`${config.llama.baseUrl}${path}`, init)
+  .catch(err => { throw describeLlamaFetchError(err, config.llama.baseUrl); });
+
 // ── Helpers ──────────────────────────────────────────────
 
 function extractSystemMessage(messages) {
@@ -138,7 +164,7 @@ async function streamLlamaCompletion(messages, { slotId, signal } = {}) {
   // context wall; with it, finish_reason "length" arrives after LLAMA_MAX_COMPLETION_TOKENS.
   if (config.llama.maxCompletionTokens > 0) body.max_tokens = config.llama.maxCompletionTokens;
 
-  const res = await fetch(`${config.llama.baseUrl}/v1/chat/completions`, {
+  const res = await llamaFetch('/v1/chat/completions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -203,7 +229,7 @@ async function collectLlamaCompletion(messages, { slotId, signal, maxTokens, tem
   if (slotId != null) body.id_slot = slotId;
   if (temperature != null) body.temperature = temperature;
 
-  const res = await fetch(`${config.llama.baseUrl}/v1/chat/completions`, {
+  const res = await llamaFetch('/v1/chat/completions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),

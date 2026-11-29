@@ -1,3 +1,4 @@
+import { clampToolTimeout } from './services/shellRun.js';
 import { config as dotenvConfig } from 'dotenv';
 import { existsSync } from 'fs';
 
@@ -68,6 +69,8 @@ export default {
   location: process.env.LOCATION || '',
   sourceDir: process.env.SOURCE_DIR || '',
   sourceTest: process.env.SOURCE_TEST || '',
+  // Seconds one source_run / source_test / run_python call may take before it is ended (10–600)
+  toolTimeoutSec: clampToolTimeout(process.env.TOOL_TIMEOUT_SEC),
   terminal: process.env.TERMINAL || '',
   etrade: {
     consumerKey: process.env.ETRADE_CONSUMER_KEY || '',
