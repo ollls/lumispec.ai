@@ -711,3 +711,22 @@ test('without permanent ids an unconfirmed letter is only dropped from the scan,
   assert.equal(res.recovered, 0);
   assert.deepEqual(res.unconfirmedChunks, [{ chunk: 0, asked: 10, confirmed: 8, answer: 'partly confirmed' }]);
 });
+
+test('after an undo the next scan reads the folder again, however recent the stored scan is', async () => {
+  const box = fakeMailbox({ inbox: realisticInbox(), all: realisticArchive() });
+  const dir = await tmp();
+  const ctx = { confirmFn: async () => true };
+  const deps = { cfg: on, stored, createClient: box.createClient, tidyDir: dir, now: () => new Date(NOW), await: true };
+  await runMailTool({ action: 'scan', where: 'archive' }, ctx, deps);
+  await runMailTool({ action: 'scan' }, ctx, deps);
+  assert.equal((await runMailTool({ action: 'trash', where: 'archive' }, ctx, deps)).moved, 2);
+  assert.match((await runMailTool({ action: 'scan', where: 'archive' }, ctx, deps)).alreadyScanned, /not scanned again/); // a batch alone does not force a rescan
+  const undo = await runMailTool({ action: 'undo' }, ctx, deps);
+  assert.match(undo.note, /left out of the figures and of the next batches until the next "scan"/);
+  assert.equal(loadScan(dir, 'archive').messages.length, 4);          // the two restored letters are not listed…
+  assert.match((await runMailTool({ action: 'scan' }, ctx, deps)).alreadyScanned, /not scanned again/); // the inbox scan is not affected
+  const fresh = await runMailTool({ action: 'scan', where: 'archive' }, ctx, deps);
+  assert.equal(fresh.alreadyScanned, undefined);                       // …until this scan, which really ran
+  assert.equal(fresh.archived, 6);
+  assert.equal(loadScan(dir, 'archive').restoredSince, undefined);
+});

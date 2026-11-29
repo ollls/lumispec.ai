@@ -117,7 +117,7 @@ async function runTidyAction(action, args, acct, cfg, context, deps) {
     // — whose order of work began with "scan" — read all 111,689 letters again (four minutes).
     const recent = state.scan?.running ? null : tidy.loadScan(dir, where);
     const age = recent ? now - recent.at : Infinity;
-    if (recent && recent.user === acct.user && age >= 0 && age < RESCAN_AFTER_MS[where] && args.again !== true && String(args.again) !== 'true') {
+    if (recent && !recent.restoredSince && recent.user === acct.user && age >= 0 && age < RESCAN_AFTER_MS[where] && args.again !== true && String(args.again) !== 'true') {
       const mins = Math.round(age / 60000);
       return { ...overviewOf(recent, batch, where), alreadyScanned: `${mins < 1 ? 'under a minute' : mins < 90 ? `${mins} minute${mins === 1 ? '' : 's'}` : `${Math.round(mins / 60)} hours`} ago — not scanned again. These are the figures of that scan. Scan again (again: true) only if the user asks for a fresh scan.` };
     }
@@ -138,7 +138,12 @@ async function runTidyAction(action, args, acct, cfg, context, deps) {
     if (!(await context.confirmFn(`Move ${n(op.moved.length)} letters back from "${op.trash}" to ${placeName(op.where)}? (the ${op.where === 'archive' ? 'archive ' : ''}clean-up of ${new Date(op.at).toISOString().slice(0, 16).replace('T', ' ')} UTC)`))) return { error: 'The user declined. Nothing was moved.' };
     const { restored } = await tidy.restoreFromTrash(acct, op, deps);
     tidy.markUndone(op, now, dir);
-    return { undone: true, restored, of: op.moved.length, note: `${restored < op.moved.length ? 'Some letters were no longer in Trash. ' : ''}${op.where === 'archive' ? 'They are back in the archive (All Mail), not in the inbox. ' : ''}Scan again before another clean-up.` };
+    // The letters are back but under new uids, which the stored scan does not have: mark it, so
+    // the next "scan" reads the folder again instead of answering from this one. (2026-11-29: after
+    // an undo the note said "scan again" while a scan call was still answered from the stored scan.)
+    const stale = tidy.loadScan(dir, op.where);
+    if (stale && stale.user === acct.user) tidy.saveScan({ ...stale, restoredSince: now }, dir);
+    return { undone: true, restored, of: op.moved.length, note: `${restored < op.moved.length ? 'Some letters were no longer in Trash. ' : ''}${op.where === 'archive' ? 'They are back in the archive (All Mail), not in the inbox. ' : ''}The stored scan does not list them: they are left out of the figures and of the next batches until the next "scan", which will read the folder again.` };
   }
 
   const problem = tidy.scanProblem(scan, acct.user, now, where);
