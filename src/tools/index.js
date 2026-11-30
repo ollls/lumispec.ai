@@ -2,7 +2,7 @@ import { mkdir, appendFile, readFile, writeFile } from 'fs/promises';
 import { join, resolve } from 'path';
 import { readdir } from 'fs/promises';
 import config from '../config.js';
-import { capToolResult } from '../services/toolResultLimits.js';
+import { serializeToolResult } from '../services/toolResultLimits.js';
 
 import { fileURLToPath } from 'url';
 const __dirname = import.meta.dirname || (() => { const f = fileURLToPath(import.meta.url); return f.substring(0, f.lastIndexOf('/')); })();
@@ -1582,9 +1582,9 @@ export async function executeTool(name, args, context) {
     if (!tool.logsItself) await logToolCall(name, action, { args: loggableArgs, rawResult: loggableResult, formattedResult: loggableResult });
     // Ceiling: no single result may carry more than MAX_TOOL_RESULT_CHARS into the prompt
     // (a 7,087-path tree was 428K chars / ~110K tokens on 2026-11-08 — services/toolResultLimits.js)
-    const serialized = JSON.stringify(result);
-    const capped = capToolResult(serialized);
-    if (capped !== serialized) console.warn(`[tools] "${name}" result capped: ${serialized.length} → ${capped.length} chars`);
+    // Page-only keys (_diff, _images, …) are set aside before the cap and put back after it
+    const capped = serializeToolResult(result);
+    if (capped.includes('"_truncated":true') && result?._truncated !== true) console.warn(`[tools] "${name}" result capped to ${capped.length} chars`);
     return capped;
   } catch (err) {
     console.error(`[tools] "${name}" error: ${err.message}`);

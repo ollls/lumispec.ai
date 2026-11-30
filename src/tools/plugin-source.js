@@ -4,7 +4,7 @@ import config from '../config.js';
 import { listTemplates, getTemplateByName } from '../services/templates.js';
 import { renderTemplateFile } from '../services/templateExpansion.js';
 import { getPythonEnv, toolEnv, pipRedirect } from '../services/pythonEnv.js';
-import { summarizeTree } from '../services/toolResultLimits.js';
+import { summarizeTree, readSlice } from '../services/toolResultLimits.js';
 import { runShell } from '../services/shellRun.js';
 import { findLlamaStop, llamaStopWarning, LLAMA_STOP_DENIED } from '../services/llamaGuard.js';
 import { findMailboxAccess, mailboxWarning, MAILBOX_DENIED } from '../services/mailGuard.js';
@@ -23,6 +23,20 @@ export async function listSourceFiles(sourceRoot) {
   const { execSync } = await import('child_process');
   const output = execSync(TREE_FIND_CMD, { cwd: sourceRoot, encoding: 'utf-8', timeout: 5000 });
   return output.trim().split('\n').filter(Boolean).map(f => f.replace(/^\.\//, ''));
+}
+
+/**
+ * The files a grep with "path" searches: that one file, or everything under that directory.
+ * No path → every file. Pure. 2026-11-30: `grep { path: "Blank.md" }` ignored the path and
+ * searched 301 files (1,086 matches, the first 50 from other files).
+ */
+export function grepScope(all, path) {
+  const p = String(path ?? '').trim().replace(/^\.\//, '').replace(/\/+$/, '');
+  if (!p || p === '.') return { files: all };
+  if (all.includes(p)) return { files: [p], file: true, path: p };
+  const under = all.filter(f => f.startsWith(p + '/'));
+  if (under.length) return { files: under, path: p };
+  return { files: [], path: p, error: `"${p}" is not a file or directory of this project — nothing was searched. Use action "tree" to list files.` };
 }
 
 // Convert a file glob to a RegExp. Supports *, ?, **, and {a,b}.
@@ -215,15 +229,20 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
       description: 'Read this application\'s own source code. This is YOUR source code — use it to understand how you work, review your own implementation, or help the user modify you.\n\n'
         + 'Actions:\n'
         + '- "tree": list source files (excludes node_modules/.git/data/logs). Optional "path" lists one subdirectory. A tree over 300 files comes back summarized: top-level layout with counts plus the first 300 paths — then narrow with "path" or use grep\n'
-        + '- "read": read a file. Requires "path" (relative to project root, e.g. "src/server.js")\n'
-        + '- "grep": search source code. Requires "pattern" (extended regex). Optional "glob" to filter files: no "/" matches file names (e.g. "*.js"), with "/" matches the path from project root (e.g. "src/tools/*.js", "**/plugin-etrade.js"). node_modules/.git/data/logs are always excluded',
+        + '- "read": read a file. Requires "path" (relative to project root, e.g. "src/server.js"). One call returns up to 15,000 chars of whole lines; a longer file comes back with "fromLine", "toLine" and a note naming the "offset" for the next part. Optional "offset" (line to start at, 1 = first) and "limit" (number of lines)\n'
+        + '- "grep": search source code. Requires "pattern" (extended regex). Optional "path" searches only that file or directory. Optional "glob" to filter files: no "/" matches file names (e.g. "*.js"), with "/" matches the path from project root (e.g. "src/tools/*.js", "**/plugin-etrade.js"). node_modules/.git/data/logs are always excluded',
       parameters: {
         action: 'string (tree, read, grep)',
-        path: 'string (optional: file path for read; subdirectory for tree)',
+        path: 'string (optional: file path for read; subdirectory for tree; file or directory to search for grep)',
+        offset: 'number (optional, read: line to start at, 1 = first line)',
+        limit: 'number (optional, read: how many lines)',
         pattern: 'string (optional, regex for grep)',
         glob: 'string (optional, file glob for grep: "*.js" matches names, "src/**/*.js" matches paths)',
       },
-      execute: async ({ action, path: filePath, pattern, glob: fileGlob }) => {
+      execute: async ({ action, path: filePath, pattern, glob: fileGlob, offset, limit, startLine, endLine }) => {
+        // The names the model reaches for when it has not read the description (2026-11-30)
+        if (offset == null && startLine != null) offset = startLine;
+        if (limit == null && endLine != null && Number(endLine) >= (Number(offset) || 1)) limit = Number(endLine) - (Number(offset) || 1) + 1;
         if (!action && filePath) action = 'read';
         if (!action && pattern) action = 'grep';
         if (!action) action = 'tree';
@@ -258,9 +277,9 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
               let content = await readFile(full, 'utf-8');
               const secret = isSecretFile(full);
               if (secret) content = redactEnv(content);
-              const lines = content.split('\n').length;
-              if (content.length > 15000) content = content.slice(0, 15000) + '\n...[truncated]';
-              return secret ? { path: filePath, lines, content, note: REDACTION_NOTE } : { path: filePath, lines, content };
+              const part = { path: filePath, ...readSlice(content, { offset, limit }) };
+              if (secret) part.note = part.note ? `${REDACTION_NOTE} ${part.note}` : REDACTION_NOTE;
+              return part;
             } catch (err) {
               if (err.code === 'ENOENT') {
                 const dirName = basename(sourceRoot);
@@ -281,9 +300,12 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
               // and silently matches nothing for globs containing "/").
               const all = await listSourceFiles(sourceRoot);
               const globStr = fileGlob?.trim();
+              const scoped = grepScope(all, filePath);
+              if (scoped.error) return { pattern, path: scoped.path, filesSearched: 0, matchCount: 0, matches: [], warning: scoped.error };
+              // A file named by "path" is searched whatever its extension
               const matched = globStr
-                ? all.filter(f => matchGlob(globStr, f))
-                : all.filter(f => GREP_DEFAULT_EXTS.includes(extname(f)));
+                ? scoped.files.filter(f => matchGlob(globStr, f))
+                : scoped.file ? scoped.files : scoped.files.filter(f => GREP_DEFAULT_EXTS.includes(extname(f)));
               // .env files are searched here, over their redacted text, never by grep itself
               const secretFiles = matched.filter(isSecretFile);
               const files = matched.filter(f => !isSecretFile(f));
@@ -332,6 +354,7 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
                 }
               }
               const base = { pattern, glob: globStr || null, filesSearched: matched.length, matchCount: lines.length };
+              if (scoped.path) base.path = scoped.path;
               if (secretFiles.length) base.note = REDACTION_NOTE;
               if (overflowed) {
                 base.matchCount = `${lines.length}+`;

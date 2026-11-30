@@ -65,6 +65,79 @@ export function capToolResult(str, max = MAX_TOOL_RESULT_CHARS) {
   return out;
 }
 
+/**
+ * Keys a tool returns for the page only. Both tool loops remove them before the result reaches
+ * the model, so they must not count toward the ceiling — and must survive it.
+ */
+export const UI_ONLY_KEYS = ['_images', '_rateMap', '_diff', '_citeWarnings', '_modelImages'];
+
+/**
+ * Serialize a tool result under the ceiling. The cap applies to what the model will read: the
+ * page-only keys are set aside, the rest is capped, and they are put back on the outside.
+ * 2026-11-30: a `source_write` of a 33K file returned 58,885 chars, nearly all of it `_diff`.
+ * Capped whole it became `{ _truncated, head }` with the diff inside `head`, where the loops'
+ * strip could not find it — 45,000 chars of diff went into the prompt (51.7K → 76.7K tokens in
+ * one round) and the page lost its diff preview.
+ */
+export function serializeToolResult(result, max = MAX_TOOL_RESULT_CHARS) {
+  const serialized = JSON.stringify(result);
+  if (serialized === undefined || serialized.length <= max) return capToolResult(serialized, max);
+  if (!result || typeof result !== 'object' || Array.isArray(result)) return capToolResult(serialized, max);
+  const ui = {};
+  const rest = {};
+  for (const [k, v] of Object.entries(result)) (UI_ONLY_KEYS.includes(k) ? ui : rest)[k] = v;
+  if (!Object.keys(ui).length) return capToolResult(serialized, max);
+  const capped = JSON.parse(capToolResult(JSON.stringify(rest), max));
+  return JSON.stringify({ ...capped, ...ui });
+}
+
+/** Max chars of file text one `source_read` read returns. */
+export const MAX_READ_CHARS = 15000;
+
+const lineNumber = (v) => { const n = Math.floor(Number(v)); return Number.isFinite(n) && n >= 1 ? n : null; };
+
+/**
+ * The part of a file one `read` returns: whole lines from `offset` (1-based, default 1), at most
+ * `limit` of them and at most `maxChars` of text. A partial answer says which lines it holds and
+ * names the call for the next part. A whole small file comes back as before: `{ lines, content }`.
+ * 2026-11-30: a 20K file was cut at 15,000 chars with a bare "...[truncated]"; the model asked
+ * for the rest with `startLine`, `endLine` and `offset` — none existed — and received the same
+ * first 15,000 chars nine times.
+ */
+export function readSlice(text, { offset, limit, maxChars = MAX_READ_CHARS } = {}) {
+  const all = String(text ?? '').split('\n');
+  const total = all.length;
+  const from = Math.min(lineNumber(offset) || 1, total);
+  const want = lineNumber(limit);
+  const lastWanted = want ? Math.min(total, from + want - 1) : total;
+  const out = [];
+  let chars = 0;
+  let to = from - 1;
+  let cutLine = false;
+  for (let i = from; i <= lastWanted; i++) {
+    const line = all[i - 1];
+    if (chars + line.length + 1 > maxChars) {
+      // One line longer than the whole allowance (minified code): give its beginning rather than nothing
+      if (!out.length) { out.push(line.slice(0, maxChars)); to = i; cutLine = true; }
+      break;
+    }
+    out.push(line);
+    chars += line.length + 1;
+    to = i;
+  }
+  let content = out.join('\n');
+  if (from === 1 && to === total && !cutLine) return { lines: total, content };
+  const res = { lines: total, fromLine: from, toLine: to };
+  const more = to < total;
+  const sizeCut = cutLine || (more && to < lastWanted);
+  if (sizeCut) content += '\n...[truncated]';
+  res.content = content;
+  if (sizeCut) res.truncated = true;
+  if (cutLine) res.note = `Line ${to} is longer than ${maxChars} chars; only its beginning is shown.${more ? ` The file continues: read with "offset": ${to + 1}.` : ''} To search inside it use grep with "path".`;
+  else if (more) res.note = `Lines ${from}-${to} of ${total}. For the next part call read with "offset": ${to + 1}${want ? ` (and "limit" if you want fewer lines)` : ''}.`;
+  return res;
+}
+
 const isToolResult = (m) => m.role === 'user' && typeof m.content === 'string'
   && (/^(Tool "|⚠ TOOL ERROR|⚠ DENIED)/.test(m.content) || /REMINDER: tool calls MUST use/.test(m.content));
 
