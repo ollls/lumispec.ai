@@ -1,3 +1,14 @@
+> [!IMPORTANT]
+> **Using Qwen4?** If its tool calls never run (the chat ends with a message that the calls could not be parsed), switch to the `dev` branch until the fix reaches a release on master:
+>
+> ```bash
+> git fetch origin
+> git checkout dev
+> git pull
+> ```
+>
+> Then restart the app and hard-reload the page. `dev` also shows AMD/ROCm GPUs on the Llama Dashboard. To go back later: `git checkout master`.
+
 # lumispec.ai
 
 > A local-first AI workbench. Chat with your own LLM, point it at your codebase, your portfolio, the web, your travel plans — and let it do the work end to end.
