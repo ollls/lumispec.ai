@@ -37,6 +37,12 @@ launch scripts are under [Choosing & running your model](#-choosing--running-you
 
 ---
 
+## 🧩 v1.7.2 — Qwen4 tool calls, AMD / ROCm on the dashboard
+
+- **Qwen4 support.** The app now asks each model for tool calls in the syntax it was trained on, read from llama-server's chat template. Qwen4 (also Qwen3-Coder and Qwen3.5) writes `<function=…>` calls: before this release every one was dropped and a World NEWS refresh fetched nothing; now all eight pages are fetched. Models that use JSON calls, Qwen3.8 included, get the same prompt as before.
+- **AMD graphics cards with ROCm** on the Llama Dashboard: VRAM with llama-server's share, load, power, edge and junction temperature, and the ROCm version in use.
+- **Fixes:** long project files are read in parts, a CSV address is fetched directly instead of downloaded by Chrome, and a mail clean-up step waits for an inbox re-read already running. See [`releases/1.7.2.md`](releases/1.7.2.md).
+
 ## 🖼 v1.7.1 — Mail: pictures, and a guard on the mailbox
 
 - **Pictures in letters.** "Show me the picture in that letter" now works: the picture appears in the chat, and a model that reads images describes it. Read-only, kept in memory for two hours, never saved to disk.
@@ -173,7 +179,7 @@ Everything else is as in v1.4.0:
 - 📌 **Pinned conversations** — survive server restarts; long sessions can be LLM-compacted into a structured summary.
 - 🔒 **100% local** — your data never leaves the machine. Optional Claude API backend if you want it.
 
-Full release notes: [`releases/1.7.1.md`](releases/1.7.1.md) (latest) · [`releases/1.7.0.md`](releases/1.7.0.md) · [`releases/1.6.5.b.md`](releases/1.6.5.b.md) · [`releases/1.6.5.a.md`](releases/1.6.5.a.md) · [`releases/1.6.5.md`](releases/1.6.5.md) · [`releases/1.6.4.md`](releases/1.6.4.md) · [`releases/1.6.3.md`](releases/1.6.3.md) · [`releases/1.6.2.md`](releases/1.6.2.md) · [`releases/1.6.1.md`](releases/1.6.1.md) · [`releases/1.6.0.md`](releases/1.6.0.md) · [`releases/1.5.8.md`](releases/1.5.8.md) · [`releases/1.5.7.md`](releases/1.5.7.md) · [`releases/1.5.6.md`](releases/1.5.6.md) · [`releases/1.5.5.md`](releases/1.5.5.md) · [`releases/1.5.4.md`](releases/1.5.4.md) · [`releases/1.5.3.md`](releases/1.5.3.md) · [`releases/1.5.2.md`](releases/1.5.2.md) · [`releases/1.5.1.md`](releases/1.5.1.md) · [`releases/1.5.0.md`](releases/1.5.0.md) · [`releases/1.4.2.md`](releases/1.4.2.md) · [`releases/1.4.1.md`](releases/1.4.1.md) · [`releases/1.4.0.md`](releases/1.4.0.md) · [`releases/1.3.0.md`](releases/1.3.0.md) · [`releases/1.2.0.md`](releases/1.2.0.md) · [`releases/1.1.0.md`](releases/1.1.0.md) · [`releases/1.0.0.md`](releases/1.0.0.md)
+Full release notes: [`releases/1.7.2.md`](releases/1.7.2.md) (latest) · [`releases/1.7.1.md`](releases/1.7.1.md) · [`releases/1.7.0.md`](releases/1.7.0.md) · [`releases/1.6.5.b.md`](releases/1.6.5.b.md) · [`releases/1.6.5.a.md`](releases/1.6.5.a.md) · [`releases/1.6.5.md`](releases/1.6.5.md) · [`releases/1.6.4.md`](releases/1.6.4.md) · [`releases/1.6.3.md`](releases/1.6.3.md) · [`releases/1.6.2.md`](releases/1.6.2.md) · [`releases/1.6.1.md`](releases/1.6.1.md) · [`releases/1.6.0.md`](releases/1.6.0.md) · [`releases/1.5.8.md`](releases/1.5.8.md) · [`releases/1.5.7.md`](releases/1.5.7.md) · [`releases/1.5.6.md`](releases/1.5.6.md) · [`releases/1.5.5.md`](releases/1.5.5.md) · [`releases/1.5.4.md`](releases/1.5.4.md) · [`releases/1.5.3.md`](releases/1.5.3.md) · [`releases/1.5.2.md`](releases/1.5.2.md) · [`releases/1.5.1.md`](releases/1.5.1.md) · [`releases/1.5.0.md`](releases/1.5.0.md) · [`releases/1.4.2.md`](releases/1.4.2.md) · [`releases/1.4.1.md`](releases/1.4.1.md) · [`releases/1.4.0.md`](releases/1.4.0.md) · [`releases/1.3.0.md`](releases/1.3.0.md) · [`releases/1.2.0.md`](releases/1.2.0.md) · [`releases/1.1.0.md`](releases/1.1.0.md) · [`releases/1.0.0.md`](releases/1.0.0.md)
 
 ---
 
@@ -201,7 +207,7 @@ cp .env.example .env           # then edit — see "Configuration" below
 npm start                      # → http://localhost:3000
 ```
 
-**Requirements:** Node.js 20+, a running llama.cpp server (or set `LLM_BACKEND=claude` and supply a key), and an NVIDIA GPU if you want fast local inference. Tested daily on an RTX 5090 with Qwen3.8-27B (dense, Q6) — first with 4 slots sharing a 64K window, now with one slot and a 112K window (see the slot layouts at the top).
+**Requirements:** Node.js 20+, a running llama.cpp server (or set `LLM_BACKEND=claude` and supply a key), and an NVIDIA GPU, or an AMD GPU with ROCm, if you want fast local inference. Tested daily on an RTX 5090 with Qwen3.8-27B (dense, Q6) — first with 4 slots sharing a 64K window, now with one slot and a 112K window (see the slot layouts at the top).
 
 Smaller GPUs work too — drop to an 8B model and a smaller `--ctx-size`; see the next section for the full launch scripts and what each flag buys you.
 
@@ -613,7 +619,8 @@ The README is a launchpad. Detailed docs live under [`docs/`](docs/) and are mir
 | [`docs/MEMORY.md`](docs/MEMORY.md) | **Memories** — facts kept across conversations: saving, approval, colors, list size, files |
 | [`docs/MAIL.md`](docs/MAIL.md) | **Mail** — drafts that are never sent, reading, inbox and archive clean-up in approved batches; the app password, what is and is not verified |
 | [`docs/AMAZON_CART.md`](docs/AMAZON_CART.md) | **Amazon Cart** *(experimental)* — search, product, cart and add in your own Chrome; approvals, pacing, what it cannot do |
-| [`releases/1.7.1.md`](releases/1.7.1.md) | v1.7.1 release notes (latest) — Mail: pictures of a letter shown in the chat; commands that reach the mailbox outside the Mail plugin always ask |
+| [`releases/1.7.2.md`](releases/1.7.2.md) | v1.7.2 release notes (latest) — tool calls in each model's own syntax (Qwen4), AMD / ROCm on the Llama Dashboard, long files read in parts, file addresses fetched directly |
+| [`releases/1.7.1.md`](releases/1.7.1.md) | v1.7.1 release notes — Mail: pictures of a letter shown in the chat; commands that reach the mailbox outside the Mail plugin always ask |
 | [`releases/1.7.0.md`](releases/1.7.0.md) | v1.7.0 release notes — Mail plugin (drafts, reading, inbox and archive clean-up), `llm_status`, llama-server stop guard, process-tree timeouts, hidden `.env` values (extension v0.10.0, reload required) |
 | [`releases/1.6.5.b.md`](releases/1.6.5.b.md) | v1.6.5.b release notes — Amazon Cart: product links, links open in a new tab, thumbnail-sized pictures in tables, a refusal stops waiting searches |
 | [`releases/1.6.5.a.md`](releases/1.6.5.a.md) | v1.6.5.a release notes — Print for answers, applets and markdown files; experimental Amazon Cart (extension v0.9.0, reload required) |
