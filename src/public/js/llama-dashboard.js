@@ -130,9 +130,11 @@
 
   function cardGpu(d) {
     const g = d.gpu;
-    if (!g) return '';   // no NVIDIA reading (not Linux, no nvidia-smi, or a remote server): no card
+    if (!g) return '';   // no NVIDIA or AMD reading (not Linux, no GPU, or a remote server): no card
     return `<div class="ld-card"><h3>GPU</h3>` + g.gpus.map((x, i) => {
-      const mine = i === 0 && g.llamaMiB != null ? Math.min(g.llamaMiB, x.memUsedMiB) : 0;
+      // AMD reports llama-server's share per card; nvidia-smi's compute-apps total goes on the first.
+      const held = x.llamaMiB !== undefined ? x.llamaMiB : (i === 0 ? g.llamaMiB : null);
+      const mine = held != null ? Math.min(held, x.memUsedMiB) : 0;
       const other = Math.max(0, x.memUsedMiB - mine);
       const usedPct = Math.round((x.memUsedMiB / x.memTotalMiB) * 100);
       return `<div style="${i ? 'margin-top:14px' : ''}"><div><span class="ld-big">${gib(x.memUsedMiB).replace(' GiB', '')}</span><span class="ld-unit">of ${gib(x.memTotalMiB)} · ${usedPct}%</span></div>
@@ -140,7 +142,7 @@
         <div class="ld-muted" style="margin-bottom:8px">${mine ? `<span style="color:#a5b4fc">■</span> llama-server ${gib(mine)} &nbsp; <span style="color:#71717a">■</span> other ${gib(other)} &nbsp; ` : ''}free ${gib(x.memTotalMiB - x.memUsedMiB)}</div>
         ${rows([
           ['Card', esc(x.name)],
-          ['Temperature', x.tempC == null ? null : `<span class="${x.tempC >= 85 ? 'ld-warn' : ''}">${x.tempC} °C</span>`],
+          ['Temperature', x.tempC == null ? null : `<span class="${x.tempC >= 85 ? 'ld-warn' : ''}">${x.tempC} °C</span>${x.junctionC != null ? ` <span class="ld-muted" title="Hottest spot on the chip; runs well above the edge reading under load">· junction ${x.junctionC} °C</span>` : ''}`],
           ['Power', x.powerW == null ? null : `${Math.round(x.powerW)} W`],
           ['Load', x.utilPct == null ? null : `${x.utilPct}%`],
           ['Driver', esc(x.driver)],
@@ -180,7 +182,7 @@
 
   function cardStability(d) {
     const x = d.xid;
-    if (!x || !d.gpu) return '';   // Xid is an NVIDIA-on-Linux log line: no card without that GPU
+    if (!x || d.gpu?.vendor !== 'nvidia') return '';   // Xid is an NVIDIA-on-Linux log line: no card without that GPU
     if (!x.events.length) return `<div class="ld-card"><h3>Stability</h3><div class="ld-ok">No GPU errors (Xid) in the last ${x.days} days.</div></div>`;
     return `<div class="ld-card"><h3>Stability</h3><div><span class="ld-warn">${x.total} GPU error${x.total > 1 ? 's' : ''}</span> <span class="ld-muted">(Xid) in the last ${x.days} days · latest ${esc(ago(x.events[0].at))}</span></div>
       <ul>${x.events.slice(0, 8).map(e => `<li title="${esc(e.detail)}"><span class="ld-when">${esc(dayTime(e.at))}</span><span class="ld-what">Xid ${e.code}${e.meaning ? ' — ' + esc(e.meaning) : ''}${e.process ? ` <span class="ld-muted">· ${esc(e.process)}</span>` : ''}</span></li>`).join('')}</ul></div>`;
@@ -234,7 +236,7 @@
       : d.platform !== 'linux' ? 'Only what llama-server reports itself is shown on this system.'
       : !d.server?.reachable ? '' : 'Some readings are not available on this machine.';
     if (!why) return '';
-    return `<div class="ld-muted" style="margin-top:12px">${why} GPU, stability and launch-command cards need Linux with an NVIDIA card and llama-server on the same machine${d.checkout ? '' : '; the Updates card also appears when <code>LLAMA_CPP_DIR</code> in .env names a llama.cpp checkout'}.</div>`;
+    return `<div class="ld-muted" style="margin-top:12px">${why} GPU and launch-command cards need Linux with an NVIDIA or AMD card and llama-server on the same machine (the stability card, NVIDIA)${d.checkout ? '' : '; the Updates card also appears when <code>LLAMA_CPP_DIR</code> in .env names a llama.cpp checkout'}.</div>`;
   }
 
   // ── render / poll ───────────────────────────────────
