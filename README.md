@@ -217,6 +217,11 @@ Qwen is the recommended backend — it's the most reliable with this app's promp
 protocol and reasoning (`reasoning_content`) handling. The script runs the recommended layout: one
 slot with a 112K window.
 
+The app asks each model for tool calls in the syntax its chat template was trained on — `<tool_call>`
+JSON for Qwen3-era and most other models, `<function=…>` XML for Qwen3-Coder, Qwen3.5+ and Qwen4 —
+read from llama-server when it starts and whenever the model changes (keep `--jinja` on). The Llama
+Dashboard's Model card shows which one is in use; `TOOL_CALL_FORMAT=json|xml` in `.env` forces one.
+
 ```bash
 #!/bin/bash
 # Qwen3.8-27B on an RTX 5090 — one slot, 112K window

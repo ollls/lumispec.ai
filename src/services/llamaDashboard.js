@@ -18,6 +18,7 @@ import { execFile } from 'child_process';
 import { readdir, readFile, readlink } from 'fs/promises';
 import { existsSync } from 'fs';
 import { dirname, join } from 'path';
+import { noteProps, toolFormatInfo } from './toolFormat.js';
 import config from '../config.js';
 import slots from './slots.js';
 
@@ -269,6 +270,7 @@ async function collectServer() {
     getJson('/v1/models').catch(() => null),
   ]);
   if (!props) return { reachable: false };
+  noteProps(props);   // the tool-call format follows the model this server has loaded
   const meta = models?.data?.[0]?.meta || {};
   const bi = parseBuildInfo(props.build_info);
   return {
@@ -510,6 +512,7 @@ export async function getDashboard({ checkUpdates = false } = {}) {
     local,
     platform: process.platform,
     server, process: proc, slots: collectSlots(), gpu, xid, metrics, speed, checkout, updates,
+    toolFormat: toolFormatInfo(),
     alerts: buildAlerts({ server, gpu, xid, updates }),
   };
 }
@@ -542,6 +545,7 @@ export function runtimeSummary(dash, { host = null, claudeModel = null } = {}) {
     };
     if (dash.backend !== 'claude') out.model = s.model;
   }
+  if (dash.toolFormat) out.toolCallFormat = `${dash.toolFormat.format} (${dash.toolFormat.source})`;
   if (dash.process) {
     out.process = { command: dash.process.command, uptimeSec: dash.process.uptimeSec, ramGB: gb(dash.process.rssBytes) };
   }

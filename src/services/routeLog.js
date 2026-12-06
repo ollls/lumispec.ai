@@ -87,6 +87,8 @@ export const OUTPUT_FIXES = {
   'unparseable-block': 'tagged block that no repair could read (dropped)',
   'empty-block': 'empty <tool_call></tool_call>',
   'invoke-syntax': '<invoke>/<parameter> syntax instead of <tool_call> JSON',
+  'function-syntax': 'Qwen <function=…>/<parameter=…> syntax when JSON was asked for',
+  'json-syntax': '<tool_call> JSON when the <function=…> syntax was asked for',
   'bare-json': 'call written with no <tool_call> tag',
   'bare-json-unclosed': 'untagged call cut off before its closing braces',
   // run_python arguments, fixed at execution
@@ -130,7 +132,7 @@ function hasUnactedPredicate(loop, pred) {
  */
 export async function logRouteDecision({
   run, loop, step = null, round, edge, reason = null, pred, state = {}, content = '',
-  fixes = [], ctx = null,
+  fixes = [], ctx = null, format = null,
 }) {
   if (!config.routeLog) return;
   try {
@@ -147,6 +149,7 @@ export async function logRouteDecision({
       state: { ...state, contentLen: content.length },
       backend: config.llm?.backend || 'llama',
     };
+    if (format) rec.format = format;
     if (ctx) rec.ctx = ctx;
     if (fixes.length) rec.fixes = fixes;
     if (fixes.length || (edge !== 'tools' && edge !== 'end') || firedCount(pred) >= 2 || hasUnactedPredicate(loop, pred)) {

@@ -58,6 +58,9 @@ export default {
     backend: process.env.LLM_BACKEND || 'llama', // 'llama' or 'claude'
   },
   routeLog: process.env.ROUTE_LOG === '1',
+  // Tool-call syntax the system prompt asks for (services/toolFormat.js): 'auto' (default) reads the
+  // loaded model's chat template from llama-server's /props; 'json' or 'xml' forces one.
+  toolCallFormat: process.env.TOOL_CALL_FORMAT || 'auto',
   // LLM review of every template saved via "Save as Template" (services/templateReview.js).
   // On by default; TEMPLATE_AUTO_REVIEW=0 keeps saves raw (the ⚡ button still reviews on demand).
   templateAutoReview: process.env.TEMPLATE_AUTO_REVIEW !== '0',

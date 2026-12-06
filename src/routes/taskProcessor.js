@@ -5,6 +5,7 @@ import { streamChatCompletion, parseSSEChunks, countPromptTokens, trimOldToolRes
 import { fitToolResultsToContext } from '../services/toolResultLimits.js';
 import { getSystemPrompt, getDatetimeStamp, parseToolCalls, detectArgFixes, capToolCalls, droppedCallsNote, executeTool, requestConfirmation, confirmPayload, cancelConfirmation, isToolGroupEnabled } from '../services/tools.js';
 import { evalPredicates, logRouteDecision } from '../services/routeLog.js';
+import { refreshToolFormat, repairMessage, toolReminder as toolFormatReminder, stripToolCallBlocks } from '../services/toolFormat.js';
 import { recordTimings } from '../services/llamaDashboard.js';
 import config from '../config.js';
 import { truncatePrevResult } from '../services/pipelineContext.js';
@@ -106,7 +107,9 @@ router.post('/:id/tasks', async (req, res) => {
     cancelReview(conv.id);
   });
 
-  const systemPrompt = getSystemPrompt({ applets: !!applets, precision: !!precision, cite: !!cite, session: conv.session || null });
+  // One tool-call syntax for the whole run (services/toolFormat.js), as in the chat loop.
+  const fmt = await refreshToolFormat();
+  const systemPrompt = getSystemPrompt({ applets: !!applets, precision: !!precision, cite: !!cite, session: conv.session || null, toolFormat: fmt });
   const taskRunResults = [];
   let prev = { result: null, files: [] }; // output from immediately preceding step
   let totalUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
@@ -149,7 +152,7 @@ router.post('/:id/tasks', async (req, res) => {
           res.write(`data: ${JSON.stringify({ subtask_start: { taskIndex: ti, subtaskIndex: si, total: task.subtasks.length, text: task.subtasks[si] } })}\n\n`);
 
           const result = await processOneStep(task.subtasks[si], prev, {
-            systemPrompt, slotId, abortController, autorun: !!autorun, cite: !!cite, retain: !!retain, conv, res,
+            systemPrompt, fmt, slotId, abortController, autorun: !!autorun, cite: !!cite, retain: !!retain, conv, res,
             stepLabel: `Subtask ${si + 1}/${task.subtasks.length} of Task ${ti + 1}`,
             allTasks: normalizedTasks, parentText: task.text,
             step: { task: ti, subtask: si },
@@ -201,7 +204,7 @@ router.post('/:id/tasks', async (req, res) => {
         res.write(`data: ${JSON.stringify({ task_start: { index: ti, total: normalizedTasks.length, text: task.text } })}\n\n`);
 
         const result = await processOneStep(task.text, prev, {
-          systemPrompt, slotId, abortController, autorun: !!autorun, cite: !!cite, retain: !!retain, conv, res,
+          systemPrompt, fmt, slotId, abortController, autorun: !!autorun, cite: !!cite, retain: !!retain, conv, res,
           stepLabel: `Task ${ti + 1}/${normalizedTasks.length}`,
           allTasks: normalizedTasks,
           step: { task: ti, subtask: null },
@@ -296,7 +299,7 @@ router.post('/:id/tasks', async (req, res) => {
 });
 
 // Process one task/subtask step with full tool loop
-async function processOneStep(taskText, prev, { systemPrompt, slotId, abortController, autorun, cite, retain = false, conv, res, stepLabel, allTasks, parentText = '', step = null }) {
+async function processOneStep(taskText, prev, { systemPrompt, fmt = 'json', slotId, abortController, autorun, cite, retain = false, conv, res, stepLabel, allTasks, parentText = '', step = null }) {
   const { result: prevResult } = prev;
   const savedFiles = [...prev.files];
   console.log(`[task-processor] ${stepLabel}: "${taskText.slice(0, 80)}" | prevResult: ${prevResult ? prevResult.length + ' chars' : 'none'} | savedFiles: ${savedFiles.length}`);
@@ -385,7 +388,7 @@ CRITICAL RULES:
       if (delta?.content) {
         content += delta.content;
         if (isToolRound && !suppressToolContent) {
-          if (/\{"name"\s*:/.test(content) || /<tool_call>/i.test(content)) {
+          if (/\{"name"\s*:/.test(content) || /<tool_call>|<function\s*=/i.test(content)) {
             suppressToolContent = true;
             toolContentBuffer = '';
           } else if (!toolContentFlushed) {
@@ -455,7 +458,7 @@ CRITICAL RULES:
       lastFinishReason = result.finishReason;
 
       const outputFixes = [];
-      const toolCallsFound = parseToolCalls(result.content, outputFixes);
+      const toolCallsFound = parseToolCalls(result.content, outputFixes, fmt);
       outputFixes.push(...detectArgFixes(toolCallsFound));
 
       // Route logging (observation only — the if-chain below still decides).
@@ -465,6 +468,7 @@ CRITICAL RULES:
       const logRoute = (edge, reason = null) => void logRouteDecision({
         run: conv.id,
         loop: 'pipeline',
+        format: fmt,
         step,
         round,
         edge,
@@ -552,7 +556,7 @@ CRITICAL RULES:
           const forceResult = await streamRound(llmMessages, true);
           if (forceResult.usage) lastUsage = forceResult.usage;
           lastFinishReason = forceResult.finishReason;
-          finalContent = forceResult.content.replace(/<tool_call>[\s\S]*?<\/tool_call>/g, '').replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+          finalContent = stripToolCallBlocks(forceResult.content).replace(/<think>[\s\S]*?<\/think>/g, '').trim();
           break;
         }
 
@@ -582,13 +586,13 @@ CRITICAL RULES:
 
         llmMessages.push(asAssistant(result.content, result.reasoning));
         const roundsLeft = MAX_TOOL_ROUNDS - round - 1;
-        llmMessages.push({ role: 'user', content: resultParts.join('\n\n') + droppedCallsNote(droppedCalls, MAX_PARALLEL_TOOLS) + `\n\nRounds left: ${roundsLeft}. REMINDER: tool calls MUST use <tool_call></tool_call> tags.` });
+        llmMessages.push({ role: 'user', content: resultParts.join('\n\n') + droppedCallsNote(droppedCalls, MAX_PARALLEL_TOOLS) + `\n\nRounds left: ${roundsLeft}. ${toolFormatReminder(fmt)}` });
 
       } else {
         // No tool calls — check for unparseable ones. Mirrors conversations.js: the tag test gates
         // both branches so they stay disjoint, and each defect gets the message that fits it.
         const hasApplet = /<applet[\s>]/i.test(result.content);
-        const hasToolCallTag = /<tool_call|<invoke[\s>]/i.test(result.content);
+        const hasToolCallTag = /<tool_call|<invoke[\s>]|<function\s*=/i.test(result.content);
         const unparseable = !hasApplet && (hasToolCallTag || /\{"name"\s*:\s*"/.test(result.content));
         if (unparseable && ++repairRounds > MAX_REPAIR_ROUNDS) {
           console.warn(`[task-loop] ${MAX_REPAIR_ROUNDS} consecutive unparseable tool calls, giving up on tools for this step`);
@@ -600,13 +604,13 @@ CRITICAL RULES:
         if (!hasApplet && !hasToolCallTag && /\{"name"\s*:\s*"/.test(result.content)) {
           logRoute('repair', 'bare-json');
           llmMessages.push(asAssistant(result.content, result.reasoning));
-          llmMessages.push({ role: 'user', content: 'Your tool call was not wrapped in <tool_call></tool_call> tags. Please retry with valid format:\n<tool_call>\n{"name": "tool_name", "arguments": {...}}\n</tool_call>' });
+          llmMessages.push({ role: 'user', content: repairMessage(fmt, 'bare-json', result.content) });
           continue;
         }
         if (!hasApplet && hasToolCallTag) {
           logRoute('repair', 'malformed-tag');
           llmMessages.push(asAssistant(result.content, result.reasoning));
-          llmMessages.push({ role: 'user', content: (/<invoke[\s>]/i.test(result.content) ? 'You used <invoke>/<parameter> syntax, which does not execute here. ' : 'Your <tool_call> JSON was malformed or truncated and could not be parsed. ') + 'Please retry the complete tool call with valid JSON:\n<tool_call>\n{"name": "tool_name", "arguments": {...}}\n</tool_call>' });
+          llmMessages.push({ role: 'user', content: repairMessage(fmt, 'malformed-tag', result.content) });
           continue;
         }
         logRoute('end');
@@ -628,7 +632,7 @@ CRITICAL RULES:
     // Clean up final content
     if (finalContent) {
       finalContent = finalContent.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
-      finalContent = finalContent.replace(/<tool_call>[\s\S]*?<\/tool_call>/g, '').trim();
+      finalContent = stripToolCallBlocks(finalContent).trim();
       if (/^\s*\{"name"\s*:/.test(finalContent) && finalContent.replace(/\s/g, '').endsWith('}}')) {
         finalContent = '';
       }

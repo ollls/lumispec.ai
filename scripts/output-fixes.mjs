@@ -8,7 +8,9 @@
 // A round counts as an error round when the parser or run_python had to patch a call (`fixes`),
 // or the loop had to re-prompt (edge `repair`) or gave up (`repair-limit`). Rounds are bucketed by
 // how full the slot was when the round was generated (ctx.prompt / ctx.limit). Records written
-// before 2026-11-15 carry no `ctx` and are counted separately.
+// before 2026-11-15 carry no `ctx` and are counted separately. Rounds are grouped by backend and,
+// from 2026-12-06, by the tool-call format the prompt asked for (`format`: json | xml, see
+// src/services/toolFormat.js); older records show "json (unrecorded)".
 
 import { readdir, readFile } from 'node:fs/promises';
 import { join, dirname, resolve } from 'node:path';
@@ -43,7 +45,8 @@ const pct = (n, d) => d ? `${(100 * n / d).toFixed(1)}%` : '—';
 
 const byBackend = {};
 for (const r of rows) {
-  const b = (byBackend[r.backend || 'unrecorded'] ||= { buckets: BUCKETS.map(blank), noCtx: blank(), all: blank() });
+  const key = `${r.backend || 'unrecorded'} · ${r.format || (r.backend === 'claude' ? 'json' : 'json (unrecorded)')} format`;
+  const b = (byBackend[key] ||= { buckets: BUCKETS.map(blank), noCtx: blank(), all: blank() });
   add(b.all, r);
   const fill = r.ctx?.limit > 0 && r.ctx.prompt > 0 ? 100 * r.ctx.prompt / r.ctx.limit : null;
   if (fill === null) { add(b.noCtx, r); continue; }

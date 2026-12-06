@@ -11,6 +11,7 @@ import { expandTemplateTags, TEMPLATE_TAG_RE } from '../services/templateExpansi
 import config from '../config.js';
 import { getCompactByColor } from '../services/compacts.js';
 import { evalPredicates, logRouteDecision } from '../services/routeLog.js';
+import { refreshToolFormat, repairMessage, toolReminder as toolFormatReminder, stripToolCallBlocks } from '../services/toolFormat.js';
 import { recordTimings } from '../services/llamaDashboard.js';
 import { looksLikeChainQuote } from '../services/chainQuote.js';
 
@@ -228,7 +229,10 @@ router.post('/:id/messages', async (req, res) => {
 
   try {
     // Build messages with system prompt for tool support
-    const systemPrompt = getSystemPrompt({ applets, precision, cite, session: conv.session || null });
+    // Tool-call syntax for this whole turn: the loaded model's own (services/toolFormat.js). Read
+    // once here so a model swapped mid-turn cannot mix the prompt's format with the repair messages'.
+    const fmt = await refreshToolFormat();
+    const systemPrompt = getSystemPrompt({ applets, precision, cite, session: conv.session || null, toolFormat: fmt });
 
     // Convert stored messages to OpenAI format (handle vision + structured assistant content)
     // Earlier user messages are re-stamped from their sentAt, byte-identical to when they were
@@ -304,7 +308,7 @@ router.post('/:id/messages', async (req, res) => {
           // During tool rounds, stream content so user sees progress instead of dead screen
           // But suppress streaming once content looks like a JSON tool call (bare or tagged)
           if (isToolRound && !suppressToolContent) {
-            if (/\{"name"\s*:/.test(content) || /<tool_call>/i.test(content)) {
+            if (/\{"name"\s*:/.test(content) || /<tool_call>|<function\s*=/i.test(content)) {
               suppressToolContent = true;
               toolContentBuffer = ''; // discard buffered content — it was part of the tool call
             } else if (!toolContentFlushed) {
@@ -402,7 +406,7 @@ router.post('/:id/messages', async (req, res) => {
       lastFinishReason = result.finishReason;
 
       const outputFixes = [];
-      const toolCallsFound = parseToolCalls(result.content, outputFixes);
+      const toolCallsFound = parseToolCalls(result.content, outputFixes, fmt);
       outputFixes.push(...detectArgFixes(toolCallsFound));
       // Route logging (observation only — the if-chain below still decides).
       // Captured before the parallel cap mutates toolCallsFound.
@@ -411,6 +415,7 @@ router.post('/:id/messages', async (req, res) => {
       const logRoute = (edge, reason = null) => void logRouteDecision({
         run: conv.id,
         loop: 'chat',
+        format: fmt,
         step: null,
         round,
         edge,
@@ -516,8 +521,7 @@ router.post('/:id/messages', async (req, res) => {
           const forceResult = await streamRound(llmMessages, { slotId, signal: abortController.signal }, true);
           if (forceResult.usage) lastUsage = forceResult.usage;
           // Strip any tool calls from this forced response
-          finalContent = forceResult.content
-            .replace(/<tool_call>[\s\S]*?<\/tool_call>/g, '')
+          finalContent = stripToolCallBlocks(forceResult.content)
             .replace(/<think>[\s\S]*?<\/think>/g, '')
             .trim();
           break;
@@ -631,7 +635,7 @@ router.post('/:id/messages', async (req, res) => {
           }
         }
 
-        const toolReminder = `\n\nRounds left: ${roundsLeft}.${directive} REMINDER: tool calls MUST use <tool_call></tool_call> tags.`;
+        const toolReminder = `\n\nRounds left: ${roundsLeft}.${directive} ${toolFormatReminder(fmt)}`;
         const resultsText = resultParts.join('\n\n') + droppedCallsNote(droppedCalls, MAX_PARALLEL_TOOLS) + toolReminder;
         llmMessages.push({ role: 'user', content: roundImages.length ? [{ type: 'text', text: resultsText }, ...roundImages.slice(0, 2)] : resultsText });
       } else {
@@ -669,7 +673,7 @@ router.post('/:id/messages', async (req, res) => {
         // Skip both if content contains applet blocks (HTML/JS may have {"name": patterns)
         const hasApplet = /<applet[\s>]/i.test(result.content);
         // An <invoke> block the parser could not read (no name attribute) is a tool attempt too.
-        const hasToolCallTag = /<tool_call|<invoke[\s>]/i.test(result.content);
+        const hasToolCallTag = /<tool_call|<invoke[\s>]|<function\s*=/i.test(result.content);
         const unparseable = !hasApplet && (hasToolCallTag || /\{"name"\s*:\s*"/.test(result.content));
         if (unparseable && ++repairRounds > MAX_REPAIR_ROUNDS) {
           console.warn(`[tool-loop] round ${round + 1}: ${MAX_REPAIR_ROUNDS} consecutive unparseable tool calls, giving up on tools for this turn`);
@@ -682,7 +686,7 @@ router.post('/:id/messages', async (req, res) => {
           console.warn(`[tool-loop] response contains bare JSON tool call with no <tool_call> tag. Content (last 200 chars): ...${result.content.slice(-200)}`);
           logRoute('repair', 'bare-json');
           llmMessages.push(asAssistant(result.content, result.reasoning));
-          llmMessages.push({ role: 'user', content: 'Your tool call was not wrapped in <tool_call></tool_call> tags. Please retry with valid format:\n<tool_call>\n{"name": "tool_name", "arguments": {...}}\n</tool_call>' });
+          llmMessages.push({ role: 'user', content: repairMessage(fmt, 'bare-json', result.content) });
           continue;
         }
         if (!hasApplet && hasToolCallTag) {
@@ -690,7 +694,7 @@ router.post('/:id/messages', async (req, res) => {
           logRoute('repair', 'malformed-tag');
           // Malformed tool call — ask LLM to retry with valid JSON instead of treating as final answer
           llmMessages.push(asAssistant(result.content, result.reasoning));
-          llmMessages.push({ role: 'user', content: (/<invoke[\s>]/i.test(result.content) ? 'You used <invoke>/<parameter> syntax, which does not execute here. ' : 'Your <tool_call> JSON was malformed or truncated and could not be parsed. ') + 'Please retry the complete tool call with valid JSON:\n<tool_call>\n{"name": "tool_name", "arguments": {...}}\n</tool_call>' });
+          llmMessages.push({ role: 'user', content: repairMessage(fmt, 'malformed-tag', result.content) });
           continue;
         }
         // The answer writes the history placeholder ("[An applet … was displayed here …]") where an
@@ -724,7 +728,7 @@ router.post('/:id/messages', async (req, res) => {
       lastFinishReason = forced.finishReason;
 
       // If the LLM STILL emitted a tool call, try one last execution
-      const lastChanceCalls = parseToolCalls(forced.content);
+      const lastChanceCalls = parseToolCalls(forced.content, null, fmt);
       if (lastChanceCalls.length > 0) {
         console.warn(`[tool-loop] forced answer still contains tool call(s): ${lastChanceCalls.map(c => c.name).join(', ')}, executing last chance`);
         const context = {
@@ -765,7 +769,7 @@ router.post('/:id/messages', async (req, res) => {
     if (finalContent && !ctxWindDown && !/<applet[\s>]/i.test(finalContent) && /\{"name"\s*:\s*"/.test(finalContent)) {
       // Strip <think> blocks that might interfere with parsing
       const stripped = finalContent.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
-      const safetyCalls = parseToolCalls(stripped);
+      const safetyCalls = parseToolCalls(stripped, null, fmt);
       if (safetyCalls.length > 0) {
         console.warn(`[safety-net] finalContent contains unparsed tool call(s): ${safetyCalls.map(c => c.name).join(', ')} — executing`);
         const context = {
@@ -808,7 +812,7 @@ router.post('/:id/messages', async (req, res) => {
     // Strip tool call artifacts from final content (tagged, bare JSON, and think blocks)
     if (finalContent) {
       finalContent = finalContent.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
-      finalContent = finalContent.replace(/<tool_call>[\s\S]*?<\/tool_call>/g, '').trim();
+      finalContent = stripToolCallBlocks(finalContent).trim();
       // Strip bare JSON tool calls that are the ONLY content (not embedded in explanation)
       if (/^\s*\{"name"\s*:/.test(finalContent) && finalContent.replace(/\s/g, '').endsWith('}}')) {
         console.warn(`[safety-net] finalContent is bare JSON tool call, stripping`);

@@ -1,4 +1,5 @@
 import config from '../config.js';
+import { noteProps } from './toolFormat.js';
 import { recordTimings } from './llamaDashboard.js';
 
 /**
@@ -411,7 +412,9 @@ export async function modelSeesImages({ now = Date.now(), fetchImpl = fetch } = 
   let value = false;
   try {
     const res = await fetchImpl(`${config.llama.baseUrl}/props`, { signal: AbortSignal.timeout(3000) });
-    value = !!(await res.json())?.modalities?.vision;
+    const props = await res.json();
+    noteProps(props);   // same answer tells the tool-call format (services/toolFormat.js)
+    value = !!props?.modalities?.vision;
   } catch { /* not reachable: treat as no */ }
   visionCache = { at: now, value };
   return value;

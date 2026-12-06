@@ -123,6 +123,7 @@
       ['Parameters', short(s.params)],
       ['File size', gb(s.sizeBytes)],
       ['Input', esc(['text', ...mods].join(', '))],
+      d.toolFormat && ['Tool calls', `${esc(d.toolFormat.format === 'xml' ? '<function=…> XML' : 'JSON')} <span class="ld-muted">· ${esc(d.toolFormat.source)}</span>`],
       s.modelPath && ['File', `<span class="ld-muted" title="${esc(s.modelPath)}">${esc(s.modelPath.split('/').pop())}</span>`],
     ])}</div>`;
   }

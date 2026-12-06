@@ -2,6 +2,7 @@ import { mkdir, appendFile, readFile, writeFile } from 'fs/promises';
 import { join, resolve } from 'path';
 import { readdir } from 'fs/promises';
 import config from '../config.js';
+import { toolFormat, toolProtocolSection, toolRulesReminder, toolFinalReminder } from '../services/toolFormat.js';
 import { serializeToolResult } from '../services/toolResultLimits.js';
 
 import { fileURLToPath } from 'url';
@@ -962,7 +963,7 @@ export function getDatetimeStamp(now = new Date()) {
 }
 
 // `session` is the conversation's session color (null when unknown); only promptTail hooks read it.
-export function getSystemPrompt({ applets = false, precision = false, cite = false, session = null } = {}) {
+export function getSystemPrompt({ applets = false, precision = false, cite = false, session = null, toolFormat: fmt = toolFormat() } = {}) {
   const exclusive = exclusiveGroup();
   const offeredGroups = Object.entries(toolGroups)
     .filter(([name, g]) => groupOffered(name, exclusive) && isGroupEnabled(g))
@@ -1049,31 +1050,7 @@ Example: \`<img src="/api/file?path=/home/ols/Pictures/screenshot.png">\`
 ## Printing
 The user has a Print button under every answer and under every applet. Asked to print something you already wrote, say that in one line — never rebuild it as an applet, a print button or a file. A markdown file saved in the project directory prints at \`/print.html?file=FILENAME&print=1\`: when you save one for the user, give that address as a markdown link.
 
-## Tool Call Format (MANDATORY — bare JSON without tags is SILENTLY DROPPED)
-
-CRITICAL: Every tool call MUST be wrapped in <tool_call></tool_call> tags. Bare JSON without these tags will NOT execute — it will be displayed as plain text and the tool will never run.
-
-WRONG (silently ignored — tool never runs):
-{"name": "run_python", "arguments": {"code": "print('hello')"}}
-
-CORRECT (this actually executes):
-<tool_call>
-{"name": "run_python", "arguments": {"code": "print('hello')"}}
-</tool_call>
-
-Multiple tool calls (executed in parallel):
-<tool_call>
-{"name": "web_search", "arguments": {"query": "latest news on AAPL"}}
-</tool_call>
-<tool_call>
-{"name": "current_datetime", "arguments": {}}
-</tool_call>
-
-CRITICAL JSON rules:
-- All arguments go FLAT in the "arguments" object. NEVER nest "arguments" inside "arguments".
-- Every opening { must have a matching closing }.
-- WRONG: {"name": "web_search", "arguments": {"query": "test", "arguments": {"maxResults": 5}}}
-- RIGHT: {"name": "web_search", "arguments": {"query": "test", "maxResults": 5}}
+${toolProtocolSection(fmt)}
 
 Available tools:
 ${toolList}
@@ -1082,7 +1059,7 @@ Tool rules:
 - Output ONLY <tool_call> blocks when using tools, no other text before or after.
 - Wait for the tool result before answering.
 - Be proactive: when the user asks for data, CALL the tool immediately with the right parameters. NEVER ask "would you like me to run this?" or "should I re-run with different parameters?" — just do it.
-- REMINDER: tool calls without <tool_call> tags DO NOT EXECUTE.${claudeToolRule}
+${toolRulesReminder(fmt)}${claudeToolRule}
 ${routingSection}
 
 ${precisionSection}
@@ -1194,7 +1171,7 @@ For type="html" applets:
 - APPLET DATA LOADING: When tool results produce CSV files (_autoSaved), load them DIRECTLY in the applet via fetch('/files/FILENAME.csv') and parse in JS. Do NOT use run_python to pre-process or convert CSVs — this wastes tool rounds and introduces column name/value case errors. The CSV is already in the right format. Parse it client-side with split/map.
 
 ` : ''}${tailSections}## FINAL REMINDER
-All tool calls MUST use <tool_call></tool_call> tags. Bare JSON is silently ignored — the tool will NOT run.`;
+${toolFinalReminder(fmt)}`;
 }
 
 // ── Tool call parsing ───────────────────────────────
@@ -1364,11 +1341,14 @@ function isStrictToolCall(raw) {
  *   call (see OUTPUT_FIXES in services/routeLog.js). Observation only — passing it changes nothing
  *   about what is parsed. Both tool loops hand it to the route log.
  */
-export function parseToolCalls(text, fixes = null) {
+export function parseToolCalls(text, fixes = null, format = 'json') {
   const calls = [];
   const note = fix => { if (fixes) fixes.push(fix); };
 
   text = text.replace(/<think>[\s\S]*?<\/think>/g, '');
+  // Qwen's native <function=…> blocks are read from the text before the "key"= rewrite below,
+  // which would otherwise turn `d["k"] = 1` inside a code parameter into `d["k"]: 1`.
+  const functionCalls = parseFunctionBlocks(text);
 
   const beforeEquals = text;
   text = text.replace(/"(name|arguments)\s*=\s*([^"{}[\],]+)"/g, '"$1": "$2"');
@@ -1379,6 +1359,7 @@ export function parseToolCalls(text, fixes = null) {
   for (const match of text.matchAll(/<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/g)) {
     const raw = match[1];
     if (!raw.trim()) { note('empty-block'); continue; }   // empty block — Claude emitted one after its <invoke> blocks on 2026-11-04
+    if (/^\s*<function\s*=/i.test(raw)) continue;          // Qwen XML call — read by parseFunctionBlocks()
     // A block that is already valid JSON is taken exactly as written. Until 2026-11-28 True / False /
     // None were rewritten everywhere, string values included: a source_run command holding
     // `python3 -c "… is not None …"` ran as `is not null` and failed with its stderr discarded.
@@ -1399,13 +1380,16 @@ export function parseToolCalls(text, fixes = null) {
     }
     try {
       const parsed = JSON.parse(normalized);
-      if (parsed.name) calls.push({ name: parsed.name, arguments: parsed.arguments || {} });
-      else note('no-name');
+      if (parsed.name) {
+        calls.push({ name: parsed.name, arguments: parsed.arguments || {} });
+        if (format === 'xml') note('json-syntax');   // asked for <function=…>, wrote JSON: runs, but logged
+      } else note('no-name');
     } catch (e) {
       console.warn(`[parseToolCalls] JSON.parse failed: ${e.message}`);
       const repaired = repairToolCallJson(normalized, note);
       if (repaired) {
         calls.push(repaired);
+        if (format === 'xml') note('json-syntax');
       } else {
         note('unparseable-block');
         console.error(`[parseToolCalls] Could not repair tool call. Raw (first 300 chars):\n${raw.slice(0, 300)}`);
@@ -1418,6 +1402,12 @@ export function parseToolCalls(text, fixes = null) {
   const invoked = parseInvokeBlocks(text);
   for (let n = 0; n < invoked.length; n++) note('invoke-syntax');
   calls.push(...invoked);
+  // Qwen's native tool-call syntax (Qwen3-Coder / Qwen4 chat templates): <tool_call><function=NAME>
+  // <parameter=KEY>value</parameter></function></tool_call>. 2026-12-06, Qwen4-35B-A3B: every call
+  // of a World NEWS template run came in this form — complete and correct — was dropped as an
+  // unparseable block, and the turn ended at the repair limit with nothing fetched.
+  if (format !== 'xml') for (let n = 0; n < functionCalls.length; n++) note('function-syntax');
+  calls.push(...functionCalls);
   if (calls.length > 0) return calls;
 
   // Fallback: detect bare JSON tool calls without tags
@@ -1493,6 +1483,40 @@ function parseInvokeBlocks(text) {
     const args = {};
     for (const param of block[2].matchAll(/<parameter\s+name\s*=\s*["']([^"']+)["']\s*>([\s\S]*?)<\/parameter>/gi)) {
       args[param[1].trim()] = coerceInvokeValue(param[2].replace(/^\r?\n/, '').replace(/\r?\n$/, ''), declared[param[1].trim()]);
+    }
+    calls.push({ name, arguments: args });
+  }
+  return calls;
+}
+
+// Qwen's <function=NAME> … </function> calls. A block counts when it opens a <tool_call> block (the
+// <tool_call> may be unclosed at the end of the text: a cut-off answer), or when it stands alone and
+// is closed with </function> right after its parameters. A <function=…> mentioned in a sentence is
+// neither and is not a call.
+// Inside the block a missing </parameter> ends the value at the next <parameter= and a missing
+// </function> at the end of the block. A value loses one leading and one trailing newline (the
+// template writes each on its own lines) and is coerced to the declared type like an <invoke> value.
+function parseFunctionBlocks(text) {
+  const calls = [];
+  const bodies = [];
+  const outside = text.replace(/<tool_call>\s*(<function\s*=[\s\S]*?)(?:<\/tool_call>|$)/gi, (_, body) => {
+    bodies.push(body);
+    return ' ';
+  });
+  // A standalone block must go straight on to a <parameter= or its </function>, so prose that names
+  // a <function=…> tag and a later sentence that names </function> do not join into one call.
+  for (const m of outside.matchAll(/<function\s*=[^>]*>(?=\s*(?:<parameter\s*=|<\/function>))[\s\S]*?<\/function>/gi)) bodies.push(m[0]);
+  for (const body of bodies) {
+    const head = body.match(/^<function\s*=\s*["']?([\w.-]+)["']?\s*>/i);
+    if (!head) continue;
+    const name = head[1].trim();
+    const inner = body.slice(head[0].length).replace(/<\/function>[\s\S]*$/i, '');
+    const declared = tools[name]?.parameters || {};
+    const args = {};
+    const paramRe = /<parameter\s*=\s*["']?([\w.-]+)["']?\s*>([\s\S]*?)(?:<\/parameter>|(?=<parameter\s*=)|$)/gi;
+    for (const param of inner.matchAll(paramRe)) {
+      const key = param[1].trim();
+      args[key] = coerceInvokeValue(param[2].replace(/^\r?\n/, '').replace(/\r?\n$/, ''), declared[key]);
     }
     calls.push({ name, arguments: args });
   }

@@ -22,6 +22,7 @@ import slots from './services/slots.js';
 import browserBridge from './services/browserBridge.js';
 import { getImage } from './services/toolImages.js';
 import { loadPlugins } from './services/tools.js';
+import { refreshToolFormat, toolFormatInfo } from './services/toolFormat.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -182,6 +183,9 @@ app.get('/', (_req, res) => {
 
 // Load tool plugins before starting the server
 await loadPlugins();
+// Read the loaded model's tool-call format before the first prompt is built (services/toolFormat.js).
+const toolFormatAtStart = await refreshToolFormat({ force: true });
+console.log(`[tools] tool-call format: ${toolFormatAtStart} (${toolFormatInfo().source})`);
 
 const server = app.listen(config.port, () => {
   console.log(`LLM Workbench running at http://localhost:${config.port}`);
