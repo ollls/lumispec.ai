@@ -44,3 +44,14 @@ test('a script file the command names is read too; python source is checked as g
   assert.match(mailboxWarning(hit), /getatt\.mjs/);
   assert.match(MAILBOX_DENIED, /Use the "mail" tool/);
 });
+
+test('a web address whose host starts with pop. / imap. is not a mail server (Pop!_OS os-release, 2026-12-08)', async () => {
+  assert.equal(reachesMailbox('HOME_URL="https://pop.system76.com"'), null);
+  assert.equal(reachesMailbox('SUPPORT_URL="http://imap.example.com/help"'), null);
+  // the bare host is still a mail server
+  assert.match(reachesMailbox('server = "pop.gmail.com"'), /pop\.gmail\.com/);
+  assert.match(reachesMailbox('openssl s_client -connect imap.gmail.com:993'), /imap\.gmail\.com/);
+  const dir = await mkdtemp(join(tmpdir(), 'mailguard-'));
+  await writeFile(join(dir, 'os-release'), 'NAME="Pop!_OS"\nHOME_URL="https://pop.system76.com"\nSUPPORT_URL="https://support.system76.com"\n');
+  assert.equal(await findMailboxAccess('cat os-release | head -5; lscpu', { cwd: dir }), null);
+});
