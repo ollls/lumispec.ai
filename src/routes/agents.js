@@ -15,25 +15,12 @@
  */
 import { Router } from 'express';
 import {
-  AGENTS_ROOT, MAIN_MODEL, NEW_AGENT_DEFAULTS, LIMITS,
+  AGENTS_ROOT, NEW_AGENT_DEFAULTS, LIMITS, modelOptions,
   listAgents, getAgent, createAgent, updateAgent, deleteAgent,
 } from '../services/agents.js';
 import { toolCatalog } from '../tools/index.js';
-import { clientFor, backendOptions } from '../services/models/index.js';
 
-/** The model choices: "main" (the chat's model when the agent runs), then every backend. */
-export function modelOptions({ main = clientFor(), backends = backendOptions() } = {}) {
-  const describe = (client) => ({
-    label: client.backendLabel,
-    model: client.model || null,
-    configured: client.configured(),
-    dataRecipient: client.dataRecipient,   // "Anthropic" → the editor says where the data goes
-  });
-  return [
-    { id: MAIN_MODEL, ...describe(main), label: `Main — the chat's model (now ${main.backendLabel})`, configured: true },
-    ...backends.map(({ id, client }) => ({ id, ...describe(client) })),
-  ];
-}
+export { modelOptions };
 
 const summary = ({ prompt, ...rest }) => ({ ...rest, promptChars: prompt.length });
 

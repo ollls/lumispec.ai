@@ -109,6 +109,7 @@ src/
     plugin-books.js        # Books: book_library, book_read; library card, background indexer, "Book only" exclusive mode (off by default)
     plugin-obsidian.js     # Obsidian export card + obsidian_export tool; manual Save to Obsidian only (off by default)
     plugin-mail.js         # Mail: `mail` tool — draft (always confirmed, never sent), and behind a card switch list / search / read / folders / reply drafts, read-only on the mailbox; card with a write-only app-password field (off by default)
+    plugin-agents.js       # Agents: `agent { name, task }` hands a task to a stored agent (services/agents.js) run by services/agentLoop.js; `## Agents` promptTail; approvals named after the agent; Stop ends the run (off by default)
     plugin-memory.js       # Memories: `memory` tool (list/read/save/forget, always confirmed), card, promptTail block (off by default)
   routes/
     conversations.js       # CRUD + POST /:id/messages (SSE streaming), confirm/deny commands, refine endpoint
@@ -387,6 +388,7 @@ export default {
 | `books` | plugin-books.js | `book_library`, `book_read` | off by default | — |
 | `memory` | plugin-memory.js | `memory` | off by default | — |
 | `mail` | plugin-mail.js | `mail` | off by default | — |
+| `agents` | plugin-agents.js | `agent` | off by default | — |
 
 `isToolGroupEnabled(name)` exported for runtime checks in `conversations.js`.
 
@@ -526,6 +528,7 @@ is why the bar used to show 84K on a 64K slot.
 | `booking` | LiteAPI: prebook, book, list bookings, booking details, cancel |
 | `amazon_cart` | Amazon in the user's own Chrome, and the only way Amazon pages are loaded while the plugin is on: `search` (products with ASIN, price, rating, delivery, picture address), `product` (one item: price, seller, features, picture addresses), `view` (the cart), `add` (one item by ASIN or product address, quantity 1–10; always asks for approval; reports the cart afterwards). No checkout, buy or remove action exists |
 | `mail` | Mail (clean-up actions `scan`, `overview`, `senders`, `preview`, `trash`, `undo` behind their own card switch, for the inbox or with `where: "archive"` for archived mail — machine-sent letters to Trash in approved batches, never deleted for good): `draft` (to?, cc?, bcc?, subject, body, replyTo?) saves a plain-text letter to the account's Drafts folder after the user approves the full text; with the card's reading switch on also `list`, `search` (Gmail syntax), `read` (one letter's text, attachment names), `folders`; `status`. No send, move, flag or delete action exists |
+| `agent` | Agents: hands one task to a stored agent (its own prompt, tools and model, `data/agents/`) and returns its answer plus a step list. Only agents that can run now are offered (`## Agents` block). The agent sees only `task`. See AGENTS.MD |
 | `memory` | Memories: list, read, save (new or replace by name) and forget the facts the user asked to keep; save/forget always ask for approval; optional session color only on request |
 | `book_library` | Books: list the library, open/close a book, add a folder as a book (confirmation), start/stop/report background indexing, remove a book's index (confirmation) |
 | `book_read` | Books: `search` (ranked sections with excerpts), `read` (one section's text, ≤16K chars, with previous/next), `contents` (table of contents) — the open book only |

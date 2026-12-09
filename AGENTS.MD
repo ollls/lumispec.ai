@@ -1,8 +1,9 @@
 # Agents — design discussion (2026-12-08, resumed 2026-12-09)
 
-Status (2026-12-09): **steps 1–4 built.** The ModelClient migration (`modelclient.md`) is done
-(phases 0–4, 6); Agents resumed with step 3, the engine (`services/agentLoop.js`), and step 4,
-the agent store with its REST routes. Next: step 5, the `agent` tool. See "Build plan" at the end.
+Status (2026-12-09): **steps 1–5 built.** The ModelClient migration (`modelclient.md`) is done
+(phases 0–4, 6); Agents resumed with step 3, the engine (`services/agentLoop.js`), step 4, the
+agent store with its REST routes, and step 5, the `agent` tool (`tools/plugin-agents.js`). Next:
+step 6, the Agents panel. See "Build plan" at the end.
 
 The sections below are the discussion in the order it happened; later decisions override
 earlier ones (marked *Superseded*). **Current state in short:**
@@ -683,9 +684,36 @@ Then the ModelClient migration (`modelclient.md`, phases 0–4 and 6, done 2026-
    change model → delete cycle. Tests: `test/agents.test.js` (temp directory, fake catalog, HTTP).
    First agents (the researcher, a no-tools one on another model) are made in the panel or by hand,
    not shipped as files.
-5. **`plugin-agents.js`** — the `agent { name, task }` tool, the `## Agents` promptTail block,
-   approvals forwarded (Autorun never bypasses), the agent's tool uses shown under the call
-   and stored on the message, no nesting. Off by default.
+5. **`plugin-agents.js`** (done 2026-12-09) — group `agents`, off by default. `agent { name, task }`
+   → `{ agent, answer, rounds, toolCalls, ended, failedCalls?, truncated?, toolsUnavailable?,
+   note?, _markdown }` or `{ error }`. `_markdown` = a step list (tool, short arguments, ok / ⚠ failed
+   / denied / fallback, ≤ 15 lines), shown under "Used agent" — the chat's model reads it too, so it
+   is kept short; the agent's full tool results never enter the chat's context. The whole result is
+   stored on the message like any tool use (`conversation_read`, Troubleshoot reach it).
+   - **Offered**: the `## Agents` promptTail lists only agents that can run now
+     (`unavailableReason()`: enabled, no errors, every tool available, model configured), tool names
+     appended automatically, "runs on <backend>" for a non-main model; no agents → no block, so the
+     prompt is unchanged. Rules in it: only when the task fits, the agent sees only `task`, check
+     its answer, independent agents may run in one round.
+   - **Model `main`** = `context.model`, the client answering this turn (not the switch's current
+     value); a backend id → `clientFor({ kind })`.
+   - **Approvals**: the caller's `confirmFn`, text prefixed `Agent "<name>" asks:` (an editable
+     prompt's `intro` too); Autorun passed on unchanged, so tools that always ask still ask.
+   - **Stop**: `watchTurnCancel(conversationId)` in `tools/index.js` — `cancelConfirmation()` runs
+     when a turn's connection closes in both the chat and the pipeline, and now also aborts the
+     watchers. The chat loop is not changed.
+   - **No nesting**: refused when the context carries an agent's allow-list.
+   - **Not built: live progress.** The chat loop gives a tool no channel to the page (no `sendSSE`
+     on the context despite CLAUDE.md's plugin docs), so the step list appears when the agent
+     finishes. Needs one line in the chat loop — the user's decision.
+   - Measured 2026-12-09 on a private instance (one slot, Qwen4-35B-A3B): one chat turn called the
+     Researcher (web_search + web_fetch, 6 rounds, 9 calls; every web_search failed with HTTP 401 —
+     the extension was on the main app, the HTTP search key was refused — and the agent said so and
+     fetched nodejs.org / GitHub directly) and then a no-tools Translator on `llama` (1 round, 5.8 s);
+     the chat's answer credited both and carried the caveat. Turn total 2 min 4 s. A turn stopped
+     during an agent run: the run ended at the stop, the slot idle 2 s later, the message stored
+     `Stopped before the agent answered.`
+   Tests: `test/agentTool.test.js` (fake store and run; the cancel hook).
 6. **Agents panel** — over the step 4 REST: top-bar icon next to the Llama Dashboard chip, list +
    editor with a model choice per agent ("sent to Anthropic" from the client's `dataRecipient` next to a remote one).
 7. Later: agents calling agents (review the allow-list approach first, see above), a batch tool

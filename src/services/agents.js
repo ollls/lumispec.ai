@@ -28,6 +28,7 @@ import { resolve, dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { parseFrontmatter } from './frontmatter.js';
 import { AGENT_DEFAULTS, MAX_AGENT_ROUNDS, MIN_RESULT_CHARS, MAX_RESULT_CHARS, AGENT_TOOL } from './agentLoop.js';
+import { clientFor, backendOptions } from './models/index.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export const AGENTS_ROOT = resolve(__dirname, '../../data/agents');
@@ -194,6 +195,31 @@ export function runnableAgent(a) {
     resultChars: a.resultChars,
     target: a.model && a.model !== MAIN_MODEL ? { kind: a.model } : undefined,
   };
+}
+
+/** The model choices: "main" (the chat's model when the agent runs), then every backend. */
+export function modelOptions({ main = clientFor(), backends = backendOptions() } = {}) {
+  const describe = (client) => ({
+    label: client.backendLabel,
+    model: client.model || null,
+    configured: client.configured(),
+    dataRecipient: client.dataRecipient,   // "Anthropic" → the editor says where the data goes
+  });
+  return [
+    { id: MAIN_MODEL, ...describe(main), label: `Main — the chat's model (now ${main.backendLabel})`, configured: true },
+    ...backends.map(({ id, client }) => ({ id, ...describe(client) })),
+  ];
+}
+
+/**
+ * Can the chat be offered this agent now? Enabled, no errors, every tool available, its model
+ * configured. → null, or the reason in words (for the card).
+ */
+export function unavailableReason(a) {
+  if (!a.enabled) return 'switched off';
+  if (a.errors?.length) return a.errors[0].message;
+  const w = (a.warnings || []).find(x => x.field === 'tools' || x.field === 'model');
+  return w ? w.message : null;
 }
 
 // ── Files ────────────────────────────────────────────────

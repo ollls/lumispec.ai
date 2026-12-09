@@ -796,7 +796,30 @@ export function resolveConfirmation(conversationId, approved, values, revise) {
   return true;
 }
 
+// Work a tool runs for longer than one call — an agent's whole tool loop (plugin-agents.js) —
+// watches its turn here. cancelConfirmation() runs when the turn's connection closes (Stop,
+// leaving the page) in both the chat and the pipeline, so it ends that work too.
+const turnWatchers = new Map();   // conversationId → Set<AbortController>
+
+/** → { signal, done() }: `signal` aborts when this conversation's turn is cancelled. Call done() after. */
+export function watchTurnCancel(conversationId) {
+  const ctl = new AbortController();
+  if (conversationId == null) return { signal: ctl.signal, done() {} };
+  let set = turnWatchers.get(conversationId);
+  if (!set) turnWatchers.set(conversationId, (set = new Set()));
+  set.add(ctl);
+  return {
+    signal: ctl.signal,
+    done() { set.delete(ctl); if (!set.size && turnWatchers.get(conversationId) === set) turnWatchers.delete(conversationId); },
+  };
+}
+
 export function cancelConfirmation(conversationId) {
+  const watchers = turnWatchers.get(conversationId);
+  if (watchers) {
+    turnWatchers.delete(conversationId);
+    for (const ctl of watchers) ctl.abort();
+  }
   const queue = pendingConfirmations.get(conversationId);
   if (!queue || queue.length === 0) return false;
   console.warn(`[confirm] cancelled ${queue.length} pending confirmation(s) for conversation ${conversationId}`);
