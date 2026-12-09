@@ -2,7 +2,8 @@ import { mkdir, appendFile, readFile, writeFile } from 'fs/promises';
 import { join, resolve } from 'path';
 import { readdir } from 'fs/promises';
 import config from '../config.js';
-import { toolFormat, toolProtocolSection, toolRulesReminder, toolFinalReminder } from '../services/toolFormat.js';
+import { toolProtocolSection, toolRulesReminder, toolFinalReminder } from '../services/toolFormat.js';
+import { clientFor } from '../services/models/index.js';
 import { serializeToolResult } from '../services/toolResultLimits.js';
 
 import { fileURLToPath } from 'url';
@@ -964,7 +965,9 @@ export function getDatetimeStamp(now = new Date()) {
 }
 
 // `session` is the conversation's session color (null when unknown); only promptTail hooks read it.
-export function getSystemPrompt({ applets = false, precision = false, cite = false, session = null, toolFormat: fmt = toolFormat() } = {}) {
+// `model`: the client the prompt is for (default: the selected model). Its tool-call format and its
+// own Tool rules shape the text, so an agent's prompt is built for the agent's model.
+export function getSystemPrompt({ applets = false, precision = false, cite = false, session = null, model = clientFor(), toolFormat: fmt = model.toolFormat() } = {}) {
   const exclusive = exclusiveGroup();
   const offeredGroups = Object.entries(toolGroups)
     .filter(([name, g]) => groupOffered(name, exclusive) && isGroupEnabled(g))
@@ -1020,12 +1023,9 @@ export function getSystemPrompt({ applets = false, precision = false, cite = fal
     ? `\n## Tool Routing — match user intent to the RIGHT tool\n${routingLines.join('\n')}`
     : '';
 
-  // Claude writes its trained <invoke>/<parameter> syntax when not told otherwise (the parser now
-  // reads it, but the round still streams as raw XML). Only on that backend, so the llama prompt —
-  // and its KV prefix — stays byte-identical.
-  const claudeToolRule = config.llm.backend === 'claude'
-    ? '\n- Do NOT use <invoke>, <parameter>, <function_calls> or any native function-calling syntax. Only <tool_call> JSON blocks execute here.'
-    : '';
+  // Tool rules only this model type needs (Claude: no <invoke> syntax). Empty for llama, so its
+  // prompt — and its KV prefix — stays byte-identical.
+  const modelToolRules = model.promptRules().map(rule => `\n- ${rule}`).join('');
 
   return `You are a helpful, knowledgeable assistant.
 
@@ -1063,7 +1063,7 @@ Tool rules:
 - Output ONLY <tool_call> blocks when using tools, no other text before or after.
 - Wait for the tool result before answering.
 - Be proactive: when the user asks for data, CALL the tool immediately with the right parameters. NEVER ask "would you like me to run this?" or "should I re-run with different parameters?" — just do it.
-${toolRulesReminder(fmt)}${claudeToolRule}
+${toolRulesReminder(fmt)}${modelToolRules}
 ${routingSection}
 
 ${precisionSection}

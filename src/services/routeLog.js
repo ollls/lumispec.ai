@@ -13,6 +13,7 @@ import { createHash } from 'node:crypto';
 import { resolve, join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import config from '../config.js';
+import { clientFor } from './models/index.js';
 import { looksLikeChainQuote } from './chainQuote.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -129,10 +130,13 @@ function hasUnactedPredicate(loop, pred) {
  * — see OUTPUT_FIXES. Together they answer "do output errors climb as the window fills", which the
  * repair edges alone cannot: a call the parser patches silently never reaches a repair edge.
  * A round with fixes always keeps its content. `scripts/output-fixes.mjs` reports on them.
+ *
+ * `backend` (the client's kind) and `model` (its model name or id, added 2026-12-09) name the client
+ * that answered the round: the selected one unless the caller passes `model`.
  */
 export async function logRouteDecision({
   run, loop, step = null, round, edge, reason = null, pred, state = {}, content = '',
-  fixes = [], ctx = null, format = null,
+  fixes = [], ctx = null, format = null, model = clientFor(),
 }) {
   if (!config.routeLog) return;
   try {
@@ -147,8 +151,10 @@ export async function logRouteDecision({
       edge,
       reason,
       state: { ...state, contentLen: content.length },
-      backend: config.llm?.backend || 'llama',
+      // The client that answered the round (default: the selected one; an agent passes its own).
+      backend: model.kind,
     };
+    if (model.model) rec.model = model.model;
     if (format) rec.format = format;
     if (ctx) rec.ctx = ctx;
     if (fixes.length) rec.fixes = fixes;

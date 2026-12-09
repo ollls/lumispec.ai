@@ -29,6 +29,7 @@ export class ClaudeClient extends ModelClient {
   get kind() { return 'claude'; }
   get label() { return `Claude · ${this.model}`; }
   get remote() { return true; }
+  get dataRecipient() { return 'Anthropic'; }
   get maxCompletionTokens() { return config.claude.maxTokens; }
   get maxCompletionTokensSetting() { return 'CLAUDE_MAX_TOKENS'; }
 
@@ -98,6 +99,14 @@ export class ClaudeClient extends ModelClient {
 
   // Tool calls: the prompt-based JSON protocol (base class toolFormat()).
   toolFormatInfo() { return { format: 'json', source: 'Claude backend' }; }
+
+  // Claude writes its trained <invoke>/<parameter> syntax when not told otherwise (the parser reads
+  // it, but the round still streams as raw XML). 2026-11-04.
+  promptRules() {
+    return ['Do NOT use <invoke>, <parameter>, <function_calls> or any native function-calling syntax. Only <tool_call> JSON blocks execute here.'];
+  }
+
+  async modelName() { return this.model; }
 }
 
 // ── Request shaping ──────────────────────────────────────

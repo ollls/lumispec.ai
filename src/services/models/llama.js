@@ -59,9 +59,11 @@ export class LlamaClient extends ModelClient {
     this.format = { at: 0, format: null, source: 'not read yet' };
     this.vision = { at: 0, value: false };
     this.model = null;
+    this.propsAt = 0;   // last /props answer of any kind
   }
 
   get kind() { return 'llama'; }
+  get serverUrl() { return this.url; }
   get label() { return this.model ? `llama.cpp · ${this.model}` : 'llama.cpp'; }
   get maxCompletionTokens() { return config.llama.maxCompletionTokens; }
   get maxCompletionTokensSetting() { return 'LLAMA_MAX_COMPLETION_TOKENS'; }
@@ -167,6 +169,7 @@ export class LlamaClient extends ModelClient {
   /** Record one /props answer (also called by the Llama Dashboard, which asks /props anyway). */
   noteProps(props, now = Date.now()) {
     if (!props || typeof props !== 'object') return;
+    this.propsAt = now;
     this.vision.value = !!props.modalities?.vision;
     // The alias is often the model's path when none was given (`-m /models/x.gguf`): show the file name.
     const name = (v) => (typeof v === 'string' && v ? v.split('/').pop().replace(/\.gguf$/i, '') : null);
@@ -216,6 +219,12 @@ export class LlamaClient extends ModelClient {
     if (!(await this.readProps({ now, fetchImpl }))) this.vision.value = false;
     this.vision.at = now;
     return this.vision.value;
+  }
+
+  /** The loaded model's file name (or alias), read from /props when the last answer is over a minute old. '' when unknown. */
+  async modelName({ now = Date.now(), fetchImpl = fetch } = {}) {
+    if (now - this.propsAt >= PROPS_REFRESH_MS) await this.readProps({ now, fetchImpl });
+    return this.model || '';
   }
 
   // ── Window ──

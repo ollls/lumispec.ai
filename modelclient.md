@@ -1,6 +1,6 @@
 # ModelClient — migration plan
 
-Status: **in progress** — phases 0, 1, 1b and 2 done 2026-12-09, phase 3 next. Decided 2026-12-09 (user): the Agents work is
+Status: **in progress** — phases 0, 1, 1b, 2 and 3 done 2026-12-09, phase 4 next. Decided 2026-12-09 (user): the Agents work is
 paused after its step 1, and ModelClient is built **now, before Agents resumes** — not with the
 OpenAI work as first planned — and with **no compromises**: abstract the model away as far as
 it goes, so that when Agents resumes the client is everywhere and the agent loop is written on
@@ -20,7 +20,7 @@ this plan, phase 6 included, is in scope now.
   `context.allowedTools` check in `executeTool()`. Model-independent; ModelClient does not touch it.
 - **Rule:** "never ask which model it is — call the method" (below). It is the point of the
   whole migration.
-- **Tests:** `npm test` — 431 passing at the start, 459 after phase 0, 468 after phase 1, 470 after 1b, 475 after phase 2. No server or llama needed.
+- **Tests:** `npm test` — 431 passing at the start, 459 after phase 0, 468 after phase 1, 470 after 1b, 475 after phase 2, 479 after phase 3. No server or llama needed.
 - **Live checks** need the app (`npm run dev`, port 3000) and llama-server (port 8080, currently
   Qwen4-35B-A3B, tool format `xml`). Claude needs `CLAUDE_API_KEY` in `.env`; the backend is
   switched at runtime with `POST /api/health/llm { backend }`.
@@ -279,6 +279,37 @@ Planned scope:
 - `TOOL_CALL_FORMAT` stays a global override for local models.
 
 ### Phase 3 — properties replace backend checks outside `llm.js`
+
+**Done 2026-12-09.** Scanned all of `src/` (frontend included) before changing anything; the
+sites and what replaced them:
+
+| Site | Now |
+|---|---|
+| `tools/index.js` `<invoke>` rule | `getSystemPrompt({ model = clientFor() })` → `model.promptRules()` (array of lines, each rendered `\n- line`); `toolFormat` defaults to `model.toolFormat()`. Snapshots byte-identical |
+| `plugin-memory.js` card status, `plugin-mail.js` card status **and its `readMail` field note** (a third site the first grep cut off) | `clientFor().dataRecipient` (`null` local, `'Anthropic'`). Chosen over a `dataNote()` string because the three places phrase it differently; the client says *who*, each card its sentence |
+| `routeLog.js` `backend` | `logRouteDecision({ model = clientFor() })` → `backend: model.kind`, new field `model: model.model` |
+| `obsidian.js` `getModelName()` (own `/props` fetch) | `clientFor().modelName()`; llama reuses its `/props` reading and shows the file name (this server's alias is its full path, which went into the frontmatter before) |
+| `llamaDashboard.js` `backend` + `runtimeSummary(…, { claudeModel })`, `plugin-core` reading `config.claude.model` | `answeringOf(client)` → `answering: { kind, label, model, remote, recipient, local }` on the dashboard; `local` = `client.serverUrl === config.llama.baseUrl`, an address comparison. `runtimeSummary()` reads it (no `claudeModel`); a non-local llama (an agent's server) gets its own note |
+| `public/js/llama-dashboard.js` `d.backend !== 'llama'` | `d.answering && !d.answering.local` |
+
+Instead of the planned `serverInfo()` the client gained `serverUrl` (llama: its URL, hosted: null):
+the dashboard stays the llama-server's page, and what it needs is whether that server is the one
+answering. New client members: `dataRecipient`, `serverUrl`, `promptRules()`, `modelName()`.
+
+**The rule's test**, `test/modelClientRule.test.js`: scans `src/` outside `services/models/` and
+`public/lib/` for `config.llm.backend` (allowed only in `routes/health.js`), any `config.claude`
+read, comparisons / `case` / `includes|startsWith|endsWith` with `claude|llama|openai`, regex tests
+naming `claude|anthropic|openai`, and comparisons of a `backend` value; comment lines are skipped.
+It self-tests its patterns on known-bad and known-good lines, and fails on an allowance that no
+longer matches anything. Pending allowance: `routes/health.js` `claude-config` + `kind-compare`
+(phase 4). Proven by planting `clientFor().kind === 'claude'` in `plugin-memory.js` (caught, named
+file:line). Not caught by design: a lookup table keyed by kind (`{ claude: …, llama: … }[kind]`).
+
+Live (private instance): dashboard `answering` on llama (`local: true`) and Claude (`local: false`,
+recipient Anthropic); mail and memory cards add the Anthropic note only on Claude; `llm_status`
+names the answering model on both; route log rows carry `model`. 479 tests.
+
+Planned scope:
 
 | Today | After |
 |---|---|

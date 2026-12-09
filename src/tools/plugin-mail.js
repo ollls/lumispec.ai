@@ -27,7 +27,7 @@
 import { readPluginConfig, logToolCall } from './index.js';
 import { putImage, MODEL_IMAGE_MAX_BYTES } from '../services/toolImages.js';
 import { modelSeesImages } from '../services/llm.js';
-import config from '../config.js';
+import { clientFor } from '../services/models/index.js';
 import { visibleText } from './plugin-web.js';
 import * as mail from '../services/mail.js';
 import * as credentials from '../services/mailCredentials.js';
@@ -764,7 +764,7 @@ export default {
       fields: [
         {
           key: 'readMail', label: 'Let the assistant read my mail', type: 'boolean',
-          note: `Off: it can only save new drafts. On: it can also check what arrived ("check my mail"), list, search and read your letters and draft replies inside a conversation — never send, delete, move or mark anything, and reading does not mark a letter as read. What a letter says goes to the model like any other text${config.llm?.backend === 'claude' ? ', and with the Claude backend that means to Anthropic' : ''}; it stays in the conversation, not in the tool log.`,
+          note: `Off: it can only save new drafts. On: it can also check what arrived ("check my mail"), list, search and read your letters and draft replies inside a conversation — never send, delete, move or mark anything, and reading does not mark a letter as read. What a letter says goes to the model like any other text${clientFor().dataRecipient ? `, and while ${clientFor().label} answers that means to ${clientFor().dataRecipient}` : ''}; it stays in the conversation, not in the tool log.`,
         },
         {
           key: 'tidyMail', label: 'Let the assistant clean up my inbox and archive', type: 'boolean',
@@ -805,7 +805,8 @@ export default {
       const moved = tidy.movedSoFar(user);
       return ` · ${parts.join(' · ')} — ${moved ? `${n(moved)} moved to Trash so far` : 'nothing moved yet'}`;
     })() : '';
-    const mode = cache.cfg.readMail ? `reads and drafts, nothing is sent${config.llm?.backend === 'claude' ? ' · letters it reads go to Anthropic' : ''}` : 'drafts only, nothing is sent';
+    const to = clientFor().dataRecipient;   // null while the model runs on this machine
+    const mode = cache.cfg.readMail ? `reads and drafts, nothing is sent${to ? ` · letters it reads go to ${to}` : ''}` : 'drafts only, nothing is sent';
     return { ok: true, text: `${provider.label} — ${user} · ${mode}${scanned}${last}` };
   },
 

@@ -20,6 +20,7 @@ import { existsSync } from 'fs';
 import { dirname, join, basename } from 'path';
 import { release as osRelease } from 'os';
 import { noteProps, toolFormatInfo } from './toolFormat.js';
+import { clientFor } from './models/index.js';
 import config from '../config.js';
 import slots from './slots.js';
 
@@ -625,6 +626,7 @@ export function buildAlerts({ server, gpu, xid, updates }) {
 let lastExe = null;
 
 export async function getDashboard({ checkUpdates = false } = {}) {
+  const model = clientFor();   // the model answering the chat now
   const [server, proc] = await Promise.all([
     cached('server', 15_000, collectServer),
     cached('process', 5_000, collectProcess),
@@ -655,13 +657,29 @@ export async function getDashboard({ checkUpdates = false } = {}) {
   const shownXid = gpu?.vendor === 'nvidia' ? xid : null;
   return {
     at: new Date().toISOString(),
-    backend: config.llm.backend,
+    backend: model.kind,          // display only
+    answering: answeringOf(model),
     url: config.llama.baseUrl,
     local,
     platform: process.platform,
     server, process: proc, slots: collectSlots(), gpu, xid: shownXid, metrics, speed, checkout, updates,
     toolFormat: toolFormatInfo(),
     alerts: buildAlerts({ server, gpu, xid: shownXid, updates }),
+  };
+}
+
+/**
+ * The client answering the chat now, as data for the panel and llm_status: `local` is true when it
+ * is the llama-server this dashboard describes (compared by address, never by kind name).
+ */
+export function answeringOf(model) {
+  return {
+    kind: model.kind,
+    label: model.label,
+    model: model.model || null,
+    remote: model.remote,
+    recipient: model.dataRecipient,
+    local: model.serverUrl === config.llama.baseUrl,
   };
 }
 
@@ -674,11 +692,17 @@ const gb = bytes => (Number.isFinite(bytes) && bytes > 0 ? Math.round(bytes / 1e
  * test/llamaDashboard.test.js covers it. `host` = { cpu, threads, ramBytes } of the app's machine.
  * Sections the dashboard could not read are left out rather than reported as null.
  */
-export function runtimeSummary(dash, { host = null, claudeModel = null } = {}) {
+export function runtimeSummary(dash, { host = null } = {}) {
   const out = { backend: dash.backend };
-  if (dash.backend === 'claude') {
-    out.model = claudeModel;
-    out.note = 'Answers come from the Anthropic API; no local speed or GPU figures apply to them. The local llama-server below is not the model answering.';
+  // Whether this server is the one answering is data from the dashboard (answeringOf()), not a
+  // backend name; an older dashboard object without it describes the server that answers.
+  const a = dash.answering;
+  const here = a ? a.local : true;
+  if (!here) {
+    out.model = a.model || a.label;
+    out.note = a.recipient
+      ? `Answers come from the ${a.recipient} API; no local speed or GPU figures apply to them. The local llama-server below is not the model answering.`
+      : `Answers come from ${a.label}, not from the llama-server below; its speed and GPU figures do not describe them.`;
   }
   const s = dash.server;
   if (!s?.reachable) {
@@ -691,7 +715,7 @@ export function runtimeSummary(dash, { host = null, claudeModel = null } = {}) {
       contextWindow: s.nCtx, trainedContext: s.nCtxTrain || null, slots: s.totalSlots,
       llamaCppBuild: s.buildInfo || null, url: dash.url,
     };
-    if (dash.backend !== 'claude') out.model = s.model;
+    if (here) out.model = s.model;
   }
   if (dash.toolFormat) out.toolCallFormat = `${dash.toolFormat.format} (${dash.toolFormat.source})`;
   if (dash.process) {

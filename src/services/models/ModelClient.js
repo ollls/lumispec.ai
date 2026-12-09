@@ -14,6 +14,13 @@ export class ModelClient {
   get label() { return this.kind; }
   /** True when prompts leave the machine. */
   get remote() { return false; }
+  /**
+   * Who receives the prompts when they leave the machine ('Anthropic'), null when they do not.
+   * Cards and notes say it in their own words ("sent to Anthropic with each request").
+   */
+  get dataRecipient() { return null; }
+  /** The llama-server this client talks to, null for a hosted API (the Llama Dashboard compares it). */
+  get serverUrl() { return null; }
   /** Generated tokens one answer may use (reasoning + content); 0 = no cap. */
   get maxCompletionTokens() { return 0; }
   /** The .env setting that sets maxCompletionTokens, named in the "cut off" notice. */
@@ -60,6 +67,15 @@ export class ModelClient {
   toolFormatInfo() { return { format: this.toolFormat(), source: `${this.label} (fixed)` }; }
   /** A /props-style server description seen elsewhere (llama-server only); others ignore it. */
   noteProps(_props, _now) {}
+
+  /**
+   * Extra lines for the system prompt's Tool rules, for this model type (each rendered as
+   * "\n- <line>"). Empty for most: the llama prompt, and its KV prefix, must not change.
+   */
+  promptRules() { return []; }
+
+  /** The model's name for notes and exports (Obsidian frontmatter): a model id, or what the server reports. */
+  async modelName() { return this.model || this.label; }
 
   /** Whether a round that used `usage.completion_tokens` stopped at this client's per-answer cap. */
   hitCompletionCap(usage) {

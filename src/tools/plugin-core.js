@@ -28,13 +28,13 @@ export default {
       description: 'What this app is running on right now: LLM backend, model name, quantization, size, context window, llama.cpp build and launch command, sampling in force, GPU and VRAM, host CPU and RAM, and the measured speed of recent answers (generation and prompt tokens per second, prompt cache share, draft acceptance). Takes no arguments. The one source for "what model are we using" and "how fast is it".',
       parameters: {},
       execute: async () => {
-        const [{ getDashboard, runtimeSummary }, { default: config }, os] = await Promise.all([
-          import('../services/llamaDashboard.js'), import('../config.js'), import('os'),
+        const [{ getDashboard, runtimeSummary }, os] = await Promise.all([
+          import('../services/llamaDashboard.js'), import('os'),
         ]);
         const cpus = os.cpus();
+        // Which model answers comes with the dashboard (`answering`, from the selected client).
         return runtimeSummary(await getDashboard(), {
           host: { cpu: cpus[0]?.model?.trim() || null, threads: cpus.length, ramBytes: os.totalmem() },
-          claudeModel: config.claude?.model || null,
         });
       },
     },

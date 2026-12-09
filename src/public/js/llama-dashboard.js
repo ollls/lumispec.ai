@@ -246,7 +246,9 @@
     if (!data) { panel.innerHTML = '<div class="ld-wrap ld-muted">Loading…</div>'; return; }
     const d = data, s = d.server || {};
     const sub = s.reachable ? `${esc(s.model || '')} · ${esc(s.quant || '')} · ${n(s.nCtx)}-token window` : `llama-server at ${esc(d.url)}`;
-    const notLlama = d.backend !== 'llama' ? `<div class="ld-alert info">The active backend is ${esc(d.backend)}. This page still describes the llama-server at ${esc(d.url)}.</div>` : '';
+    // `answering` says whether the model answering the chat is this server (compared by address on the server side).
+    const a = d.answering;
+    const notLlama = a && !a.local ? `<div class="ld-alert info">Answers now come from ${esc(a.label)}${a.recipient ? ` (${esc(a.recipient)})` : ''}. This page still describes the llama-server at ${esc(d.url)}.</div>` : '';
     panel.innerHTML = `<div class="ld-wrap">
       <div class="ld-head"><div><h2>Llama Dashboard</h2><div class="ld-sub">${sub}</div></div><button class="ld-close" data-act="close" aria-label="Close">&times;</button></div>
       ${notLlama}${(d.alerts || []).filter(a => a.level !== 'info').map(a => `<div class="ld-alert ${esc(a.level)}">${esc(a.text)}</div>`).join('')}
