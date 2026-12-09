@@ -615,6 +615,7 @@ model-specific, it belongs to an adapter for that model type.
   `llm.js`, i.e. a second layer. This is `llm.js` itself restructured: the subclasses
   replace the `if (kind === 'claude')` branches, and `target` becomes "which client". It is
   the per-kind table, written as classes.
+- **Plan:** `modelclient.md` (phases 0–6, inventory of every model-specific place).
 - **When:** decided 2026-12-09 — `ModelClient` is introduced when the ChatGPT / OpenAI
   interface work starts, as its first step, before any OpenAI code. It touches code the chat
   runs on, so it needs its own step and tests that compare before and after.
