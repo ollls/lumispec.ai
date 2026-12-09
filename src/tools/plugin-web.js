@@ -457,6 +457,34 @@ const INDEX_MAX_LINKS_KEPT = 0.3;
 const INDEX_MAX_TEXT_KEPT = 0.7;   // guards short articles with big related-link rails
 const norm = (s) => (s || '').replace(/\s+/g, ' ').trim();
 
+// A page that says it is one story: Open Graph `og:type` article (what the Browser Search
+// extension's pages keep: it removes every <script>), `article:published_time`, or — on the HTTP
+// tier — JSON-LD typed Article / NewsArticle / BlogPosting / …. Read before scripts are removed.
+const ARTICLE_LD_RE = /"@type"\s*:\s*(?:\[[^\]]*)?"(?:\w*Article|BlogPosting|Report)"/;
+function declaresArticle(document) {
+  const meta = (prop) => document.querySelector(`meta[property="${prop}"], meta[name="${prop}"]`);
+  if (/article/i.test(meta('og:type')?.getAttribute('content') || '')) return true;
+  if (meta('article:published_time')) return true;
+  return [...document.querySelectorAll('script[type="application/ld+json"]')].some(s => ARTICLE_LD_RE.test(s.textContent || ''));
+}
+
+/**
+ * Readability over the page's own content region only (<main>, else the one <article>). A news
+ * page whose menus and rails hold far more text than the story can make Readability pick the
+ * wrong block or nothing (AP, 2026-12-09: a 288-item menu and 344 headline links around a 7K
+ * story; whole page → nothing, <main> → the story). Null when there is no such region.
+ */
+function readContentRegion(html) {
+  const { document } = parseHTML(html);
+  document.querySelectorAll('template, script, style, noscript').forEach(el => el.remove());
+  const articles = document.querySelectorAll('article');
+  const region = document.querySelector('main') || (articles.length === 1 ? articles[0] : null);
+  if (!region || !document.body) return null;
+  document.body.innerHTML = region.outerHTML;
+  return new Readability(document).parse();
+}
+const REGION_MIN_CHARS = 500;   // what the region read must reach to replace the whole-page one
+
 /** Headline-length link texts of a document and their share of its text. Call before Readability (it mutates). */
 function longLinks(document) {
   const total = norm(document.documentElement?.textContent).length;
@@ -502,6 +530,7 @@ function renderLinkIndex(html, baseUrl) {
 
 export function htmlToMarkdown(html, baseUrl = 'http://localhost/', { maxChars = FETCH_MAX_CHARS } = {}) {
   const { document } = parseHTML(html);
+  const isArticle = declaresArticle(document);
   const turndown = new TurndownService({ headingStyle: 'atx', codeBlockStyle: 'fenced' });
   turndown.remove(['script', 'style', 'noscript']);
 
@@ -514,14 +543,23 @@ export function htmlToMarkdown(html, baseUrl = 'http://localhost/', { maxChars =
   const totalText = norm(document.documentElement?.textContent).length;
   const links = longLinks(document);
 
-  const article = new Readability(document).parse();
+  let article = new Readability(document).parse();
+  // A declared article is read from its content region when that yields a story: the whole-page
+  // read can land on a rail, a menu or nothing.
+  if (isArticle) {
+    const focused = readContentRegion(html);
+    if (focused?.content && norm(focused.textContent).length >= REGION_MIN_CHARS) article = focused;
+  }
 
   let markdown = '', title = '';
   if (article && article.content) {
     const kept = norm(article.textContent);
     const linksKept = links.texts.length ? links.texts.filter(t => kept.includes(t.slice(0, 30))).length / links.texts.length : 1;
     const textKept = totalText ? kept.length / totalText : 1;
-    if (links.share >= INDEX_MIN_LINK_SHARE && linksKept < INDEX_MAX_LINKS_KEPT && textKept < INDEX_MAX_TEXT_KEPT) {
+    // Never for a page that declares itself one article: AP's story pages carry ~340 headline
+    // links (49% of the text) around a story that is 13% of it, and were rendered as
+    // "Index page: 75 linked stories" — the model then said AP had blocked the fetch (2026-12-09).
+    if (!isArticle && links.share >= INDEX_MIN_LINK_SHARE && linksKept < INDEX_MAX_LINKS_KEPT && textKept < INDEX_MAX_TEXT_KEPT) {
       const lines = renderLinkIndex(html, baseUrl);
       if (lines.length >= 5) {
         markdown = `${pageTitle ? `# ${pageTitle}\n\n` : ''}Index page: ${lines.length} linked stories.\n\n${lines.join('\n')}`;
