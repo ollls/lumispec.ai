@@ -1,0 +1,500 @@
+# Agents — design discussion (2026-12-08, paused, to be continued)
+
+Status: design agreed, nothing built. Next session: write a step-by-step implementation plan.
+
+The sections below are the discussion in the order it happened; later decisions override
+earlier ones (marked *Superseded*). **Current state in short:**
+
+- Agent = a delegate: to the main chat one tool, `agent { name, task }`; inside, its own
+  tool loop, prompt, context and allowed tools. Result = its final text, capped.
+- Engine: new `src/services/agentLoop.js`, written fresh (may copy logic from
+  `processOneStep`, imports nothing from `routes/`). `taskProcessor.js` and the chat loop
+  in `conversations.js` are **not touched**. LLM client injected (per-agent model later).
+- Isolation: allowed tools enforced in `executeTool()` (`tools/index.js`) through an
+  `AsyncLocalStorage` scope; `run_python` / `source_run` = open access, accepted when
+  selected explicitly.
+- Storage: `data/agents/<id>.md` — frontmatter `name`, `description` (the advertisement),
+  `tools`, `enabled`, `maxRounds`, `resultChars` (later `model`); body = the agent's prompt.
+- Main chat sees a `## Agents` block in `promptTail` (description + tool names).
+- UI: an Agents plugin (on/off on the Plugins card, off by default) + a top-bar icon next to
+  the Llama Dashboard chip opening a full panel: list left, editor right.
+- First agent: the web researcher (`web_search`, `web_fetch`).
+- Later: agents calling agents (tools ∩ caller's, depth limit, no cycles), per-agent model
+  profiles, "create an agent" from chat.
+
+## The idea (user)
+
+A menu item **Agents**. We configure a list of available agents and enable the ones we want
+to use. The main chat sees the list of available agents, the way it sees the list of
+available tools now.
+
+## Assessment
+
+**Short version:** worth building, but only if "agent" means a **sub-agent the main chat
+hands work to**: its own tool loop, its own instructions and a limited set of tools, which
+sends back a summary. If it just means "switch the main chat into persona X", session colors
+and session prompts already do that. The real gain is keeping the main conversation's context
+small. The menu is the cheap part.
+
+### Why it fits this app
+
+1. **Context isolation is the recurring problem.** Much of CLAUDE.md is about a tool run
+   walking into the context limit: the wind-down, `fitToolResultsToContext`, the hand-off
+   cut, World NEWS with 13 outlets merged and cut at 32K. A researcher agent that fetches
+   8 pages in its own context and returns 2K characters stops that problem at the source.
+   The main chat only ever sees the conclusion.
+2. **Fewer tools make a local model better.** "Book only" already shows this: with only
+   `books` + `core` listed, the 27B stays on task. An agent with only `web` or only `mail`
+   gets the same effect without the user switching modes by hand.
+3. **The parts mostly exist:**
+   - plugin groups give the tool subsets
+   - `exclusiveGroup()` shows how to limit both the prompt and execution
+   - the pipeline already runs steps in isolation
+   - Memories already has a hand-editable `data/<x>/<slug>.md` store with a card list
+   - `promptTail` lets a changing list sit at the end of the system prompt without
+     breaking the cached prefix
+4. **Different backends per agent** may be the best part: a local main chat with a
+   "hard problem" agent on Claude, or the reverse. Nothing else in the app gives per-task
+   escalation. (Say on the card what goes to Anthropic.)
+
+### Problems we'd hit
+
+- **Hand-off loss.** The main model only sees the agent's summary, and a 27B writing the
+  brief for another 27B will often under-specify it. Wrong answers come back sounding just
+  as sure as right ones. The agent's tool results must be stored on the message so
+  `conversation_read` and Troubleshoot can reach them. Otherwise "why did it say that?" has
+  no evidence behind it.
+- **Two tool loops already.** `conversations.js` and `taskProcessor.js` each carry their own
+  loop. A third copy would be a mistake. Pull out one `runToolLoop()` first (see below).
+- **Approvals inside an agent.** `confirmFn` prompts (mail, memory, source writes) have to
+  reach the user's screen from inside the agent's run and name the agent. "Autorun does not
+  bypass" must hold there too.
+- **Latency and cost on one slot.** Agents run one after another on the same slot. On the
+  1-slot layout the RAM prompt cache restores the main conversation cheaply (4 of 3,701
+  tokens re-processed, measured). On the 4-slot shared layout with pinned slots it would
+  re-process the whole conversation each time. Each agent call also pays its own
+  system-prompt prefill.
+- **Over-delegation.** Small models will delegate trivial questions if the routing invites
+  it. Write the routing lines as "only when…", not "you can…".
+- **No nesting.** Agents must not call agents. Enforce it in code, not just in the prompt.
+
+### Design I'd suggest
+
+- **Storage:** `data/agents/<slug>.md`, frontmatter + body, like Memories:
+  - `name`, `description` (the one line the main chat sees)
+  - `groups: [web, execution]`, `backend: local|claude`
+  - `maxRounds`, `resultChars`, `enabled`
+  - body = the agent's instructions
+- **Exposure:** one tool, `agent { name, task }`, plus a `## Agents` block in `promptTail`
+  listing the enabled agents' descriptions. Not one tool per agent: that bloats the tool
+  list and changes the stable part of the prompt.
+- **UI:** a plugin card (off by default) with the list, per-agent enable, and an edit form.
+  A top-bar menu like Prompts/Sessions also works; the card reuses more code.
+- **Result:** `{ summary, toolsUsed, rounds, tokens, truncated }`, with the full run kept on
+  the message for Troubleshoot and the "Used …" display.
+
+### How I'd sequence it
+
+1. **Extract `runToolLoop()`.** This is useful on its own.
+2. **Build one hard-coded researcher agent** (web only, 3K-character result) with no menu.
+   Compare it with the route logs: do research turns stop reaching the wind-down? Is the
+   answer quality the same?
+3. **Build the Agents card and editable definitions** only if step 2 pays off.
+
+The risk is building configuration UI for a delegation pattern the local model can't yet use
+well. Step 2 tells us cheaply whether it can.
+
+## Step 1 explained: extract `runToolLoop()`
+
+*Superseded: no extraction; agents get a new `agentLoop.js` (see the final engine decision).*
+
+The same engine is written twice today:
+
+- `src/routes/conversations.js:378`: the chat loop, roughly lines 350–860
+- `src/routes/taskProcessor.js:436`: the pipeline step loop, roughly lines 436–650
+
+Both do the same work each round, line for line:
+
+1. Measure the prompt (`countPromptTokens`). At 80% of the window, trim old results; at
+   90%, cut every result (`fitToolResultsToContext`).
+2. Stream a completion from llama-server.
+3. Parse the tool calls (`parseToolCalls`), collapse duplicates and cap at 4
+   (`capToolCalls`).
+4. Execute them with a `context` that holds `confirmFn` → `requestConfirmation`.
+5. Append the results message, check repeated calls, count repair rounds
+   (`MAX_REPAIR_ROUNDS`).
+6. Stop when a round has no tool calls, or force an answer after 20 rounds, and label a
+   cut-off answer (`hitCompletionCap`).
+
+Each file defines its own `MAX_TOOL_ROUNDS = 20` and `MAX_REPAIR_ROUNDS = 3`, and the comment
+at `taskProcessor.js:16` says "mirrors conversations.js". So every loop fix (wind-down,
+parallel cap, repair limit, XML tool calls) has had to land twice, and some didn't: the chat
+loop has a last-chance parse, a safety net and the applet-placeholder repair, and the
+pipeline loop has none of them.
+
+**Extracting** means moving that engine into one function, for example
+`src/services/toolLoop.js`:
+
+```js
+const result = await runToolLoop({
+  messages,              // system + history + user message, ready to send
+  toolFormat,            // json | xml for this turn
+  ctxLimit,              // slot n_ctx
+  context,               // { conversationId, autorun, confirmFn, session }
+  allowedGroups,         // null = all enabled; ['web'] = only these (agents, Book only)
+  maxRounds: 20,
+  signal,                // abort
+  on: {                  // the caller decides what the user sees
+    reasoning, toolContent, toolUse, status, usage,
+  },
+});
+// → { content, reasoning, toolUses, usage, promptTokens, finish, stopped, error }
+```
+
+Each caller then keeps only what is truly its own:
+
+- **Chat route:** build the history (applet placeholders, `[Now:]` stamps, Retain), map
+  `on.*` to the chat's SSE events, store the message, auto-title. Chat-only checks (the
+  applet-placeholder retry, the E*TRADE options/fabrication checks) become hooks such as
+  `afterRound` / `beforeFinal` passed in by the caller.
+- **Pipeline:** build the step's user message (previous output, files, truncation notice),
+  map `on.*` to task events, keep the halt-on-empty rule.
+- **An agent:** `runToolLoop({ messages: [agentPrompt, task], allowedGroups: agent.groups,
+  maxRounds: agent.maxRounds, on: { toolUse: forwardToParent } })` and keep `content` as
+  the summary. That's a few dozen lines, not a third ~500-line copy.
+
+### Why do it before agents
+
+- **It removes the mismatch between the loops.** The pipeline gets the safety net and
+  last-chance parse for free, and future fixes land once.
+- **It makes agents cheap and safe.** The wind-down, repair limit, "Autorun does not bypass"
+  approvals and route logging all apply inside an agent automatically. Hand-copied, each of
+  those is a chance to get it wrong.
+- **It can be tested.** Today the loop can only be exercised through an HTTP route with a
+  live llama-server. As a function it can take a fake `streamChatCompletion` and fake tools,
+  so tests like "a 90%-full prompt is cut before sending" or "3 unparseable rounds force an
+  answer" can run under `npm test`.
+
+### What makes it non-trivial
+
+- **The chat loop has grown local quirks:** the finance continuation, the fabrication
+  detector and the applet repair. They need clean hook points, or the shared loop ends up
+  full of `if (mode === 'chat')`.
+- **The SSE events differ** between chat and pipeline. The callback object handles that,
+  but each event has to be checked on both screens.
+- **Keep the behaviour byte-identical:** same prompts and same repair texts, so the cached
+  KV prefix and the route-log records don't change. Move one loop at a time: the pipeline
+  first (smaller, ~210 lines), compare route logs on a known template run, then chat.
+
+Rough size: a new ~400-line module, with ~600 lines taken out of the two routes.
+
+## Decision 2026-12-08: the task processor stays out of it
+
+*Superseded by the final engine decision.*
+
+The user doesn't need the task processor to know about agents. Revised scope for step 1:
+
+- *(Superseded by the next section: reuse `processOneStep` instead.)* Extract the loop
+  **from `conversations.js` only** into `runToolLoop()`. The chat route and
+  the agent runner use it. `taskProcessor.js` is not touched and keeps its own copy, as
+  today (no worse than now; merging it later stays optional).
+- The `agent` tool is a normal registered tool, so by default it would also be offered in
+  pipeline steps. Hide it there (e.g. a `chatOnly` flag the pipeline's prompt build and
+  executor respect) so pipeline steps never delegate.
+
+## Revised 2026-12-08: the pipeline step runner already is the agent runner
+
+*Superseded by the final engine decision.*
+
+The user's point: the task processor is itself a set of small agents. Each step gets a
+fresh context (system prompt + task + previous output), runs the full tool loop, and hands
+back one result. That is what a sub-agent is. The difference is only who starts it: the
+user's bullet list, or the main model calling a tool.
+
+`processOneStep(taskText, prev, opts)` (`src/routes/taskProcessor.js:302`) returns
+`{ content, toolUses, savedFiles, reasoning, usage, contextTokens, error }`, which is
+already the agent result. So the `agent` tool's `execute` can call it directly, and
+**the chat loop is not touched; no `runToolLoop()` extraction is needed**. This replaces
+step 1 above.
+
+Changes needed in `processOneStep` (all optional parameters, pipeline behaviour unchanged):
+
+1. **Move it to `src/services/`** and export it, so a plugin can import it.
+2. **The preamble becomes a parameter.** Today it always appends the `## Task Pipeline`
+   rules ("step N of M", "your output is the next step's only context"). An agent passes
+   its own instructions instead; the pipeline passes the current text.
+3. **Allowed tool groups.** The agent's system prompt lists only its groups, and
+   `executeTool()` refuses anything else. Generalize `exclusiveGroup()` from one global
+   mode to a per-call set.
+4. **An event sink instead of `res`.** It writes SSE straight to `res`, including
+   `{content: finalContent}` at the end of the step (line 679). Inside a chat turn that
+   would stream the agent's output as the chat's answer. Pass an `emit` callback: the
+   pipeline maps it to `res.write` as today; the agent tool forwards reasoning and tool
+   use as status lines nested under the agent call, and never sends `content`.
+5. **Same slot as the chat turn** (`slotId` from the conversation).
+6. **No nesting.** The `agent` tool is not offered inside an agent run or a pipeline step.
+
+The task processor still knows nothing about agents: it only gains parameters. Later,
+named agents could also be used as pipeline steps, since it is the same engine, but that
+is optional.
+
+## Decision 2026-12-08: leave the task processor as it is
+
+*Superseded by the final engine decision.*
+
+The user asked to leave `taskProcessor.js` alone. That works. The only change there is one
+word: `export` in front of `async function processOneStep` (it is module-private today, so
+nothing outside can call it). Pipeline behaviour is unchanged. Everything else is done in
+the agent plugin, around the call:
+
+- **Agent instructions and tool list:** the caller builds `systemPrompt`, so the agent
+  plugin builds it with the agent's instructions and only its tool groups listed.
+  (Overrides item 2 of the previous section.)
+- **Pipeline preamble:** stays. With `allTasks = [task]` it reads "step 1 of 1"; its rules
+  (do only this task, give a complete output, name saved files) are reasonable agent
+  rules anyway.
+- **`res` is a stand-in object** with a `write()` that reads each SSE line and decides:
+  `confirm_command` → forwarded to the chat's stream unchanged (approvals must reach the
+  user; `requestConfirmation(conv.id, …)` is resolved by the chat's confirm route as
+  usual); `tool_use` / `tool_status` / `reasoning` → forwarded as progress under the agent
+  call; `content`, `usage`, `tool_content` → dropped (the result comes back as the return
+  value). This replaces item 4 of the previous section.
+- **Limits of not touching it:** the tool limit is prompt-only; the model could still call
+  a tool it wasn't shown. A hard limit would go in `executeTool()` (`tools/index.js`), not
+  in the task processor. The agent plugin imports from `routes/`, which is unusual but
+  works.
+
+## Decision 2026-12-08: an agent is isolated, enforced in code
+
+Requirement (user): an agent must not be able to run a tool it was not given, whatever it
+writes. The prompt-only limit above is not enough. Design, still without touching
+`taskProcessor.js`:
+
+- **Scope travels with the call, via Node's `AsyncLocalStorage`.** `tools/index.js` holds
+  one `toolScope = new AsyncLocalStorage()`. The agent tool runs
+  `toolScope.run({ agent: name, allowed: Set(tools) }, () => processOneStep(...))`.
+  Every `executeTool()` called anywhere inside that run, however deep, sees the store; calls
+  outside it see nothing. So no conversation id, global flag or task-processor parameter is
+  involved, and a sibling tool call the main chat made in the same round is unaffected
+  (a per-conversation flag would have blocked it).
+- **The check in `executeTool()`**, after the name is resolved (the fuzzy auto-correct at
+  `tools/index.js:1576` could otherwise turn an unknown name into a real tool outside the
+  scope): not in `allowed` → `{ error }` naming only the agent's tools. The "Unknown tool"
+  error must also list only the agent's tools, not every tool.
+- **What that blocks:** tools not selected; `agent` itself (no nesting for now; selectable
+  later, see "Shared picture"); `conversation_read` (the main conversation
+  is not the agent's to read) unless selected.
+- **What it cannot block:** a selected tool that can do anything. `run_python`,
+  `source_run` reach the network, files and other services by themselves. Picking one gives
+  the agent that power, whatever else is unselected. The card should say so next to them.
+  **Accepted by the user (2026-12-08):** that access is granted explicitly by selecting the
+  tool, and that is OK for now.
+  Approvals still apply inside the agent (same `confirmFn` path, Autorun rules unchanged).
+- **Tests:** a scoped run refuses an unselected tool, a fuzzy name that resolves outside
+  the scope, and `agent`; two calls running at once, one scoped and one not, each get their
+  own answer.
+
+## Shared picture (confirmed 2026-12-08)
+
+- To the main chat an agent call **is a tool call**: `agent { name, task }`, it waits,
+  gets one result back, carries on. Same parsing, parallel cap, logging, approvals.
+- Inside, each agent runs **its own tool loop** (`processOneStep`): its own prompt, its own
+  context, only the tools selected for it (enforced by `toolScope`), its own round limit.
+  Nothing of its context reaches the main chat except the result.
+- **Agents calling agents (later):** `agent` becomes a tool you can select for an agent.
+  The scope nests by itself (`toolScope.run` inside `toolScope.run`). To decide then:
+  - an inner agent's tools limited to the **intersection** with its caller's, so it cannot
+    pass on more than the caller was given (recommended);
+  - a depth limit (e.g. 2) and no cycles (A → B → A), checked from the scope chain;
+  - everything still runs one after another on the one slot, and each level's wait adds
+    to the user's wait.
+
+## Configuring agents (proposal 2026-12-08)
+
+### One file per agent: `data/agents/<id>.md`
+
+```markdown
+---
+name: researcher
+description: Searches the web and reads up to 5 pages; returns a short summary with sources. Use when a question needs more than one or two pages.
+tools: [web_search, web_fetch]
+enabled: true
+maxRounds: 12
+resultChars: 4000
+created: 2026-12-08T10:00:00Z
+updated: 2026-12-08T10:00:00Z
+---
+You research one question on the web.
+- Search first, then read the most relevant pages (at most 5).
+- Answer with: a summary of 5–10 lines, then "Sources:" with one URL per line.
+- Say plainly what you could not find. Never guess.
+```
+
+- **`name`** — what the main chat passes as `agent { name }`. Lowercase, `[a-z0-9_-]`,
+  unique; the id is the file name.
+- **`description`** — the advertisement: the only thing the main chat sees. Required,
+  capped (~250 chars), because it sits in every main prompt. It should say *what it does*,
+  *what it returns* and *when to use it*.
+- **body = the agent's prompt** — its role and rules. Required.
+- **`tools`** — the allow-list, by **tool name** (not plugin group: finer, and a group
+  can gain tools later that you never approved). Later an agent's name goes in this same
+  list (`tools: [web_fetch, agent:researcher]`) — one list, one check.
+- **`enabled`**, **`maxRounds`** (default 12, below the chat's 20), **`resultChars`**
+  (cap on what returns to the main chat; default 4000). Later: `backend`.
+
+Same pattern as Memories: hand-editable, no database, readable in git diffs if wanted.
+
+### What the system adds by itself (the author never writes it)
+
+The agent's system prompt = the author's prompt + the tool-call format section + the
+descriptions of **its** tools only + the pipeline preamble (`processOneStep` adds it) +
+the `[Now:]` stamp. The author writes the role, not the plumbing.
+
+### What the main chat sees (`promptTail`, end of the system prompt)
+
+```
+## Agents
+Call an agent with the "agent" tool: {"name": "<agent>", "task": "<everything it needs to know>"}.
+The agent sees only the task you write — not this conversation.
+- researcher — Searches the web and reads up to 5 pages; returns a short summary with sources. Use when a question needs more than one or two pages. (tools: web_search, web_fetch)
+```
+
+The tool names are appended automatically, so the advertisement cannot claim more than the
+agent can do. Only enabled agents whose tools are all available are listed.
+
+### Editing: an Agents card (Plugins panel)
+
+- **List** (the Memories list element): name, description, tools as chips, enable switch,
+  ✕ delete (two clicks).
+- **Edit form**: name, description (with a character counter), prompt (large box), and a
+  **tool picker**: checkboxes grouped by plugin, `run_python` / `source_run` marked
+  "open access", tools of a disabled plugin shown grey with "plugin off". Later an
+  "Agents" group in the same picker.
+- **Save** validates and writes the file; the main prompt changes only from the `## Agents`
+  block on (KV prefix kept).
+
+### Checks on save and at load
+
+- name valid and unique; description and prompt not empty; description under the cap;
+- every tool exists (unknown → saved but flagged amber, the agent not listed until fixed);
+- a tool whose plugin is off → agent flagged "unavailable" and not listed;
+- later, agents in `tools`: the agent exists, no cycles (the plugin loader's DFS
+  three-coloring already does this for dependencies — reuse it), depth limit.
+
+### Later
+
+- "Create an agent for …" in chat: the model drafts the file, saved only after the same
+  editable approval prompt Mail drafts use.
+- Per-agent `backend` (local / Claude).
+
+## Agreed 2026-12-08: one Agents card
+
+*Editor part superseded: the editor is a top-level panel (see Status). The card keeps the on/off switch.*
+
+- One card, **Agents**, in the Plugins panel. Its slider turns the whole plugin on/off
+  (off by default); each agent in its list has its own enable switch.
+- The card lists every agent; click one to edit it in a form (name, description, prompt,
+  tool picker), or **New agent** for an empty form. Save writes the file.
+- Storage: `data/agents/<id>.md` — one file per agent, inside the app's `data/` folder.
+- New front-end work: a card element with a list of rows plus an edit form (today's card
+  fields edit plugin settings; the Memories list only shows and deletes). The largest UI
+  piece of the feature.
+
+## Decision 2026-12-08 (final on the engine): new code only, task processor 100% untouched
+
+The user: do not change anything in `taskProcessor.js` — not even `export`. It stays fully
+isolated and may be removed one day. This **supersedes** "the pipeline step runner already is
+the agent runner" and "leave the task processor as it is" above.
+
+- **New module `src/services/agentLoop.js`**: its own tool loop, written fresh. It may
+  copy logic from `processOneStep` (read, not import) and uses only the shared helpers in
+  `services/` and `tools/` (`streamChatCompletion`, `parseSSEChunks`, `parseToolCalls`,
+  `capToolCalls`, `executeTool`, `countPromptTokens`, `trimOldToolResults`,
+  `fitToolResultsToContext`, `hitCompletionCap`, `requestConfirmation`, …). It imports
+  nothing from `routes/`.
+- **What this gains over reusing `processOneStep`:**
+  - per-agent `maxRounds` works directly (the open question about a call budget is gone);
+  - no pipeline preamble: the agent's prompt is the author's prompt + the tool section;
+  - events go to a callback (`on: { reasoning, toolUse, status, confirm }`), never to
+    `res`, so no stand-in object is needed;
+  - it can include the chat loop's safety net (a tool call left in the final text);
+  - it is built testable from the start: completion function and tools injectable, so
+    `npm test` covers it with a fake llama-server.
+- **Cost:** a third copy of the loop pattern (~300–400 lines + tests). Accepted: the task
+  processor may go away; if it does, this module is the clean one to keep, and the chat
+  loop could move onto it later.
+- **Unchanged:** the tool limit stays in `executeTool()` via `toolScope`
+  (`tools/index.js`, not the task processor); file format, card and advertisement as
+  agreed.
+
+## Decision 2026-12-08: per-agent model is a required future feature
+
+The user: each agent will need its own model: small cheap ones for simple work (ranking,
+sorting, classifying), or the reverse, a very expensive one for hard problems. Not in the
+first version, but designed for now.
+
+- **Not `backend: local | claude` but `model: <profile>`**, naming an entry in a model
+  registry (e.g. `data/models.json` or `.env`), because there will be more than two:
+  - several llama-servers (URL + port each), e.g. a small model on a second card next to
+    the 27B on the 5090: agents on it would not wait for the main slot;
+  - several Claude models, from the cheapest to the most expensive.
+  A profile: `{ id, kind: llama | claude, url | model, label, note }`. No `model` in an
+  agent file = the main chat's model.
+- **What this means for `agentLoop.js` now:** it never reads `config.llm.backend`. It takes
+  an injected **LLM client**: `{ stream(messages, opts), countTokens(messages),
+  contextLimit(), toolFormat(), label }`. In v1 there is one implementation, "the main
+  chat's model". Later each profile builds its own client. The same seam gives the tests
+  their fake model, so it costs nothing extra now.
+- **Shared code it will need later** (`services/llm.js`): a per-call target instead of the
+  global setting: `streamChatCompletion`, `countPromptTokens` (`/tokenize` is llama-only;
+  Claude → estimate or the API's count), tool format (`/props` per llama URL; Claude
+  `json`), context limit (llama `/slots` per URL; Claude from the model). Every current
+  caller passes nothing and keeps its behaviour.
+- **Card:** a model select per agent; a Claude profile shows "sent to Anthropic, paid per
+  call" next to it, as Mail and Memories do.
+- **Note:** a "ranking" model in the reranker sense (llama-server `/rerank`) is not a chat
+  model and cannot run a tool loop. A small chat model that ranks by instruction can.
+
+## Idea 2026-12-08: Agents as a top-level entry, not only a card
+
+The user (comment, not decided): agents are important enough for their own top-level
+entry, maybe an icon rather than a menu word.
+
+Decided 2026-12-08: the panel. Opinion recorded:
+- **Fits better than a card.** Agents are things the user writes (like Prompts, Sessions,
+  Templates), not plugin settings. And the editor needs room: a large prompt box and a
+  picker over ~40 tools grouped by plugin, which is cramped in a card in the grid.
+- **Shape:** an icon in the top bar's status row, like the Llama Dashboard chip, opening a
+  full-area panel: agent list on the left, editor on the right. The icon can carry state:
+  number of enabled agents, and a pulse while an agent is running in the current turn
+  (which agent, how many tool calls so far).
+- **Underneath it stays a plugin:** the on/off slider stays on the Plugins card (off by
+  default), the plugin registers the `agent` tool and the `## Agents` prompt block. The
+  panel is only the editor; the card can link to it.
+- **Build it once:** the list + edit form is new UI either way, so building it as the
+  panel from the start avoids writing it twice. Same pattern as `llama-dashboard.js`:
+  its own plain script, loaded after `app.js`.
+
+## Status
+
+Settled: agent = delegate, not a persona switch · Plugins card holds only the on/off switch ·
+`taskProcessor.js` not touched at all · agents run in a new `services/agentLoop.js` ·
+tool limit enforced in `executeTool()` via `toolScope` · per-agent model later, through
+an injected LLM client designed in from the start.
+
+Decided 2026-12-08:
+- **Editor: top-level icon + full panel** (not the Plugins card). Space: an icon in the
+  top bar's status row next to the Llama Dashboard chip, so no new menu word is needed.
+- **First agent: the web researcher** (`web_search`, `web_fetch`), used to measure whether
+  delegation helps (route logs: do research turns stop reaching the wind-down; answer
+  quality the same).
+
+Nothing open; next step is implementation.
+
+## Parked idea (separate project): a ranking / selection tool
+
+Raised 2026-12-08 while discussing per-agent models. A tool that takes a query and many
+options (search results, book sections, letters, products) and returns them ranked, or the
+best one. Natural backend: a small **reranker** model behind llama-server's `/rerank`
+endpoint, which is not a chat model, so this is a tool, not an agent. Likely consumers:
+Books search, choosing which web results to fetch, Mail. Not part of the Agents work.
