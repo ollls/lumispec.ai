@@ -1,6 +1,6 @@
 # ModelClient — migration plan
 
-Status: **in progress** — phase 0 done 2026-12-09, phase 1 next. Decided 2026-12-09 (user): the Agents work is
+Status: **in progress** — phases 0 and 1 done 2026-12-09, phase 2 next. Decided 2026-12-09 (user): the Agents work is
 paused after its step 1, and ModelClient is built **now, before Agents resumes** — not with the
 OpenAI work as first planned — and with **no compromises**: abstract the model away as far as
 it goes, so that when Agents resumes the client is everywhere and the agent loop is written on
@@ -20,7 +20,7 @@ this plan, phase 6 included, is in scope now.
   `context.allowedTools` check in `executeTool()`. Model-independent; ModelClient does not touch it.
 - **Rule:** "never ask which model it is — call the method" (below). It is the point of the
   whole migration.
-- **Tests:** `npm test` — 431 passing at the start, 459 after phase 0. No server or llama needed.
+- **Tests:** `npm test` — 431 passing at the start, 459 after phase 0, 468 after phase 1. No server or llama needed.
 - **Live checks** need the app (`npm run dev`, port 3000) and llama-server (port 8080, currently
   Qwen4-35B-A3B, tool format `xml`). Claude needs `CLAUDE_API_KEY` in `.env`; the backend is
   switched at runtime with `POST /api/health/llm { backend }`.
@@ -185,7 +185,24 @@ Characterization tests that later phases must keep passing, with `fetch` stubbed
 - `describeLlamaFetchError` wording.
 `test/llmTarget.test.js` already covers the target routing.
 
-### Phase 1 — classes inside `llm.js`, free functions delegate
+### Phase 1 — classes inside `llm.js`, free functions delegate — **done 2026-12-09**
+
+Done: `services/models/` — `ModelClient.js` (abstract; `promptText()` / `estimateTokens()`
+shared by every type), `llama.js` (`LlamaClient`, `describeLlamaFetchError()`), `claude.js`
+(`ClaudeClient`), `index.js` (`resolveTarget()`, `clientFor()`, instances cached by
+`llama <url>` / `claude <model>`; any kind but `claude` is llama, as before). Bodies moved
+unchanged. The client's streaming pair is `request()` (→ raw Response) + `chunks(response)`,
+with `stream()` = both; `streamChatCompletion` returns `{ response, backend: client.kind }`
+and `parseSSEChunks(response, backend)` = `clientFor({ kind: backend || 'llama' }).chunks()`
+until phase 6. The `/props` vision cache now lives per `LlamaClient` (one per server URL).
+`client.hitCompletionCap(usage)` uses the client's own cap; the free function keeps llama's
+(pinned quirk). `llm.js` is 63 lines of delegates plus `trimOldToolResults()`. Tests:
+`test/modelClient.test.js` (9). Live check on a private instance (port 3099, Qwen4-35B-A3B,
+xml): llama chat turn with `current_datetime` (reasoning, usage with speed and context),
+a two-step pipeline (chained 2026 → 2036), decompose; Claude chat turn with the same tool and
+decompose; backend switched to Claude and back with `POST /api/health/llm`, no restart.
+
+Planned scope:
 
 - Add `ModelClient`, `LlamaClient`, `ClaudeClient` (new `services/models/` folder:
   `ModelClient.js`, `llama.js`, `claude.js`, `index.js` with `clientFor()`), moving the

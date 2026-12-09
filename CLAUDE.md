@@ -124,7 +124,8 @@ src/
     llama.js               # Llama Dashboard: GET /dashboard, POST /check-updates, POST /speed/reset
   services/
     conversations.js       # Conversation store (Map-based, pinned convs persisted to data/pinned/)
-    llm.js                 # llama-server client (streaming, non-streaming, SSE parser), prompt sizing + tool-result trimming
+    llm.js                 # free functions (stream / collect / count / vision) delegating to the model clients, tool-result trimming
+    models/                # ModelClient migration (modelclient.md): ModelClient.js (abstract), llama.js, claude.js, index.js (clientFor)
     tools.js               # Backward-compat barrel (re-exports from ../tools/index.js)
     slots.js               # Slot monitor (polling, assignment, pin/unpin, per-slot n_ctx lookup)
     llamaDashboard.js      # Llama Dashboard: server/process/GPU/Xid/updates collectors, per-answer speed recorder (pure parsers tested)
