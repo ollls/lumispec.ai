@@ -41,7 +41,7 @@ launch scripts are under [Choosing & running your model](#-choosing--running-you
 
 - **Qwen4 support.** The app now asks each model for tool calls in the syntax it was trained on, read from llama-server's chat template. Qwen4 (also Qwen3-Coder and Qwen3.5) writes `<function=…>` calls: before this release every one was dropped and a World NEWS refresh fetched nothing; now all eight pages are fetched. Models that use JSON calls, Qwen3.8 included, get the same prompt as before.
 - **AMD graphics cards with ROCm** on the Llama Dashboard: VRAM with llama-server's share, load, power, edge and junction temperature, and the ROCm version in use.
-- **Fixes:** long project files are read in parts, a CSV address is fetched directly instead of downloaded by Chrome, and a mail clean-up step waits for an inbox re-read already running. See [`releases/1.7.2.md`](releases/1.7.2.md).
+- **Fixes:** AP news stories are read as articles instead of as a list of headline links (the model had reported AP as blocking it), the tool list in the prompt can no longer be misread, long project files are read in parts, a CSV address is fetched directly instead of downloaded by Chrome, a mail clean-up step waits for an inbox re-read already running, the mail guard ignores web addresses, and E*TRADE without keys shows setup help. See [`releases/1.7.2.md`](releases/1.7.2.md).
 
 ## 🖼 v1.7.1 — Mail: pictures, and a guard on the mailbox
 
