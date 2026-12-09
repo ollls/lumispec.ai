@@ -70,6 +70,30 @@ test('file round-trip keeps every field; a file without frontmatter is all promp
   assert.equal(bare.name, 'bare');
 });
 
+test('"Tell the agent its limits": on by default (also for files written before it), off kept, passed to the run', () => {
+  const old = parseAgentFile('---\nname: Old\ndescription: d\nmodel: main\ntools:\n---\nP', 'old');
+  assert.equal(validateAgent(old, ENV).agent.tellLimits, true);
+  const off = { ...NEW_AGENT_DEFAULTS, ...RESEARCHER, tellLimits: false, created: 'c', updated: 'u' };
+  const text = renderAgentFile(off);
+  assert.match(text, /^tellLimits: false$/m);
+  assert.equal(validateAgent(parseAgentFile(text, 'r'), ENV).agent.tellLimits, false);
+  assert.equal(runnableAgent({ ...RESEARCHER, tellLimits: false }).tellLimits, false);
+  assert.equal(runnableAgent({ ...RESEARCHER }).tellLimits, true);
+});
+
+test('Think: off by default, stored, passed to the run; the editor learns which models can think', () => {
+  const old = parseAgentFile('---\nname: Old\ndescription: d\nmodel: main\ntools:\n---\nP', 'old');
+  assert.equal(validateAgent(old, ENV).agent.think, false);
+  const on = { ...NEW_AGENT_DEFAULTS, ...RESEARCHER, think: true, created: 'c', updated: 'u' };
+  assert.match(renderAgentFile(on), /^think: true$/m);
+  assert.equal(validateAgent(parseAgentFile(renderAgentFile(on), 'r'), ENV).agent.think, true);
+  assert.equal(runnableAgent({ ...RESEARCHER, think: true }).think, true);
+  assert.equal(runnableAgent({ ...RESEARCHER }).think, false);
+  const client = (can) => ({ backendLabel: 'x', model: 'm', configured: () => true, canThink: () => can });
+  const opts = modelOptions({ main: client(true), backends: [{ id: 'llama', client: client(true) }, { id: 'claude', client: client(false) }] });
+  assert.deepEqual(opts.map(o => o.canThink), [true, true, false]);
+});
+
 test('runnableAgent: main has no target (the chat model at run time), a backend id becomes the target', () => {
   assert.equal(runnableAgent({ ...RESEARCHER, model: 'main' }).target, undefined);
   assert.deepEqual(runnableAgent({ ...RESEARCHER, model: 'claude' }).target, { kind: 'claude' });
@@ -120,7 +144,7 @@ test('modelOptions: main first, then every backend with its label, configured st
   });
   assert.deepEqual(opts.map(o => o.id), ['main', 'llama', 'claude']);
   assert.match(opts[0].label, /now llama\.cpp/);
-  assert.deepEqual(opts[2], { id: 'claude', label: 'Claude', model: 'claude-x', configured: false, dataRecipient: 'Anthropic' });
+  assert.deepEqual(opts[2], { id: 'claude', label: 'Claude', model: 'claude-x', configured: false, dataRecipient: 'Anthropic', canThink: false });
 });
 
 test('REST: the whole cycle over HTTP', async () => {

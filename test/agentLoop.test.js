@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  runAgent, normalizeAgent, buildAgentPrompt, finishAgentText, agentToolResultText,
+  runAgent, normalizeAgent, buildAgentPrompt, finishAgentText, agentToolResultText, limitsSection,
   AGENT_DEFAULTS, MAX_AGENT_ROUNDS,
 } from '../src/services/agentLoop.js';
 
@@ -21,7 +21,7 @@ function fakeClient(replies, { limit = 64000, tokens = () => 1000, rules = [], f
     hitCompletionCap(u) { return (u?.completion_tokens ?? 0) >= 100; },
     async *stream(messages, o) {
       sent.push(messages.map(m => ({ ...m })));
-      opts.push({ streamSlot: o.slotId, signal: o.signal });
+      opts.push({ streamSlot: o.slotId, signal: o.signal, thinking: o.thinking });
       const r = replies.shift();
       if (r instanceof Error) throw r;
       const { content = '', reasoning = '', finish = 'stop', completion = 10 } = typeof r === 'string' ? { content: r } : r || {};
@@ -158,7 +158,32 @@ test('the answer is capped at resultChars and says so', async () => {
   const model = fakeClient(['x'.repeat(2000)]);
   const r = await runAgent({ name: 'a', resultChars: 600 }, 't', { model, ...base });
   assert.equal(r.truncated, true);
-  assert.match(r.text, /cut at 600 of 2000 characters/);
+  assert.match(r.text, /600 of 2000 characters kept, over its 600-character answer length/);
+});
+
+test('the cut lands at the last full line before the limit, not inside a line', () => {
+  const lines = Array.from({ length: 40 }, (_, i) => `${i + 1}. headline number ${i + 1} with some words`);
+  const { text, truncated } = finishAgentText(lines.join('\n'), 500);
+  assert.equal(truncated, true);
+  const kept = text.split('\n\n[…')[0];
+  assert.ok(kept.length <= 500);
+  assert.ok(lines.includes(kept.split('\n').at(-1)), 'the last kept line is whole');
+  assert.match(text, /characters kept, over its 500-character answer length\]$/);
+  // one long line: no line break to cut at → cut at the limit
+  assert.equal(finishAgentText('y'.repeat(900), 500).text.startsWith('y'.repeat(500) + '\n\n[…'), true);
+});
+
+test('"Tell the agent its limits": on adds both limits, off adds nothing', () => {
+  const describe = () => ({ lines: '- web_fetch: fetch a page', missing: [] });
+  const on = buildAgentPrompt(normalizeAgent({ name: 'a', prompt: 'P', tools: ['web_fetch'], maxRounds: 4, resultChars: 8000, tellLimits: true }), { describe }).prompt;
+  assert.match(on, /## Your limits\n- Your answer is cut at 8,000 characters\. Keep it under about 6,400\./);
+  assert.match(on, /up to 4 tool-call rounds/);
+  const noTools = buildAgentPrompt(normalizeAgent({ name: 'a', prompt: 'P', resultChars: 2000, tellLimits: true })).prompt;
+  assert.match(noTools, /cut at 2,000 characters\. Keep it under about 1,600/);
+  assert.doesNotMatch(noTools, /tool-call round/);
+  const off = buildAgentPrompt(normalizeAgent({ name: 'a', prompt: 'P', tools: ['web_fetch'], tellLimits: false }), { describe }).prompt;
+  assert.doesNotMatch(off, /Your limits/);
+  assert.equal(limitsSection({ resultChars: 500, maxRounds: 1 }, { tools: true }).includes('up to 1 tool-call round;'), true);
 });
 
 test('a cut-off answer names the model\'s own limit', async () => {
@@ -191,4 +216,14 @@ test('tool results: errors are flagged, page-only keys never reach the model', (
   assert.match(txt, /\| t \|/);
   assert.match(txt, /"imageCount":2/);
   assert.equal(finishAgentText('<think>hm</think> Hi <tool_call>{"name":"x","arguments":{}}</tool_call>', 100).text, 'Hi');
+});
+
+test('Think: every round asks the model for the agent\'s setting (off unless the agent says on)', async () => {
+  const off = fakeClient(['done']);
+  await runAgent({ name: 'a' }, 't', { model: off, ...base });
+  const streamed = (c) => c.opts.filter(o => 'streamSlot' in o);
+  assert.equal(streamed(off)[0].thinking, false);
+  const on = fakeClient(['done']);
+  await runAgent({ name: 'a', think: true }, 't', { model: on, ...base });
+  assert.equal(streamed(on)[0].thinking, true);
 });

@@ -50,12 +50,13 @@ class ModelClient {                       // abstract
   kind                                    // 'llama' | 'claude' | 'openai'
   label                                   // "llama.cpp · Qwen4-35B-A3B", "Claude · claude-sonnet-5-5"
   remote                                  // true when prompts leave the machine (used by dataNote())
-  async stream(messages, { slotId, signal })   // → async iterator of normalized chunks
+  async stream(messages, { slotId, signal, thinking })   // → async iterator of normalized chunks; thinking true/false only where canThink(), left out = the model's default
   async complete(messages, { slotId, signal, maxTokens, temperature })  // → { content, usage }
   async countTokens(messages)             // → prompt size in tokens
   contextLimit({ slotId })                // → window in tokens
   async toolFormat({ refresh })           // → 'json' | 'xml'
   async seesImages()                      // → boolean
+  canThink()                              // → can a request switch its reasoning on/off (llama: template reads enable_thinking; Claude: false for now). Added for Agents, 2026-12-09
   configured()                            // → boolean (keys / URL present)
   async ping()                            // → boolean (reachable now)
   promptRules()                           // → extra Tool rules lines for this type ('' for most)

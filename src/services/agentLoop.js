@@ -69,6 +69,8 @@ export function normalizeAgent(agent = {}) {
     target: agent.target || undefined,
     maxRounds: clampInt(agent.maxRounds, 1, MAX_AGENT_ROUNDS, AGENT_DEFAULTS.maxRounds),
     resultChars: clampInt(agent.resultChars, MIN_RESULT_CHARS, MAX_RESULT_CHARS, AGENT_DEFAULTS.resultChars),
+    tellLimits: agent.tellLimits === true,
+    think: agent.think === true,
   };
 }
 
@@ -79,15 +81,29 @@ export function normalizeAgent(agent = {}) {
  * → { prompt, missing } — `missing`: listed tools not available now (their plugin is off). Pure
  * apart from the registry read in `describe`.
  */
+/**
+ * The limits section (the agent's "Tell the agent its limits" switch): its answer length, with a
+ * target below the cut because models count characters loosely, and — when it has tools — its
+ * tool rounds. Pure.
+ */
+export function limitsSection(agent, { tools = false } = {}) {
+  const fmt = (n) => Number(n).toLocaleString('en-US');
+  const aim = Math.floor((agent.resultChars * 0.8) / 100) * 100;
+  const lines = [`- Your answer is cut at ${fmt(agent.resultChars)} characters. Keep it under about ${fmt(aim)}. If the material is longer, give the most important part first and end by saying what you left out.`];
+  if (tools) lines.push(`- You have up to ${agent.maxRounds} tool-call round${agent.maxRounds === 1 ? '' : 's'}; several independent calls can go in one round. Plan your calls to fit, then answer.`);
+  return `\n\n## Your limits\n${lines.join('\n')}`;
+}
+
 export function buildAgentPrompt(agent, { fmt = 'json', model, describe = describeTools } = {}) {
   const own = agent.prompt || `You are "${agent.name}", an assistant that completes one task and reports the result.`;
   const role = `\n\n## Your role here
 You were called by another assistant to do one task. Your final answer goes back to it, not to the user, and it is all that assistant will see of your work: make it complete and self-contained — facts, figures, names, sources — with no questions back and no offers of further help.`;
-  if (!agent.tools.length) return { prompt: own + role, missing: [] };
+  const limits = (tools) => (agent.tellLimits ? limitsSection(agent, { tools }) : '');
+  if (!agent.tools.length) return { prompt: own + role + limits(false), missing: [] };
   const { lines, missing } = describe(agent.tools);
-  if (!lines) return { prompt: own + role + `\n\nYou have no tools available right now; answer from what you know and say so.`, missing };
+  if (!lines) return { prompt: own + role + limits(false) + `\n\nYou have no tools available right now; answer from what you know and say so.`, missing };
   const modelRules = (model?.promptRules?.() || []).map(r => `\n- ${r}`).join('');
-  const prompt = `${own}${role}
+  const prompt = `${own}${role}${limits(true)}
 
 ${toolProtocolSection(fmt)}
 
@@ -105,14 +121,20 @@ ${toolFinalReminder(fmt)}`;
   return { prompt, missing };
 }
 
-/** The answer as handed back: think blocks and stray tool calls removed, capped at `max`. Pure. */
+/**
+ * The answer as handed back: think blocks and stray tool calls removed, capped at `max` — at the
+ * last line break before it when that keeps at least half, so no line is cut in two. Pure.
+ */
 export function finishAgentText(text, max) {
   let out = String(text || '').replace(/<think>[\s\S]*?<\/think>/g, '');
   out = stripToolCallBlocks(out).trim();
   if (/^\s*\{"name"\s*:/.test(out) && out.replace(/\s/g, '').endsWith('}}')) out = '';
   if (out.length <= max) return { text: out, truncated: false };
+  const nl = out.lastIndexOf('\n', max);
+  const keep = nl >= max / 2 ? nl : max;
+  const kept = out.slice(0, keep).trimEnd();
   return {
-    text: out.slice(0, max) + `\n\n[… the agent's answer was cut at ${max} of ${out.length} characters]`,
+    text: kept + `\n\n[… the agent's answer was cut: ${kept.length} of ${out.length} characters kept, over its ${max}-character answer length]`,
     truncated: true,
   };
 }
@@ -201,7 +223,7 @@ export async function runAgent(agentDef, task, opts = {}) {
     const t0 = Date.now();
     let firstAt = null;
     emit({ type: 'round_start', round, promptTokens, limit, load: model.serverLoad?.() ?? null });
-    for await (const chunk of model.stream(messages, { slotId, signal })) {
+    for await (const chunk of model.stream(messages, { slotId, signal, thinking: agent.think })) {
       if (firstAt == null) { firstAt = Date.now(); emit({ type: 'first_token', round, waitMs: firstAt - t0 }); }
       const choice = chunk.choices?.[0];
       if (choice?.finish_reason) finish = choice.finish_reason;

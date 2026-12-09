@@ -11,7 +11,7 @@
   'use strict';
 
   // ── Pure helpers ────────────────────────────────────
-  const FIELDS = ['name', 'description', 'model', 'tools', 'maxRounds', 'resultChars', 'enabled', 'prompt'];
+  const FIELDS = ['name', 'description', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'enabled', 'prompt'];
   // Tools that can do anything the user's account can: marked in the picker.
   const OPEN_ACCESS = { run_python: 'runs any Python code', source_run: 'runs any shell command', source_write: 'writes files', source_edit: 'edits files', source_delete: 'deletes files', source_git: 'runs git' };
 
@@ -24,6 +24,8 @@
       tools: [...(a.tools ?? defaults.tools ?? [])],
       maxRounds: a.maxRounds ?? defaults.maxRounds ?? 8,
       resultChars: a.resultChars ?? defaults.resultChars ?? 8000,
+      tellLimits: a.tellLimits ?? defaults.tellLimits ?? true,
+      think: a.think ?? defaults.think ?? false,
       enabled: a.enabled ?? defaults.enabled ?? true,
       prompt: a.prompt ?? '',
     };
@@ -34,7 +36,7 @@
     const num = (v) => (String(v).trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : v);
     return {
       name: String(f.name).trim(), description: String(f.description).trim(), model: f.model,
-      tools: [...f.tools], maxRounds: num(f.maxRounds), resultChars: num(f.resultChars),
+      tools: [...f.tools], maxRounds: num(f.maxRounds), resultChars: num(f.resultChars), tellLimits: !!f.tellLimits, think: !!f.think,
       enabled: !!f.enabled, prompt: String(f.prompt),
     };
   }
@@ -59,6 +61,14 @@
       if (x.alwaysOn !== y.alwaysOn) return x.alwaysOn ? -1 : 1;
       return x.plugin.localeCompare(y.plugin);
     });
+  }
+
+  /** The Think checkbox for the chosen model: can it be ticked, and the note under it. */
+  function thinkState(model, think) {
+    if (!model) return { can: false, note: 'Pick a model first.' };
+    if (model.canThink) return { can: true, note: think ? 'The model reasons before each step: slower, better at planning several calls.' : 'No reasoning: faster; fine for fetching, extracting and reformatting.' };
+    const who = model.id === 'main' ? 'The chat\'s current model' : model.label;
+    return { can: false, note: `${who} cannot have its thinking switched${model.model ? ` (${model.model})` : ''}, so this has no effect${think ? ' — it is stored as on and applies when the model can' : ''}.` };
   }
 
   /** The server's 400 errors → { field: [messages] }. */
@@ -91,7 +101,7 @@
         case 'start': rows.push({ t, tone: 'dim', text: `started on ${run.model?.label || 'the model'}${run.model?.name ? ` (${run.model.name})` : ''}` }); break;
         case 'round_start': rows.push({ t, tone: 'dim', text: `round ${e.round + 1}: prompt ${nf(e.promptTokens)} of ${nf(e.limit)} tokens${e.load ? ` · server slots in use ${e.load.busy} of ${e.load.total}` : ''}` }); break;
         case 'first_token': rows.push({ t, tone: e.waitMs > 10000 ? 'warn' : 'dim', text: `first token after ${secs(e.waitMs)}` }); break;
-        case 'round_end': rows.push({ t, tone: 'dim', text: `round ${e.round + 1} done in ${secs(e.ms)} · ${nf(e.completionTokens)} tokens written${e.tokPerSec ? ` at ${e.tokPerSec} tok/s` : ''}${e.promptCached != null ? ` · prompt ${nf(e.promptProcessed)} read, ${nf(e.promptCached)} cached` : ''}` }); break;
+        case 'round_end': rows.push({ t, tone: 'dim', text: `round ${e.round + 1} done in ${secs(e.ms)} · ${nf(e.completionTokens)} tokens written${e.reasoningChars ? ` (${nf(e.reasoningChars)} chars of reasoning)` : ''}${e.tokPerSec ? ` at ${e.tokPerSec} tok/s` : ''}${e.promptCached != null ? ` · prompt ${nf(e.promptProcessed)} read, ${nf(e.promptCached)} cached` : ''}` }); break;
         case 'tool_start': break;
         case 'tool_use': rows.push({
           t, tone: e.outcome === 'failed' || e.outcome === 'denied' ? 'warn' : 'ok',
@@ -110,7 +120,7 @@
     return r.status === 'running' ? '⏳' : r.status === 'done' ? '✓' : r.status === 'stopped' ? '■' : '⚠';
   }
 
-  const helpers = { formFromAgent, payloadFromForm, sameForm, toolGroups, errorsByField, offerState, runRows, runIcon, secs, FIELDS, OPEN_ACCESS };
+  const helpers = { thinkState, formFromAgent, payloadFromForm, sameForm, toolGroups, errorsByField, offerState, runRows, runIcon, secs, FIELDS, OPEN_ACCESS };
   if (typeof window !== 'undefined') window.AgentsPanel = helpers;
   if (typeof document === 'undefined' || (typeof window !== 'undefined' && window.__agentsPanelNoUI)) return;
 
@@ -356,7 +366,12 @@
           <div><label class="ap-l">Answer length, chars</label><input type="number" data-field="resultChars" value="${esc(f.resultChars)}" min="${L.resultChars?.min ?? 500}" max="${L.resultChars?.max ?? 40000}" step="500">${fieldNotes('resultChars')}</div>
         </div>
       </div>
-      <div class="ap-hint">Tool rounds: how many times it may call tools before it must answer. Answer length: the most the chat receives back (${L.resultChars?.min ?? 500}–${L.resultChars?.max ?? 40000}).</div>
+      <div class="ap-hint">Tool rounds: how many times it may call tools before it must answer. Answer length: the most the chat receives back (${L.resultChars?.min ?? 500}–${L.resultChars?.max ?? 40000}); a longer answer is cut at the last full line.</div>
+      <label class="ap-check"><input type="checkbox" data-field="tellLimits" ${f.tellLimits ? 'checked' : ''}> Tell the agent its limits</label>
+      <div class="ap-hint">On: the app adds both limits to the agent's prompt, so it can fit its answer and plan its tool calls. Off: the limits are still enforced, the agent just isn't told.</div>
+      ${fieldNotes('tellLimits')}
+      ${(() => { const t = thinkState(chosen, f.think); return `<label class="ap-check" style="${t.can ? '' : 'opacity:.55;cursor:default'}"><input type="checkbox" data-field="think" ${f.think ? 'checked' : ''} ${t.can || f.think ? '' : 'disabled'}> Think — let the model reason before it answers</label><div class="ap-hint" data-think-note>${esc(t.note)}</div>`; })()}
+      ${fieldNotes('think')}
       <label class="ap-l">Tools <span class="ap-count" data-count="tools"></span></label>
       <div class="ap-hint">None = an agent that only writes (it can still run on another model). "Open access" tools can run anything your account can.</div>
       ${unknown.length ? `<div class="ap-fielderr">Not a tool any more: ${esc(unknown.join(', '))} — untick it below or it cannot be saved.</div>` : ''}
@@ -476,6 +491,10 @@
       const k = el.dataset.field;
       st.form[k] = el.type === 'checkbox' ? el.checked : el.value;
       if (k === 'model') { render(); return; }   // the data note under the select changes
+      if (k === 'think') {
+        const note = panel.querySelector('[data-think-note]');
+        if (note) note.textContent = thinkState(st.options?.models.find(m => m.id === st.form.model), st.form.think).note;
+      }
     } else return;
     if (st.notice?.tone === 'ok') { st.notice = null; panel.querySelector('.ap-banner.ok')?.remove(); }
     updateCounters();

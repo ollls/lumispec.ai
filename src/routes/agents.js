@@ -23,19 +23,30 @@ import {
   listAgents, getAgent, createAgent, updateAgent, deleteAgent,
 } from '../services/agents.js';
 import { toolCatalog } from '../tools/index.js';
+import { clientFor, backendOptions } from '../services/models/index.js';
 import { subscribe as subscribeRuns, listRuns, getRun } from '../services/agentRuns.js';
 
 export { modelOptions };
 
 const summary = ({ prompt, ...rest }) => ({ ...rest, promptChars: prompt.length });
 
-export function createAgentRouter({
-  root = AGENTS_ROOT,
-  tools = () => toolCatalog(),
-  models = () => modelOptions(),
-  runs = { subscribe: subscribeRuns, listRuns, getRun },
-  heartbeatMs = 25000,
-} = {}) {
+/** Every model the editor offers, read again. Never throws. */
+async function refreshModels() {
+  const clients = [clientFor(), ...backendOptions().map(b => b.client)];
+  await Promise.all(clients.map(c => c.refreshToolFormat().catch(() => {})));
+}
+
+export function createAgentRouter(opts = {}) {
+  const {
+    root = AGENTS_ROOT,
+    tools = () => toolCatalog(),
+    models = () => modelOptions(),
+    runs = { subscribe: subscribeRuns, listRuns, getRun },
+    heartbeatMs = 25000,
+    // Re-read each model's /props (at most once a minute, 3 s) so canThink() is current. Injected
+    // models (tests) get no refresh.
+    refresh = opts.models ? async () => {} : refreshModels,
+  } = opts;
   const router = Router();
   const env = () => ({ tools: tools(), models: models() });
   const fail = (res, out) => res.status(out.status || 400).json(
@@ -45,7 +56,8 @@ export function createAgentRouter({
     res.json(listAgents(env(), root).map(summary));
   });
 
-  router.get('/options', (_req, res) => {
+  router.get('/options', async (_req, res) => {
+    await refresh();   // the model's chat template → canThink(), current even before the first chat turn
     res.json({
       models: models(),
       tools: tools().filter(t => t.name !== 'agent'),

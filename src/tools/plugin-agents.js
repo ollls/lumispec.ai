@@ -78,7 +78,7 @@ export default {
 
   cardStatus() {
     const agents = listAgents(env());
-    if (!agents.length) return { ok: false, text: 'No agents yet. Create one in data/agents/ (the Agents panel comes next).' };
+    if (!agents.length) return { ok: false, text: 'No agents yet. Create one in the Agents panel (the agents icon after the Llama Dashboard icon in the top bar).' };
     const off = agents.filter(a => unavailableReason(a));
     const n = agents.length - off.length;
     const text = `${n} of ${agents.length} agent${agents.length === 1 ? '' : 's'} offered to the chat`

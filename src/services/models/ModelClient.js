@@ -41,7 +41,18 @@ export class ModelClient {
   // eslint-disable-next-line require-yield
   async *chunks(_response) { throw new Error(`${this.kind}: chunks() not implemented`); }
 
-  /** Send a prompt and iterate its normalized chunks. opts: { slotId, signal }. */
+  /**
+   * Can a request switch this model's thinking on and off (the `thinking` option of request() /
+   * stream())? False here: a client that cannot leaves the option unread. Synchronous, from the
+   * last reading of the model; the Agents editor enables its Think checkbox on it.
+   */
+  canThink() { return false; }
+
+  /**
+   * Send a prompt and iterate its normalized chunks. opts: { slotId, signal, thinking? } —
+   * `thinking` true/false asks for the model's reasoning on or off (only where canThink());
+   * left out, the model's own default, as every chat and pipeline request does.
+   */
   async *stream(messages, opts = {}) {
     yield* this.chunks(await this.request(messages, opts));
   }

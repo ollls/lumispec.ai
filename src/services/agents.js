@@ -9,6 +9,8 @@
  *   tools: web_search, web_fetch (empty = no tools)
  *   maxRounds: 8
  *   resultChars: 8000
+ *   tellLimits: true             (the app tells the agent its answer length and tool rounds)
+ *   think: false                 (the model's reasoning; switched only where the model canThink())
  *   enabled: true
  *   created: 2026-12-09T19:00:00.000Z
  *   updated: 2026-12-09T19:00:00.000Z
@@ -48,6 +50,8 @@ export const NEW_AGENT_DEFAULTS = Object.freeze({
   tools: [],
   maxRounds: AGENT_DEFAULTS.maxRounds,
   resultChars: AGENT_DEFAULTS.resultChars,
+  tellLimits: true,
+  think: false,
   enabled: true,
 });
 
@@ -137,9 +141,11 @@ export function validateAgent(input = {}, { tools = [], models = [], others = []
   const maxRounds = intIn('maxRounds', LIMITS.maxRounds);
   const resultChars = intIn('resultChars', LIMITS.resultChars);
   const enabled = toBool(input.enabled, NEW_AGENT_DEFAULTS.enabled);
+  const tellLimits = toBool(input.tellLimits, NEW_AGENT_DEFAULTS.tellLimits);
+  const think = toBool(input.think, NEW_AGENT_DEFAULTS.think);
 
   return {
-    agent: { name, description, model, tools: toolNames, maxRounds, resultChars, enabled, prompt },
+    agent: { name, description, model, tools: toolNames, maxRounds, resultChars, tellLimits, think, enabled, prompt },
     errors,
     warnings,
   };
@@ -154,6 +160,8 @@ model: ${a.model}
 tools: ${(a.tools || []).join(', ')}
 maxRounds: ${a.maxRounds}
 resultChars: ${a.resultChars}
+tellLimits: ${a.tellLimits === false ? 'false' : 'true'}
+think: ${a.think ? 'true' : 'false'}
 enabled: ${a.enabled ? 'true' : 'false'}
 created: ${a.created}
 updated: ${a.updated}
@@ -179,6 +187,8 @@ export function parseAgentFile(text, id) {
     tools: parseToolList(fm.tools ?? ''),
     maxRounds: fm.maxRounds ?? NEW_AGENT_DEFAULTS.maxRounds,
     resultChars: fm.resultChars ?? NEW_AGENT_DEFAULTS.resultChars,
+    tellLimits: fm.tellLimits ?? 'true',
+    think: fm.think ?? 'false',
     enabled: fm.enabled ?? 'true',
     created: fm.created || null,
     updated: fm.updated || null,
@@ -194,6 +204,8 @@ export function runnableAgent(a) {
     tools: a.tools,
     maxRounds: a.maxRounds,
     resultChars: a.resultChars,
+    tellLimits: a.tellLimits !== false,
+    think: a.think === true,
     target: a.model && a.model !== MAIN_MODEL ? { kind: a.model } : undefined,
   };
 }
@@ -205,6 +217,7 @@ export function modelOptions({ main = clientFor(), backends = backendOptions() }
     model: client.model || null,
     configured: client.configured(),
     dataRecipient: client.dataRecipient,   // "Anthropic" → the editor says where the data goes
+    canThink: !!client.canThink?.(),       // the editor's Think checkbox
   });
   return [
     { id: MAIN_MODEL, ...describe(main), label: `Main — the chat's model (now ${main.backendLabel})`, configured: true },
@@ -282,7 +295,7 @@ export function updateAgent(id, changes, env = {}, root = AGENTS_ROOT, now = new
   const all = listAgents(env, root);
   const current = all.find(a => a.id === id);
   if (!current) return { error: `No agent "${id}".`, status: 404 };
-  const fields = ['name', 'description', 'model', 'tools', 'maxRounds', 'resultChars', 'enabled', 'prompt'];
+  const fields = ['name', 'description', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'enabled', 'prompt'];
   const merged = Object.fromEntries(fields.map(f => [f, changes[f] !== undefined ? changes[f] : current[f]]));
   const v = validateAgent(merged, { ...env, others: all.filter(a => a.id !== id) });
   if (v.errors.length) return { errors: v.errors, status: 400 };

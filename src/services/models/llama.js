@@ -30,6 +30,11 @@ export const TOOL_FORMATS = ['json', 'xml'];
 const PROPS_REFRESH_MS = 60_000;
 
 /** 'xml' when a chat template teaches <function=…>/<parameter=…> calls, else 'json'. Pure. */
+/** Does a chat template let the request switch thinking (`chat_template_kwargs.enable_thinking`)? Pure. */
+export function templateSwitchesThinking(chatTemplate) {
+  return typeof chatTemplate === 'string' && /\benable_thinking\b/.test(chatTemplate);
+}
+
 export function formatFromTemplate(chatTemplate) {
   const t = typeof chatTemplate === 'string' ? chatTemplate : '';
   return /<function=/.test(t) && /<parameter=/.test(t) ? 'xml' : 'json';
@@ -58,6 +63,7 @@ export class LlamaClient extends ModelClient {
   resetProps() {
     this.format = { at: 0, format: null, source: 'not read yet' };
     this.vision = { at: 0, value: false };
+    this.thinkSwitch = false;   // the chat template reads `enable_thinking`
     this.model = null;
     this.propsAt = 0;   // last /props answer of any kind
   }
@@ -74,8 +80,9 @@ export class LlamaClient extends ModelClient {
       .catch(err => { throw describeLlamaFetchError(err, this.url); });
   }
 
-  async request(messages, { slotId, signal } = {}) {
+  async request(messages, { slotId, signal, thinking } = {}) {
     const body = { messages, stream: true };
+    if (thinking != null && this.canThink()) body.chat_template_kwargs = { enable_thinking: !!thinking };
     // Pins the request to the conversation's slot. Measured 2026-11-14 (llama.cpp build 11719): with
     // the default 4 slots (one shared KV pool) a named slot re-processed the whole prompt whenever
     // another conversation had run in between; with --parallel 1 it made no difference, the server's
@@ -178,7 +185,11 @@ export class LlamaClient extends ModelClient {
     const template = props.chat_template;
     if (typeof template !== 'string' || !template) return;   // keep the last good format reading
     this.format = { at: now, format: formatFromTemplate(template), source: 'chat template' };
+    this.thinkSwitch = templateSwitchesThinking(template);
   }
+
+  /** Qwen-style templates read `enable_thinking`; others (some Gemma builds) ignore it. */
+  canThink() { return this.thinkSwitch; }
 
   /** Ask /props once (3 s). True when it answered. */
   async readProps({ now = Date.now(), fetchImpl = fetch } = {}) {

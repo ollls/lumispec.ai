@@ -232,3 +232,26 @@ test('ModelClient is abstract: an unimplemented type says which method is missin
   assert.equal(await h.ping(), false);
   assert.throws(() => new ModelClient().kind, /not implemented/);
 });
+
+test('canThink(): a llama template that reads enable_thinking can switch it; the request carries the option only then', async () => {
+  const c = new LlamaClient({ url: 'http://think.test' });
+  assert.equal(c.canThink(), false, 'nothing read yet');
+  const bodies = [];
+  globalThis.fetch = async (_url, init) => { bodies.push(JSON.parse(init.body)); return new Response('data: [DONE]\n\n', { status: 200 }); };
+  await c.request([{ role: 'user', content: 'x' }], { thinking: false });
+  assert.equal(bodies.at(-1).chat_template_kwargs, undefined, 'not sent while the template is unknown');
+
+  c.noteProps({ chat_template: '{%- set enable_thinking = enable_thinking | default(none) -%}' });
+  assert.equal(c.canThink(), true);
+  await c.request([{ role: 'user', content: 'x' }], { thinking: false });
+  assert.deepEqual(bodies.at(-1).chat_template_kwargs, { enable_thinking: false });
+  await c.request([{ role: 'user', content: 'x' }], { thinking: true });
+  assert.deepEqual(bodies.at(-1).chat_template_kwargs, { enable_thinking: true });
+  await c.request([{ role: 'user', content: 'x' }], {});
+  assert.equal(bodies.at(-1).chat_template_kwargs, undefined, 'left out = the model default (chat, pipeline)');
+
+  c.noteProps({ chat_template: '{{ messages }}' });
+  assert.equal(c.canThink(), false, 'a template that ignores it');
+  assert.equal(new ModelClient().canThink(), false);
+  assert.equal(new ClaudeClient({ model: 'm' }).canThink(), false, 'no thinking support in the Claude client yet');
+});

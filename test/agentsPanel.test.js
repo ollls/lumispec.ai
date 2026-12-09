@@ -16,15 +16,15 @@ const H = load();
 const plain = (x) => JSON.parse(JSON.stringify(x));
 
 test('a new agent\'s form starts from the defaults; a saved one keeps its own values', () => {
-  const defaults = { model: 'main', tools: [], maxRounds: 8, resultChars: 8000, enabled: true };
-  assert.deepEqual(plain(H.formFromAgent({}, defaults)), { name: '', description: '', model: 'main', tools: [], maxRounds: 8, resultChars: 8000, enabled: true, prompt: '' });
-  const saved = { name: 'R', description: 'd', model: 'claude', tools: ['web_fetch'], maxRounds: 3, resultChars: 2000, enabled: false, prompt: 'p' };
+  const defaults = { model: 'main', tools: [], maxRounds: 8, resultChars: 8000, tellLimits: true, think: false, enabled: true };
+  assert.deepEqual(plain(H.formFromAgent({}, defaults)), { name: '', description: '', model: 'main', tools: [], maxRounds: 8, resultChars: 8000, tellLimits: true, think: false, enabled: true, prompt: '' });
+  const saved = { name: 'R', description: 'd', model: 'claude', tools: ['web_fetch'], maxRounds: 3, resultChars: 2000, tellLimits: false, think: true, enabled: false, prompt: 'p' };
   assert.deepEqual(plain(H.formFromAgent(saved, defaults)), saved);
 });
 
 test('the REST body: trimmed text, numbers as numbers, a non-number left for the server to refuse', () => {
-  const body = H.payloadFromForm({ name: ' R ', description: ' d ', model: 'main', tools: ['a'], maxRounds: '12', resultChars: 'lots', enabled: 1, prompt: '  keep  ' });
-  assert.deepEqual(plain(body), { name: 'R', description: 'd', model: 'main', tools: ['a'], maxRounds: 12, resultChars: 'lots', enabled: true, prompt: '  keep  ' });
+  const body = H.payloadFromForm({ name: ' R ', description: ' d ', model: 'main', tools: ['a'], maxRounds: '12', resultChars: 'lots', tellLimits: 0, think: 'yes', enabled: 1, prompt: '  keep  ' });
+  assert.deepEqual(plain(body), { name: 'R', description: 'd', model: 'main', tools: ['a'], maxRounds: 12, resultChars: 'lots', tellLimits: false, think: true, enabled: true, prompt: '  keep  ' });
 });
 
 test('unsaved changes: tool order does not count, any field does', () => {
@@ -79,4 +79,13 @@ test('a run\'s timeline: rounds with waits and speed, tool calls with outcome, t
   assert.equal(text[5], '✓ current_datetime — no arguments · 9 ms · 148 chars');
   assert.equal(text[6], 'done (answer)');
   assert.equal(rows.length, 7, 'tool_start rows are folded into their tool_use');
+});
+
+test('the Think checkbox: tickable only for a model that can think; the note says why not', () => {
+  assert.equal(H.thinkState({ id: 'llama', label: 'llama.cpp', canThink: true }, false).can, true);
+  assert.match(H.thinkState({ id: 'llama', canThink: true }, false).note, /^No reasoning: faster/);
+  const claude = H.thinkState({ id: 'claude', label: 'Claude', model: 'claude-opus-5-5', canThink: false }, false);
+  assert.equal(claude.can, false);
+  assert.match(claude.note, /^Claude cannot have its thinking switched \(claude-opus-5-5\), so this has no effect\.$/);
+  assert.match(H.thinkState({ id: 'main', canThink: false }, true).note, /^The chat's current model .* stored as on/);
 });

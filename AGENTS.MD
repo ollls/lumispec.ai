@@ -769,6 +769,26 @@ Then the ModelClient migration (`modelclient.md`, phases 0–4 and 6, done 2026-
      banner; a chat turn ran it (2 rounds, 2 calls, 15 s) while the chip dot pulsed and the Runs
      timeline showed both rounds (849 / 523 ms to the first token, 865 of 1,117 prompt tokens cached
      in round 2); Delete. Not exercised there: a remote model choice (no Claude key on that instance).
+   - **Tell the agent its limits** (same day, per-agent switch `tellLimits`, default on — also for
+     files written before it): adds a `## Your limits` section after "Your role here" (`limitsSection()`
+     in `agentLoop.js`): the answer length with a target of 80% of it ("cut at 8,000 characters,
+     keep it under about 6,400; most important part first, say what you left out") and, with tools,
+     the tool rounds. Off: the limits still apply, the agent is not told. Either way an answer over
+     the length is now cut at the last line break before it (when that keeps at least half), and
+     the notice says how much was kept. Why: the first user-made agent (CNN headlines, 8,000) wrote
+     8,059 chars and was cut inside a headline; its prompt never named the limit.
+   - **Think** (same day, per-agent switch `think`, default **off**): `ModelClient.canThink()` says
+     whether a request can switch the model's reasoning, and `request()` / `stream()` take a
+     `thinking` option (left out = the model's default, so the chat and pipeline are unchanged).
+     llama: `canThink()` is true when the loaded chat template reads `enable_thinking` (read with
+     the tool-call format from `/props`), and the option becomes `chat_template_kwargs.enable_thinking`.
+     Claude: false — the Claude client never asks for thinking, so its agents already run without
+     it. An option, not an `enableThink()` setter, because one client object serves the chat and
+     every agent at once. `GET /api/agents/options` re-reads the models first and gives each choice
+     `canThink`; the editor's checkbox can be ticked only then (the note says why not). Why: the CNN
+     headlines run spent half its 4,546 written tokens on reasoning. Measured on Qwen4-35B-A3B:
+     the same 4-headline sort took 3.2 s with 0 chars of reasoning off, 7.5 s with 421 on — and
+     off it filed a foreign-news item under Politics. Run timelines show the reasoning per round.
 7. Later: agents calling agents (review the allow-list approach first, see above), a batch tool
    (same), "create an agent" from chat.
 
