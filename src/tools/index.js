@@ -1569,7 +1569,32 @@ export function droppedCallsNote(dropped, max) {
 }
 
 // ── Execute a tool by name ──────────────────────────
+/**
+ * Agent isolation (AGENTS.MD). An agent's loop puts the agent's tools on the context it builds
+ * (`context.allowedTools`, a Set; `context.agent`, its name) — per call, no shared state, so a
+ * tool the main chat runs in the same round is unaffected. The name is resolved against the
+ * agent's own tools only, with the same auto-correct rule executeTool() applies, so a sloppy
+ * name can never land on a tool outside the list, and errors name only the agent's tools.
+ * Pure. Returns { name } (the resolved tool) or { error }.
+ */
+export function resolveAgentTool(name, allowed, registered, agent) {
+  const own = registered.filter(t => allowed.has(t));
+  const who = agent ? `Agent "${agent}"` : 'This agent';
+  const list = own.length ? own.join(', ') : 'none';
+  if (own.includes(name)) return { name };
+  const close = name ? own.find(t => t.includes(name) || name.includes(t)) : undefined;
+  if (close) return { name: close };
+  if (allowed.has(name)) return { error: `Tool "${name}" is not available right now (its plugin is off). ${who} can use: ${list}.` };
+  return { error: `${who} cannot use the tool "${name}". Its tools: ${list}.` };
+}
+
 export async function executeTool(name, args, context) {
+  if (context?.allowedTools) {
+    const resolved = resolveAgentTool(name, context.allowedTools, Object.keys(tools), context.agent);
+    if (resolved.error) return JSON.stringify({ error: resolved.error });
+    if (resolved.name !== name) console.log(`[tools] Auto-corrected "${name}" → "${resolved.name}" (agent ${context.agent})`);
+    name = resolved.name;
+  }
   if (disabledTools.has(name)) {
     return JSON.stringify({ error: `Tool "${name}" is currently disabled.` });
   }
