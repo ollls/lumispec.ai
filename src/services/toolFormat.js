@@ -65,8 +65,9 @@ export async function refreshToolFormat({ now = Date.now(), fetchImpl = fetch, f
 }
 
 /** The format to ask for now. Synchronous: getSystemPrompt() is. */
-export function toolFormat() {
-  if (config.llm?.backend === 'claude') return 'json';
+export function toolFormat(target) {
+  // `target` as in services/llm.js resolveTarget(): none = the app's selected model.
+  if ((target?.kind || config.llm?.backend) === 'claude') return 'json';
   return forcedFormat() || detected.format || 'json';
 }
 

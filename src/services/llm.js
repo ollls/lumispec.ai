@@ -28,6 +28,22 @@ export function describeLlamaFetchError(err, baseUrl) {
 const llamaFetch = (path, init) => fetch(`${config.llama.baseUrl}${path}`, init)
   .catch(err => { throw describeLlamaFetchError(err, config.llama.baseUrl); });
 
+// ── Which model a call goes to ───────────────────────────
+
+/**
+ * The model one call goes to. Every function below takes an optional `target`
+ * ({ kind: 'llama' | 'claude', model? }); without one it is the model the user selected for
+ * the app (`config.llm.backend`, `config.claude.model`), so the chat, the pipeline and every
+ * other caller that passes nothing behave as before. An agent passes its own (AGENTS.MD,
+ * "an optional target on services/llm.js"). Pure apart from reading config.
+ */
+export function resolveTarget(target) {
+  const kind = target?.kind || config.llm.backend;
+  return kind === 'claude'
+    ? { kind, model: target?.model || config.claude.model }
+    : { kind };
+}
+
 // ── Helpers ──────────────────────────────────────────────
 
 function extractSystemMessage(messages) {
@@ -80,7 +96,7 @@ function convertVisionForClaude(messages) {
 // prompt. Anything budgeting context off that number never sees the wall coming. llama-server
 // exposes /tokenize, which is authoritative and costs ~50ms; the char estimate is the fallback
 // when it is unreachable or the backend is Claude.
-export async function countPromptTokens(messages) {
+export async function countPromptTokens(messages, { target } = {}) {
   let text = '';
   let images = 0;
   for (const m of messages) {
@@ -95,7 +111,7 @@ export async function countPromptTokens(messages) {
   }
   const overhead = messages.length * 4 + images * 800;  // chat template + rough per-image cost
   const fallback = Math.ceil(text.length / 3.5) + overhead;
-  if (config.llm.backend !== 'llama') return fallback;
+  if (resolveTarget(target).kind !== 'llama') return fallback;
   try {
     const res = await fetch(`${config.llama.baseUrl}/tokenize`, {
       method: 'POST',
@@ -147,9 +163,10 @@ export function hitCompletionCap(usage, cap = config.llama.maxCompletionTokens) 
   return cap > 0 && (usage?.completion_tokens || 0) >= cap;
 }
 
-export async function streamChatCompletion(messages, { slotId, signal } = {}) {
-  if (config.llm.backend === 'claude') {
-    return streamClaudeCompletion(messages, { signal });
+export async function streamChatCompletion(messages, { slotId, signal, target } = {}) {
+  const t = resolveTarget(target);
+  if (t.kind === 'claude') {
+    return streamClaudeCompletion(messages, { signal, model: t.model });
   }
   return streamLlamaCompletion(messages, { slotId, signal });
 }
@@ -180,12 +197,12 @@ async function streamLlamaCompletion(messages, { slotId, signal } = {}) {
   return { response: res, backend: 'llama' };
 }
 
-async function streamClaudeCompletion(messages, { signal } = {}) {
+async function streamClaudeCompletion(messages, { signal, model } = {}) {
   const { system, messages: msgs } = extractSystemMessage(messages);
   const prepared = convertVisionForClaude(mergeConsecutiveRoles(msgs));
 
   const body = {
-    model: config.claude.model,
+    model,
     max_tokens: config.claude.maxTokens,
     stream: true,
     messages: prepared,
@@ -213,9 +230,10 @@ async function streamClaudeCompletion(messages, { signal } = {}) {
 
 // ── Non-streaming ────────────────────────────────────────
 
-export async function collectChatCompletion(messages, { slotId, signal, maxTokens, temperature } = {}) {
-  if (config.llm.backend === 'claude') {
-    return collectClaudeCompletion(messages, { signal, maxTokens });
+export async function collectChatCompletion(messages, { slotId, signal, maxTokens, temperature, target } = {}) {
+  const t = resolveTarget(target);
+  if (t.kind === 'claude') {
+    return collectClaudeCompletion(messages, { signal, maxTokens, model: t.model });
   }
   return collectLlamaCompletion(messages, { slotId, signal, maxTokens, temperature });
 }
@@ -256,12 +274,12 @@ async function collectLlamaCompletion(messages, { slotId, signal, maxTokens, tem
   return { content, usage };
 }
 
-async function collectClaudeCompletion(messages, { signal, maxTokens } = {}) {
+async function collectClaudeCompletion(messages, { signal, maxTokens, model } = {}) {
   const { system, messages: msgs } = extractSystemMessage(messages);
   const prepared = convertVisionForClaude(mergeConsecutiveRoles(msgs));
 
   const body = {
-    model: config.claude.model,
+    model,
     max_tokens: maxTokens || config.claude.maxTokens,
     stream: false,
     messages: prepared,
@@ -406,8 +424,8 @@ async function* parseClaudeSSEChunks(response) {
 // Claude does. For llama-server it is what /props reports (a model loaded with its vision
 // projector says `modalities.vision`); asked at most once a minute, false when it cannot be asked.
 let visionCache = { at: 0, value: false };
-export async function modelSeesImages({ now = Date.now(), fetchImpl = fetch } = {}) {
-  if (config.llm?.backend === 'claude') return true;
+export async function modelSeesImages({ now = Date.now(), fetchImpl = fetch, target } = {}) {
+  if (resolveTarget(target).kind === 'claude') return true;
   if (now - visionCache.at < 60_000) return visionCache.value;
   let value = false;
   try {

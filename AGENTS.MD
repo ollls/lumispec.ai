@@ -9,7 +9,8 @@ earlier ones (marked *Superseded*). **Current state in short:**
   tool loop, prompt, context and allowed tools. Result = its final text, capped.
 - Engine: new `src/services/agentLoop.js`, written fresh (may copy logic from
   `processOneStep`, imports nothing from `routes/`). `taskProcessor.js` and the chat loop
-  in `conversations.js` are **not touched**. LLM client injected (per-agent model later).
+  in `conversations.js` are **not touched**. Model per agent through an optional `target` on
+  the existing `services/llm.js` functions (no separate client; see Decision 2026-12-09).
 - Isolation: allowed tools enforced in `executeTool()` (`tools/index.js`) from
   `context.allowedTools`, set by the agent loop on the context it builds (no shared
   storage; see "Decision 2026-12-09: the allow-list travels in `context`");
@@ -487,7 +488,7 @@ Decided 2026-12-08: the panel. Opinion recorded:
 Settled: agent = delegate, not a persona switch · Plugins card holds only the on/off switch ·
 `taskProcessor.js` not touched at all · agents run in a new `services/agentLoop.js` ·
 tool limit enforced in `executeTool()` via `context.allowedTools` · per-agent model later, through
-an injected LLM client designed in from the start.
+an optional `target` on the existing `services/llm.js` functions (2026-12-09).
 
 Decided 2026-12-08:
 - **Editor: top-level icon + full panel** (not the Plugins card). Space: an icon in the
@@ -575,3 +576,23 @@ agent loop builds its own `context`, so it passes the agent's tools there:
     was given, never build a fresh one.
   Built in step 1 (`63d6df6`): `resolveAgentTool()` + the `context.allowedTools` check in
   `executeTool()`, tests in `test/agentToolScope.test.js`.
+
+## Decision 2026-12-09: no LLM client object — an optional `target` on `services/llm.js`
+
+Supersedes the "injected LLM client" of the per-agent-model decision. `services/llm.js`
+already is the client for both kinds of model; a wrapper object forwarding to it would be a
+second layer over the same code (user: "this smells like code redundancy"). What was missing
+is a parameter: every branch read the global `config.llm.backend`.
+
+- `streamChatCompletion`, `collectChatCompletion`, `countPromptTokens`, `modelSeesImages`
+  and `toolFormat()` take an optional `target` — `{ kind: 'llama' | 'claude', model? }`.
+  No target = `config.llm.backend` (and `config.claude.model`), so the top-level chat, the
+  pipeline and every other caller pass nothing and behave exactly as before.
+- An agent passes its own target; the chat's is the selected model, `config.llm.backend`.
+- `parseSSEChunks(response, backend)` was already per call (the stream result says which).
+- Tests fake the model by giving the agent loop its functions as arguments, defaulting to
+  the real ones — no client type needed for that either.
+- Not yet: a llama `url` in the target (one llama-server for now), the context limit per
+  target (step 3: llama = the slot's `n_ctx`, Claude = a configured window), OpenAI.
+- When OpenAI comes, the `if (kind === 'claude')` branches become three-way in five places:
+  that is the moment to fold them into one per-kind table inside `llm.js`, not before.
