@@ -4,7 +4,7 @@ import { mkdtemp, writeFile, rm } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { stopsLlamaServer, scriptsNamedIn, findLlamaStop, llamaStopWarning } from '../src/services/llamaGuard.js';
-import { describeLlamaFetchError } from '../src/services/llm.js';
+import { describeLlamaFetchError } from '../src/services/models/llama.js';
 
 const server = { pids: [7134], port: '8080' };
 

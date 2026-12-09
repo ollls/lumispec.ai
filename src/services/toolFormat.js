@@ -24,26 +24,9 @@
 
 // Which format a model is asked for is the model client's knowledge (services/models/: llama-server
 // reads its chat template, hosted models are json). This file builds the TEXT for a format: the
-// prompt section, repair and reminder messages, and recognising calls in text. The functions
-// below the import are delegates kept so their callers (getSystemPrompt, server.js, the loops,
-// the dashboard) are unchanged.
-import { clientFor } from './models/index.js';
-
+// prompt section, repair and reminder messages, and recognising calls in text. The format of a
+// turn is model.toolFormat() / model.refreshToolFormat(), passed in by the caller.
 export { TOOL_FORMATS, formatFromTemplate, forcedFormat } from './models/llama.js';
-
-/** The format to ask for now, for `target` (none = the selected model). Synchronous: getSystemPrompt() is. */
-export const toolFormat = (target) => clientFor(target).toolFormat();
-
-/** Re-read the format where the selected model can tell (llama: /props, at most once a minute). Never throws. */
-export const refreshToolFormat = (opts) => clientFor().refreshToolFormat(opts);
-
-/** For llm_status and the dashboard: the selected model's format and why. */
-export const toolFormatInfo = () => clientFor().toolFormatInfo();
-
-/** A /props answer read elsewhere (the Llama Dashboard) — for the configured llama-server. */
-export const noteProps = (props, now) => clientFor({ kind: 'llama' }).noteProps(props, now);
-
-export function _resetToolFormatForTests() { clientFor({ kind: 'llama' }).resetProps(); }
 
 // ── Text the model sees ────────────────────────────
 

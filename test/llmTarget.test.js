@@ -1,11 +1,12 @@
-// The optional `target` on services/llm.js (AGENTS.MD, "no LLM client object"): no target =
+// Calls with a `target` (AGENTS.MD) — now clientFor(target), spelled through test/helpers/selectedModel.js: no target =
 // the app's selected model (config.llm.backend), a target = that model for this call only.
 // fetch is stubbed: nothing leaves the machine.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import config from '../src/config.js';
-import { resolveTarget, streamChatCompletion, collectChatCompletion, countPromptTokens, modelSeesImages } from '../src/services/llm.js';
-import { toolFormat } from '../src/services/toolFormat.js';
+import { resolveTarget } from '../src/services/models/index.js';
+import { streamChatCompletion, collectChatCompletion, countPromptTokens, modelSeesImages } from './helpers/selectedModel.js';
+import { toolFormat } from './helpers/selectedModel.js';
 
 const realFetch = globalThis.fetch;
 const realBackend = config.llm.backend;

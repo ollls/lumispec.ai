@@ -12,7 +12,7 @@
 // already indexed and unchanged are skipped.
 
 import { readPluginConfig, updatePluginConfig } from './index.js';
-import { collectChatCompletion } from '../services/llm.js';
+import { clientFor } from '../services/models/index.js';
 import * as books from '../services/books.js';
 import { convertPdf } from '../services/pdfToMarkdown.js';
 import { mkdir, rm } from 'fs/promises';
@@ -84,7 +84,7 @@ Rules:
 - If the section is front matter, a table of contents, or has no real content, say so in one sentence and leave Key topics empty.`;
 
 async function summarizeSection({ book, section, title, text }) {
-  const { content } = await collectChatCompletion([
+  const { content } = await clientFor().complete([
     { role: 'system', content: INDEX_SYSTEM },
     { role: 'user', content: `Book: ${book.name}\nSection: ${section}\nFirst heading or line: ${title}\nLength: ${text.length} chars\n\n\`\`\`\n${text}\n\`\`\`` },
   ], { signal: AbortSignal.timeout(120000), maxTokens: 1200, temperature: 0.1 });

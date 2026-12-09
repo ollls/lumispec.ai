@@ -176,3 +176,25 @@ export async function fitToolResultsToContext(messages, { count, target, trimOld
   }
   return { promptTokens, freed, passes };
 }
+
+// Shrink the oldest tool-result messages in place so a context-starved final round has room
+// to actually write an answer. The most recent `keep` results are left intact — those are what
+// the answer is usually built from. Returns the number of characters freed.
+//
+// Tool-result messages are recognised two ways because both loops build them two ways: most
+// carry a `Tool "x" result:` / `⚠ TOOL ERROR` / `⚠ DENIED` prefix, but a result rendered as a
+// markdown table is pushed bare. What every one of them does carry is the round reminder the
+// loop appends after the results, so that suffix is the reliable marker.
+export function trimOldToolResults(messages, keep = 3, cap = 400) {
+  const isToolResult = (m) => m.role === 'user' && typeof m.content === 'string'
+    && (/^(Tool "|⚠ TOOL ERROR|⚠ DENIED)/.test(m.content) || /REMINDER: tool calls MUST use/.test(m.content));
+  const idxs = messages.map((m, i) => (isToolResult(m) ? i : -1)).filter(i => i >= 0);
+  let freed = 0;
+  for (const i of idxs.slice(0, Math.max(0, idxs.length - keep))) {
+    const c = messages[i].content;
+    if (c.length <= cap) continue;
+    messages[i] = { ...messages[i], content: `${c.slice(0, cap)}\n… [${c.length - cap} chars trimmed to free context]` };
+    freed += c.length - cap;
+  }
+  return freed;
+}

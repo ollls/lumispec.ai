@@ -2,7 +2,7 @@ import { mkdir, writeFile, readFile, stat, access, readdir } from 'fs/promises';
 import { resolve, relative, dirname } from 'path';
 import { execSync } from 'child_process';
 import config from '../config.js';
-import { collectChatCompletion } from '../services/llm.js';
+import { clientFor } from '../services/models/index.js';
 import { validateCitations } from './index.js';
 import { parseFrontmatter, enforceFrontmatterFields } from '../services/frontmatter.js';
 
@@ -120,7 +120,7 @@ STRICT MODE (Cite mode is on for this indexing run):
 - If the document has no real architectural content, return a stub entry with minimal tags and an empty key topics list. Do NOT invent topics to fill space.
 - Key topics must be derivable from the document's own headings or explicit content. Do not synthesize topics that require external knowledge.`;
 
-async function indexToWiki(relPath, fullContent, { cite = false } = {}) {
+async function indexToWiki(relPath, fullContent, { cite = false, model = clientFor() } = {}) {
   const MAX_INPUT = 24000;
   const truncated = fullContent.length > MAX_INPUT;
   const body = truncated ? fullContent.slice(0, MAX_INPUT) + '\n\n[... truncated ...]' : fullContent;
@@ -163,7 +163,7 @@ Length: ${fullContent.length} chars${truncated ? ' (truncated for summarization)
 ${body}
 \`\`\``;
 
-  const { content } = await collectChatCompletion([
+  const { content } = await model.complete([
     { role: 'system', content: system },
     { role: 'user', content: user },
   ], { signal: AbortSignal.timeout(90000), maxTokens: 1200, temperature: cite ? 0.1 : 0.2 });
@@ -399,7 +399,7 @@ Build pattern (WRITE) — the human MUST always know whether work remains:
 
         let summary;
         try {
-          summary = await indexToWiki(relPath, content, { cite });
+          summary = await indexToWiki(relPath, content, { cite, model: context?.model });   // the turn's model
         } catch (err) {
           return { error: `LLM summarization failed: ${err.message}` };
         }

@@ -26,7 +26,6 @@
 
 import { readPluginConfig, logToolCall } from './index.js';
 import { putImage, MODEL_IMAGE_MAX_BYTES } from '../services/toolImages.js';
-import { modelSeesImages } from '../services/llm.js';
 import { clientFor } from '../services/models/index.js';
 import { visibleText } from './plugin-web.js';
 import * as mail from '../services/mail.js';
@@ -470,7 +469,8 @@ async function runReadAction(action, args, acct, deps) {
     }
     const kept = (deps.putImage || putImage)(m.buffer, m.picture.name);
     if (!kept) return { error: `"${m.picture.name}" is labelled ${m.picture.type} but its content is not a PNG, JPEG, GIF or WebP picture. It was not shown.` };
-    const sees = m.buffer.length <= MODEL_IMAGE_MAX_BYTES && await (deps.modelSeesImages || modelSeesImages)();
+    // Asked of the turn's model (the loops put it in the tool context), else the selected one.
+    const sees = m.buffer.length <= MODEL_IMAGE_MAX_BYTES && await (deps.modelSeesImages || (() => (deps.model || clientFor()).seesImages()))();
     const shown = `![${cell(m.picture.name).replace(/[\[\]]/g, '')}](${kept.url})`;
     return {
       caution: CAUTION,
@@ -550,7 +550,7 @@ export async function runMailTool(args = {}, context = {}, deps = {}) {
     if (!acct) return { error: NOT_SET_UP };
     if (!cfg.readMail) return { error: READ_OFF };
     try {
-      const result = await runReadAction(action, args, acct, deps);
+      const result = await runReadAction(action, args, acct, { model: context.model, ...deps });
       state.lastError = '';
       return result;
     } catch (err) {

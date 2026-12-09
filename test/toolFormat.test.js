@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import config from '../src/config.js';
 import {
-  formatFromTemplate, forcedFormat, noteProps, refreshToolFormat, toolFormat, toolFormatInfo,
-  _resetToolFormatForTests, repairMessage, toolReminder, formatExample, toolProtocolSection,
+  formatFromTemplate, forcedFormat, repairMessage, toolReminder, formatExample, toolProtocolSection,
   stripToolCallBlocks, looksLikeToolCall,
 } from '../src/services/toolFormat.js';
+import { noteProps, refreshToolFormat, toolFormat, toolFormatInfo, _resetToolFormatForTests } from './helpers/selectedModel.js';
 import { parseToolCalls, getSystemPrompt } from '../src/tools/index.js';
 
 // The tool-call syntax the prompt asks for follows the loaded model's chat template

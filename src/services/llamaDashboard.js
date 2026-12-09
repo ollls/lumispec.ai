@@ -19,7 +19,6 @@ import { readdir, readFile, readlink, realpath } from 'fs/promises';
 import { existsSync } from 'fs';
 import { dirname, join, basename } from 'path';
 import { release as osRelease } from 'os';
-import { noteProps, toolFormatInfo } from './toolFormat.js';
 import { clientFor } from './models/index.js';
 import config from '../config.js';
 import slots from './slots.js';
@@ -298,7 +297,7 @@ const MAX_SAMPLES = 500;
 const samples = [];
 let recordingSince = Date.now();
 
-// Called by both tool loops and collectChatCompletion with the raw `timings` of a completion.
+// Called by both tool loops and the llama client's complete() with the raw `timings` of a completion.
 export function recordTimings(timings) {
   const s = speedOf(timings);
   if (!s) return null;
@@ -351,7 +350,7 @@ async function collectServer() {
     getJson('/v1/models').catch(() => null),
   ]);
   if (!props) return { reachable: false };
-  noteProps(props);   // the tool-call format follows the model this server has loaded
+  clientFor({ kind: 'llama', url: config.llama.baseUrl }).noteProps(props);   // the tool-call format follows the model this server has loaded
   const meta = models?.data?.[0]?.meta || {};
   const bi = parseBuildInfo(props.build_info);
   return {
@@ -625,8 +624,8 @@ export function buildAlerts({ server, gpu, xid, updates }) {
 // (for example during the rebuild the card just suggested).
 let lastExe = null;
 
-export async function getDashboard({ checkUpdates = false } = {}) {
-  const model = clientFor();   // the model answering the chat now
+export async function getDashboard({ checkUpdates = false, model = clientFor() } = {}) {
+  // `model`: the one answering — a tool call passes its turn's (the selection may have changed since).
   const [server, proc] = await Promise.all([
     cached('server', 15_000, collectServer),
     cached('process', 5_000, collectProcess),
@@ -663,7 +662,7 @@ export async function getDashboard({ checkUpdates = false } = {}) {
     local,
     platform: process.platform,
     server, process: proc, slots: collectSlots(), gpu, xid: shownXid, metrics, speed, checkout, updates,
-    toolFormat: toolFormatInfo(),
+    toolFormat: model.toolFormatInfo(),
     alerts: buildAlerts({ server, gpu, xid: shownXid, updates }),
   };
 }

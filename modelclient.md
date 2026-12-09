@@ -1,6 +1,6 @@
 # ModelClient — migration plan
 
-Status: **in progress** — phases 0–4 (and 1b) done 2026-12-09; phase 6 next (phase 5, OpenAI, later). Decided 2026-12-09 (user): the Agents work is
+Status: phases 0–4 and 6 (and 1b) done 2026-12-09; phase 5 (OpenAI client) not started. Decided 2026-12-09 (user): the Agents work is
 paused after its step 1, and ModelClient is built **now, before Agents resumes** — not with the
 OpenAI work as first planned — and with **no compromises**: abstract the model away as far as
 it goes, so that when Agents resumes the client is everywhere and the agent loop is written on
@@ -20,7 +20,7 @@ this plan, phase 6 included, is in scope now.
   `context.allowedTools` check in `executeTool()`. Model-independent; ModelClient does not touch it.
 - **Rule:** "never ask which model it is — call the method" (below). It is the point of the
   whole migration.
-- **Tests:** `npm test` — 431 passing at the start, 459 after phase 0, 468 after phase 1, 470 after 1b, 475 after phase 2, 479 after phase 3, 481 after phase 4. No server or llama needed.
+- **Tests:** `npm test` — 431 passing at the start, 459 after phase 0, 468 after phase 1, 470 after 1b, 475 after phase 2, 479 after phase 3, 481 after phase 4, 481 after phase 6. No server or llama needed.
 - **Live checks** need the app (`npm run dev`, port 3000) and llama-server (port 8080, currently
   Qwen4-35B-A3B, tool format `xml`). Claude needs `CLAUDE_API_KEY` in `.env`; the backend is
   switched at runtime with `POST /api/health/llm { backend }`.
@@ -355,6 +355,29 @@ Planned scope:
 - Appears in the health switch and as an agent model choice with no other code change.
 
 ### Phase 6 — callers hold a client directly; free functions retired (in scope now)
+
+**Done 2026-12-09.** `services/llm.js` is deleted and `toolFormat.js` builds text only.
+- **One client per turn / run**: the chat loop and the pipeline call `clientFor()` once, at the
+  start, and use that client for format, prompt (`getSystemPrompt({ model })`), stream, token
+  count, window, cap notice and route log. The pipeline passes it to every step like `fmt`.
+- **Tools get it too**: the tool context carries `model`. `llm_status` describes it (found live:
+  with the backend switched to Claude during a llama turn, `llm_status` in that turn said Claude
+  answered — it read the selection), mail's `picture` asks it whether it sees images, `wiki_index`
+  summarizes with it. `getDashboard({ model })` defaults to the selection (the dashboard page).
+- **Single requests** (titles, compact, refine, decompose, template review, Books indexing):
+  `clientFor().complete()` at the call — one request, nothing to split.
+- `trimOldToolResults()` moved to `toolResultLimits.js` beside `fitToolResultsToContext()`;
+  `describeLlamaFetchError()` is imported from `models/llama.js`; startup and the dashboard call
+  the clients directly.
+- Tests: the characterization tests keep their assertions word for word through
+  `test/helpers/selectedModel.js` (the old calls spelled on the clients); the free
+  `hitCompletionCap()` test is gone with the function (the client's is in `completionCap.test.js`);
+  new: mail asks the tool context's model.
+- Live (private instance): a backend switch after the first tool round left all three rounds of
+  that turn on llama (route log), and its `llm_status` said llama; a pipeline and a decompose ran
+  on Claude afterwards; startup logged the format. 481 tests.
+
+Planned scope:
 
 Later, callers hold a client directly (`const model = clientFor(agent.target);
 model.stream(...)`). The agent loop could start this way. The free functions could then be

@@ -4,7 +4,7 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import config from '../src/config.js';
-import { toolFormat, toolFormatInfo, noteProps } from '../src/services/toolFormat.js';
+import { toolFormat, toolFormatInfo, noteProps } from './helpers/selectedModel.js';
 import {
   clientFor, _resetClientsForTests, backendOptions, selectBackend, ModelClient, LlamaClient, ClaudeClient, estimateTokens, promptText, networkFailure,
 } from '../src/services/models/index.js';

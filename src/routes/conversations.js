@@ -2,17 +2,16 @@ import { Router } from 'express';
 import conversations from '../services/conversations.js';
 import { replaceApplets, appletPlaceholder, echoedAppletPlaceholder, APPLET_PLACEHOLDER_REPAIR } from '../services/applets.js';
 import slots from '../services/slots.js';
-import { streamChatCompletion, parseSSEChunks, collectChatCompletion, countPromptTokens, trimOldToolResults } from '../services/llm.js';
 import { clientFor } from '../services/models/index.js';
 import { modelImageParts } from '../services/toolImages.js';
-import { fitToolResultsToContext } from '../services/toolResultLimits.js';
+import { fitToolResultsToContext, trimOldToolResults } from '../services/toolResultLimits.js';
 import { getSystemPrompt, getDatetimeStamp, parseToolCalls, detectArgFixes, capToolCalls, droppedCallsNote, executeTool, requestConfirmation, confirmPayload, resolveConfirmation, cancelConfirmation, isToolGroupEnabled, getTaskmasterPrompt } from '../services/tools.js';
 import { getTemplateByName } from '../services/templates.js';
 import { expandTemplateTags, TEMPLATE_TAG_RE } from '../services/templateExpansion.js';
 import config from '../config.js';
 import { getCompactByColor } from '../services/compacts.js';
 import { evalPredicates, logRouteDecision } from '../services/routeLog.js';
-import { refreshToolFormat, repairMessage, toolReminder as toolFormatReminder, stripToolCallBlocks } from '../services/toolFormat.js';
+import { repairMessage, toolReminder as toolFormatReminder, stripToolCallBlocks } from '../services/toolFormat.js';
 import { recordTimings } from '../services/llamaDashboard.js';
 import { looksLikeChainQuote } from '../services/chainQuote.js';
 
@@ -128,7 +127,7 @@ router.post('/:id/compact', async (req, res) => {
     const compactPrompt = color ? getCompactByColor(color) : null;
     if (!compactPrompt) return res.status(400).json({ error: 'No compact prompt configured for this session color' });
 
-    const { content: summary } = await collectChatCompletion([
+    const { content: summary } = await clientFor().complete([
       { role: 'system', content: compactPrompt.text },
       { role: 'user', content: transcript.slice(0, 12000) },
     ], { signal: AbortSignal.timeout(60000), maxTokens: 2000 });
@@ -230,10 +229,12 @@ router.post('/:id/messages', async (req, res) => {
 
   try {
     // Build messages with system prompt for tool support
-    // Tool-call syntax for this whole turn: the loaded model's own (services/toolFormat.js). Read
-    // once here so a model swapped mid-turn cannot mix the prompt's format with the repair messages'.
-    const fmt = await refreshToolFormat();
-    const systemPrompt = getSystemPrompt({ applets, precision, cite, session: conv.session || null, toolFormat: fmt });
+    // The model for this whole turn (services/models/): picked once, so a backend switch mid-turn
+    // cannot split one turn across two models. Its tool-call syntax is read once here too, so a
+    // model swapped mid-turn cannot mix the prompt's format with the repair messages'.
+    const model = clientFor();
+    const fmt = await model.refreshToolFormat();
+    const systemPrompt = getSystemPrompt({ applets, precision, cite, session: conv.session || null, model, toolFormat: fmt });
 
     // Convert stored messages to OpenAI format (handle vision + structured assistant content)
     // Earlier user messages are re-stamped from their sentAt, byte-identical to when they were
@@ -287,7 +288,6 @@ router.post('/:id/messages', async (req, res) => {
     // buffers content for tool-call detection, returns { content, usage }.
     // When isToolRound=true, streams content tokens as {tool_content} events for user feedback.
     async function streamRound(messages, opts, isToolRound = false) {
-      const { response, backend } = await streamChatCompletion(messages, opts);
       let content = '';
       let reasoning = '';
       let usage = null;
@@ -296,7 +296,7 @@ router.post('/:id/messages', async (req, res) => {
       let toolContentBuffer = '';   // buffer tool_content until we know it's not a tool call
       let toolContentFlushed = false; // true once buffer has been flushed (safe to stream directly)
 
-      for await (const chunk of parseSSEChunks(response, backend)) {
+      for await (const chunk of model.stream(messages, opts)) {
         if (chunk.choices?.[0]?.finish_reason) finishReason = chunk.choices[0].finish_reason;
         const delta = chunk.choices?.[0]?.delta;
         if (delta?.reasoning_content) {
@@ -363,7 +363,7 @@ router.post('/:id/messages', async (req, res) => {
     // returns 200 with finish_reason "length" and an empty message, which surfaced as a blank
     // bubble (2026-08-25: 17 rounds, 18 tool results, prompt 63999 of 64000, answer lost).
     // MAX_TOOL_ROUNDS bounds rounds; this bounds tokens.
-    const ctxLimit = clientFor().contextLimit({ slotId });   // the model's window: llama slot n_ctx, Claude CLAUDE_MAX_CONTEXT
+    const ctxLimit = model.contextLimit({ slotId });   // the model's window: llama slot n_ctx, Claude CLAUDE_MAX_CONTEXT
     const CTX_WIND_DOWN = 0.8;      // start winding down at 80% of the slot
     let promptTokens = 0;           // true size of the prompt for the round about to run
     let lastFinishReason = null;    // "length" means the answer was cut off by the context wall
@@ -379,13 +379,13 @@ router.post('/:id/messages', async (req, res) => {
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
       // Out of headroom: trim the oldest tool results to make room and tell the model to
       // answer with what it has. The next round is terminal — see the ctxWindDown break below.
-      promptTokens = await countPromptTokens(llmMessages);
+      promptTokens = await model.countTokens(llmMessages);
       if (!ctxWindDown && promptTokens > ctxLimit * CTX_WIND_DOWN) {
         ctxWindDown = true;
         // Pass 1 trims results older than the newest three; if the newest are what blew the budget
         // (one 428K-char tree, 2026-11-08) every result is cut to descending caps until the prompt
         // fits under 90% of the slot — otherwise llama-server answers 400 to the wind-down request.
-        const fit = await fitToolResultsToContext(llmMessages, { count: countPromptTokens, target: ctxLimit * 0.9, trimOld: trimOldToolResults });
+        const fit = await fitToolResultsToContext(llmMessages, { count: (m) => model.countTokens(m), target: ctxLimit * 0.9, trimOld: trimOldToolResults });
         const freed = fit.freed;
         promptTokens = fit.promptTokens;
         if (fit.passes) console.warn(`[tool-loop] round ${round + 1}: newest tool results cut too (${fit.passes} pass(es)) to fit the context`);
@@ -416,6 +416,7 @@ router.post('/:id/messages', async (req, res) => {
       const logRoute = (edge, reason = null) => void logRouteDecision({
         run: conv.id,
         loop: 'chat',
+        model,
         format: fmt,
         step: null,
         round,
@@ -497,6 +498,7 @@ router.post('/:id/messages', async (req, res) => {
             console.log(`[tool-loop] executing ${allowedCalls.length} non-overlimit tool(s): ${allowedCalls.map(tc => tc.name).join(', ')}`);
             const context = {
           conversationId: conv.id,
+          model,   // the turn's model (mail's picture action asks it whether it sees images)
           session: conv.session || null,
               autorun,
               cite,
@@ -544,6 +546,7 @@ router.post('/:id/messages', async (req, res) => {
         const roundStart = Date.now();
         const context = {
           conversationId: conv.id,
+          model,   // the turn's model (mail's picture action asks it whether it sees images)
           session: conv.session || null,
           autorun,
           cite,
@@ -720,7 +723,7 @@ router.post('/:id/messages', async (req, res) => {
     if (!finalContent && !ctxWindDown) {
       console.warn(`[tool-loop] no final content after ${MAX_TOOL_ROUNDS} rounds, forcing answer`);
       llmMessages.push({ role: 'user', content: forcedAnswerPrompt });
-      promptTokens = await countPromptTokens(llmMessages);
+      promptTokens = await model.countTokens(llmMessages);
       const forced = await streamRound(llmMessages, {
         slotId,
         signal: abortController.signal,
@@ -734,6 +737,7 @@ router.post('/:id/messages', async (req, res) => {
         console.warn(`[tool-loop] forced answer still contains tool call(s): ${lastChanceCalls.map(c => c.name).join(', ')}, executing last chance`);
         const context = {
           conversationId: conv.id,
+          model,   // the turn's model (mail's picture action asks it whether it sees images)
           session: conv.session || null,
           autorun,
           cite,
@@ -775,6 +779,7 @@ router.post('/:id/messages', async (req, res) => {
         console.warn(`[safety-net] finalContent contains unparsed tool call(s): ${safetyCalls.map(c => c.name).join(', ')} — executing`);
         const context = {
           conversationId: conv.id,
+          model,   // the turn's model (mail's picture action asks it whether it sees images)
           session: conv.session || null,
           autorun,
           cite,
@@ -825,7 +830,6 @@ router.post('/:id/messages', async (req, res) => {
     // handing back a paragraph that just stops.
     if (finalContent && lastFinishReason === 'length') {
       // The cap and its setting are the model's own (llama: LLAMA_MAX_COMPLETION_TOKENS, Claude: CLAUDE_MAX_TOKENS).
-      const model = clientFor();
       if (model.hitCompletionCap(lastUsage)) {
         console.warn(`[tool-loop] answer truncated at the per-answer cap (${lastUsage.completion_tokens} generated, ${model.maxCompletionTokensSetting}=${model.maxCompletionTokens})`);
         finalContent += `\n\n---\n⚠ **Answer cut off at the per-answer limit** (${lastUsage.completion_tokens} tokens generated, cap ${model.maxCompletionTokens}). Ask for the rest, or raise \`${model.maxCompletionTokensSetting}\` in \`.env\`.`;
@@ -919,7 +923,7 @@ router.post('/:id/decompose', async (req, res) => {
   if (!prompt) return res.status(400).json({ error: 'prompt required' });
   try {
     const taskmasterPrompt = await getTaskmasterPrompt();
-    const { content: raw } = await collectChatCompletion([
+    const { content: raw } = await clientFor().complete([
       { role: 'system', content: taskmasterPrompt },
       { role: 'user', content: prompt },
     ], { signal: AbortSignal.timeout(30000), maxTokens: 1024, temperature: 0.3 });
@@ -946,7 +950,7 @@ router.post('/:id/refine', async (req, res) => {
   const { prompt, reasoning } = req.body;
   if (!prompt || !reasoning) return res.status(400).json({ error: 'prompt and reasoning required' });
   try {
-    const { content: raw } = await collectChatCompletion([
+    const { content: raw } = await clientFor().complete([
       { role: 'system', content: `You are a prompt refinement assistant. You will receive a user's original prompt and the LLM reasoning trace it produced. Analyze the reasoning to identify where the LLM struggled, hedged, made assumptions, or lacked clarity due to the prompt.
 
 Rules:

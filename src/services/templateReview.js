@@ -264,7 +264,7 @@ export function validateReviewed(original, reviewed, type = 'html') {
 // ── Orchestration ───────────────────────────────────────────────────────────────────────────
 
 /**
- * Review one template's HTML. `complete(messages, opts)` is the LLM call (collectChatCompletion)
+ * Review one template's HTML. `complete(messages, opts)` is the LLM call (a model client's complete())
  * and returns `{ content }`. Resolves to:
  *   { html, changed, issues, applied: true }                 — the reviewed HTML replaced the original
  *   { html: original, changed: false, issues, applied: false, reason } — kept the original, and why

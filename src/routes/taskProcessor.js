@@ -1,12 +1,11 @@
 import { Router } from 'express';
 import conversations from '../services/conversations.js';
 import slots from '../services/slots.js';
-import { streamChatCompletion, parseSSEChunks, countPromptTokens, trimOldToolResults } from '../services/llm.js';
 import { clientFor } from '../services/models/index.js';
-import { fitToolResultsToContext } from '../services/toolResultLimits.js';
+import { fitToolResultsToContext, trimOldToolResults } from '../services/toolResultLimits.js';
 import { getSystemPrompt, getDatetimeStamp, parseToolCalls, detectArgFixes, capToolCalls, droppedCallsNote, executeTool, requestConfirmation, confirmPayload, cancelConfirmation, isToolGroupEnabled } from '../services/tools.js';
 import { evalPredicates, logRouteDecision } from '../services/routeLog.js';
-import { refreshToolFormat, repairMessage, toolReminder as toolFormatReminder, stripToolCallBlocks } from '../services/toolFormat.js';
+import { repairMessage, toolReminder as toolFormatReminder, stripToolCallBlocks } from '../services/toolFormat.js';
 import { recordTimings } from '../services/llamaDashboard.js';
 import config from '../config.js';
 import { truncatePrevResult } from '../services/pipelineContext.js';
@@ -108,9 +107,11 @@ router.post('/:id/tasks', async (req, res) => {
     cancelReview(conv.id);
   });
 
-  // One tool-call syntax for the whole run (services/toolFormat.js), as in the chat loop.
-  const fmt = await refreshToolFormat();
-  const systemPrompt = getSystemPrompt({ applets: !!applets, precision: !!precision, cite: !!cite, session: conv.session || null, toolFormat: fmt });
+  // One model and one tool-call syntax for the whole run (services/models/), as in the chat loop:
+  // a backend switch mid-run cannot split the pipeline's steps across two models.
+  const model = clientFor();
+  const fmt = await model.refreshToolFormat();
+  const systemPrompt = getSystemPrompt({ applets: !!applets, precision: !!precision, cite: !!cite, session: conv.session || null, model, toolFormat: fmt });
   const taskRunResults = [];
   let prev = { result: null, files: [] }; // output from immediately preceding step
   let totalUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
@@ -153,7 +154,7 @@ router.post('/:id/tasks', async (req, res) => {
           res.write(`data: ${JSON.stringify({ subtask_start: { taskIndex: ti, subtaskIndex: si, total: task.subtasks.length, text: task.subtasks[si] } })}\n\n`);
 
           const result = await processOneStep(task.subtasks[si], prev, {
-            systemPrompt, fmt, slotId, abortController, autorun: !!autorun, cite: !!cite, retain: !!retain, conv, res,
+            systemPrompt, model, fmt, slotId, abortController, autorun: !!autorun, cite: !!cite, retain: !!retain, conv, res,
             stepLabel: `Subtask ${si + 1}/${task.subtasks.length} of Task ${ti + 1}`,
             allTasks: normalizedTasks, parentText: task.text,
             step: { task: ti, subtask: si },
@@ -205,7 +206,7 @@ router.post('/:id/tasks', async (req, res) => {
         res.write(`data: ${JSON.stringify({ task_start: { index: ti, total: normalizedTasks.length, text: task.text } })}\n\n`);
 
         const result = await processOneStep(task.text, prev, {
-          systemPrompt, fmt, slotId, abortController, autorun: !!autorun, cite: !!cite, retain: !!retain, conv, res,
+          systemPrompt, model, fmt, slotId, abortController, autorun: !!autorun, cite: !!cite, retain: !!retain, conv, res,
           stepLabel: `Task ${ti + 1}/${normalizedTasks.length}`,
           allTasks: normalizedTasks,
           step: { task: ti, subtask: null },
@@ -300,7 +301,7 @@ router.post('/:id/tasks', async (req, res) => {
 });
 
 // Process one task/subtask step with full tool loop
-async function processOneStep(taskText, prev, { systemPrompt, fmt = 'json', slotId, abortController, autorun, cite, retain = false, conv, res, stepLabel, allTasks, parentText = '', step = null }) {
+async function processOneStep(taskText, prev, { systemPrompt, model, fmt = 'json', slotId, abortController, autorun, cite, retain = false, conv, res, stepLabel, allTasks, parentText = '', step = null }) {
   const { result: prevResult } = prev;
   const savedFiles = [...prev.files];
   console.log(`[task-processor] ${stepLabel}: "${taskText.slice(0, 80)}" | prevResult: ${prevResult ? prevResult.length + ' chars' : 'none'} | savedFiles: ${savedFiles.length}`);
@@ -366,7 +367,7 @@ CRITICAL RULES:
 
   // streamRound — same pattern as conversations.js
   async function streamRound(messages, isToolRound = false) {
-    const { response, backend } = await streamChatCompletion(messages, {
+    const chunks = model.stream(messages, {
       slotId,
       signal: abortController.signal,
     });
@@ -378,7 +379,7 @@ CRITICAL RULES:
     let toolContentBuffer = '';
     let toolContentFlushed = false;
 
-    for await (const chunk of parseSSEChunks(response, backend)) {
+    for await (const chunk of chunks) {
       if (chunk.choices?.[0]?.finish_reason) finishReason = chunk.choices[0].finish_reason;
       const delta = chunk.choices?.[0]?.delta;
       if (delta?.reasoning_content) {
@@ -427,7 +428,7 @@ CRITICAL RULES:
   // Context budget — same wall as the chat loop (see conversations.js), with a sharper failure
   // mode: a step that runs out of room returns nothing, and its output IS the next step's only
   // context, so an unguarded overflow poisons everything downstream.
-  const ctxLimit = clientFor().contextLimit({ slotId });   // the model's window: llama slot n_ctx, Claude CLAUDE_MAX_CONTEXT
+  const ctxLimit = model.contextLimit({ slotId });   // the model's window: llama slot n_ctx, Claude CLAUDE_MAX_CONTEXT
   const CTX_WIND_DOWN = 0.8;
   let promptTokens = 0;
   let lastFinishReason = null;
@@ -436,13 +437,13 @@ CRITICAL RULES:
   try {
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
       // Out of headroom: trim the oldest tool results and make this round terminal.
-      promptTokens = await countPromptTokens(llmMessages);
+      promptTokens = await model.countTokens(llmMessages);
       if (!ctxWindDown && promptTokens > ctxLimit * CTX_WIND_DOWN) {
         ctxWindDown = true;
         // Pass 1 trims results older than the newest three; if the newest are what blew the budget
         // (one 428K-char tree, 2026-11-08) every result is cut to descending caps until the prompt
         // fits under 90% of the slot — otherwise llama-server answers 400 to the wind-down request.
-        const fit = await fitToolResultsToContext(llmMessages, { count: countPromptTokens, target: ctxLimit * 0.9, trimOld: trimOldToolResults });
+        const fit = await fitToolResultsToContext(llmMessages, { count: (m) => model.countTokens(m), target: ctxLimit * 0.9, trimOld: trimOldToolResults });
         const freed = fit.freed;
         promptTokens = fit.promptTokens;
         if (fit.passes) console.warn(`[task-processor] round ${round + 1}: newest tool results cut too (${fit.passes} pass(es)) to fit the context`);
@@ -469,6 +470,7 @@ CRITICAL RULES:
       const logRoute = (edge, reason = null) => void logRouteDecision({
         run: conv.id,
         loop: 'pipeline',
+        model,
         format: fmt,
         step,
         round,
@@ -544,7 +546,7 @@ CRITICAL RULES:
             return (toolCallSigCounts[sig] || 0) <= MAX_SAME_TOOL_REPEATS;
           });
           if (allowedCalls.length > 0) {
-            const context = buildToolContext(autorun, cite, conv, res);
+            const context = buildToolContext(autorun, cite, conv, res, model);
             const results = await Promise.all(allowedCalls.map(tc => executeTool(tc.name, tc.arguments, context)));
             for (let i = 0; i < allowedCalls.length; i++) {
               toolUses.push({ name: allowedCalls[i].name, result: results[i] });
@@ -569,7 +571,7 @@ CRITICAL RULES:
         logRoute('tools');
         repairRounds = 0;
         // Execute tools
-        const context = buildToolContext(autorun, cite, conv, res);
+        const context = buildToolContext(autorun, cite, conv, res, model);
         const results = await Promise.all(toolCallsFound.map(tc => executeTool(tc.name, tc.arguments, context)));
 
         // Mirrors conversations.js:453-456 — tracked for route logging, not acted on here
@@ -623,7 +625,7 @@ CRITICAL RULES:
     // Force answer if loop exhausted
     if (!finalContent) {
       llmMessages.push({ role: 'user', content: forcedAnswerPrompt });
-      promptTokens = await countPromptTokens(llmMessages);
+      promptTokens = await model.countTokens(llmMessages);
       const forced = await streamRound(llmMessages, true);
       if (forced.usage) lastUsage = forced.usage;
       lastFinishReason = forced.finishReason;
@@ -643,7 +645,6 @@ CRITICAL RULES:
     // this output as fact, so mark the seam rather than passing a sentence that just stops.
     if (finalContent && lastFinishReason === 'length') {
       // The cap and its setting are the model's own (llama: LLAMA_MAX_COMPLETION_TOKENS, Claude: CLAUDE_MAX_TOKENS).
-      const model = clientFor();
       if (model.hitCompletionCap(lastUsage)) {
         console.warn(`[task-processor] ${stepLabel}: output truncated at the per-answer cap (${lastUsage.completion_tokens} generated, ${model.maxCompletionTokensSetting}=${model.maxCompletionTokens})`);
         finalContent += `\n\n---\n⚠ **Step output cut off at the per-answer limit** (${lastUsage.completion_tokens} tokens generated, cap ${model.maxCompletionTokens}). Anything the step had left to say is missing from this output.`;
@@ -695,9 +696,10 @@ CRITICAL RULES:
   }
 }
 
-function buildToolContext(autorun, cite, conv, res) {
+function buildToolContext(autorun, cite, conv, res, model) {
   return {
     conversationId: conv.id,
+    model,   // the run's model (mail's picture action asks it whether it sees images)
     session: conv.session || null,
     autorun,
     cite,

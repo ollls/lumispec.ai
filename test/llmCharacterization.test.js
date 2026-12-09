@@ -1,4 +1,4 @@
-// Phase 0 of the ModelClient migration (modelclient.md): today's behaviour of services/llm.js,
+// Phase 0 of the ModelClient migration (modelclient.md): the behaviour of the old services/llm.js (retired in phase 6),
 // pinned before it moves into services/models/. Every later phase must keep this file passing
 // unchanged — request bodies, URLs, headers, chunk sequences, token counts, caches and error
 // wording. fetch is stubbed: nothing leaves the machine.
@@ -10,9 +10,9 @@ import assert from 'node:assert/strict';
 import config from '../src/config.js';
 import {
   streamChatCompletion, collectChatCompletion, parseSSEChunks, countPromptTokens,
-  modelSeesImages, describeLlamaFetchError, hitCompletionCap,
-} from '../src/services/llm.js';
-import { toolFormat, _resetToolFormatForTests } from '../src/services/toolFormat.js';
+  modelSeesImages, toolFormat, _resetToolFormatForTests,
+} from './helpers/selectedModel.js';
+import { describeLlamaFetchError } from '../src/services/models/llama.js';
 
 const saved = {
   fetch: globalThis.fetch,
@@ -427,13 +427,4 @@ test('describeLlamaFetchError: each code in words; aborts and other errors pass 
   const other = new Error('boom');
   assert.equal(describeLlamaFetchError(other, base), other);
   assert.equal(describeLlamaFetchError(null, base), null);
-});
-
-// The loops use client.hitCompletionCap() (test/modelClient.test.js); the free function keeps its
-// llama default until phase 6 retires it.
-test('hitCompletionCap (free function): default cap is LLAMA_MAX_COMPLETION_TOKENS, for every backend', () => {
-  config.llama.maxCompletionTokens = 100;
-  config.llm.backend = 'claude';
-  assert.equal(hitCompletionCap({ completion_tokens: 100 }), true);
-  assert.equal(hitCompletionCap({ completion_tokens: 99 }), false);
 });
