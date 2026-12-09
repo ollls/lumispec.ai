@@ -63,3 +63,12 @@ test('scoped and unscoped calls at the same time each get their own answer', asy
   assert.match(JSON.parse(scoped).error, /Agent "researcher" cannot use/);
   assert.match(JSON.parse(plain).error, /^Unknown tool: mail/);
 });
+
+test('a null scope means no limit; an empty scope means no tools', async () => {
+  // null / missing = the chat loop and the pipeline: executeTool() as before.
+  const open = JSON.parse(await executeTool('run_python', {}, { allowedTools: null, agent: 'x' }));
+  assert.match(open.error, /^Unknown tool: run_python\. Available tools: /);
+  // An empty Set is an agent with no tools: it may run nothing.
+  const none = JSON.parse(await executeTool('run_python', {}, { allowedTools: new Set(), agent: 'writer' }));
+  assert.match(none.error, /Agent "writer" cannot use the tool "run_python"\. Its tools: none\./);
+});
