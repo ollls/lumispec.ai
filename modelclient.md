@@ -17,7 +17,7 @@ never checks a backend name.
 class ModelClient {                       // abstract
   kind                                    // 'llama' | 'claude' | 'openai'
   label                                   // "llama.cpp · Qwen4-35B-A3B", "Claude · claude-sonnet-5-5"
-  remote                                  // true when prompts leave the machine (card notes)
+  remote                                  // true when prompts leave the machine (used by dataNote())
   async stream(messages, { slotId, signal })   // → async iterator of normalized chunks
   async complete(messages, { slotId, signal, maxTokens, temperature })  // → { content, usage }
   async countTokens(messages)             // → prompt size in tokens
@@ -27,6 +27,8 @@ class ModelClient {                       // abstract
   configured()                            // → boolean (keys / URL present)
   async ping()                            // → boolean (reachable now)
   promptRules()                           // → extra Tool rules lines for this type ('' for most)
+  dataNote()                              // → '' local; ' · sent to Anthropic with each request' etc.
+  async serverInfo()                      // → the Llama Dashboard's server data; null for hosted APIs
 }
 class LlamaClient extends ModelClient {}  // llama-server, one per URL
 class ClaudeClient extends ModelClient {} // Anthropic Messages API, one per model
@@ -38,6 +40,33 @@ clientFor(target)   // target { kind, model?, url? }; none = the model the user 
 The token-counting point that started this (user, 2026-12-09): one way to count prompt tokens
 for every model; where counting has to be model-specific, it lives in that model type's
 `countTokens()`, not in an `if` inside a shared function.
+
+## Rule: never ask which model it is — call the method
+
+Decided 2026-12-09 (user). After the migration **no code outside `services/models/` asks what
+kind of model it is talking to** and branches on the answer. Every difference between model
+types is a method of the client, and the caller calls it:
+
+```js
+// never
+if (client.kind === 'claude') rules += INVOKE_RULE;
+if (config.llm.backend !== 'llama') return estimate;
+
+// always
+rules += client.promptRules();
+return client.countTokens(messages);
+```
+
+- `kind` and `label` exist for **display and logging only** (route log, Obsidian note, the
+  backend switch's list). They are never compared.
+- `config.llm.backend` is read in exactly two places: `clientFor()` (which client is selected)
+  and the switch route that sets it.
+- A new model type is added by writing a subclass. If adding it would need an `if` anywhere
+  else, the missing piece is a method on `ModelClient`.
+- **Enforced by a test** (phase 3 on): `test/modelClientRule.test.js` scans `src/` outside
+  `services/models/` for `config.llm.backend` (except `clientFor()` and the switch route) and
+  for comparisons with a kind name (`=== 'claude'`, `'llama'`, `'openai'`, `kind ===`,
+  `backend ===`) and fails, naming the file and line.
 
 ## Where model-specific knowledge lives today
 
@@ -156,18 +185,22 @@ Characterization tests that later phases must keep passing, with `fetch` stubbed
 | Today | After |
 |---|---|
 | `tools/index.js:1026` `config.llm.backend === 'claude'` → `<invoke>` rule | `client.promptRules()` |
-| `plugin-memory.js:159`, `plugin-mail.js:808` "sent to Anthropic" | `client.remote` + `client.label` |
-| `routeLog.js:150` `backend` | `client.kind` (+ `model`), per round — agent rounds logged under their own model |
+| `plugin-memory.js:159`, `plugin-mail.js:808` "sent to Anthropic" | `client.dataNote()` |
+| `routeLog.js:150` `backend` | `client.kind` (+ `model`) written as data, per round — agent rounds logged under their own model |
 | `obsidian.js:441` model name | `client.label` |
-| `llamaDashboard.js` `backend` | `clientFor().kind`; the dashboard stays llama-specific |
+| `llamaDashboard.js` `backend` | `clientFor().serverInfo()`: null → the panel shows what it shows today for a non-llama backend |
+| `public/js/llama-dashboard.js:249` `d.backend !== 'llama'` | the server sends `serverInfo` or `null`; the page tests for the data, not a kind name |
 
 `getSystemPrompt()` takes the client (default: selected) for `toolFormat` and `promptRules`,
 so an agent's prompt is built for its own model.
 
+This phase ends with the rule's test (see "Rule: never ask which model it is") passing.
+
 ### Phase 4 — health route and the backend switch
 
 - `LLM_BACKENDS` / `pingBackend()` in `routes/health.js` → `client.configured()`,
-  `client.ping()`, `client.label`, over a list of the client kinds.
+  `client.ping()`, `client.label`, over the registered clients (`allClients()`), so the
+  `if (id === 'claude')` in `pingBackend()` goes away.
 - `POST /api/health/llm` still sets `config.llm.backend`; `clientFor()` follows it.
 
 ### Phase 5 — `OpenAIClient` (the OpenAI work proper)
@@ -204,6 +237,8 @@ retired once nothing uses them.
   missing usage line, the speed label at 0). Live check per phase: a chat turn with tools on
   llama and on Claude, a pipeline run, a title generation.
 - **Runtime switch.** A client cached at import time would ignore the backend switch.
+- **The rule eroding.** A quick `if (kind === …)` is always the shortest fix; the rule's test
+  is what keeps it from coming back.
 - **Two llama-servers later.** The dashboard, the slot panel and slot pinning assume one;
   per-URL clients make a second server possible for agents, not visible on the dashboard.
 
