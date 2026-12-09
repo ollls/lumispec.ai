@@ -1,6 +1,6 @@
 # ModelClient — migration plan
 
-Status: **next piece of work, not started.** Decided 2026-12-09 (user): the Agents work is
+Status: **in progress** — phase 0 done 2026-12-09, phase 1 next. Decided 2026-12-09 (user): the Agents work is
 paused after its step 1, and ModelClient is built **now, before Agents resumes** — not with the
 OpenAI work as first planned — and with **no compromises**: abstract the model away as far as
 it goes, so that when Agents resumes the client is everywhere and the agent loop is written on
@@ -10,8 +10,7 @@ this plan, phase 6 included, is in scope now.
 ## Start here (new session)
 
 - **Branch:** `dev2` (Agents step 1 and the `target` parameter are there; ModelClient replaces
-  the latter). `dev` = the next minor release, untouched by this work. See the open questions
-  below for whether ModelClient gets its own branch.
+  the latter). `dev` = the next minor release, untouched by this work. ModelClient work goes on `dev2` too (decided, below).
 - **What exists now** (commit `2d4348e`): `services/llm.js` has `resolveTarget(target)` and an
   optional `target` (`{ kind: 'llama' | 'claude', model? }`) on `streamChatCompletion`,
   `collectChatCompletion`, `countPromptTokens`, `modelSeesImages`; `toolFormat(target)` in
@@ -21,7 +20,7 @@ this plan, phase 6 included, is in scope now.
   `context.allowedTools` check in `executeTool()`. Model-independent; ModelClient does not touch it.
 - **Rule:** "never ask which model it is — call the method" (below). It is the point of the
   whole migration.
-- **Tests:** `npm test` — 431 passing at the start. No server or llama needed.
+- **Tests:** `npm test` — 431 passing at the start, 459 after phase 0. No server or llama needed.
 - **Live checks** need the app (`npm run dev`, port 3000) and llama-server (port 8080, currently
   Qwen4-35B-A3B, tool format `xml`). Claude needs `CLAUDE_API_KEY` in `.env`; the backend is
   switched at runtime with `POST /api/health/llm { backend }`.
@@ -30,17 +29,13 @@ this plan, phase 6 included, is in scope now.
   90 s. The app is unreachable for that time after each edit — not a crash.
 - **Work method:** one phase per commit, `npm test` green, a live check per phase (see Risks).
 
-### Open questions to settle at the start
+### Decisions taken at the start (2026-12-09)
 
-1. **`routes/taskProcessor.js`.** It was kept 100% untouched *for the Agents work* (so it can be
-   removed one day without untangling agents). "No compromises" means every caller holds a
-   client and the free functions are retired (phase 6), which needs a few lines changed in
-   `taskProcessor.js` (its `streamChatCompletion` / `parseSSEChunks` / `countPromptTokens` /
-   `refreshToolFormat` / `getSlotContextSize` calls → client methods). Ask the user to confirm
-   that the isolation rule does not cover this migration. If it does, the free functions stay as
-   delegates for that one file.
-2. **Branch.** Continue on `dev2`, or a new branch from `dev2` (e.g. `modelclient`) so it can be
-   reviewed or merged apart from Agents. Note Agents step 1 is already on `dev2` underneath.
+1. **`routes/taskProcessor.js` is migrated like every other caller.** Its no-touch rule covered
+   only the Agents work, not this migration (user, 2026-12-09). Phase 6 moves its calls onto the
+   client and the free functions are retired with no delegate kept for it.
+2. **Branch: `dev2`.** Agents step 1 there is non-intrusive (an optional scope that can be null),
+   so nothing on it gets in the way of this work or of rolling it back.
 
 ## Goal
 
@@ -139,7 +134,7 @@ return client.countTokens(messages);
 | Caller | Uses |
 |---|---|
 | `routes/conversations.js` (chat loop, compact, refine, decompose) | `streamChatCompletion`, `parseSSEChunks`, `collectChatCompletion` ×3, `countPromptTokens` ×2 (+ as `fitToolResultsToContext`'s `count`), `hitCompletionCap`, `refreshToolFormat`, `getSlotContextSize`, `recordTimings` |
-| `routes/taskProcessor.js` | the same set for the pipeline (**not to be edited for Agents**; this migration may touch it only through the free functions, which keep their signatures) |
+| `routes/taskProcessor.js` | the same set for the pipeline (not edited for Agents; this migration moves it onto the client in phase 6, decided 2026-12-09) |
 | `routes/prompts.js`, `sessions.js`, `tasks.js`, `compacts.js`, `templates.js` (`templateReview`) | `collectChatCompletion` (titles, review) |
 | `tools/plugin-books.js`, `plugin-wiki.js` | `collectChatCompletion` (index entries) |
 | `tools/plugin-mail.js` | `modelSeesImages` (injected as `deps.modelSeesImages` in tests) |
@@ -166,7 +161,17 @@ Tests touching these: `test/llmTarget.test.js`, `test/toolFormat.test.js`,
 
 ## Phases
 
-### Phase 0 — pin today's behaviour (tests only)
+### Phase 0 — pin today's behaviour (tests only) — **done 2026-12-09**
+
+Done as `test/llmCharacterization.test.js` (24 tests) and `test/systemPromptSnapshot.test.js`
+(base system prompt for llama·json, llama·xml, claude·json, byte for byte, in
+`test/fixtures/system-prompt/`; `UPDATE_SNAPSHOTS=1` rewrites them). 459 tests passing.
+Pins marked "quirk" record behaviour that is not intended and that a later phase may change
+on purpose, editing the pin in the same commit: Claude network errors are not reworded,
+Claude `collect` ignores `temperature`, the Claude stream parser drops a last event with no
+blank line after it, and `hitCompletionCap()` uses the llama cap for every backend.
+
+Planned scope:
 
 Characterization tests that later phases must keep passing, with `fetch` stubbed:
 - the exact request body and URL each function sends, per kind (stream and collect; slot,
@@ -261,7 +266,7 @@ retired once nothing uses them.
   Its tests pass a fake object with the same methods.
 - **First the simple callers**: titles, compact, refine, decompose, Books, wiki, template
   review → `clientFor().complete(...)`.
-- **Then the loops**: the chat loop, then the pipeline (see open question 1).
+- **Then the loops**: the chat loop, then the pipeline (`taskProcessor.js` included, decided 2026-12-09).
 - **Retire** `streamChatCompletion`, `collectChatCompletion`, `countPromptTokens`,
   `modelSeesImages`, `parseSSEChunks`, `resolveTarget` when `grep` finds no caller.
 
