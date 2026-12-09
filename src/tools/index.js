@@ -967,6 +967,26 @@ export function getDatetimeStamp(now = new Date()) {
 // `session` is the conversation's session color (null when unknown); only promptTail hooks read it.
 // `model`: the client the prompt is for (default: the selected model). Its tool-call format and its
 // own Tool rules shape the text, so an agent's prompt is built for the agent's model.
+// One "Available tools" line. Continuation lines are indented so a description's own "- " bullets
+// nest under its tool. Flush, run_python's "Output rules" list ran straight into "- mail: …", and on
+// 2026-12-09 the model read mail as a fifth rule, declared it unavailable and spent 8 rounds on no-ops.
+const toolLine = (name, t) => `- ${name}: ${t.description.replace(/\n(?=.)/g, '\n  ')}`;
+
+/**
+ * The "Available tools" lines for some tools only — an agent's (services/agentLoop.js) — in the
+ * chat prompt's format. → { lines, missing }: `missing` = names not registered or switched off now
+ * (their plugin is off), which the agent cannot use this run.
+ */
+export function describeTools(names = []) {
+  const lines = [], missing = [];
+  for (const name of names) {
+    const t = tools[name];
+    if (t && !disabledTools.has(name)) lines.push(toolLine(name, t));
+    else missing.push(name);
+  }
+  return { lines: lines.join('\n'), missing };
+}
+
 export function getSystemPrompt({ applets = false, precision = false, cite = false, session = null, model = clientFor(), toolFormat: fmt = model.toolFormat() } = {}) {
   const exclusive = exclusiveGroup();
   const offeredGroups = Object.entries(toolGroups)
@@ -974,10 +994,7 @@ export function getSystemPrompt({ applets = false, precision = false, cite = fal
     .map(([, g]) => g);
   const toolList = Object.entries(tools)
     .filter(([name]) => !disabledTools.has(name) && toolOffered(name, exclusive))
-    // Continuation lines are indented so a description's own "- " bullets nest under its tool.
-    // Flush, run_python's "Output rules" list ran straight into "- mail: …", and on 2026-12-09
-    // the model read mail as a fifth rule, declared it unavailable and spent 8 rounds on no-ops.
-    .map(([name, t]) => `- ${name}: ${t.description.replace(/\n(?=.)/g, '\n  ')}`)
+    .map(([name, t]) => toolLine(name, t))
     .join('\n');
 
   // The timestamp itself is NOT rendered here — see getDatetimeStamp(). The system prompt is the

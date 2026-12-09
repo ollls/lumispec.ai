@@ -1,18 +1,18 @@
-# Agents — design discussion (2026-12-08, paused, to be continued)
+# Agents — design discussion (2026-12-08, resumed 2026-12-09)
 
-Status (2026-12-09): **paused after step 1.** The ModelClient migration (`modelclient.md`) is
-done first; Agents resumes once the model client is used everywhere. See "Build plan" at the
-end for what is built and the revised steps.
+Status (2026-12-09): **steps 1–3 built.** The ModelClient migration (`modelclient.md`) is done
+(phases 0–4, 6); Agents resumed with step 3, the engine (`services/agentLoop.js`). Next: step 4,
+the agent store. See "Build plan" at the end.
 
 The sections below are the discussion in the order it happened; later decisions override
 earlier ones (marked *Superseded*). **Current state in short:**
 
 - Agent = a delegate: to the main chat one tool, `agent { name, task }`; inside, its own
   tool loop, prompt, context and allowed tools. Result = its final text, capped.
-- Engine: new `src/services/agentLoop.js`, written fresh (may copy logic from
+- Engine: `src/services/agentLoop.js` (built 2026-12-09), written fresh (copies logic from
   `processOneStep`, imports nothing from `routes/`). `taskProcessor.js` and the chat loop
-  in `conversations.js` are **not touched**. Model per agent through an optional `target` on
-  the existing `services/llm.js` functions (no separate client; see Decision 2026-12-09).
+  in `conversations.js` are **not touched**. Model per agent: `clientFor(agent.target)`; the
+  agent's tools get that client as `context.model`.
 - Isolation: allowed tools enforced in `executeTool()` (`tools/index.js`) from
   `context.allowedTools`, set by the agent loop on the context it builds (no shared
   storage; see "Decision 2026-12-09: the allow-list travels in `context`");
@@ -632,14 +632,34 @@ Done on `dev2`:
    ModelClient**: the migration turns `target` into `clientFor(target)` and retires the free
    functions.
 
-Paused here. **Next: the ModelClient migration** (`modelclient.md`), everything but the OpenAI
-subclass, with the rule "never ask which model it is — call the method".
+Then the ModelClient migration (`modelclient.md`, phases 0–4 and 6, done 2026-12-09).
 
-When Agents resumes (steps renumbered from the earlier plan):
-3. **`services/agentLoop.js`** written on the client: `model = clientFor(agent.target)`;
-   `model.stream / countTokens / contextLimit / toolFormat / promptRules` — no backend checks,
-   no `target` plumbing. Tool context built with `allowedTools` (a Set, empty for no tools) and
-   `agent`. No-tools path = a single completion. Tests with a fake client object.
+3. **`services/agentLoop.js`** (done 2026-12-09) — `runAgent(agent, task, { context, model,
+   signal, onEvent, slotId })` → `{ text, truncated, toolUses, rounds, ended, usage,
+   promptTokens, contextLimit, missing, error? }`; never throws (errors and Stop come back as
+   `ended: 'error' | 'aborted'`). Built on the client only: `refreshToolFormat`, `promptRules`,
+   `contextLimit`, `countTokens`, `stream`, `hitCompletionCap` — no backend checks
+   (`modelClientRule.test.js` scans it). Agent prompt = its own text + "your answer goes back to
+   another assistant" + — only with tools — the call format, its tools (`describeTools()` in
+   `tools/index.js`, the chat prompt's line format) and the tool rules; no date (the stamp rides on
+   the task). Limits as the pipeline (4 parallel calls, 3 identical repeats, 3 repairs, wind-down at
+   80% with result trimming) but `maxRounds` default 8 (1–20) and `resultChars` default 8,000
+   (500–40,000). The tool context carries the caller's `conversationId`, `session`, `autorun`,
+   `cite`, `confirmFn` (approvals reach the user), plus `model` (the agent's client),
+   `allowedTools` and `agent`. `agent` is dropped from any allow-list (no nesting). A listed tool
+   whose plugin is off is reported in `missing`; with none left the agent runs as a no-tools one.
+   Route log `loop: 'agent'`, `step` = the agent's name.
+   **Slots** (any layout): the agent names no slot (`slotId: null`) — llama-server picks a free one
+   or queues — and budgets against `contextLimit({ slotId: null })`, the smallest window on offer,
+   so the wind-down fires before whichever slot it lands on. Naming the chat's slot would be wrong
+   on a multi-slot server; a slot of its own cannot be reserved (slots belong to conversations and
+   may be pinned). Several agents in one round run side by side and queue on fewer slots.
+   Measured on the one-slot 128K server (Qwen4-35B-A3B, XML calls): a ~6.7K-token chat prompt in
+   slot 0, then an agent with `current_datetime` + `llm_status` (both in one round, answered in 2
+   rounds, 22 s) and a no-tools translator, then the chat prompt again: **4 of 6,739 tokens
+   re-processed** — llama-server restored the chat from its prompt cache. Not yet measured: a
+   multi-slot layout, and a chat prompt beyond the prompt-cache limit (8 GB by default).
+   Tests: `test/agentLoop.test.js` (fake client, fake executor).
 4. **Agent store** — `data/agents/<id>.md` (frontmatter `name`, `description`, `tools`,
    `enabled`, `maxRounds`, `resultChars`, `model`: `main` | `local` | `claude`); first agents: the
    researcher (`web_search`, `web_fetch`) and a no-tools agent on another model.
@@ -647,7 +667,7 @@ When Agents resumes (steps renumbered from the earlier plan):
    approvals forwarded (Autorun never bypasses), the agent's tool uses shown under the call
    and stored on the message, no nesting. Off by default.
 6. **Agents panel** — top-bar icon next to the Llama Dashboard chip, list + editor with a model
-   choice per agent (`client.dataNote()` next to a remote one).
+   choice per agent ("sent to Anthropic" from the client's `dataRecipient` next to a remote one).
 7. Later: agents calling agents (review the allow-list approach first, see above), a batch tool
    (same), "create an agent" from chat.
 

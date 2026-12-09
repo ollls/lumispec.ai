@@ -1,0 +1,194 @@
+// Agents step 3: services/agentLoop.js with a fake model client and a fake executeTool —
+// no llama-server, no network, no tool registry needed beyond describe().
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  runAgent, normalizeAgent, buildAgentPrompt, finishAgentText, agentToolResultText,
+  AGENT_DEFAULTS, MAX_AGENT_ROUNDS,
+} from '../src/services/agentLoop.js';
+
+/** A client that answers each round with the next scripted reply and records what it was sent. */
+function fakeClient(replies, { limit = 64000, tokens = () => 1000, rules = [], format = 'json' } = {}) {
+  const sent = [];
+  const opts = [];
+  return {
+    kind: 'fake', model: 'fake-1', sent, opts,
+    maxCompletionTokens: 100, maxCompletionTokensSetting: 'FAKE_MAX',
+    async refreshToolFormat() { return format; },
+    promptRules() { return rules; },
+    contextLimit({ slotId } = {}) { opts.push({ contextLimitSlot: slotId }); return limit; },
+    async countTokens(messages) { return tokens(messages); },
+    hitCompletionCap(u) { return (u?.completion_tokens ?? 0) >= 100; },
+    async *stream(messages, o) {
+      sent.push(messages.map(m => ({ ...m })));
+      opts.push({ streamSlot: o.slotId, signal: o.signal });
+      const r = replies.shift();
+      if (r instanceof Error) throw r;
+      const { content = '', reasoning = '', finish = 'stop', completion = 10 } = typeof r === 'string' ? { content: r } : r || {};
+      if (reasoning) yield { choices: [{ delta: { reasoning_content: reasoning } }] };
+      yield { choices: [{ delta: { content } }] };
+      yield { choices: [{ finish_reason: finish, delta: {} }], usage: { prompt_tokens: 5, completion_tokens: completion } };
+    },
+  };
+}
+
+const describe = (names) => ({ lines: names.map(n => `- ${n}: does ${n}`).join('\n'), missing: [] });
+const call = (name, args) => `<tool_call>{"name": "${name}", "arguments": ${JSON.stringify(args)}}</tool_call>`;
+const noLog = () => {};
+const base = { log: noLog, describe };
+
+test('normalizeAgent clamps limits, dedupes tools and never lists the agent tool', () => {
+  const a = normalizeAgent({ name: ' r ', tools: ['web_search', 'web_search', 'agent', ' web_fetch ', ''], maxRounds: 99, resultChars: 3 });
+  assert.equal(a.name, 'r');
+  assert.deepEqual(a.tools, ['web_search', 'web_fetch']);
+  assert.equal(a.maxRounds, MAX_AGENT_ROUNDS);
+  assert.equal(a.resultChars, 500);
+  const d = normalizeAgent({});
+  assert.equal(d.maxRounds, AGENT_DEFAULTS.maxRounds);
+  assert.equal(d.resultChars, AGENT_DEFAULTS.resultChars);
+  assert.deepEqual(d.tools, []);
+});
+
+test('a no-tools agent gets no tool section; with tools, only its own tools and the model\'s rules', () => {
+  const bare = buildAgentPrompt(normalizeAgent({ name: 'x', prompt: 'Translate.' }), { describe });
+  assert.match(bare.prompt, /^Translate\./);
+  assert.doesNotMatch(bare.prompt, /tool_call|Available tools/);
+  const withTools = buildAgentPrompt(normalizeAgent({ name: 'r', prompt: 'Research.', tools: ['web_search'] }),
+    { describe, model: { promptRules: () => ['no invoke'] } });
+  assert.match(withTools.prompt, /Available tools:\n- web_search: does web_search\n/);
+  assert.match(withTools.prompt, /- no invoke/);
+  assert.match(withTools.prompt, /## FINAL REMINDER/);
+  assert.doesNotMatch(withTools.prompt, /\[Now:/, 'the date rides on the task, not the prompt');
+});
+
+test('tools whose plugin is off are reported as missing', () => {
+  const out = buildAgentPrompt(normalizeAgent({ tools: ['a', 'b'] }), { describe: () => ({ lines: '', missing: ['a', 'b'] }) });
+  assert.deepEqual(out.missing, ['a', 'b']);
+  assert.match(out.prompt, /no tools available right now/);
+});
+
+test('no-tools agent: one completion, task stamped, no tool execution', async () => {
+  const model = fakeClient(['Bonjour.']);
+  let executed = 0;
+  const r = await runAgent({ name: 'fr', prompt: 'Translate to French.' }, 'Hello.', {
+    model, execute: async () => { executed++; return '{}'; }, ...base, now: () => new Date('2026-12-09T12:00:00Z'),
+  });
+  assert.equal(r.text, 'Bonjour.');
+  assert.equal(r.ended, 'no-tools');
+  assert.equal(r.rounds, 1);
+  assert.equal(executed, 0);
+  const [sys, user] = model.sent[0];
+  assert.equal(sys.role, 'system');
+  assert.match(user.content, /^Hello\.\n\n\[Now:/);
+});
+
+test('tool loop: calls run with the agent\'s allow-list and model on the context, then it answers', async () => {
+  const model = fakeClient([call('web_search', { query: 'x' }), 'Found it: 42.']);
+  const seen = [];
+  const events = [];
+  const confirmFn = async () => true;
+  const r = await runAgent({ name: 'researcher', tools: ['web_search'] }, 'Find x.', {
+    model, ...base, onEvent: e => events.push(e.type),
+    context: { conversationId: 'c1', session: 'blue', autorun: true, confirmFn },
+    execute: async (name, args, ctx) => { seen.push({ name, args, ctx }); return JSON.stringify({ results: ['x=42'] }); },
+  });
+  assert.equal(r.text, 'Found it: 42.');
+  assert.equal(r.ended, 'answer');
+  assert.equal(r.toolUses.length, 1);
+  assert.deepEqual(seen[0].args, { query: 'x' });
+  const ctx = seen[0].ctx;
+  assert.deepEqual([...ctx.allowedTools], ['web_search']);
+  assert.equal(ctx.agent, 'researcher');
+  assert.equal(ctx.model, model, 'the agent\'s tools see the agent\'s model, not the chat\'s');
+  assert.equal(ctx.conversationId, 'c1');
+  assert.equal(ctx.confirmFn, confirmFn, 'approvals reach the user through the caller');
+  assert.ok(events.includes('tool_use'));
+  const second = model.sent[1];
+  assert.match(second.at(-1).content, /Tool "web_search" result: .*x=42/);
+  assert.match(second.at(-1).content, /Rounds left: 7\./);
+});
+
+test('slots: the agent names no slot by default and budgets against the smallest window', async () => {
+  const model = fakeClient(['ok']);
+  await runAgent({ name: 'a' }, 't', { model, ...base });
+  assert.deepEqual(model.opts.filter(o => 'contextLimitSlot' in o), [{ contextLimitSlot: null }]);
+  assert.equal(model.opts.find(o => 'streamSlot' in o).streamSlot, null);
+  const pinned = fakeClient(['ok']);
+  await runAgent({ name: 'a' }, 't', { model: pinned, ...base, slotId: 2 });
+  assert.equal(pinned.opts.find(o => 'streamSlot' in o).streamSlot, 2);
+});
+
+test('round limit: the last round is forced to answer without tools', async () => {
+  const model = fakeClient([call('t', { n: 1 }), call('t', { n: 2 }), 'Summary.']);
+  const r = await runAgent({ name: 'a', tools: ['t'], maxRounds: 2 }, 'go', { model, ...base, execute: async () => '{"ok":true}' });
+  assert.equal(r.ended, 'rounds');
+  assert.equal(r.text, 'Summary.');
+  assert.match(model.sent[2].at(-1).content, /used all your tool rounds/);
+});
+
+test('identical calls are cut off after three repeats', async () => {
+  const same = call('t', { q: 1 });
+  const model = fakeClient([same, same, same, same, 'Done anyway.']);
+  const r = await runAgent({ name: 'a', tools: ['t'] }, 'go', { model, ...base, execute: async () => '{"ok":true}' });
+  assert.equal(r.ended, 'repeat-limit');
+  assert.equal(r.toolUses.length, 3);
+  assert.equal(r.text, 'Done anyway.');
+});
+
+test('unreadable calls get repair messages, then the agent must answer', async () => {
+  const bad = '<tool_call>{not json</tool_call>';
+  const model = fakeClient([bad, bad, bad, bad, 'Could not search.']);
+  const r = await runAgent({ name: 'a', tools: ['t'] }, 'go', { model, ...base, execute: async () => '{}' });
+  assert.equal(r.ended, 'repair-limit');
+  assert.equal(r.text, 'Could not search.');
+  assert.match(model.sent.at(-1).at(-1).content, /could not be read and never ran/);
+});
+
+test('context wind-down: past 80% the round is terminal and its tool calls do not run', async () => {
+  const model = fakeClient([call('t', { a: 1 }), call('t', { a: 2 })], { limit: 1000, tokens: (m) => (m.length > 2 ? 900 : 100) });
+  let ran = 0;
+  const r = await runAgent({ name: 'a', tools: ['t'] }, 'go', { model, ...base, execute: async () => { ran++; return '{"big":"x"}'; } });
+  assert.equal(r.ended, 'ctx-budget');
+  assert.equal(ran, 1);
+  assert.match(model.sent[1].at(-1).content, /CONTEXT LIMIT REACHED/);
+  assert.equal(r.error, 'The agent returned no answer.', 'a tool call as the last word is no answer');
+});
+
+test('the answer is capped at resultChars and says so', async () => {
+  const model = fakeClient(['x'.repeat(2000)]);
+  const r = await runAgent({ name: 'a', resultChars: 600 }, 't', { model, ...base });
+  assert.equal(r.truncated, true);
+  assert.match(r.text, /cut at 600 of 2000 characters/);
+});
+
+test('a cut-off answer names the model\'s own limit', async () => {
+  const model = fakeClient([{ content: 'partial', finish: 'length', completion: 100 }]);
+  const r = await runAgent({ name: 'a' }, 't', { model, ...base });
+  assert.match(r.text, /per-answer limit \(FAKE_MAX\)/);
+});
+
+test('when every listed tool is off, the agent runs once without tools', async () => {
+  const model = fakeClient(['From memory: 42.']);
+  const r = await runAgent({ name: 'a', tools: ['web_search'] }, 't', { model, log: noLog, describe: () => ({ lines: '', missing: ['web_search'] }) });
+  assert.equal(r.ended, 'no-tools');
+  assert.deepEqual(r.missing, ['web_search']);
+  assert.match(model.sent[0][0].content, /no tools available right now/);
+});
+
+test('errors and Stop come back as results, never as throws', async () => {
+  const boom = await runAgent({ name: 'a' }, 't', { model: fakeClient([new Error('llama-server is not reachable')]), ...base });
+  assert.equal(boom.ended, 'error');
+  assert.match(boom.error, /not reachable/);
+  const abort = Object.assign(new Error('aborted'), { name: 'AbortError' });
+  const stopped = await runAgent({ name: 'a' }, 't', { model: fakeClient([abort]), ...base });
+  assert.equal(stopped.ended, 'aborted');
+});
+
+test('tool results: errors are flagged, page-only keys never reach the model', () => {
+  assert.match(agentToolResultText('t', '{"error":"nope"}'), /TOOL ERROR — "t" FAILED: nope/);
+  const txt = agentToolResultText('t', JSON.stringify({ a: 1, _diff: 'xxx', _images: [1, 2], _markdown: '| t |' }));
+  assert.doesNotMatch(txt, /xxx/);
+  assert.match(txt, /\| t \|/);
+  assert.match(txt, /"imageCount":2/);
+  assert.equal(finishAgentText('<think>hm</think> Hi <tool_call>{"name":"x","arguments":{}}</tool_call>', 100).text, 'Hi');
+});

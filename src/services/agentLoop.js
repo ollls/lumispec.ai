@@ -1,0 +1,342 @@
+/**
+ * Agents, step 3 (AGENTS.MD): the engine that runs ONE agent on one task and returns its answer.
+ *
+ * An agent is a delegate: its own prompt, its own tools (an allow-list, enforced by executeTool()
+ * through `context.allowedTools`), its own model (`clientFor(agent.target)`), its own context that
+ * starts empty but for the task. The caller (step 5's `agent` tool) gets back its final text.
+ *
+ * Isolation (decided 2026-12-08): this file imports nothing from routes/. The chat loop
+ * (routes/conversations.js) and the pipeline (routes/taskProcessor.js) are not touched; the round
+ * logic below follows processOneStep() — same limits, same wind-down, same repairs — on purpose,
+ * as a copy, so the feature can be removed by deleting files.
+ *
+ * Model: everything model-specific is a method of the client (never `if (kind === …)`).
+ *
+ * Slots — must be correct on every llama-server layout (one slot, a shared pool, slots with a
+ * window each, another server):
+ * - An agent names NO slot by default (`slotId: null`): llama-server picks a free one, or queues
+ *   the request until one is free. Naming the chat's slot would be wrong on a multi-slot server
+ *   when that slot is busy with another conversation, and a slot of its own cannot be reserved:
+ *   slots.js assigns slots to conversations, and the user may pin any of them.
+ * - The budget is then `model.contextLimit({ slotId: null })` = the SMALLEST window on offer, so
+ *   whichever slot the server picks, the wind-down fires before that slot's wall.
+ * - The calling chat turn is idle while the agent runs (it waits for the tool result), so on a
+ *   one-slot server the agent takes that slot; llama-server keeps the chat's prompt in its prompt
+ *   cache and restores it on the chat's next round (measured for alternating conversations, see
+ *   CLAUDE.md "Slots, window and VRAM"). That is a speed question, never a correctness one.
+ * - Several agents asked in one round run side by side; with fewer slots the server queues them.
+ */
+import { clientFor } from './models/index.js';
+import {
+  describeTools, executeTool, getDatetimeStamp, parseToolCalls, detectArgFixes,
+  capToolCalls, droppedCallsNote,
+} from '../tools/index.js';
+import {
+  toolProtocolSection, toolRulesReminder, toolFinalReminder, toolReminder, repairMessage,
+  stripToolCallBlocks,
+} from './toolFormat.js';
+import { fitToolResultsToContext, trimOldToolResults } from './toolResultLimits.js';
+import { evalPredicates, logRouteDecision } from './routeLog.js';
+import { recordTimings } from './llamaDashboard.js';
+
+export const AGENT_DEFAULTS = Object.freeze({
+  maxRounds: 8,          // tool rounds; the chat and the pipeline allow 20
+  resultChars: 8000,     // of the agent's answer handed back to the caller
+});
+export const MAX_AGENT_ROUNDS = 20;
+export const MIN_RESULT_CHARS = 500;
+export const MAX_RESULT_CHARS = 40000;
+const MAX_REPAIR_ROUNDS = 3;
+const MAX_SAME_TOOL_REPEATS = 3;
+const MAX_PARALLEL_TOOLS = 4;
+const CTX_WIND_DOWN = 0.8;
+// An agent never calls an agent (no nesting in v1): this name is dropped from any allow-list.
+export const AGENT_TOOL = 'agent';
+
+const clampInt = (v, lo, hi, dflt) => {
+  const n = Number.parseInt(v, 10);
+  return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : dflt;
+};
+
+/** An agent definition with its limits clamped and its tool list cleaned. Pure. */
+export function normalizeAgent(agent = {}) {
+  const tools = [...new Set((Array.isArray(agent.tools) ? agent.tools : [])
+    .map(t => String(t).trim()).filter(t => t && t !== AGENT_TOOL))];
+  return {
+    name: String(agent.name || 'agent').trim() || 'agent',
+    prompt: String(agent.prompt || '').trim(),
+    tools,
+    target: agent.target || undefined,
+    maxRounds: clampInt(agent.maxRounds, 1, MAX_AGENT_ROUNDS, AGENT_DEFAULTS.maxRounds),
+    resultChars: clampInt(agent.resultChars, MIN_RESULT_CHARS, MAX_RESULT_CHARS, AGENT_DEFAULTS.resultChars),
+  };
+}
+
+/**
+ * The agent's system prompt: its own text, then — only when it has tools — the call format, its
+ * tools in the chat prompt's format, the tool rules (with the model's own) and the final reminder.
+ * No date in it (the stamp rides on the task message, as in the chat), so it is stable per agent.
+ * → { prompt, missing } — `missing`: listed tools not available now (their plugin is off). Pure
+ * apart from the registry read in `describe`.
+ */
+export function buildAgentPrompt(agent, { fmt = 'json', model, describe = describeTools } = {}) {
+  const own = agent.prompt || `You are "${agent.name}", an assistant that completes one task and reports the result.`;
+  const role = `\n\n## Your role here
+You were called by another assistant to do one task. Your final answer goes back to it, not to the user, and it is all that assistant will see of your work: make it complete and self-contained — facts, figures, names, sources — with no questions back and no offers of further help.`;
+  if (!agent.tools.length) return { prompt: own + role, missing: [] };
+  const { lines, missing } = describe(agent.tools);
+  if (!lines) return { prompt: own + role + `\n\nYou have no tools available right now; answer from what you know and say so.`, missing };
+  const modelRules = (model?.promptRules?.() || []).map(r => `\n- ${r}`).join('');
+  const prompt = `${own}${role}
+
+${toolProtocolSection(fmt)}
+
+Available tools:
+${lines}
+
+Tool rules:
+- Output ONLY <tool_call> blocks when using tools, no other text before or after.
+- Wait for the tool result before answering.
+- Use only the tools listed above.
+${toolRulesReminder(fmt)}${modelRules}
+
+## FINAL REMINDER
+${toolFinalReminder(fmt)}`;
+  return { prompt, missing };
+}
+
+/** The answer as handed back: think blocks and stray tool calls removed, capped at `max`. Pure. */
+export function finishAgentText(text, max) {
+  let out = String(text || '').replace(/<think>[\s\S]*?<\/think>/g, '');
+  out = stripToolCallBlocks(out).trim();
+  if (/^\s*\{"name"\s*:/.test(out) && out.replace(/\s/g, '').endsWith('}}')) out = '';
+  if (out.length <= max) return { text: out, truncated: false };
+  return {
+    text: out.slice(0, max) + `\n\n[… the agent's answer was cut at ${max} of ${out.length} characters]`,
+    truncated: true,
+  };
+}
+
+/** One tool result as the agent's model reads it. Page-only keys never reach the model. Pure. */
+export function agentToolResultText(name, result) {
+  try {
+    const parsed = JSON.parse(result);
+    if (parsed && typeof parsed === 'object') {
+      if (parsed.error) return `⚠ TOOL ERROR — "${name}" FAILED: ${parsed.error}. Say so in your answer; do NOT report success.`;
+      if (parsed.denied) return `⚠ DENIED — "${name}": ${parsed.message}. The operation was NOT performed.`;
+      const { _markdown, _images, _rateMap, _diff, _citeWarnings, _modelImages, ...rest } = parsed;
+      if (_modelImages) rest.youSeeIt = false;
+      if (_images) rest.imageCount = Array.isArray(_images) ? _images.length : 0;
+      if (_rateMap) rest.rateCount = Object.keys(_rateMap).length;
+      const md = _markdown && !parsed._autoSaved ? `${_markdown}\n\n` : '';
+      return `Tool "${name}" result: ${md}${JSON.stringify(rest)}`;
+    }
+  } catch {}
+  return `Tool "${name}" result: ${result}`;
+}
+
+/**
+ * Run one agent on one task.
+ *
+ * @param agent   { name, prompt, tools: [names], target?, maxRounds?, resultChars? }
+ * @param task    the caller's instruction (text)
+ * @param opts.context  the CALLING tool's context: conversationId, session, autorun, cite,
+ *                      confirmFn — approvals asked by the agent's tools reach the user through it
+ * @param opts.model    the agent's client (default clientFor(agent.target)); tests pass a fake
+ * @param opts.signal   abort (the chat's Stop)
+ * @param opts.onEvent  ({ type: 'reasoning' | 'tool_use' | 'status', … }) — progress for the page
+ * @param opts.slotId   default null: the server picks (see the header)
+ * @param opts.execute  default executeTool
+ * → { text, truncated, toolUses, rounds, ended, usage, promptTokens, contextLimit, missing, error? }
+ *   `ended`: answer | no-tools | rounds | ctx-budget | repeat-limit | repair-limit | error | aborted
+ */
+export async function runAgent(agentDef, task, opts = {}) {
+  const agent = normalizeAgent(agentDef);
+  const {
+    context = {}, signal, onEvent = () => {}, slotId = null, execute = executeTool,
+    now = () => new Date(), log = logRouteDecision, describe = describeTools,
+  } = opts;
+  const model = opts.model || clientFor(agent.target);
+  const emit = (e) => { try { onEvent(e); } catch {} };
+
+  // Tools whose plugin is off now are left out; with none left the agent runs as a no-tools one.
+  const listed = agent.tools.length ? describe(agent.tools) : { lines: '', missing: [] };
+  const hasTools = !!listed.lines;
+  const fmt = hasTools ? await model.refreshToolFormat() : 'json';
+  const { prompt, missing } = buildAgentPrompt(agent, { fmt, model, describe: () => listed });
+  const messages = [
+    { role: 'system', content: prompt },
+    { role: 'user', content: `${String(task || '').trim()}\n\n${getDatetimeStamp(now())}` },
+  ];
+
+  // The context every tool call of this agent gets: the caller's, narrowed to the agent's tools
+  // and naming the agent's model (llm_status, mail's picture check, wiki_index ask context.model).
+  const toolContext = {
+    conversationId: context.conversationId ?? null,
+    session: context.session ?? null,
+    autorun: !!context.autorun,
+    cite: !!context.cite,
+    confirmFn: context.confirmFn,
+    model,
+    allowedTools: new Set(agent.tools),
+    agent: agent.name,
+  };
+
+  const toolUses = [];
+  const sigCounts = {};
+  const limit = model.contextLimit({ slotId });
+  let promptTokens = 0;
+  let lastUsage = null;
+  let lastFinish = null;
+  let rounds = 0;
+  let repairRounds = 0;
+  let windDown = false;
+  let ended = null;
+  let finalContent = '';
+  let forcedPrompt = 'You have used all your tool rounds. Write your answer now from what you have. Do NOT call any tools.';
+
+  async function streamRound() {
+    let content = '', reasoning = '', usage = null, finish = null;
+    for await (const chunk of model.stream(messages, { slotId, signal })) {
+      const choice = chunk.choices?.[0];
+      if (choice?.finish_reason) finish = choice.finish_reason;
+      const delta = choice?.delta;
+      if (delta?.reasoning_content) { reasoning += delta.reasoning_content; emit({ type: 'reasoning', text: delta.reasoning_content }); }
+      if (delta?.content) content += delta.content;
+      const t = chunk.timings || chunk.usage;
+      if (t) {
+        const p = t.prompt_n ?? t.prompt_tokens ?? 0;
+        const c = t.predicted_n ?? t.completion_tokens ?? 0;
+        usage = { prompt_tokens: p, completion_tokens: c, total_tokens: p + c };
+        const speed = chunk.timings ? recordTimings(chunk.timings) : null;
+        if (speed) usage.speed = speed;
+      }
+    }
+    rounds++;
+    if (usage) lastUsage = usage;
+    lastFinish = finish;
+    return { content, reasoning, usage, finish };
+  }
+
+  const route = (round, result, edge, reason = null, fixes = [], calls = []) => void log({
+    run: context.conversationId ?? null, loop: 'agent', step: agent.name, round, edge, reason,
+    model, format: fmt, content: result.content, fixes,
+    ctx: { prompt: promptTokens, limit, completion: result.usage?.completion_tokens ?? null, finish: result.finish ?? null, speed: result.usage?.speed ?? null },
+    pred: evalPredicates({
+      content: result.content, toolCallCount: calls.length,
+      callSigs: calls.map(sigOf), sigCounts, maxRepeats: MAX_SAME_TOOL_REPEATS,
+      toolUseCount: toolUses.length, round, maxRounds: agent.maxRounds,
+    }),
+    state: { toolUseCount: toolUses.length, round, maxRounds: agent.maxRounds },
+  });
+
+  async function runCalls(calls) {
+    const results = await Promise.all(calls.map(tc => execute(tc.name, tc.arguments, toolContext)));
+    return calls.map((tc, i) => {
+      toolUses.push({ name: tc.name, args: tc.arguments, result: results[i] });
+      emit({ type: 'tool_use', name: tc.name, args: tc.arguments, result: results[i] });
+      return agentToolResultText(tc.name, results[i]);
+    });
+  }
+
+  try {
+    if (!hasTools) {
+      promptTokens = await model.countTokens(messages);
+      const result = await streamRound();
+      route(0, result, 'end', 'no-tools');
+      finalContent = result.content;
+      ended = 'no-tools';
+    } else {
+      for (let round = 0; round < agent.maxRounds; round++) {
+        promptTokens = await model.countTokens(messages);
+        if (!windDown && promptTokens > limit * CTX_WIND_DOWN) {
+          windDown = true;
+          const fit = await fitToolResultsToContext(messages, { count: (m) => model.countTokens(m), target: limit * 0.9, trimOld: trimOldToolResults });
+          promptTokens = fit.promptTokens;
+          emit({ type: 'status', text: `⚠ Agent "${agent.name}": context nearly full — answering with what it has` });
+          messages.push({ role: 'user', content: `CONTEXT LIMIT REACHED (${promptTokens} of ${limit} tokens). This is your LAST round — older tool results were trimmed. Write your answer NOW from what you have. Do NOT call any tools. Say plainly what you could not find.` });
+        }
+
+        const result = await streamRound();
+        const fixes = [];
+        const calls = parseToolCalls(result.content, fixes, fmt);
+        fixes.push(...detectArgFixes(calls));
+
+        if (windDown) { route(round, result, 'end', 'ctx-budget', fixes, calls); finalContent = result.content; ended = 'ctx-budget'; break; }
+
+        if (calls.length) {
+          for (const tc of calls) { const s = sigOf(tc); sigCounts[s] = (sigCounts[s] || 0) + 1; }
+          const over = calls.filter(tc => sigCounts[sigOf(tc)] > MAX_SAME_TOOL_REPEATS);
+          if (over.length) {
+            route(round, result, 'force', 'repeat-limit', fixes, calls);
+            const rest = calls.filter(tc => sigCounts[sigOf(tc)] <= MAX_SAME_TOOL_REPEATS);
+            const parts = rest.length ? await runCalls(rest) : [];
+            messages.push({ role: 'assistant', content: result.content });
+            messages.push({ role: 'user', content: `${parts.length ? parts.join('\n\n') + '\n\n' : ''}Tool "${over[0].name}" was called ${sigCounts[sigOf(over[0])]} times with identical arguments and is now DISABLED. Write your answer NOW from the results you have. Do NOT call any tools.` });
+            const forced = await streamRound();
+            finalContent = forced.content;
+            ended = 'repeat-limit';
+            break;
+          }
+          const { kept, dropped } = capToolCalls(calls, MAX_PARALLEL_TOOLS);
+          route(round, result, 'tools', null, fixes, calls);
+          repairRounds = 0;
+          const parts = await runCalls(kept);
+          messages.push({ role: 'assistant', content: result.content });
+          const left = agent.maxRounds - round - 1;
+          messages.push({ role: 'user', content: parts.join('\n\n') + droppedCallsNote(dropped, MAX_PARALLEL_TOOLS) + `\n\nRounds left: ${left}. ${toolReminder(fmt)}` });
+          continue;
+        }
+
+        const hasTag = /<tool_call|<invoke[\s>]|<function\s*=/i.test(result.content);
+        const bareJson = !hasTag && /\{"name"\s*:\s*"/.test(result.content);
+        if ((hasTag || bareJson) && ++repairRounds > MAX_REPAIR_ROUNDS) {
+          route(round, result, 'end', 'repair-limit', fixes, calls);
+          messages.push({ role: 'assistant', content: result.content });
+          forcedPrompt = `Your last ${repairRounds} tool calls could not be read and never ran. Do NOT call any tools. Answer now from what you have, and say plainly which lookups did not happen.`;
+          ended = 'repair-limit';
+          break;
+        }
+        if (hasTag || bareJson) {
+          route(round, result, 'repair', bareJson ? 'bare-json' : 'malformed-tag', fixes, calls);
+          messages.push({ role: 'assistant', content: result.content });
+          messages.push({ role: 'user', content: repairMessage(fmt, bareJson ? 'bare-json' : 'malformed-tag', result.content) });
+          continue;
+        }
+        route(round, result, 'end', null, fixes, calls);
+        finalContent = result.content;
+        ended = 'answer';
+        break;
+      }
+
+      if (!finalContent && ended !== 'repeat-limit') {
+        ended = ended || 'rounds';
+        messages.push({ role: 'user', content: forcedPrompt });
+        promptTokens = await model.countTokens(messages);
+        const forced = await streamRound();
+        finalContent = forced.content;
+      }
+    }
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      return { text: '', truncated: false, toolUses, rounds, ended: 'aborted', usage: lastUsage, promptTokens, contextLimit: limit, missing, error: 'Stopped before the agent answered.' };
+    }
+    return { text: '', truncated: false, toolUses, rounds, ended: 'error', usage: lastUsage, promptTokens, contextLimit: limit, missing, error: err?.message || String(err) };
+  }
+
+  let { text, truncated } = finishAgentText(finalContent, agent.resultChars);
+  if (text && lastFinish === 'length') {
+    text += model.hitCompletionCap(lastUsage)
+      ? `\n\n⚠ The agent's answer was cut off at its per-answer limit (${model.maxCompletionTokensSetting}).`
+      : `\n\n⚠ The agent's answer was cut off at the context limit (${promptTokens} of ${limit} tokens).`;
+  }
+  const result = { text, truncated, toolUses, rounds, ended, usage: lastUsage, promptTokens, contextLimit: limit, missing };
+  if (!text) {
+    result.error = lastFinish === 'length'
+      ? `The agent ran out of room (${promptTokens} of ${limit} tokens) before writing an answer.`
+      : 'The agent returned no answer.';
+  }
+  return result;
+}
+
+function sigOf(tc) { return tc.name + ':' + JSON.stringify(tc.arguments || {}); }
