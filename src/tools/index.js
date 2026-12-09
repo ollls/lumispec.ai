@@ -970,7 +970,10 @@ export function getSystemPrompt({ applets = false, precision = false, cite = fal
     .map(([, g]) => g);
   const toolList = Object.entries(tools)
     .filter(([name]) => !disabledTools.has(name) && toolOffered(name, exclusive))
-    .map(([name, t]) => `- ${name}: ${t.description}`)
+    // Continuation lines are indented so a description's own "- " bullets nest under its tool.
+    // Flush, run_python's "Output rules" list ran straight into "- mail: …", and on 2026-12-09
+    // the model read mail as a fifth rule, declared it unavailable and spent 8 rounds on no-ops.
+    .map(([name, t]) => `- ${name}: ${t.description.replace(/\n(?=.)/g, '\n  ')}`)
     .join('\n');
 
   // The timestamp itself is NOT rendered here — see getDatetimeStamp(). The system prompt is the
