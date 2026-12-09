@@ -22,64 +22,28 @@
 // Formats: 'json' (default, Hermes / Qwen3, and always on the Claude backend) and 'xml'.
 // TOOL_CALL_FORMAT=json|xml in .env forces one; 'auto' (default) reads llama-server's /props.
 
-import config from '../config.js';
+// Which format a model is asked for is the model client's knowledge (services/models/: llama-server
+// reads its chat template, hosted models are json). This file builds the TEXT for a format: the
+// prompt section, repair and reminder messages, and recognising calls in text. The functions
+// below the import are delegates kept so their callers (getSystemPrompt, server.js, the loops,
+// the dashboard) are unchanged.
+import { clientFor } from './models/index.js';
 
-export const TOOL_FORMATS = ['json', 'xml'];
-const REFRESH_MS = 60_000;
+export { TOOL_FORMATS, formatFromTemplate, forcedFormat } from './models/llama.js';
 
-let detected = { at: 0, format: null, source: 'not read yet' };
+/** The format to ask for now, for `target` (none = the selected model). Synchronous: getSystemPrompt() is. */
+export const toolFormat = (target) => clientFor(target).toolFormat();
 
-/** 'xml' when a chat template teaches <function=…>/<parameter=…> calls, else 'json'. Pure. */
-export function formatFromTemplate(chatTemplate) {
-  const t = typeof chatTemplate === 'string' ? chatTemplate : '';
-  return /<function=/.test(t) && /<parameter=/.test(t) ? 'xml' : 'json';
-}
+/** Re-read the format where the selected model can tell (llama: /props, at most once a minute). Never throws. */
+export const refreshToolFormat = (opts) => clientFor().refreshToolFormat(opts);
 
-/** The configured override, or null for auto. Pure over its argument. */
-export function forcedFormat(value = config.toolCallFormat) {
-  const v = String(value || '').trim().toLowerCase();
-  return TOOL_FORMATS.includes(v) ? v : null;
-}
+/** For llm_status and the dashboard: the selected model's format and why. */
+export const toolFormatInfo = () => clientFor().toolFormatInfo();
 
-/** Record what a /props answer says. Shared with modelSeesImages(), which asks /props anyway. */
-export function noteProps(props, now = Date.now()) {
-  if (!props || typeof props !== 'object') return;
-  const template = props.chat_template;
-  if (typeof template !== 'string' || !template) return;   // keep the last good reading
-  detected = { at: now, format: formatFromTemplate(template), source: 'chat template' };
-}
+/** A /props answer read elsewhere (the Llama Dashboard) — for the configured llama-server. */
+export const noteProps = (props, now) => clientFor({ kind: 'llama' }).noteProps(props, now);
 
-/**
- * Re-read /props when the last reading is older than a minute. Never throws; an unreachable
- * server keeps the previous reading, so a llama-server restart does not flip the prompt (and its
- * KV prefix) back and forth. Called at startup and at the start of every turn.
- */
-export async function refreshToolFormat({ now = Date.now(), fetchImpl = fetch, force = false } = {}) {
-  if (config.llm?.backend === 'claude' || forcedFormat()) return toolFormat();
-  if (!force && detected.at && now - detected.at < REFRESH_MS) return toolFormat();
-  try {
-    const res = await fetchImpl(`${config.llama.baseUrl}/props`, { signal: AbortSignal.timeout(3000) });
-    noteProps(await res.json(), now);
-  } catch { /* not reachable: keep what we had */ }
-  return toolFormat();
-}
-
-/** The format to ask for now. Synchronous: getSystemPrompt() is. */
-export function toolFormat(target) {
-  // `target` as in services/llm.js resolveTarget(): none = the app's selected model.
-  if ((target?.kind || config.llm?.backend) === 'claude') return 'json';
-  return forcedFormat() || detected.format || 'json';
-}
-
-/** For llm_status and the dashboard: the format and why. */
-export function toolFormatInfo() {
-  if (config.llm?.backend === 'claude') return { format: 'json', source: 'Claude backend' };
-  const forced = forcedFormat();
-  if (forced) return { format: forced, source: 'TOOL_CALL_FORMAT in .env' };
-  return { format: detected.format || 'json', source: detected.format ? detected.source : 'default (chat template not read)' };
-}
-
-export function _resetToolFormatForTests() { detected = { at: 0, format: null, source: 'not read yet' }; }
+export function _resetToolFormatForTests() { clientFor({ kind: 'llama' }).resetProps(); }
 
 // ── Text the model sees ────────────────────────────
 

@@ -53,6 +53,9 @@ export default {
     apiKey: process.env.CLAUDE_API_KEY || '',
     model: process.env.CLAUDE_MODEL || 'claude-sonnet-5-5',
     maxTokens: parseInt(process.env.CLAUDE_MAX_TOKENS || '8192', 10),
+    // The context budget on Claude (the tool loops wind down at 80% of it). The models take far
+    // more (1M on current ones); this bounds what one long tool run sends — and pays — per round.
+    maxContext: parseInt(process.env.CLAUDE_MAX_CONTEXT || '200000', 10),
   },
   llm: {
     backend: process.env.LLM_BACKEND || 'llama', // 'llama' or 'claude'

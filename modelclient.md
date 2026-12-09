@@ -1,6 +1,6 @@
 # ModelClient — migration plan
 
-Status: **in progress** — phases 0, 1 and 1b done 2026-12-09, phase 2 next. Decided 2026-12-09 (user): the Agents work is
+Status: **in progress** — phases 0, 1, 1b and 2 done 2026-12-09, phase 3 next. Decided 2026-12-09 (user): the Agents work is
 paused after its step 1, and ModelClient is built **now, before Agents resumes** — not with the
 OpenAI work as first planned — and with **no compromises**: abstract the model away as far as
 it goes, so that when Agents resumes the client is everywhere and the agent loop is written on
@@ -20,7 +20,7 @@ this plan, phase 6 included, is in scope now.
   `context.allowedTools` check in `executeTool()`. Model-independent; ModelClient does not touch it.
 - **Rule:** "never ask which model it is — call the method" (below). It is the point of the
   whole migration.
-- **Tests:** `npm test` — 431 passing at the start, 459 after phase 0, 468 after phase 1, 470 after 1b. No server or llama needed.
+- **Tests:** `npm test` — 431 passing at the start, 459 after phase 0, 468 after phase 1, 470 after 1b, 475 after phase 2. No server or llama needed.
 - **Live checks** need the app (`npm run dev`, port 3000) and llama-server (port 8080, currently
   Qwen4-35B-A3B, tool format `xml`). Claude needs `CLAUDE_API_KEY` in `.env`; the backend is
   switched at runtime with `POST /api/health/llm { backend }`.
@@ -246,6 +246,24 @@ Live: `CLAUDE_MAX_TOKENS=60` → the notice naming `CLAUDE_MAX_TOKENS`; `LLAMA_M
 → the llama notice, unchanged; a normal Claude tool turn unaffected. 470 tests.
 
 ### Phase 2 — format, vision and window move into the client
+
+**Done 2026-12-09.** `LlamaClient` owns the `/props` reading per server URL: `noteProps()`,
+`readProps()`, `toolFormat()`, `refreshToolFormat()`, `toolFormatInfo()`, `seesImages()`, and the
+model name (`label` = `llama.cpp · <file name>` once read; the alias is often the path).
+`formatFromTemplate()` / `forcedFormat()` / `TOOL_FORMATS` moved to `models/llama.js` and are
+re-exported by `toolFormat.js`, which keeps only text builders plus delegates (`toolFormat(target)`,
+`refreshToolFormat()`, `toolFormatInfo()` → the selected client; `noteProps()` → the configured
+llama server's client). Base class: `toolFormat()` = json, `contextLimit()` abstract.
+`contextLimit({ slotId })`: llama = `slots.getSlotContextSize()` for the configured server
+(`LLAMA_MAX_CONTEXT` for another URL until slots are tracked per server), Claude =
+`CLAUDE_MAX_CONTEXT` (default 200,000, kept below the models' 1M as a cost bound). Both loops now
+read `clientFor().contextLimit({ slotId })`. One behaviour detail: a `/props` read by the dashboard
+now also refreshes the vision answer (it only set the format before). Prompt snapshots unchanged.
+Live (route log): llama rounds measured against 131,072 (the slot), Claude rounds against 200,000;
+format `xml` from the template at startup and on the dashboard; pipeline chained 2026 → 2036.
+475 tests.
+
+Planned scope:
 
 - `LlamaClient` owns the `/props` cache: `toolFormat({ refresh })`, `seesImages()`, the model
   name and the chat template, read in one request (today `noteProps()` shares one reading

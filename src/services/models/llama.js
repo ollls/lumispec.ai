@@ -1,6 +1,6 @@
 // llama-server (llama.cpp), OpenAI-compatible /v1/chat/completions. One client per server URL.
 import config from '../../config.js';
-import { noteProps } from '../toolFormat.js';
+import slots from '../slots.js';
 import { recordTimings } from '../llamaDashboard.js';
 import { ModelClient, promptText, networkFailure } from './ModelClient.js';
 
@@ -24,15 +24,45 @@ const LLAMA_REASONS = {
   UND_ERR_SOCKET: 'the connection was cut: the server stopped or crashed while answering',
 };
 
+// ── Tool-call format: read from the loaded model's chat template ──
+
+export const TOOL_FORMATS = ['json', 'xml'];
+const PROPS_REFRESH_MS = 60_000;
+
+/** 'xml' when a chat template teaches <function=…>/<parameter=…> calls, else 'json'. Pure. */
+export function formatFromTemplate(chatTemplate) {
+  const t = typeof chatTemplate === 'string' ? chatTemplate : '';
+  return /<function=/.test(t) && /<parameter=/.test(t) ? 'xml' : 'json';
+}
+
+/** TOOL_CALL_FORMAT from .env (a global override for local models), or null for auto. Pure over its argument. */
+export function forcedFormat(value = config.toolCallFormat) {
+  const v = String(value || '').trim().toLowerCase();
+  return TOOL_FORMATS.includes(v) ? v : null;
+}
+
 export class LlamaClient extends ModelClient {
   constructor({ url }) {
     super();
     this.url = url;
-    this.vision = { at: 0, value: false };   // /props modalities.vision, read at most once a minute
+    this.resetProps();
+  }
+
+  /**
+   * What this server's /props said, kept per client (one per URL). One request answers the
+   * tool-call format, vision and the model name; whoever asks /props anyway (vision, the Llama
+   * Dashboard) hands the answer to noteProps(). Format: an answer without a chat template, or an
+   * unreachable server, keeps the last reading, so a llama-server restart does not flip the
+   * prompt (and its KV prefix). Vision: read at most once a minute, a failed read is "no".
+   */
+  resetProps() {
+    this.format = { at: 0, format: null, source: 'not read yet' };
+    this.vision = { at: 0, value: false };
+    this.model = null;
   }
 
   get kind() { return 'llama'; }
-  get label() { return 'llama.cpp'; }
+  get label() { return this.model ? `llama.cpp · ${this.model}` : 'llama.cpp'; }
   get maxCompletionTokens() { return config.llama.maxCompletionTokens; }
   get maxCompletionTokensSetting() { return 'LLAMA_MAX_COMPLETION_TOKENS'; }
 
@@ -132,19 +162,72 @@ export class LlamaClient extends ModelClient {
     }
   }
 
-  // What /props reports (a model loaded with its vision projector says `modalities.vision`);
-  // asked at most once a minute, false when it cannot be asked.
-  async seesImages({ now = Date.now(), fetchImpl = fetch } = {}) {
-    if (now - this.vision.at < 60_000) return this.vision.value;
-    let value = false;
+  // ── /props: tool-call format, vision, model name ──
+
+  /** Record one /props answer (also called by the Llama Dashboard, which asks /props anyway). */
+  noteProps(props, now = Date.now()) {
+    if (!props || typeof props !== 'object') return;
+    this.vision.value = !!props.modalities?.vision;
+    // The alias is often the model's path when none was given (`-m /models/x.gguf`): show the file name.
+    const name = (v) => (typeof v === 'string' && v ? v.split('/').pop().replace(/\.gguf$/i, '') : null);
+    this.model = name(props.model_alias) || name(props.model_path) || this.model;
+    const template = props.chat_template;
+    if (typeof template !== 'string' || !template) return;   // keep the last good format reading
+    this.format = { at: now, format: formatFromTemplate(template), source: 'chat template' };
+  }
+
+  /** Ask /props once (3 s). True when it answered. */
+  async readProps({ now = Date.now(), fetchImpl = fetch } = {}) {
     try {
       const res = await fetchImpl(`${this.url}/props`, { signal: AbortSignal.timeout(3000) });
       const props = await res.json();
-      noteProps(props);   // same answer tells the tool-call format (services/toolFormat.js)
-      value = !!props?.modalities?.vision;
-    } catch { /* not reachable: treat as no */ }
-    this.vision = { at: now, value };
-    return value;
+      if (!props || typeof props !== 'object') return false;
+      this.noteProps(props, now);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** The format to ask for now. Synchronous: getSystemPrompt() is. */
+  toolFormat() {
+    return forcedFormat() || this.format.format || 'json';
+  }
+
+  /** Re-read /props when the format reading is older than a minute (or `force`). Never throws. */
+  async refreshToolFormat({ now = Date.now(), fetchImpl = fetch, force = false } = {}) {
+    if (forcedFormat()) return this.toolFormat();
+    if (!force && this.format.at && now - this.format.at < PROPS_REFRESH_MS) return this.toolFormat();
+    await this.readProps({ now, fetchImpl });
+    return this.toolFormat();
+  }
+
+  /** For llm_status and the dashboard: the format and why. */
+  toolFormatInfo() {
+    const forced = forcedFormat();
+    if (forced) return { format: forced, source: 'TOOL_CALL_FORMAT in .env' };
+    return { format: this.format.format || 'json', source: this.format.format ? this.format.source : 'default (chat template not read)' };
+  }
+
+  // A model loaded with its vision projector says `modalities.vision`; asked at most once a
+  // minute, false when it cannot be asked.
+  async seesImages({ now = Date.now(), fetchImpl = fetch } = {}) {
+    if (now - this.vision.at < PROPS_REFRESH_MS) return this.vision.value;
+    if (!(await this.readProps({ now, fetchImpl }))) this.vision.value = false;
+    this.vision.at = now;
+    return this.vision.value;
+  }
+
+  // ── Window ──
+
+  /**
+   * The slot's window (`n_ctx`, from the slot monitor), else the smallest slot on offer, else
+   * LLAMA_MAX_CONTEXT. The slot monitor polls the configured server only; a client for another
+   * URL gets LLAMA_MAX_CONTEXT until slots are tracked per server.
+   */
+  contextLimit({ slotId } = {}) {
+    if (this.url !== config.llama.baseUrl) return config.llama.maxContextTokens;
+    return slots.getSlotContextSize(slotId);
   }
 }
 

@@ -92,6 +92,12 @@ export class ClaudeClient extends ModelClient {
   // countTokens: the base class estimate (no tokenizer request).
 
   async seesImages() { return true; }
+
+  /** CLAUDE_MAX_CONTEXT (default 200,000): a budget the app chooses, below the model's own window. */
+  contextLimit() { return config.claude.maxContext; }
+
+  // Tool calls: the prompt-based JSON protocol (base class toolFormat()).
+  toolFormatInfo() { return { format: 'json', source: 'Claude backend' }; }
 }
 
 // ── Request shaping ──────────────────────────────────────

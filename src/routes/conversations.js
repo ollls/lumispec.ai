@@ -363,7 +363,7 @@ router.post('/:id/messages', async (req, res) => {
     // returns 200 with finish_reason "length" and an empty message, which surfaced as a blank
     // bubble (2026-08-25: 17 rounds, 18 tool results, prompt 63999 of 64000, answer lost).
     // MAX_TOOL_ROUNDS bounds rounds; this bounds tokens.
-    const ctxLimit = slots.getSlotContextSize(slotId);
+    const ctxLimit = clientFor().contextLimit({ slotId });   // the model's window: llama slot n_ctx, Claude CLAUDE_MAX_CONTEXT
     const CTX_WIND_DOWN = 0.8;      // start winding down at 80% of the slot
     let promptTokens = 0;           // true size of the prompt for the round about to run
     let lastFinishReason = null;    // "length" means the answer was cut off by the context wall

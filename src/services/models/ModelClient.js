@@ -46,6 +46,21 @@ export class ModelClient {
   /** Whether the model reads images. opts (tests): { now, fetchImpl }. */
   async seesImages(_opts) { return false; }
 
+  /** The window in tokens the prompt must fit (the context budget winds down at 80% of it). */
+  contextLimit(_opts) { throw new Error(`${this.kind}: contextLimit() not implemented`); }
+
+  /**
+   * The tool-call syntax the prompt asks this model for: 'json' | 'xml' (services/toolFormat.js
+   * builds the text). Synchronous, from the last reading; refreshToolFormat() reads again where a
+   * type can. Default: json, the prompt-based protocol hosted models follow.
+   */
+  toolFormat() { return 'json'; }
+  async refreshToolFormat(_opts) { return this.toolFormat(); }
+  /** { format, source } for llm_status and the dashboard. */
+  toolFormatInfo() { return { format: this.toolFormat(), source: `${this.label} (fixed)` }; }
+  /** A /props-style server description seen elsewhere (llama-server only); others ignore it. */
+  noteProps(_props, _now) {}
+
   /** Whether a round that used `usage.completion_tokens` stopped at this client's per-answer cap. */
   hitCompletionCap(usage) {
     const cap = this.maxCompletionTokens;

@@ -427,7 +427,7 @@ CRITICAL RULES:
   // Context budget — same wall as the chat loop (see conversations.js), with a sharper failure
   // mode: a step that runs out of room returns nothing, and its output IS the next step's only
   // context, so an unguarded overflow poisons everything downstream.
-  const ctxLimit = slots.getSlotContextSize(slotId);
+  const ctxLimit = clientFor().contextLimit({ slotId });   // the model's window: llama slot n_ctx, Claude CLAUDE_MAX_CONTEXT
   const CTX_WIND_DOWN = 0.8;
   let promptTokens = 0;
   let lastFinishReason = null;

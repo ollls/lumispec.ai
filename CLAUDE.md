@@ -44,7 +44,7 @@ VRAM** below for the measurements.
 
 Notes that matter for the code:
 - **`--ctx-size`** is the source of truth for the context budget. Both tool loops read the live
-  slot's `n_ctx` via `slots.getSlotContextSize()` and wind down at 80% (~51K tokens at 64000, ~92K
+  slot's `n_ctx` via the model client's `contextLimit({ slotId })` (llama → `slots.getSlotContextSize()`) and wind down at 80% (~51K tokens at 64000, ~92K
   at 114688) — see **Context Budget** below. `LLAMA_MAX_CONTEXT` in `.env` is only the fallback when
   slots are unreachable, and must not exceed the real window or the wind-down never fires.
 - **`--cache-type-k/v q8_0`** (quantized KV cache) is what fits these windows next to a Q6 27B. It
@@ -241,6 +241,7 @@ test/                      # node --test suites (npm test); obsidian.test.js cov
   the cut "per-answer limit" instead of "context limit", naming the model's own setting (Claude: `CLAUDE_MAX_TOKENS`,
   whose `max_tokens` stop now arrives as `"length"` too — before 2026-12-09 a Claude answer cut there ended with no notice)
 - `TOOL_CALL_FORMAT` — `auto` (default: read from the loaded model's chat template), `json` or `xml`; see **Tool Call Format**
+- `CLAUDE_MAX_CONTEXT` — the context budget on the Claude backend (default 200000): both tool loops wind down at 80% of it. Below the models' own window (1M on current ones) on purpose: it bounds what one long tool run sends, and pays for, per round
 - `LLAMA_MAX_CONTEXT` — fallback max context tokens (default: 131072). Only used when `/slots` is
   unreachable; the live slot `n_ctx` wins otherwise. Keep it at or below llama-server's
   `--ctx-size` — a value above the true window makes the tool loop skip its wind-down
@@ -272,7 +273,7 @@ Prompt-based tool calling: system prompt defines `<tool_call>` protocol. Backend
 
 ### Tool Call Format (follows the model)
 `services/toolFormat.js` (pure parts tested in `test/toolFormat.test.js`). The prompt asks each model for its **own trained** call syntax: `json` = `<tool_call>{"name": …, "arguments": …}</tool_call>` (Hermes / Qwen3 — what the protocol always was, and why Qwen3.8 never fought it), `xml` = `<tool_call><function=NAME><parameter=KEY>value</parameter></function></tool_call>` (Qwen3-Coder, Qwen3.5+, Qwen4). Both start with the same `<tool_call>` special token, after which a model's training outweighs the prompt — the weaker the model the more often: 2026-12-06, Qwen4-35B-A3B at IQ2_XXS wrote XML for every call of a JSON-prompted World NEWS run. **Why not llama-server's native `tools`**: it would mean rewriting both loops around `tool_calls` / `role: tool`, JSON Schema for every plugin parameter, a separate path for Claude, and giving up the app's own call repairs.
-- **Detection**: `formatFromTemplate()` — `xml` when the `chat_template` from `/props` has `<function=` and `<parameter=`, else `json`. Read at startup (`server.js`, logged), at the start of every chat turn and pipeline run (`refreshToolFormat()`, at most once a minute, 3 s timeout), and whenever `/props` is fetched anyway (`noteProps()` from `modelSeesImages()` and the dashboard's `collectServer()`). An unreachable server keeps the last reading, so a llama-server restart does not flip the prompt. Claude backend: always `json`. `TOOL_CALL_FORMAT=json|xml` forces one (`auto` default). Each turn reads the format once and passes it on (`getSystemPrompt({ toolFormat })`, `parseToolCalls(text, fixes, format)`, repair and reminder texts), so prompt and repairs cannot disagree within a turn.
+- **Detection**: `formatFromTemplate()` — `xml` when the `chat_template` from `/props` has `<function=` and `<parameter=`, else `json`. Read at startup (`server.js`, logged), at the start of every chat turn and pipeline run (`refreshToolFormat()`, at most once a minute, 3 s timeout), and whenever `/props` is fetched anyway (vision check, the dashboard's `collectServer()` → `noteProps()`). The reading lives in the `LlamaClient` for that server URL (`services/models/llama.js`: one `/props` answer gives format, vision and model name); `toolFormat.js` builds the text and keeps `toolFormat()` / `refreshToolFormat()` / `toolFormatInfo()` / `noteProps()` as delegates to the client. An unreachable server keeps the last reading, so a llama-server restart does not flip the prompt. Claude backend: always `json`. `TOOL_CALL_FORMAT=json|xml` forces one (`auto` default). Each turn reads the format once and passes it on (`getSystemPrompt({ toolFormat })`, `parseToolCalls(text, fixes, format)`, repair and reminder texts), so prompt and repairs cannot disagree within a turn.
 - **What changes per format**: the `## Tool Call Format` section (`toolProtocolSection()`), the last Tool rules bullet, the FINAL REMINDER, the results-message reminder (`toolReminder()`) and the repair messages (`repairMessage()` — for `json` it names `<function=` syntax when that is what failed instead of calling it malformed JSON). **The `json` texts are the pre-2026-12-06 ones byte for byte** (checked on the whole system prompt), so the KV prefix of JSON models is unchanged. Every example in the `xml` section is parsed in the tests and must yield the call it shows. In xml mode code and text need no JSON escaping.
 - **Parsing is format-independent**: JSON, `<invoke>` and `<function=>` are always read. Only the route log differs: `function-syntax` is a fix when `json` was asked, `json-syntax` when `xml` was; records carry `format`, and `scripts/output-fixes.mjs` groups by backend · format. Loops also count a bare `<function=` as a tool-call attempt and strip such blocks from answers (`stripToolCallBlocks()`).
 - Shown as **Tool calls** on the Llama Dashboard's Model card and as `toolCallFormat` in `llm_status`.
@@ -474,8 +475,10 @@ every round via `countPromptTokens()` and wind down at 80% of the slot's `n_ctx`
 the completion response: that is the number of tokens actually *processed*, which with KV cache
 reuse reads 37 for a 64K prompt and would never see the wall coming.
 
-The limit comes from the live slot (`slots.getSlotContextSize()`), so raising `--ctx-size` raises
-the budget with no code change. `LLAMA_MAX_CONTEXT` is only the fallback when slots are unreachable.
+The limit is the model client's `contextLimit({ slotId })` (`services/models/`): on llama the live
+slot (`slots.getSlotContextSize()`), so raising `--ctx-size` raises the budget with no code change, and
+`LLAMA_MAX_CONTEXT` is only the fallback when slots are unreachable; on Claude `CLAUDE_MAX_CONTEXT`
+(default 200,000 — until 2026-12-09 a Claude chat budgeted against llama's slot window).
 `countPromptTokens()` also counts `reasoning_content` on assistant messages (see **Retain Toggle**).
 
 **Context bar shows measured context, not timings totals.** `tokenCount` (and the `usage` SSE event's

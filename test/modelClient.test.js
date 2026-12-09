@@ -4,6 +4,7 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import config from '../src/config.js';
+import { toolFormat, toolFormatInfo, noteProps } from '../src/services/toolFormat.js';
 import {
   clientFor, _resetClientsForTests, ModelClient, LlamaClient, ClaudeClient, estimateTokens, promptText, networkFailure,
 } from '../src/services/models/index.js';
@@ -11,6 +12,7 @@ import {
 const saved = {
   fetch: globalThis.fetch, backend: config.llm.backend, model: config.claude.model,
   llamaCap: config.llama.maxCompletionTokens, claudeMax: config.claude.maxTokens,
+  claudeContext: config.claude.maxContext, toolCallFormat: config.toolCallFormat,
 };
 afterEach(() => {
   globalThis.fetch = saved.fetch;
@@ -18,6 +20,8 @@ afterEach(() => {
   config.claude.model = saved.model;
   config.llama.maxCompletionTokens = saved.llamaCap;
   config.claude.maxTokens = saved.claudeMax;
+  config.claude.maxContext = saved.claudeContext;
+  config.toolCallFormat = saved.toolCallFormat;
   _resetClientsForTests();
 });
 
@@ -110,6 +114,67 @@ test('networkFailure: shared reasons, a type\'s own words win, non-network error
   assert.equal(networkFailure(Object.assign(new Error('fetch failed'), { name: 'AbortError' })), null);
 });
 
+const XML_TEMPLATE = '{{ "<function=" }}{{ name }}{{ "<parameter=" }}';
+const propsFetch = (body, asked = []) => async (url) => { asked.push(String(url)); return new Response(JSON.stringify(body)); };
+
+test('one /props answer gives format, vision and model name', async () => {
+  config.toolCallFormat = 'auto';
+  const c = clientFor({ kind: 'llama', url: 'http://p:1' });
+  assert.equal(c.label, 'llama.cpp');
+  const asked = [];
+  const body = { chat_template: XML_TEMPLATE, modalities: { vision: true }, model_path: '/m/Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf' };
+  assert.equal(await c.seesImages({ now: 1e12, fetchImpl: propsFetch(body, asked) }), true);
+  assert.equal(c.toolFormat(), 'xml');
+  assert.equal(c.label, 'llama.cpp · Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002');
+  // The format reading is fresh, so a refresh within the minute asks nothing.
+  assert.equal(await c.refreshToolFormat({ now: 1e12 + 1000, fetchImpl: propsFetch({}, asked) }), 'xml');
+  assert.deepEqual(asked, ['http://p:1/props']);
+  // An alias wins over the file name.
+  c.noteProps({ model_alias: 'qwen4' });
+  assert.equal(c.label, 'llama.cpp · qwen4');
+  c.noteProps({ model_alias: '/models/qwen4/Qwen4-35B.gguf' });
+  assert.equal(c.label, 'llama.cpp · Qwen4-35B', 'an alias that is a path shows the file name');
+});
+
+test('format readings are kept per llama server', async () => {
+  config.toolCallFormat = 'auto';
+  const a = clientFor({ kind: 'llama', url: 'http://a:1' });
+  const b = clientFor({ kind: 'llama', url: 'http://b:1' });
+  await a.refreshToolFormat({ now: 1, fetchImpl: propsFetch({ chat_template: XML_TEMPLATE }) });
+  await b.refreshToolFormat({ now: 1, fetchImpl: propsFetch({ chat_template: '{{ tool_call_json }}' }) });
+  assert.equal(a.toolFormat(), 'xml');
+  assert.equal(b.toolFormat(), 'json');
+});
+
+test('a /props body that is not an object reads as no vision and changes no format', async () => {
+  config.toolCallFormat = 'auto';
+  const c = clientFor({ kind: 'llama', url: 'http://n:1' });
+  await c.seesImages({ now: 1e12, fetchImpl: propsFetch({ chat_template: XML_TEMPLATE, modalities: { vision: true } }) });
+  assert.equal(await c.seesImages({ now: 2e12, fetchImpl: propsFetch(null) }), false);
+  assert.equal(c.toolFormat(), 'xml');
+});
+
+test('toolFormat.js delegates: target, selected backend, dashboard readings go to the configured server', () => {
+  config.toolCallFormat = 'auto';
+  config.llm.backend = 'llama';
+  noteProps({ chat_template: XML_TEMPLATE }, 5);
+  assert.equal(clientFor().toolFormat(), 'xml');
+  assert.equal(toolFormat(), 'xml');
+  assert.equal(toolFormat({ kind: 'claude' }), 'json');
+  assert.deepEqual(toolFormatInfo(), { format: 'xml', source: 'chat template' });
+  config.llm.backend = 'claude';
+  assert.deepEqual(toolFormatInfo(), { format: 'json', source: 'Claude backend' });
+  assert.equal(clientFor({ kind: 'llama', url: 'http://elsewhere:1' }).toolFormat(), 'json', 'another server has its own reading');
+});
+
+test('contextLimit: Claude = CLAUDE_MAX_CONTEXT; llama = slot window, LLAMA_MAX_CONTEXT for an unpolled server', () => {
+  config.claude.maxContext = 123_000;
+  assert.equal(clientFor({ kind: 'claude', model: 'm' }).contextLimit({ slotId: 0 }), 123_000);
+  // No slots polled in tests: the slot monitor's own fallback, LLAMA_MAX_CONTEXT.
+  assert.equal(clientFor({ kind: 'llama' }).contextLimit({ slotId: 0 }), config.llama.maxContextTokens);
+  assert.equal(clientFor({ kind: 'llama', url: 'http://gpu2:8080' }).contextLimit({ slotId: 0 }), config.llama.maxContextTokens);
+});
+
 test('ModelClient is abstract: an unimplemented type says which method is missing', async () => {
   class Half extends ModelClient { get kind() { return 'half'; } }
   const h = new Half();
@@ -120,5 +185,9 @@ test('ModelClient is abstract: an unimplemented type says which method is missin
   assert.equal(h.label, 'half');
   assert.equal(h.remote, false);
   assert.equal(h.hitCompletionCap({ completion_tokens: 1e6 }), false);
+  assert.throws(() => h.contextLimit(), /half: contextLimit\(\) not implemented/);
+  assert.equal(h.toolFormat(), 'json');
+  assert.equal(await h.refreshToolFormat(), 'json');
+  assert.deepEqual(h.toolFormatInfo(), { format: 'json', source: 'half (fixed)' });
   assert.throws(() => new ModelClient().kind, /not implemented/);
 });
