@@ -1,6 +1,8 @@
 # Agents — design discussion (2026-12-08, paused, to be continued)
 
-Status: design agreed, nothing built. Next session: write a step-by-step implementation plan.
+Status (2026-12-09): **paused after step 1.** The ModelClient migration (`modelclient.md`) is
+done first; Agents resumes once the model client is used everywhere. See "Build plan" at the
+end for what is built and the revised steps.
 
 The sections below are the discussion in the order it happened; later decisions override
 earlier ones (marked *Superseded*). **Current state in short:**
@@ -619,3 +621,34 @@ model-specific, it belongs to an adapter for that model type.
 - **When:** decided 2026-12-09 — `ModelClient` is introduced when the ChatGPT / OpenAI
   interface work starts, as its first step, before any OpenAI code. It touches code the chat
   runs on, so it needs its own step and tests that compare before and after.
+
+## Build plan (revised 2026-12-09, Agents paused)
+
+Done on `dev2`:
+1. **Tool allow-list** — `resolveAgentTool()` + the `context.allowedTools` check in
+   `executeTool()` (`63d6df6`, `a5c80f4`, tests `test/agentToolScope.test.js`). `null` = no
+   limit (chat, pipeline), empty set = no tools.
+2. **Per-call model** — the optional `target` on `services/llm.js` (`2d4348e`). **Superseded by
+   ModelClient**: the migration turns `target` into `clientFor(target)` and retires the free
+   functions.
+
+Paused here. **Next: the ModelClient migration** (`modelclient.md`), everything but the OpenAI
+subclass, with the rule "never ask which model it is — call the method".
+
+When Agents resumes (steps renumbered from the earlier plan):
+3. **`services/agentLoop.js`** written on the client: `model = clientFor(agent.target)`;
+   `model.stream / countTokens / contextLimit / toolFormat / promptRules` — no backend checks,
+   no `target` plumbing. Tool context built with `allowedTools` (a Set, empty for no tools) and
+   `agent`. No-tools path = a single completion. Tests with a fake client object.
+4. **Agent store** — `data/agents/<id>.md` (frontmatter `name`, `description`, `tools`,
+   `enabled`, `maxRounds`, `resultChars`, `model`: `main` | `local` | `claude`); first agents: the
+   researcher (`web_search`, `web_fetch`) and a no-tools agent on another model.
+5. **`plugin-agents.js`** — the `agent { name, task }` tool, the `## Agents` promptTail block,
+   approvals forwarded (Autorun never bypasses), the agent's tool uses shown under the call
+   and stored on the message, no nesting. Off by default.
+6. **Agents panel** — top-bar icon next to the Llama Dashboard chip, list + editor with a model
+   choice per agent (`client.dataNote()` next to a remote one).
+7. Later: agents calling agents (review the allow-list approach first, see above), a batch tool
+   (same), "create an agent" from chat.
+
+Test material kept: the five baseline questions (see "agents are workflow architecture").

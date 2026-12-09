@@ -1,9 +1,46 @@
 # ModelClient — migration plan
 
-Status: planned, not started. Decided 2026-12-09: `ModelClient` is the **first step of the
-ChatGPT / OpenAI interface work**, before any OpenAI code is written. Until then the Agents work
-uses the optional `target` on `services/llm.js` (AGENTS.MD, "no LLM client object — an optional
-`target`").
+Status: **next piece of work, not started.** Decided 2026-12-09 (user): the Agents work is
+paused after its step 1, and ModelClient is built **now, before Agents resumes** — not with the
+OpenAI work as first planned — and with **no compromises**: abstract the model away as far as
+it goes, so that when Agents resumes the client is everywhere and the agent loop is written on
+it from the start. The OpenAI subclass itself still comes later (phase 5); everything else in
+this plan, phase 6 included, is in scope now.
+
+## Start here (new session)
+
+- **Branch:** `dev2` (Agents step 1 and the `target` parameter are there; ModelClient replaces
+  the latter). `dev` = the next minor release, untouched by this work. See the open questions
+  below for whether ModelClient gets its own branch.
+- **What exists now** (commit `2d4348e`): `services/llm.js` has `resolveTarget(target)` and an
+  optional `target` (`{ kind: 'llama' | 'claude', model? }`) on `streamChatCompletion`,
+  `collectChatCompletion`, `countPromptTokens`, `modelSeesImages`; `toolFormat(target)` in
+  `services/toolFormat.js`. Tests: `test/llmTarget.test.js`. Nothing calls them with a target
+  yet: `target` becomes the input of `clientFor()` and `resolveTarget()` folds into it.
+- **Agents step 1** (`63d6df6`, `a5c80f4`): `resolveAgentTool()` + the
+  `context.allowedTools` check in `executeTool()`. Model-independent; ModelClient does not touch it.
+- **Rule:** "never ask which model it is — call the method" (below). It is the point of the
+  whole migration.
+- **Tests:** `npm test` — 431 passing at the start. No server or llama needed.
+- **Live checks** need the app (`npm run dev`, port 3000) and llama-server (port 8080, currently
+  Qwen4-35B-A3B, tool format `xml`). Claude needs `CLAUDE_API_KEY` in `.env`; the backend is
+  switched at runtime with `POST /api/health/llm { backend }`.
+- **Dev-server quirk:** every source edit restarts the app, and the old process waits up to
+  90 s for open connections; the Browser Search extension's WebSocket keeps it waiting the full
+  90 s. The app is unreachable for that time after each edit — not a crash.
+- **Work method:** one phase per commit, `npm test` green, a live check per phase (see Risks).
+
+### Open questions to settle at the start
+
+1. **`routes/taskProcessor.js`.** It was kept 100% untouched *for the Agents work* (so it can be
+   removed one day without untangling agents). "No compromises" means every caller holds a
+   client and the free functions are retired (phase 6), which needs a few lines changed in
+   `taskProcessor.js` (its `streamChatCompletion` / `parseSSEChunks` / `countPromptTokens` /
+   `refreshToolFormat` / `getSlotContextSize` calls → client methods). Ask the user to confirm
+   that the isolation rule does not cover this migration. If it does, the free functions stay as
+   delegates for that one file.
+2. **Branch.** Continue on `dev2`, or a new branch from `dev2` (e.g. `modelclient`) so it can be
+   reviewed or merged apart from Agents. Note Agents step 1 is already on `dev2` underneath.
 
 ## Goal
 
@@ -212,19 +249,19 @@ This phase ends with the rule's test (see "Rule: never ask which model it is") p
 - Config: `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_MAX_TOKENS`, `OPENAI_MAX_CONTEXT`.
 - Appears in the health switch and as an agent model choice with no other code change.
 
-### Phase 6 — later: callers hold a client directly; free functions retired
+### Phase 6 — callers hold a client directly; free functions retired (in scope now)
 
 Later, callers hold a client directly (`const model = clientFor(agent.target);
 model.stream(...)`). The agent loop could start this way. The free functions could then be
 retired once nothing uses them.
 
-- **Agent loop first**: `services/agentLoop.js` takes `model = clientFor(agent.target)` and
-  calls `model.stream()`, `model.countTokens()`, `model.contextLimit()`,
-  `model.toolFormat()`. Its tests pass a fake object with the same methods.
-- **Then the simple callers**: titles, compact, refine, decompose, Books, wiki, template
+- **Agent loop**: does not exist yet. When Agents resumes, `services/agentLoop.js` is written on
+  the client from the start: `model = clientFor(agent.target)`, then `model.stream()`,
+  `model.countTokens()`, `model.contextLimit()`, `model.toolFormat()`, `model.promptRules()`.
+  Its tests pass a fake object with the same methods.
+- **First the simple callers**: titles, compact, refine, decompose, Books, wiki, template
   review → `clientFor().complete(...)`.
-- **Then the loops**: the chat loop, and the pipeline only if it still exists and the user
-  agrees to touch it (it was kept isolated for Agents).
+- **Then the loops**: the chat loop, then the pipeline (see open question 1).
 - **Retire** `streamChatCompletion`, `collectChatCompletion`, `countPromptTokens`,
   `modelSeesImages`, `parseSSEChunks`, `resolveTarget` when `grep` finds no caller.
 
