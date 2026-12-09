@@ -10,9 +10,10 @@ earlier ones (marked *Superseded*). **Current state in short:**
 - Engine: new `src/services/agentLoop.js`, written fresh (may copy logic from
   `processOneStep`, imports nothing from `routes/`). `taskProcessor.js` and the chat loop
   in `conversations.js` are **not touched**. LLM client injected (per-agent model later).
-- Isolation: allowed tools enforced in `executeTool()` (`tools/index.js`) through an
-  `AsyncLocalStorage` scope; `run_python` / `source_run` = open access, accepted when
-  selected explicitly.
+- Isolation: allowed tools enforced in `executeTool()` (`tools/index.js`) from
+  `context.allowedTools`, set by the agent loop on the context it builds (no shared
+  storage; see "Decision 2026-12-09: the allow-list travels in `context`");
+  `run_python` / `source_run` = open access, accepted when selected explicitly.
 - Storage: `data/agents/<id>.md` — frontmatter `name`, `description` (the advertisement),
   `tools`, `enabled`, `maxRounds`, `resultChars` (later `model`); body = the agent's prompt.
 - Main chat sees a `## Agents` block in `promptTail` (description + tool names).
@@ -21,6 +22,9 @@ earlier ones (marked *Superseded*). **Current state in short:**
 - First agent: the web researcher (`web_search`, `web_fetch`).
 - Later: agents calling agents (tools ∩ caller's, depth limit, no cycles), per-agent model
   profiles, "create an agent" from chat.
+- **Agents are workflow architecture, not a research feature** (user, 2026-12-09; see the
+  section of that name). The researcher is only the first example; an agent may have no
+  tools at all and exist to reach another model or to do one simple job.
 
 ## The idea (user)
 
@@ -270,6 +274,9 @@ Requirement (user): an agent must not be able to run a tool it was not given, wh
 writes. The prompt-only limit above is not enough. Design, still without touching
 `taskProcessor.js`:
 
+*The `AsyncLocalStorage` mechanism below is superseded: the allow-list travels in the
+`context` argument (Decision 2026-12-09). The rest of this section stands.*
+
 - **Scope travels with the call, via Node's `AsyncLocalStorage`.** `tools/index.js` holds
   one `toolScope = new AsyncLocalStorage()`. The agent tool runs
   `toolScope.run({ agent: name, allowed: Set(tools) }, () => processOneStep(...))`.
@@ -423,7 +430,7 @@ the agent runner" and "leave the task processor as it is" above.
 - **Cost:** a third copy of the loop pattern (~300–400 lines + tests). Accepted: the task
   processor may go away; if it does, this module is the clean one to keep, and the chat
   loop could move onto it later.
-- **Unchanged:** the tool limit stays in `executeTool()` via `toolScope`
+- **Unchanged:** the tool limit stays in `executeTool()` (now via `context.allowedTools`)
   (`tools/index.js`, not the task processor); file format, card and advertisement as
   agreed.
 
@@ -479,7 +486,7 @@ Decided 2026-12-08: the panel. Opinion recorded:
 
 Settled: agent = delegate, not a persona switch · Plugins card holds only the on/off switch ·
 `taskProcessor.js` not touched at all · agents run in a new `services/agentLoop.js` ·
-tool limit enforced in `executeTool()` via `toolScope` · per-agent model later, through
+tool limit enforced in `executeTool()` via `context.allowedTools` · per-agent model later, through
 an injected LLM client designed in from the start.
 
 Decided 2026-12-08:
@@ -491,6 +498,50 @@ Decided 2026-12-08:
 
 Nothing open; next step is implementation.
 
+## Decision 2026-12-09: agents are workflow architecture, not a research feature
+
+The user: the goal is not a research agent. An agent can be anything — even one that exists
+only to talk to a different model, or to do one simple task. It is a workflow building block.
+
+What this changes:
+- **No "does research delegation pay off" gate.** The old step 6 (measure research turns,
+  stop if no gain) judged the whole feature by one use. The route logs of 2026-12-06..09
+  also show little context pressure on the 131K window (largest chat turn peaked at 29K, no
+  wind-down), so that measure would say little. The researcher stays the first example and
+  a smoke test, not the justification. The question set drafted for the baseline (world
+  headlines from six outlets; why AMD/NVDA fell this week; Qwen4-35B-A3B GGUF sizes vs 32 GB;
+  Ukraine news from three named outlets; the control "when was Qwen4-35B-A3B released?") is
+  kept as test material.
+- **An agent with no tools is valid.** `tools: []` → its prompt has no tool section and the
+  loop is a single completion. `agentLoop.js` must handle that path, not just tolerate it.
+- **Per-agent model moves up.** "Talk to a different model" is a core use, so the model
+  profile is part of the first usable version, not a later feature. The injected LLM client
+  stays the seam; v1 ships the main model plus at least one other profile.
+- **The editor panel is not conditional** on a measurement any more: building agents is the
+  feature.
+
+## Decision 2026-12-09: each agent picks Claude or Local; OpenAI later
+
+v1 model choice per agent: **Local** (llama-server) or **Claude**; the user plans to add
+**OpenAI** later, so the profile `kind` is an open list, not a boolean.
+
+- Today `services/llm.js` already speaks both, but chosen by the global `config.llm.backend`
+  (`streamChatCompletion`, `collectChatCompletion`, `parseSSEChunks`, `countPromptTokens`,
+  `modelSeesImages` all branch on it). The work is a **per-call target**: the same functions
+  take an optional `target` (`{ kind: 'llama', url } | { kind: 'claude', model }`), and with
+  none they read the global setting exactly as now, so no existing caller changes.
+- Profile = `{ id, kind, label, url? , model?, note? }`. v1 needs no registry file: two
+  built-in profiles, `local` (the `LLAMA_URL` server) and `claude` (`CLAUDE_MODEL`), plus
+  `main` = whatever the chat uses. A registry (several llama URLs, several Claude models,
+  OpenAI) comes with the OpenAI work.
+- Adding OpenAI later = one more `kind` in the transport (request shape, SSE parser, token
+  estimate, context limit, tool format `json`), nothing in `agentLoop.js`.
+- Per kind, what the agent loop asks the client for: context limit (llama `/slots`; Claude
+  from the model), token count (llama `/tokenize`; others an estimate), tool-call format
+  (llama from `/props`; Claude `json`), and whether it sees images.
+- An agent on Claude while the chat runs locally sends that agent's task and tool results
+  to Anthropic: the editor says so next to the choice, as the Mail and Memories cards do.
+
 ## Parked idea (separate project): a ranking / selection tool
 
 Raised 2026-12-08 while discussing per-agent models. A tool that takes a query and many
@@ -498,3 +549,20 @@ options (search results, book sections, letters, products) and returns them rank
 best one. Natural backend: a small **reranker** model behind llama-server's `/rerank`
 endpoint, which is not a chat model, so this is a tool, not an agent. Likely consumers:
 Books search, choosing which web results to fetch, Mail. Not part of the Agents work.
+
+## Decision 2026-12-09: the allow-list travels in `context`, not `AsyncLocalStorage`
+
+`executeTool(name, args, context)` is called only by the tool loops (4 calls in
+`conversations.js`, 2 in `taskProcessor.js`); no tool calls another tool through it. The
+agent loop builds its own `context`, so it passes the agent's tools there:
+`context.allowedTools` (a `Set`) and `context.agent` (the name, for the error text).
+`executeTool()` refuses a name outside the set, after the auto-correct resolved it.
+
+- Per call, like the scope was: a tool the main chat runs in the same round has its own
+  context without `allowedTools` and is unaffected.
+- No shared storage: no `AsyncLocalStorage`, nothing created even lazily, so the non-agent
+  path gains one property check and nothing else. The user: good FP practice not to use
+  shared storage.
+- Given up: a guarantee for code that would call `executeTool()` from inside a tool. None
+  exists. When agents call agents, the inner loop builds its context from the outer one
+  (tools = intersection with the caller's) explicitly, and a test covers it.
