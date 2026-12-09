@@ -1,0 +1,82 @@
+// Agents step 6: the panel's pure helpers (src/public/js/agents-panel.js) in a vm context —
+// form ↔ REST body, unsaved-change detection, the tool picker's grouping, errors per field, the
+// "offered" line of the list, and a run's timeline.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+const SRC = readFileSync(new URL('../src/public/js/agents-panel.js', import.meta.url), 'utf8');
+function load() {
+  const sandbox = { window: { __agentsPanelNoUI: true }, console };
+  vm.runInNewContext(SRC, sandbox);
+  return sandbox.window.AgentsPanel;
+}
+const H = load();
+const plain = (x) => JSON.parse(JSON.stringify(x));
+
+test('a new agent\'s form starts from the defaults; a saved one keeps its own values', () => {
+  const defaults = { model: 'main', tools: [], maxRounds: 8, resultChars: 8000, enabled: true };
+  assert.deepEqual(plain(H.formFromAgent({}, defaults)), { name: '', description: '', model: 'main', tools: [], maxRounds: 8, resultChars: 8000, enabled: true, prompt: '' });
+  const saved = { name: 'R', description: 'd', model: 'claude', tools: ['web_fetch'], maxRounds: 3, resultChars: 2000, enabled: false, prompt: 'p' };
+  assert.deepEqual(plain(H.formFromAgent(saved, defaults)), saved);
+});
+
+test('the REST body: trimmed text, numbers as numbers, a non-number left for the server to refuse', () => {
+  const body = H.payloadFromForm({ name: ' R ', description: ' d ', model: 'main', tools: ['a'], maxRounds: '12', resultChars: 'lots', enabled: 1, prompt: '  keep  ' });
+  assert.deepEqual(plain(body), { name: 'R', description: 'd', model: 'main', tools: ['a'], maxRounds: 12, resultChars: 'lots', enabled: true, prompt: '  keep  ' });
+});
+
+test('unsaved changes: tool order does not count, any field does', () => {
+  const a = H.formFromAgent({ name: 'R', tools: ['a', 'b'], maxRounds: 8 });
+  assert.equal(H.sameForm(a, H.formFromAgent({ name: 'R', tools: ['b', 'a'], maxRounds: '8' })), true);
+  assert.equal(H.sameForm(a, H.formFromAgent({ name: 'R', tools: ['a'], maxRounds: 8 })), false);
+  assert.equal(H.sameForm(a, H.formFromAgent({ name: 'R ', tools: ['a', 'b'], maxRounds: 8, prompt: 'x' })), false);
+});
+
+test('the tool picker: groups by plugin, usable and always-on groups first, open-access tools marked', () => {
+  const groups = H.toolGroups([
+    { name: 'mail', plugin: 'Mail', available: false },
+    { name: 'web_fetch', plugin: 'Browser Search', available: true },
+    { name: 'run_python', plugin: 'Execution', available: true, alwaysOn: true },
+    { name: 'web_search', plugin: 'Browser Search', available: true },
+  ]);
+  assert.deepEqual(plain(groups.map(g => g.plugin)), ['Execution', 'Browser Search', 'Mail']);
+  assert.deepEqual(plain(groups[1].tools.map(t => t.name)), ['web_fetch', 'web_search']);
+  assert.equal(groups[0].tools[0].openAccess, 'runs any Python code');
+  assert.equal(groups[1].tools[0].openAccess, null);
+});
+
+test('server errors land under their fields; the list says why an agent is not offered', () => {
+  assert.deepEqual(plain(H.errorsByField([{ field: 'name', message: 'a' }, { field: 'name', message: 'b' }, { message: 'c' }])), { name: ['a', 'b'], form: ['c'] });
+  assert.deepEqual(plain(H.offerState({ enabled: true, errors: [], warnings: [] })), { offered: true, text: 'offered to the chat' });
+  assert.equal(H.offerState({ enabled: false }).text, 'switched off');
+  assert.equal(H.offerState({ enabled: true, errors: [{ message: 'There is no tool called "x".' }] }).text, 'There is no tool called "x".');
+  assert.equal(H.offerState({ enabled: true, errors: [], warnings: [{ field: 'tools', message: '"mail" is not available now' }] }).offered, false);
+});
+
+test('a run\'s timeline: rounds with waits and speed, tool calls with outcome, the end', () => {
+  const rows = H.runRows({
+    model: { label: 'llama.cpp', name: 'Qwen4' },
+    events: [
+      { type: 'start', t: 0 },
+      { type: 'round_start', t: 3, round: 0, promptTokens: 941, limit: 131072, load: { busy: 1, total: 1 } },
+      { type: 'first_token', t: 15000, round: 0, waitMs: 14997 },
+      { type: 'round_end', t: 16000, round: 0, ms: 15997, completionTokens: 87, tokPerSec: 92.3, promptProcessed: 941, promptCached: 0 },
+      { type: 'tool_start', t: 16001, name: 'web_fetch' },
+      { type: 'tool_use', t: 16400, name: 'web_fetch', args: { url: 'https://a.example/' }, ms: 341, outcome: 'failed', detail: 'timeout', resultChars: 30, result: '{"error":"timeout"}' },
+      { type: 'tool_use', t: 16500, name: 'current_datetime', args: {}, ms: 9, outcome: 'ok', resultChars: 148 },
+      { type: 'end', t: 20000, status: 'done', ended: 'answer' },
+    ],
+  });
+  const text = rows.map(r => r.text);
+  assert.equal(text[0], 'started on llama.cpp (Qwen4)');
+  assert.equal(text[1], 'round 1: prompt 941 of 131,072 tokens · server slots in use 1 of 1');
+  assert.equal(rows[2].tone, 'warn', 'a wait over 10 s stands out');
+  assert.equal(text[3], 'round 1 done in 16.0 s · 87 tokens written at 92.3 tok/s · prompt 941 read, 0 cached');
+  assert.equal(text[4], '⚠ web_fetch — url: https://a.example/ · 341 ms · failed: timeout · 30 chars');
+  assert.equal(rows[4].result, '{"error":"timeout"}');
+  assert.equal(text[5], '✓ current_datetime — no arguments · 9 ms · 148 chars');
+  assert.equal(text[6], 'done (answer)');
+  assert.equal(rows.length, 7, 'tool_start rows are folded into their tool_use');
+});

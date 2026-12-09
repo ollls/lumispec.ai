@@ -1,9 +1,9 @@
 # Agents — design discussion (2026-12-08, resumed 2026-12-09)
 
-Status (2026-12-09): **steps 1–5 and 5b built.** The ModelClient migration (`modelclient.md`) is done
+Status (2026-12-09): **steps 1–6 and 5b built.** The ModelClient migration (`modelclient.md`) is done
 (phases 0–4, 6); Agents resumed with step 3, the engine (`services/agentLoop.js`), step 4, the
-agent store with its REST routes, and step 5, the `agent` tool (`tools/plugin-agents.js`). Next:
-step 6, the Agents panel. See "Build plan" at the end.
+agent store with its REST routes, step 5, the `agent` tool (`tools/plugin-agents.js`), 5b, runs
+observable live, and step 6, the Agents panel. Next: step 7 (later work). See "Build plan" at the end.
 
 The sections below are the discussion in the order it happened; later decisions override
 earlier ones (marked *Superseded*). **Current state in short:**
@@ -740,8 +740,35 @@ Then the ModelClient migration (`modelclient.md`, phases 0–4 and 6, done 2026-
    73 tok/s), waits 0.9–5.1 s, 8,121 of 10,667 prompt tokens from the cache. Tests:
    `test/agentRuns.test.js` (record, log, pruning, the stream over HTTP),
    `test/agentRunsPage.test.js` (the page's pure part in a vm).
-6. **Agents panel** — over the step 4 REST, with a **Runs** tab over the 5b routes: top-bar icon next to the Llama Dashboard chip, list +
-   editor with a model choice per agent ("sent to Anthropic" from the client's `dataRecipient` next to a remote one).
+6. **Agents panel** (done 2026-12-09) — `src/public/js/agents-panel.js`, a plain script with inline
+   styles after `agent-runs.js`, behind a chip (`#agents-toggle`) right of the Llama Dashboard chip;
+   one overlay at a time (opening it closes Plugins and the dashboard, and they close it).
+   - **Agents tab**: list (model, tool count, and why the chat does or does not offer it — "offered to
+     the chat", "switched off", the first error or tools/model warning; "ready — offered once the
+     plugin is on" while the plugin is off) + editor over `/api/agents` and `/api/agents/options`:
+     name and description with counters against the store's limits, model select (a backend that is
+     not set up says so; one with a `dataRecipient` gets "This agent's task, prompt and tool results
+     are sent to …" under it), tool rounds and answer length with their ranges, tools grouped by
+     plugin (usable groups first; a tool of an off plugin greyed with "plugin off", `run_python` /
+     `source_*` writers marked "open access"; a stored tool that no longer exists is listed as
+     "unknown" so it can be unticked), prompt, On. The server's 400 `errors` are shown under the
+     fields they name, stored warnings likewise. Unsaved changes: a "Discard them / Keep editing"
+     prompt before switching agents, Revert, Ctrl+S saves, a leave-page warning. Delete takes two
+     clicks (armed for 4 s). A banner with **Turn it on** while the Agents plugin is off.
+   - **Runs tab**: `/api/agents/runs` as a table (status, agent, start, time, rounds, tool calls with
+     failures, model, task) and, on click, `/runs/:runId`: task, answer, and a timeline — each round's
+     prompt size against the window and the server's slots in use, the wait for the first token
+     (amber over 10 s), generation speed, prompt read vs cached, each tool call with its arguments,
+     outcome, time and size, its stored result folded. Polled every 2 s while a run is going, 10 s
+     otherwise, and refreshed when `agent-runs.js` announces a start or an end
+     (`agent-runs-change` event on `document`), which also pulses a dot on the chip.
+   - Pure helpers on `window.AgentsPanel` (form ↔ REST body, unsaved-change check, tool grouping,
+     errors per field, offer line, run timeline), tested in a vm: `test/agentsPanel.test.js`.
+   - Checked in Chrome on a private instance: an empty create showed the field errors; an agent
+     created with two tools, the unsaved-change prompt, Revert, the plugin switched on from the
+     banner; a chat turn ran it (2 rounds, 2 calls, 15 s) while the chip dot pulsed and the Runs
+     timeline showed both rounds (849 / 523 ms to the first token, 865 of 1,117 prompt tokens cached
+     in round 2); Delete. Not exercised there: a remote model choice (no Claude key on that instance).
 7. Later: agents calling agents (review the allow-list approach first, see above), a batch tool
    (same), "create an agent" from chat.
 

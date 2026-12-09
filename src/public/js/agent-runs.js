@@ -120,6 +120,11 @@
     }
   }
 
+  const running = () => [...runs.values()].filter(v => v.status === 'running').length;
+  function notify() {
+    try { document.dispatchEvent(new CustomEvent('agent-runs-change', { detail: { running: running() } })); } catch {}
+  }
+
   function handle(msg) {
     if (msg.type === 'snapshot') {
       for (const r of msg.runs || []) {
@@ -127,10 +132,14 @@
         const v = runs.get(r.id);
         if (v) draw(v);
       }
+      notify();
       return;
     }
     const v = reduce(runs, msg);
     draw(v);
+    // The Agents panel (agents-panel.js) follows starts and ends: chip dot, Runs tab.
+    const type = msg.event?.type;
+    if (type === 'start' || type === 'end') notify();
     if (v.status !== 'running') setTimeout(() => runs.delete(v.runId), 10 * 60 * 1000);
   }
 
@@ -146,7 +155,7 @@
     setInterval(() => { for (const v of runs.values()) if (v.status === 'running') draw(v); }, 1000);
   }
 
-  const api = { reduce, lines, fmt };
+  const api = { reduce, lines, fmt, running };
   if (typeof window !== 'undefined') {
     window.AgentRuns = api;
     if (typeof document !== 'undefined' && !window.__agentRunsNoConnect) connect();
