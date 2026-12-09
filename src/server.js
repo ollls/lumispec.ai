@@ -18,6 +18,7 @@ import taskRoutes from './routes/tasks.js';
 import taskProcessorRoutes from './routes/taskProcessor.js';
 import pluginRoutes from './routes/plugins.js';
 import llamaRoutes from './routes/llama.js';
+import agentRoutes from './routes/agents.js';
 import slots from './services/slots.js';
 import browserBridge from './services/browserBridge.js';
 import { getImage } from './services/toolImages.js';
@@ -45,6 +46,7 @@ app.use('/api/tasks', taskRoutes);
 app.use('/api/conversations', taskProcessorRoutes);
 app.use('/api/plugins', pluginRoutes);
 app.use('/api/llama', llamaRoutes);
+app.use('/api/agents', agentRoutes);
 
 // Serve project directory files (follows source_project switches)
 app.use('/files', (req, res, next) => {

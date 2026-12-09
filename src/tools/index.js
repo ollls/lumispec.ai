@@ -820,6 +820,32 @@ export function listTools() {
   }));
 }
 
+/**
+ * Every tool of every plugin file, loaded or not — for the Agents editor, which lets an agent list
+ * a tool whose plugin is off now. One entry per name (a superseding plugin re-registers names such
+ * as web_search; the registered owner wins). `available` = callable right now: its group is
+ * registered and the tool is not switched off.
+ */
+export function toolCatalog() {
+  const byName = new Map();
+  for (const [group, { plugin }] of Object.entries(pluginModules)) {
+    const label = plugin.label || group.charAt(0).toUpperCase() + group.slice(1);
+    for (const [name, def] of Object.entries(plugin.tools || {})) {
+      const registeredHere = !!toolGroups[group] && toolGroups[group].tools?.includes?.(name);
+      const entry = {
+        name,
+        description: String(def.description || '').split('\n')[0],
+        group,
+        plugin: label,
+        alwaysOn: ALWAYS_ON_GROUPS.has(group),
+        available: !!tools[name] && !!toolGroups[group] && !disabledTools.has(name),
+      };
+      if (!byName.has(name) || registeredHere) byName.set(name, entry);
+    }
+  }
+  return [...byName.values()];
+}
+
 export function setToolEnabled(name, enabled) {
   if (!tools[name]) return false;
   if (enabled) disabledTools.delete(name);

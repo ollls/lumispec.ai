@@ -1,0 +1,175 @@
+// Agents step 4: the store (services/agents.js) and its REST routes (routes/agents.js), on a temp
+// directory with a fake tool catalog and fake model choices.
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, readFileSync, writeFileSync, readdirSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import express from 'express';
+import {
+  validateAgent, renderAgentFile, parseAgentFile, runnableAgent, parseToolList, slugify,
+  listAgents, createAgent, updateAgent, deleteAgent, findAgent, NEW_AGENT_DEFAULTS,
+} from '../src/services/agents.js';
+import { createAgentRouter, modelOptions } from '../src/routes/agents.js';
+
+const TOOLS = [
+  { name: 'web_search', available: true, plugin: 'Browser Search', group: 'browser' },
+  { name: 'web_fetch', available: true, plugin: 'Browser Search', group: 'browser' },
+  { name: 'mail', available: false, plugin: 'Mail', group: 'mail' },
+];
+const MODELS = [
+  { id: 'main', label: 'Main', configured: true },
+  { id: 'llama', label: 'llama.cpp', configured: true },
+  { id: 'claude', label: 'Claude', configured: false, dataRecipient: 'Anthropic' },
+];
+const ENV = { tools: TOOLS, models: MODELS };
+const dirs = [];
+const tempRoot = () => { const d = mkdtempSync(join(tmpdir(), 'agents-')); dirs.push(d); return d; };
+after(() => dirs.forEach(d => rmSync(d, { recursive: true, force: true })));
+
+const RESEARCHER = {
+  name: 'Researcher',
+  description: 'Finds and reads web pages on a question and reports what they say, with sources.',
+  tools: ['web_search', 'web_fetch'],
+  prompt: 'You are a careful web researcher.\n\nCite every source.',
+};
+
+test('validateAgent: defaults, clean values, and every field checked', () => {
+  const ok = validateAgent({ ...NEW_AGENT_DEFAULTS, ...RESEARCHER }, ENV);
+  assert.deepEqual(ok.errors, []);
+  assert.deepEqual(ok.agent.tools, ['web_search', 'web_fetch']);
+  assert.equal(ok.agent.model, 'main');
+  assert.equal(ok.agent.maxRounds, 8);
+
+  const bad = validateAgent({ name: '', description: '', prompt: '', model: 'gpt', tools: 'nope, agent', maxRounds: 99, resultChars: 'x' }, ENV);
+  const fields = bad.errors.map(e => e.field).sort();
+  assert.deepEqual(fields, ['description', 'model', 'name', 'prompt', 'resultChars', 'maxRounds', 'tools', 'tools'].sort());
+  assert.ok(bad.errors.some(e => /cannot call other agents/.test(e.message)));
+  assert.ok(bad.errors.some(e => /no tool called "nope"/.test(e.message)));
+});
+
+test('validateAgent: a tool whose plugin is off and an unconfigured backend are warnings, not errors', () => {
+  const v = validateAgent({ ...RESEARCHER, tools: ['mail'], model: 'claude' }, ENV);
+  assert.deepEqual(v.errors, []);
+  assert.deepEqual(v.warnings.map(w => w.field).sort(), ['model', 'tools']);
+});
+
+test('validateAgent: names are unique regardless of case', () => {
+  const v = validateAgent(RESEARCHER, { ...ENV, others: [{ id: 'r', name: 'researcher' }] });
+  assert.match(v.errors[0].message, /already called/);
+});
+
+test('file round-trip keeps every field; a file without frontmatter is all prompt', () => {
+  const a = { ...NEW_AGENT_DEFAULTS, ...RESEARCHER, created: '2026-12-09T00:00:00.000Z', updated: '2026-12-09T00:00:00.000Z' };
+  const back = parseAgentFile(renderAgentFile(a), 'researcher');
+  const v = validateAgent(back, ENV);
+  assert.deepEqual(v.errors, []);
+  assert.deepEqual(v.agent, validateAgent(a, ENV).agent);
+  const bare = parseAgentFile('Just do the job.', 'bare');
+  assert.equal(bare.prompt, 'Just do the job.');
+  assert.equal(bare.name, 'bare');
+});
+
+test('runnableAgent: main has no target (the chat model at run time), a backend id becomes the target', () => {
+  assert.equal(runnableAgent({ ...RESEARCHER, model: 'main' }).target, undefined);
+  assert.deepEqual(runnableAgent({ ...RESEARCHER, model: 'claude' }).target, { kind: 'claude' });
+  assert.deepEqual(parseToolList(' a, b ,a\nc'), ['a', 'b', 'c']);
+  assert.equal(slugify('Web Researcher #2'), 'web-researcher-2');
+});
+
+test('store: create, list, find, update (rename keeps the file), delete', () => {
+  const root = tempRoot();
+  const t0 = new Date('2026-12-09T10:00:00Z');
+  const c = createAgent(RESEARCHER, ENV, root, t0);
+  assert.equal(c.agent.id, 'researcher');
+  assert.equal(c.agent.created, t0.toISOString());
+  assert.equal(createAgent({ ...RESEARCHER, name: 'Researcher' }, ENV, root).status, 400, 'duplicate name');
+  const twin = createAgent({ ...RESEARCHER, name: 'Researcher!' }, ENV, root);
+  assert.equal(twin.errors?.[0]?.field, 'name', 'punctuation outside the name rule');
+
+  const u = updateAgent('researcher', { name: 'Web researcher', maxRounds: 12 }, ENV, root, new Date('2026-12-09T11:00:00Z'));
+  assert.equal(u.agent.id, 'researcher');
+  assert.equal(u.agent.maxRounds, 12);
+  assert.equal(u.agent.created, t0.toISOString());
+  assert.equal(u.agent.prompt, RESEARCHER.prompt, 'untouched fields kept');
+  assert.equal(findAgent('web researcher', ENV, root)?.id, 'researcher');
+  assert.equal(findAgent('researcher', ENV, root)?.id, 'researcher', 'by id too');
+  assert.equal(updateAgent('researcher', { maxRounds: 0 }, ENV, root).status, 400);
+  assert.equal(updateAgent('nobody', {}, ENV, root).status, 404);
+
+  assert.deepEqual(deleteAgent('researcher', root), { deleted: 'researcher' });
+  assert.equal(deleteAgent('researcher', root).status, 404);
+  assert.deepEqual(readdirSync(root), []);
+});
+
+test('store: a hand-edited file with problems is listed with its errors, not dropped', () => {
+  const root = tempRoot();
+  writeFileSync(join(root, 'broken.md'), '---\nname: Broken\nmodel: gpt-9\ntools: web_search, teleport\nmaxRounds: 50\n---\n\nDo it.\n');
+  writeFileSync(join(root, 'Not An Id.md'), 'ignored');
+  const [a] = listAgents(ENV, root);
+  assert.equal(listAgents(ENV, root).length, 1);
+  assert.equal(a.id, 'broken');
+  assert.deepEqual(a.errors.map(e => e.field).sort(), ['description', 'maxRounds', 'model', 'tools']);
+});
+
+test('modelOptions: main first, then every backend with its label, configured state and data recipient', () => {
+  const fake = (label, extra = {}) => ({ backendLabel: label, model: null, configured: () => true, dataRecipient: null, ...extra });
+  const opts = modelOptions({
+    main: fake('llama.cpp'),
+    backends: [{ id: 'llama', client: fake('llama.cpp') }, { id: 'claude', client: fake('Claude', { model: 'claude-x', configured: () => false, dataRecipient: 'Anthropic' }) }],
+  });
+  assert.deepEqual(opts.map(o => o.id), ['main', 'llama', 'claude']);
+  assert.match(opts[0].label, /now llama\.cpp/);
+  assert.deepEqual(opts[2], { id: 'claude', label: 'Claude', model: 'claude-x', configured: false, dataRecipient: 'Anthropic' });
+});
+
+test('REST: the whole cycle over HTTP', async () => {
+  const root = tempRoot();
+  const app = express();
+  app.use(express.json());
+  app.use('/api/agents', createAgentRouter({ root, tools: () => TOOLS, models: () => MODELS }));
+  const server = app.listen(0);
+  const base = `http://127.0.0.1:${server.address().port}/api/agents`;
+  const call = async (method, path = '', body) => {
+    const r = await fetch(base + path, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
+    return { status: r.status, body: await r.json() };
+  };
+  try {
+    const opts = await call('GET', '/options');
+    assert.equal(opts.status, 200);
+    assert.deepEqual(opts.body.models.map(m => m.id), ['main', 'llama', 'claude']);
+    assert.equal(opts.body.defaults.maxRounds, 8);
+    assert.deepEqual(opts.body.limits.maxRounds, { min: 1, max: 20 });
+    assert.equal(opts.body.tools.find(t => t.name === 'mail').available, false);
+
+    const bad = await call('POST', '', { name: 'X' });
+    assert.equal(bad.status, 400);
+    assert.ok(bad.body.errors.some(e => e.field === 'description'));
+
+    const made = await call('POST', '', { ...RESEARCHER, tools: ['web_search', 'mail'] });
+    assert.equal(made.status, 201);
+    assert.equal(made.body.id, 'researcher');
+    assert.equal(made.body.warnings[0].field, 'tools');
+
+    const list = await call('GET');
+    assert.equal(list.body.length, 1);
+    assert.equal(list.body[0].prompt, undefined, 'the list leaves the prompt out');
+    assert.equal(list.body[0].promptChars, RESEARCHER.prompt.length);
+
+    const one = await call('GET', '/researcher');
+    assert.equal(one.body.prompt, RESEARCHER.prompt);
+
+    const patched = await call('PATCH', '/researcher', { enabled: false, model: 'llama' });
+    assert.equal(patched.status, 200);
+    assert.equal(patched.body.enabled, false);
+    assert.match(readFileSync(join(root, 'researcher.md'), 'utf-8'), /^model: llama$/m);
+    assert.equal((await call('PATCH', '/researcher', { model: 'gpt' })).status, 400);
+    assert.equal((await call('GET', '/nobody')).status, 404);
+    assert.equal((await call('GET', '/..%2Fsecrets')).status, 404, 'ids are checked before any path is built');
+
+    assert.equal((await call('DELETE', '/researcher')).status, 200);
+    assert.equal((await call('DELETE', '/researcher')).status, 404);
+  } finally {
+    server.close();
+  }
+});

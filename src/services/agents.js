@@ -1,0 +1,269 @@
+/**
+ * Agents, step 4 (AGENTS.MD): the agent store. One markdown file per agent under data/agents/,
+ * editable by hand:
+ *
+ *   ---
+ *   name: Researcher
+ *   description: Finds and reads web pages on a question and reports what they say, with sources.
+ *   model: main                  (main = the chat's model at the time; else a backend id: llama, claude)
+ *   tools: web_search, web_fetch (empty = no tools)
+ *   maxRounds: 8
+ *   resultChars: 8000
+ *   enabled: true
+ *   created: 2026-12-09T19:00:00.000Z
+ *   updated: 2026-12-09T19:00:00.000Z
+ *   ---
+ *
+ *   You are a careful web researcher. …   (the agent's prompt: everything after the frontmatter)
+ *
+ * The id is the file name, fixed at creation (renaming an agent keeps its file). Every way an
+ * agent changes — the REST routes, a hand-edited file, later "create an agent" from chat — goes
+ * through validateAgent(): hard errors refuse a save; warnings (a tool whose plugin is off now, a
+ * backend not configured) are stored and shown. Model choices come from the model registry
+ * (backendOptions()), so a new backend appears here with no change. Synchronous like memory.js;
+ * every function takes the root directory so the tests run against a temp directory.
+ */
+import { mkdirSync, readdirSync, readFileSync, writeFileSync, renameSync, rmSync, existsSync } from 'fs';
+import { resolve, dirname, join } from 'path';
+import { fileURLToPath } from 'url';
+import { parseFrontmatter } from './frontmatter.js';
+import { AGENT_DEFAULTS, MAX_AGENT_ROUNDS, MIN_RESULT_CHARS, MAX_RESULT_CHARS, AGENT_TOOL } from './agentLoop.js';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+export const AGENTS_ROOT = resolve(__dirname, '../../data/agents');
+
+export const MAIN_MODEL = 'main';
+export const MAX_NAME_CHARS = 40;
+export const MAX_DESCRIPTION_CHARS = 500;
+export const MAX_PROMPT_CHARS = 20000;
+export const MAX_TOOLS = 30;
+const NAME_RE = /^[\p{L}\p{N}][\p{L}\p{N} _.-]*$/u;
+const ID_RE = /^[a-z0-9][a-z0-9-]{0,59}$/;
+
+/** What a new agent's form starts with. Saved agents keep their own values. */
+export const NEW_AGENT_DEFAULTS = Object.freeze({
+  model: MAIN_MODEL,
+  tools: [],
+  maxRounds: AGENT_DEFAULTS.maxRounds,
+  resultChars: AGENT_DEFAULTS.resultChars,
+  enabled: true,
+});
+
+export const LIMITS = Object.freeze({
+  maxRounds: { min: 1, max: MAX_AGENT_ROUNDS },
+  resultChars: { min: MIN_RESULT_CHARS, max: MAX_RESULT_CHARS },
+  name: MAX_NAME_CHARS,
+  description: MAX_DESCRIPTION_CHARS,
+  prompt: MAX_PROMPT_CHARS,
+  tools: MAX_TOOLS,
+});
+
+// ── Pure helpers ─────────────────────────────────────────
+
+const oneLine = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
+
+export function slugify(name) {
+  return String(name || '').toLowerCase().normalize('NFKD').replace(/[^\w\s-]/g, '')
+    .trim().replace(/[\s_]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
+}
+
+export function isAgentId(id) { return ID_RE.test(String(id || '')); }
+
+/** A tool list from an array or a comma / newline separated string, trimmed and de-duplicated. */
+export function parseToolList(v) {
+  const items = Array.isArray(v) ? v : String(v ?? '').split(/[,\n]/);
+  return [...new Set(items.map(t => String(t).trim()).filter(Boolean))];
+}
+
+const toBool = (v, dflt) => {
+  if (typeof v === 'boolean') return v;
+  const s = String(v ?? '').trim().toLowerCase();
+  if (['true', 'yes', 'on', '1'].includes(s)) return true;
+  if (['false', 'no', 'off', '0'].includes(s)) return false;
+  return dflt;
+};
+
+/**
+ * Check an agent and bring it to its stored shape. Pure.
+ * @param input   the fields (from a request body, a file, or a merge of both)
+ * @param env.tools   toolCatalog() entries: { name, available, plugin }
+ * @param env.models  modelOptions() entries: { id, configured, label }
+ * @param env.others  the other agents (for the unique-name rule): [{ id, name }]
+ * → { agent, errors: [{ field, message }], warnings: [{ field, message }] }
+ */
+export function validateAgent(input = {}, { tools = [], models = [], others = [] } = {}) {
+  const errors = [], warnings = [];
+  const err = (field, message) => errors.push({ field, message });
+  const warn = (field, message) => warnings.push({ field, message });
+
+  const name = oneLine(input.name);
+  if (!name) err('name', 'Give the agent a name.');
+  else if (name.length > MAX_NAME_CHARS) err('name', `A name has at most ${MAX_NAME_CHARS} characters.`);
+  else if (!NAME_RE.test(name)) err('name', 'A name starts with a letter or digit and holds only letters, digits, spaces, "-", "_" and ".".');
+  else if (others.some(o => o.name.toLowerCase() === name.toLowerCase())) err('name', `Another agent is already called "${name}".`);
+
+  const description = oneLine(input.description);
+  if (!description) err('description', 'Describe what the agent does: the chat reads this to decide when to hand it a task.');
+  else if (description.length > MAX_DESCRIPTION_CHARS) err('description', `A description has at most ${MAX_DESCRIPTION_CHARS} characters.`);
+
+  const prompt = String(input.prompt ?? '').replace(/\r\n/g, '\n').trim();
+  if (!prompt) err('prompt', "Write the agent's prompt: its instructions.");
+  else if (prompt.length > MAX_PROMPT_CHARS) err('prompt', `A prompt has at most ${MAX_PROMPT_CHARS} characters.`);
+
+  const model = String(input.model ?? NEW_AGENT_DEFAULTS.model).trim() || MAIN_MODEL;
+  const choice = models.find(m => m.id === model);
+  if (!choice) err('model', `Unknown model "${model}". Choose one of: ${models.map(m => m.id).join(', ')}.`);
+  else if (choice.configured === false) warn('model', `${choice.label} is not configured, so this agent cannot run until it is.`);
+
+  const toolNames = parseToolList(input.tools ?? NEW_AGENT_DEFAULTS.tools);
+  if (toolNames.includes(AGENT_TOOL)) err('tools', 'An agent cannot call other agents.');
+  if (toolNames.length > MAX_TOOLS) err('tools', `An agent has at most ${MAX_TOOLS} tools.`);
+  for (const t of toolNames) {
+    if (t === AGENT_TOOL) continue;
+    const known = tools.find(c => c.name === t);
+    if (!known) err('tools', `There is no tool called "${t}".`);
+    else if (!known.available) warn('tools', `"${t}" is not available now (${known.plugin} is off or the tool is switched off); the agent runs without it until it is.`);
+  }
+
+  const intIn = (field, { min, max }) => {
+    const raw = input[field] ?? NEW_AGENT_DEFAULTS[field];
+    const n = Number(raw);
+    if (!Number.isInteger(n)) { err(field, `${field} must be a whole number.`); return NEW_AGENT_DEFAULTS[field]; }
+    if (n < min || n > max) err(field, `${field} must be between ${min} and ${max}.`);
+    return n;
+  };
+  const maxRounds = intIn('maxRounds', LIMITS.maxRounds);
+  const resultChars = intIn('resultChars', LIMITS.resultChars);
+  const enabled = toBool(input.enabled, NEW_AGENT_DEFAULTS.enabled);
+
+  return {
+    agent: { name, description, model, tools: toolNames, maxRounds, resultChars, enabled, prompt },
+    errors,
+    warnings,
+  };
+}
+
+/** The file text for an agent. Pure. */
+export function renderAgentFile(a) {
+  return `---
+name: ${oneLine(a.name)}
+description: ${oneLine(a.description)}
+model: ${a.model}
+tools: ${(a.tools || []).join(', ')}
+maxRounds: ${a.maxRounds}
+resultChars: ${a.resultChars}
+enabled: ${a.enabled ? 'true' : 'false'}
+created: ${a.created}
+updated: ${a.updated}
+---
+
+${String(a.prompt || '').trim()}
+`;
+}
+
+/** A file's text → the raw fields (not validated). Pure. A file with no frontmatter = all prompt. */
+export function parseAgentFile(text, id) {
+  const fm = parseFrontmatter(text) || {};
+  let body = text;
+  if (text.startsWith('---')) {
+    const close = text.indexOf('\n---', 4);
+    if (close !== -1) body = text.slice(close + 4);
+  }
+  return {
+    id,
+    name: fm.name ?? id,
+    description: fm.description ?? '',
+    model: fm.model ?? MAIN_MODEL,
+    tools: parseToolList(fm.tools ?? ''),
+    maxRounds: fm.maxRounds ?? NEW_AGENT_DEFAULTS.maxRounds,
+    resultChars: fm.resultChars ?? NEW_AGENT_DEFAULTS.resultChars,
+    enabled: fm.enabled ?? 'true',
+    created: fm.created || null,
+    updated: fm.updated || null,
+    prompt: body.replace(/^\n+/, ''),
+  };
+}
+
+/** What runAgent() takes. `model` main → no target (the chat's model when it runs). Pure. */
+export function runnableAgent(a) {
+  return {
+    name: a.name,
+    prompt: a.prompt,
+    tools: a.tools,
+    maxRounds: a.maxRounds,
+    resultChars: a.resultChars,
+    target: a.model && a.model !== MAIN_MODEL ? { kind: a.model } : undefined,
+  };
+}
+
+// ── Files ────────────────────────────────────────────────
+
+const fileOf = (root, id) => join(root, `${id}.md`);
+
+function writeAtomic(path, text) {
+  const tmp = `${path}.tmp-${process.pid}`;
+  writeFileSync(tmp, text, 'utf-8');
+  renameSync(tmp, path);
+}
+
+/** Every agent file, parsed and checked against `env`: [{ id, …fields, errors, warnings }]. */
+export function listAgents(env = {}, root = AGENTS_ROOT) {
+  let files = [];
+  try { files = readdirSync(root).filter(f => f.endsWith('.md') && isAgentId(f.slice(0, -3))); } catch { return []; }
+  const raws = files.sort().map(f => {
+    const id = f.slice(0, -3);
+    try { return parseAgentFile(readFileSync(join(root, f), 'utf-8'), id); } catch { return null; }
+  }).filter(Boolean);
+  return raws.map(raw => {
+    const others = raws.filter(o => o.id !== raw.id).map(o => ({ id: o.id, name: oneLine(o.name) }));
+    const { agent, errors, warnings } = validateAgent(raw, { ...env, others });
+    return { id: raw.id, ...agent, created: raw.created, updated: raw.updated, errors, warnings };
+  });
+}
+
+export function getAgent(id, env = {}, root = AGENTS_ROOT) {
+  if (!isAgentId(id)) return null;
+  return listAgents(env, root).find(a => a.id === id) || null;
+}
+
+/** Find an agent by id or by name (case-insensitive) — what the chat's `agent { name }` passes. */
+export function findAgent(nameOrId, env = {}, root = AGENTS_ROOT) {
+  const key = oneLine(nameOrId).toLowerCase();
+  if (!key) return null;
+  return listAgents(env, root).find(a => a.id === key || a.name.toLowerCase() === key) || null;
+}
+
+/** → { agent, warnings } or { errors, status } (400 invalid). Missing fields take the form defaults. */
+export function createAgent(input, env = {}, root = AGENTS_ROOT, now = new Date()) {
+  const existing = listAgents(env, root);
+  const v = validateAgent({ ...NEW_AGENT_DEFAULTS, ...input }, { ...env, others: existing });
+  if (v.errors.length) return { errors: v.errors, status: 400 };
+  mkdirSync(root, { recursive: true });
+  const base = slugify(v.agent.name) || 'agent';
+  let id = base, n = 2;
+  while (existsSync(fileOf(root, id))) id = `${base}-${n++}`.slice(0, 60);
+  const ts = now.toISOString();
+  const stored = { ...v.agent, created: ts, updated: ts };
+  writeAtomic(fileOf(root, id), renderAgentFile(stored));
+  return { agent: { id, ...stored, errors: [], warnings: v.warnings }, warnings: v.warnings };
+}
+
+/** Change some fields. → { agent, warnings } | { errors, status } (400) | { error, status: 404 }. */
+export function updateAgent(id, changes, env = {}, root = AGENTS_ROOT, now = new Date()) {
+  const all = listAgents(env, root);
+  const current = all.find(a => a.id === id);
+  if (!current) return { error: `No agent "${id}".`, status: 404 };
+  const fields = ['name', 'description', 'model', 'tools', 'maxRounds', 'resultChars', 'enabled', 'prompt'];
+  const merged = Object.fromEntries(fields.map(f => [f, changes[f] !== undefined ? changes[f] : current[f]]));
+  const v = validateAgent(merged, { ...env, others: all.filter(a => a.id !== id) });
+  if (v.errors.length) return { errors: v.errors, status: 400 };
+  const stored = { ...v.agent, created: current.created || now.toISOString(), updated: now.toISOString() };
+  writeAtomic(fileOf(root, id), renderAgentFile(stored));
+  return { agent: { id, ...stored, errors: [], warnings: v.warnings }, warnings: v.warnings };
+}
+
+export function deleteAgent(id, root = AGENTS_ROOT) {
+  if (!isAgentId(id) || !existsSync(fileOf(root, id))) return { error: `No agent "${id}".`, status: 404 };
+  rmSync(fileOf(root, id));
+  return { deleted: id };
+}

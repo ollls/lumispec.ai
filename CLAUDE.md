@@ -121,6 +121,7 @@ src/
     sessions.js            # Session prompts CRUD (upsert by color, reorder, PATCH title, LLM-generated titles)
     tools.js               # List tools, toggle enable/disable (individual tool level)
     templates.js           # Template CRUD, background LLM review on save, on-demand review endpoint
+    agents.js              # Agents store REST: list / create / get / patch / delete, GET /options (models, every tool with its plugin's state, defaults, limits)
     llama.js               # Llama Dashboard: GET /dashboard, POST /check-updates, POST /speed/reset
   services/
     conversations.js       # Conversation store (Map-based, pinned convs persisted to data/pinned/)
@@ -129,6 +130,7 @@ src/
     slots.js               # Slot monitor (polling, assignment, pin/unpin, per-slot n_ctx lookup)
     llamaDashboard.js      # Llama Dashboard: server/process/GPU/Xid/updates collectors, per-answer speed recorder (pure parsers tested)
     agentLoop.js           # Agents (AGENTS.MD), step 3: runAgent() — one agent's own prompt, tool allow-list, model client and tool loop; names no slot (server picks), budgets on the smallest window
+    agents.js              # Agents (AGENTS.MD), step 4: the store — data/agents/<id>.md, validateAgent() (errors refuse a save, warnings are stored), runnableAgent() → runAgent()
     browserBridge.js       # WebSocket endpoint /ws/browser for the Chrome extension (search/fetch requests, heartbeat, token)
     pdfToMarkdown.js       # Books: runs scripts/pdf_to_md.py (PyMuPDF) with page progress
     books.js               # Books library (data/books/<id>/), section splitting, index entries, search/read (pure parts tested)
@@ -161,6 +163,7 @@ extension/                 # Lumispec Browser Search Chrome extension (MV3, load
 data/                      # Runtime data dir: saved files, prompts.json, sessions.json, tasks.json (served at /files/)
   plugins.json             # Plugin enable/disable config (auto-created on first toggle, gitignored)
   pinned/                  # Pinned conversation JSON files (<id>.json)
+  agents/                  # One markdown file per agent (frontmatter: name, description, model, tools, maxRounds, resultChars, enabled, created, updated; body = its prompt); gitignored
   memory/                  # One markdown file per memory (frontmatter: name, color?, created, updated, description?); gitignored
   books/<id>/              # One directory per book: book.json + index/ (LLM-written section summaries); gitignored
 logs/                      # Tool call logs (tools_YYYY-MM-DD.log)
@@ -193,6 +196,9 @@ test/                      # node --test suites (npm test); obsidian.test.js cov
 | `/api/health/search` | GET/POST | Search engine availability check / switch engine |
 | `/api/health/liteapi` | GET | LiteAPI key validation |
 | `/api/health/browser-engines` | POST | Live check of the Browser Search engines through the extension (opens hidden tabs); body `{ engines?, query?, pages? }` → one row per engine with `status` ok / drift / blocked / empty / unreachable |
+| `/api/agents` | GET/POST | List agents (no prompt; `errors` / `warnings` per agent) / create one (missing fields take the form defaults; 400 with `errors: [{ field, message }]`) |
+| `/api/agents/options` | GET | Agent editor data: model choices (`main` + every backend, `configured`, `dataRecipient`), every tool of every plugin with `available`, defaults, limits |
+| `/api/agents/:id` | GET/PATCH/DELETE | One agent in full / change any fields (renaming keeps the file) / remove its file |
 | `/api/llama/dashboard` | GET | Llama Dashboard data: server, process, slots, GPU, Xid events, speed, checkout, updates, alerts |
 | `/api/llama/check-updates` | POST | Ask GitHub again how far the llama.cpp checkout is behind (at most once a minute), awaited |
 | `/api/llama/speed/reset` | POST | Clear the recorded per-answer speed samples |

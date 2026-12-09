@@ -1,8 +1,8 @@
 # Agents — design discussion (2026-12-08, resumed 2026-12-09)
 
-Status (2026-12-09): **steps 1–3 built.** The ModelClient migration (`modelclient.md`) is done
-(phases 0–4, 6); Agents resumed with step 3, the engine (`services/agentLoop.js`). Next: step 4,
-the agent store. See "Build plan" at the end.
+Status (2026-12-09): **steps 1–4 built.** The ModelClient migration (`modelclient.md`) is done
+(phases 0–4, 6); Agents resumed with step 3, the engine (`services/agentLoop.js`), and step 4,
+the agent store with its REST routes. Next: step 5, the `agent` tool. See "Build plan" at the end.
 
 The sections below are the discussion in the order it happened; later decisions override
 earlier ones (marked *Superseded*). **Current state in short:**
@@ -660,14 +660,34 @@ Then the ModelClient migration (`modelclient.md`, phases 0–4 and 6, done 2026-
    re-processed** — llama-server restored the chat from its prompt cache. Not yet measured: a
    multi-slot layout, and a chat prompt beyond the prompt-cache limit (8 GB by default).
    Tests: `test/agentLoop.test.js` (fake client, fake executor).
-4. **Agent store** — `data/agents/<id>.md` (frontmatter `name`, `description`, `tools`,
-   `enabled`, `maxRounds`, `resultChars`, `model`: `main` | `local` | `claude`); first agents: the
-   researcher (`web_search`, `web_fetch`) and a no-tools agent on another model.
+4. **Agent store + REST** (done 2026-12-09; REST moved here from step 6 so every way an agent
+   changes — panel, hand-edited file, later chat — goes through the same checks).
+   `services/agents.js`: one file per agent, `data/agents/<id>.md`, frontmatter `name`,
+   `description`, `model`, `tools` (comma list), `maxRounds`, `resultChars`, `enabled`, `created`,
+   `updated`; body = the prompt. The id is the file name, fixed at creation (a rename keeps it).
+   `model` is `main` (no target: the chat's model when the agent runs) or a backend id from the
+   model registry (`llama`, `claude` — not `local`: the ids come from `backendOptions()`, so an
+   OpenAI client appears with no change here); `runnableAgent()` turns it into `target: { kind }`.
+   `validateAgent()` (pure): **errors refuse a save** — name (1–40, letters/digits/space `-_.`,
+   unique ignoring case), description (1–500, one line), prompt (1–20,000), model unknown, a tool
+   that exists nowhere, `agent` as a tool, limits out of range; **warnings are stored and shown** —
+   a tool whose plugin or switch is off now, a backend not configured. A hand-edited file with
+   problems is listed with its errors, never dropped. Form defaults (`NEW_AGENT_DEFAULTS`) fill only
+   a new agent's missing fields. `toolCatalog()` (`tools/index.js`) lists every tool of every
+   plugin file, loaded or not, with `available`.
+   REST (`routes/agents.js`, `/api/agents`): GET list (no prompt, `promptChars`), POST create (201),
+   GET `/options` (model choices with `configured` and `dataRecipient`, tools, defaults, limits),
+   GET / PATCH / DELETE `/:id`; 400 → `{ error, errors: [{ field, message }] }`, 404 unknown id
+   (ids are checked before any path is built). Checked on a private instance against the real
+   registry: 3 model choices, 28 tools (the off plugins' marked), the whole create → rename →
+   change model → delete cycle. Tests: `test/agents.test.js` (temp directory, fake catalog, HTTP).
+   First agents (the researcher, a no-tools one on another model) are made in the panel or by hand,
+   not shipped as files.
 5. **`plugin-agents.js`** — the `agent { name, task }` tool, the `## Agents` promptTail block,
    approvals forwarded (Autorun never bypasses), the agent's tool uses shown under the call
    and stored on the message, no nesting. Off by default.
-6. **Agents panel** — top-bar icon next to the Llama Dashboard chip, list + editor with a model
-   choice per agent ("sent to Anthropic" from the client's `dataRecipient` next to a remote one).
+6. **Agents panel** — over the step 4 REST: top-bar icon next to the Llama Dashboard chip, list +
+   editor with a model choice per agent ("sent to Anthropic" from the client's `dataRecipient` next to a remote one).
 7. Later: agents calling agents (review the allow-list approach first, see above), a batch tool
    (same), "create an agent" from chat.
 
