@@ -461,12 +461,15 @@ export default {
     label: 'E*TRADE',
     interval: 0,
     poll: async () => {
+      // Shown grey rather than hidden: an enabled plugin whose item silently vanished read as broken.
       const configured = !!(config.etrade.consumerKey && config.etrade.consumerSecret);
-      if (!configured) return null;
+      if (!configured) return 'unconfigured';
       return etrade.isAuthenticated() ? 'ok' : 'unauth';
     },
     auth: {
+      unconfiguredHelp: 'Set ETRADE_CONSUMER_KEY and ETRADE_CONSUMER_SECRET in the app\'s .env (keys from developer.etrade.com), then restart the app.',
       start: async () => {
+        if (!config.etrade.consumerKey || !config.etrade.consumerSecret) throw new Error('E*TRADE keys are not set in .env');
         const url = await etrade.getAuthorizeUrl();
         return { url };
       },

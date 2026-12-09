@@ -2913,6 +2913,7 @@ function updatePluginDot(group, state) {
     ok:     { dot: 'bg-green-500 pulse-dot', text: 'text-green-500' },
     unauth: { dot: 'bg-amber-500',           text: 'text-amber-500 hover:text-amber-400 transition-colors' },
     error:  { dot: 'bg-red-500',             text: 'text-red-400' },
+    unconfigured: { dot: 'bg-zinc-600',      text: 'text-zinc-500 hover:text-zinc-300 transition-colors' },
   };
   const c = colors[state] || colors.error;
   el.dot.className = `inline-block w-2 h-2 rounded-full ${c.dot}`;
@@ -2920,7 +2921,12 @@ function updatePluginDot(group, state) {
   el.toggle.textContent = el.label;
 }
 
-function renderPluginAuthPanel(group, panelContent, state) {
+function renderPluginAuthPanel(group, panelContent, state, help) {
+  if (state === 'unconfigured') {
+    panelContent.innerHTML = '<div class="text-xs text-zinc-400"></div>';
+    panelContent.firstChild.textContent = help || 'Not configured.';
+    return;
+  }
   if (state === 'ok') {
     panelContent.innerHTML = `
       <div class="text-xs text-green-400 mb-1">Connected</div>
@@ -3023,7 +3029,7 @@ function createPluginStatusElement(plugin) {
         panel.classList.remove('hidden');
         const statuses = await (await fetch('/api/plugins/status')).json();
         const s = statuses.find(p => p.group === plugin.group);
-        renderPluginAuthPanel(plugin.group, panelContent, s?.state);
+        renderPluginAuthPanel(plugin.group, panelContent, s?.state, s?.help);
       }
     });
   }

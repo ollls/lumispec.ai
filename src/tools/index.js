@@ -870,6 +870,7 @@ export async function getPluginStatuses() {
         state,
         interval: g.status.interval ?? 0,
         hasAuth: !!g.status.auth,
+        help: state === 'unconfigured' ? (g.status.auth?.unconfiguredHelp || 'Not configured.') : undefined,
         managed,
       });
     } catch {
