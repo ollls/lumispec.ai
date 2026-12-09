@@ -596,3 +596,24 @@ is a parameter: every branch read the global `config.llm.backend`.
   target (step 3: llama = the slot's `n_ctx`, Claude = a configured window), OpenAI.
 - When OpenAI comes, the `if (kind === 'claude')` branches become three-way in five places:
   that is the moment to fold them into one per-kind table inside `llm.js`, not before.
+
+## Idea 2026-12-09 (later, not now): `ModelClient` per model type
+
+The user: token counting should not depend on model-specific tricks scattered through the
+code. Ideally one way to count prompt tokens for every model; if counting has to be
+model-specific, it belongs to an adapter for that model type.
+
+- **Shape:** an abstract `ModelClient` with one subclass per model type (`LlamaClient`,
+  `ClaudeClient`, later `OpenAIClient`), each implementing the same methods:
+  `countTokens(messages)`, `stream(messages, opts)`, `complete(messages, opts)`,
+  `contextLimit()`, `toolFormat()`, `seesImages()`, `parseStream(response)`.
+- **Counting per type today:** llama = `/tokenize` (exact, the loaded model's tokenizer);
+  Claude = chars ÷ 3.5 estimate (Anthropic's count-tokens endpoint would make it exact);
+  OpenAI = its own tokenizer. In a subclass each lives in one place instead of an `if` in
+  `countPromptTokens()`.
+- **How this fits "no LLM client object" above:** that rejected a wrapper *forwarding to*
+  `llm.js`, i.e. a second layer. This is `llm.js` itself restructured: the subclasses
+  replace the `if (kind === 'claude')` branches, and `target` becomes "which client". It is
+  the per-kind table, written as classes.
+- **When:** with the OpenAI work, when the branches would become three-way. It touches code
+  the chat runs on, so it needs its own step and tests that compare before and after.
