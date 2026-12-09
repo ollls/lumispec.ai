@@ -566,3 +566,12 @@ agent loop builds its own `context`, so it passes the agent's tools there:
 - Given up: a guarantee for code that would call `executeTool()` from inside a tool. None
   exists. When agents call agents, the inner loop builds its context from the outer one
   (tools = intersection with the caller's) explicitly, and a test covers it.
+- **To review before either of these is built** (user, 2026-12-09; not an issue today):
+  - **Agents calling agents.** The allow-list holds only because each loop builds the
+    context it passes. Check that every nested path passes the caller's limits on, or
+    revisit a scope that travels with the call.
+  - **A batch tool** (one tool that runs other tools). It would call `executeTool()` from
+    inside a tool, the case this approach does not cover: it must hand on the context it
+    was given, never build a fresh one.
+  Built in step 1 (`63d6df6`): `resolveAgentTool()` + the `context.allowedTools` check in
+  `executeTool()`, tests in `test/agentToolScope.test.js`.
