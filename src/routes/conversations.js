@@ -2,7 +2,8 @@ import { Router } from 'express';
 import conversations from '../services/conversations.js';
 import { replaceApplets, appletPlaceholder, echoedAppletPlaceholder, APPLET_PLACEHOLDER_REPAIR } from '../services/applets.js';
 import slots from '../services/slots.js';
-import { streamChatCompletion, parseSSEChunks, collectChatCompletion, countPromptTokens, trimOldToolResults, hitCompletionCap } from '../services/llm.js';
+import { streamChatCompletion, parseSSEChunks, collectChatCompletion, countPromptTokens, trimOldToolResults } from '../services/llm.js';
+import { clientFor } from '../services/models/index.js';
 import { modelImageParts } from '../services/toolImages.js';
 import { fitToolResultsToContext } from '../services/toolResultLimits.js';
 import { getSystemPrompt, getDatetimeStamp, parseToolCalls, detectArgFixes, capToolCalls, droppedCallsNote, executeTool, requestConfirmation, confirmPayload, resolveConfirmation, cancelConfirmation, isToolGroupEnabled, getTaskmasterPrompt } from '../services/tools.js';
@@ -823,9 +824,11 @@ router.post('/:id/messages', async (req, res) => {
     // A "length" finish means the model ran out of context mid-sentence. Say so rather than
     // handing back a paragraph that just stops.
     if (finalContent && lastFinishReason === 'length') {
-      if (hitCompletionCap(lastUsage)) {
-        console.warn(`[tool-loop] answer truncated at the per-answer cap (${lastUsage.completion_tokens} generated, LLAMA_MAX_COMPLETION_TOKENS=${config.llama.maxCompletionTokens})`);
-        finalContent += `\n\n---\n⚠ **Answer cut off at the per-answer limit** (${lastUsage.completion_tokens} tokens generated, cap ${config.llama.maxCompletionTokens}). Ask for the rest, or raise \`LLAMA_MAX_COMPLETION_TOKENS\` in \`.env\`.`;
+      // The cap and its setting are the model's own (llama: LLAMA_MAX_COMPLETION_TOKENS, Claude: CLAUDE_MAX_TOKENS).
+      const model = clientFor();
+      if (model.hitCompletionCap(lastUsage)) {
+        console.warn(`[tool-loop] answer truncated at the per-answer cap (${lastUsage.completion_tokens} generated, ${model.maxCompletionTokensSetting}=${model.maxCompletionTokens})`);
+        finalContent += `\n\n---\n⚠ **Answer cut off at the per-answer limit** (${lastUsage.completion_tokens} tokens generated, cap ${model.maxCompletionTokens}). Ask for the rest, or raise \`${model.maxCompletionTokensSetting}\` in \`.env\`.`;
       } else {
         console.warn(`[tool-loop] answer truncated at the context limit (${promptTokens}/${ctxLimit} tokens)`);
         finalContent += `\n\n---\n⚠ **Answer cut off at the context limit** (${promptTokens} of ${ctxLimit} tokens). Ask a narrower follow-up or start a fresh conversation to get the rest.`;

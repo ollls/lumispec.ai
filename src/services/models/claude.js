@@ -1,8 +1,24 @@
 // Claude through the Anthropic Messages API. One client per model.
 import config from '../../config.js';
-import { ModelClient } from './ModelClient.js';
+import { ModelClient, networkFailure } from './ModelClient.js';
 
 const API_URL = 'https://api.anthropic.com/v1/messages';
+
+/** A request that never reached Anthropic, in words; anything else passes through. */
+export function describeClaudeFetchError(err) {
+  const failed = networkFailure(err);
+  if (!failed) return err;
+  const { code, why } = failed;
+  const out = new Error(`Claude API is not reachable at api.anthropic.com (${why}${code ? `, ${code}` : ''}). Check the internet connection and resend.`);
+  out.cause = err;
+  return out;
+}
+
+// Anthropic's stop_reason as the OpenAI-style finish_reason the loops read. 'length' is what
+// they act on (the "cut off" notice); a refusal reads as OpenAI's 'content_filter'. Anything
+// else (tool_use, pause_turn: native tools are not used here) passes through as it is.
+const FINISH_REASONS = { end_turn: 'stop', stop_sequence: 'stop', max_tokens: 'length', refusal: 'content_filter' };
+export const finishReasonOf = (stopReason) => FINISH_REASONS[stopReason] ?? stopReason ?? null;
 
 export class ClaudeClient extends ModelClient {
   constructor({ model }) {
@@ -14,6 +30,7 @@ export class ClaudeClient extends ModelClient {
   get label() { return `Claude · ${this.model}`; }
   get remote() { return true; }
   get maxCompletionTokens() { return config.claude.maxTokens; }
+  get maxCompletionTokensSetting() { return 'CLAUDE_MAX_TOKENS'; }
 
   /** The request body shared by stream and complete: system split out, roles merged, images converted. */
   body(messages, { maxTokens, stream }) {
@@ -38,7 +55,7 @@ export class ClaudeClient extends ModelClient {
       },
       body: JSON.stringify(body),
       signal,
-    });
+    }).catch(err => { throw describeClaudeFetchError(err); });
     if (!res.ok) {
       const text = await res.text().catch(() => '');
       throw new Error(`Claude API ${res.status}: ${text}`);
@@ -55,7 +72,9 @@ export class ClaudeClient extends ModelClient {
     yield* parseClaudeSSE(response);
   }
 
-  // temperature is not sent (pinned as a quirk in test/llmCharacterization.test.js).
+  // temperature is never sent: current Claude models reject it (Opus 5.5 always, Sonnet 5.5 and
+  // Haiku 5.5 for any non-default value), so the low temperatures that Books, the wiki and
+  // decompose ask of llama-server would turn into 400s here.
   async complete(messages, { signal, maxTokens } = {}) {
     const res = await this.post(this.body(messages, { maxTokens: maxTokens || config.claude.maxTokens, stream: false }), signal);
     const json = await res.json();
@@ -120,15 +139,18 @@ function convertVision(messages) {
 
 // ── Stream ───────────────────────────────────────────────
 
-/** Anthropic's event stream, converted to OpenAI-style chunks (text deltas and a final usage). */
+/**
+ * Anthropic's event stream, converted to OpenAI-style chunks: text deltas, then one chunk with
+ * the finish_reason and usage (from message_start's input and message_delta's output tokens).
+ */
 async function* parseClaudeSSE(response) {
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
-  let inputTokens = 0;
+  const state = { inputTokens: 0, stopped: false };
 
   try {
-    while (true) {
+    while (!state.stopped) {
       const { done, value } = await reader.read();
       if (done) break;
 
@@ -137,39 +159,47 @@ async function* parseClaudeSSE(response) {
       buffer = parts.pop();
 
       for (const part of parts) {
-        let eventType = '';
-        let data = '';
-        for (const line of part.split('\n')) {
-          if (line.startsWith('event: ')) eventType = line.slice(7).trim();
-          else if (line.startsWith('data: ')) data = line.slice(6).trim();
-        }
-        if (!data) continue;
-
-        let parsed;
-        try { parsed = JSON.parse(data); } catch { continue; }
-
-        if (eventType === 'message_start') {
-          inputTokens = parsed.message?.usage?.input_tokens || 0;
-        } else if (eventType === 'content_block_delta') {
-          const delta = parsed.delta;
-          if (delta?.type === 'text_delta' && delta.text) {
-            yield { choices: [{ delta: { content: delta.text } }] };
-          }
-        } else if (eventType === 'message_delta') {
-          const outputTokens = parsed.usage?.output_tokens || 0;
-          yield {
-            usage: {
-              prompt_tokens: inputTokens,
-              completion_tokens: outputTokens,
-              total_tokens: inputTokens + outputTokens,
-            },
-          };
-        } else if (eventType === 'message_stop') {
-          return;
-        }
+        yield* claudeEvent(part, state);
+        if (state.stopped) return;
       }
     }
+    // A last event the stream ended without a blank line after.
+    if (!state.stopped && buffer.trim()) yield* claudeEvent(buffer, state);
   } finally {
     reader.releaseLock();
+  }
+}
+
+function* claudeEvent(part, state) {
+  let eventType = '';
+  let data = '';
+  for (const line of part.split('\n')) {
+    if (line.startsWith('event: ')) eventType = line.slice(7).trim();
+    else if (line.startsWith('data: ')) data = line.slice(6).trim();
+  }
+  if (!data) return;
+
+  let parsed;
+  try { parsed = JSON.parse(data); } catch { return; }
+
+  if (eventType === 'message_start') {
+    state.inputTokens = parsed.message?.usage?.input_tokens || 0;
+  } else if (eventType === 'content_block_delta') {
+    const delta = parsed.delta;
+    if (delta?.type === 'text_delta' && delta.text) {
+      yield { choices: [{ delta: { content: delta.text } }] };
+    }
+  } else if (eventType === 'message_delta') {
+    const outputTokens = parsed.usage?.output_tokens || 0;
+    yield {
+      choices: [{ delta: {}, finish_reason: finishReasonOf(parsed.delta?.stop_reason) }],
+      usage: {
+        prompt_tokens: state.inputTokens,
+        completion_tokens: outputTokens,
+        total_tokens: state.inputTokens + outputTokens,
+      },
+    };
+  } else if (eventType === 'message_stop') {
+    state.stopped = true;
   }
 }

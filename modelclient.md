@@ -1,6 +1,6 @@
 # ModelClient — migration plan
 
-Status: **in progress** — phases 0 and 1 done 2026-12-09, phase 2 next. Decided 2026-12-09 (user): the Agents work is
+Status: **in progress** — phases 0, 1 and 1b done 2026-12-09, phase 2 next. Decided 2026-12-09 (user): the Agents work is
 paused after its step 1, and ModelClient is built **now, before Agents resumes** — not with the
 OpenAI work as first planned — and with **no compromises**: abstract the model away as far as
 it goes, so that when Agents resumes the client is everywhere and the agent loop is written on
@@ -20,7 +20,7 @@ this plan, phase 6 included, is in scope now.
   `context.allowedTools` check in `executeTool()`. Model-independent; ModelClient does not touch it.
 - **Rule:** "never ask which model it is — call the method" (below). It is the point of the
   whole migration.
-- **Tests:** `npm test` — 431 passing at the start, 459 after phase 0, 468 after phase 1. No server or llama needed.
+- **Tests:** `npm test` — 431 passing at the start, 459 after phase 0, 468 after phase 1, 470 after 1b. No server or llama needed.
 - **Live checks** need the app (`npm run dev`, port 3000) and llama-server (port 8080, currently
   Qwen4-35B-A3B, tool format `xml`). Claude needs `CLAUDE_API_KEY` in `.env`; the backend is
   switched at runtime with `POST /api/health/llm { backend }`.
@@ -166,10 +166,8 @@ Tests touching these: `test/llmTarget.test.js`, `test/toolFormat.test.js`,
 Done as `test/llmCharacterization.test.js` (24 tests) and `test/systemPromptSnapshot.test.js`
 (base system prompt for llama·json, llama·xml, claude·json, byte for byte, in
 `test/fixtures/system-prompt/`; `UPDATE_SNAPSHOTS=1` rewrites them). 459 tests passing.
-Pins marked "quirk" record behaviour that is not intended and that a later phase may change
-on purpose, editing the pin in the same commit: Claude network errors are not reworded,
-Claude `collect` ignores `temperature`, the Claude stream parser drops a last event with no
-blank line after it, and `hitCompletionCap()` uses the llama cap for every backend.
+Pins marked "quirk" recorded four oddities; they were settled on 2026-12-09 right after
+phase 1 (see "Phase 1b" below).
 
 Planned scope:
 
@@ -223,6 +221,29 @@ Planned scope:
 - `hitCompletionCap(usage, cap)`: the cap becomes the client's (`client.maxCompletionTokens`;
   llama = `LLAMA_MAX_COMPLETION_TOKENS`, Claude = `CLAUDE_MAX_TOKENS`). The free function
   keeps its default for existing callers.
+
+### Phase 1b — Claude stream and error fixes — **done 2026-12-09**
+
+The phase 0 quirks, settled with the user after phase 1, plus a gap found while checking them:
+- **The Claude stream now carries a `finish_reason`.** It never did: `message_delta`'s
+  `stop_reason` was dropped, so an answer cut at `CLAUDE_MAX_TOKENS` ended mid-word with no
+  notice. `finishReasonOf()` maps `max_tokens` → `length`, `end_turn` / `stop_sequence` →
+  `stop`, `refusal` → `content_filter`, anything else as is; the `message_delta` chunk is
+  `{ choices: [{ delta: {}, finish_reason }], usage }`.
+- **The loops' "cut off at the per-answer limit" notice asks the client**:
+  `clientFor().hitCompletionCap()`, `.maxCompletionTokens`, `.maxCompletionTokensSetting`
+  (`LLAMA_MAX_COMPLETION_TOKENS` / `CLAUDE_MAX_TOKENS`). The free `hitCompletionCap()` keeps its
+  llama default and is no longer used by the loops (retired in phase 6).
+- **Claude network errors in words** (`describeClaudeFetchError()`): "Claude API is not
+  reachable at api.anthropic.com (…, CODE). Check the internet connection and resend." The code →
+  reason table is shared (`networkFailure()` in `ModelClient.js`); llama's wording is unchanged.
+- **The Claude stream reader reads a last event with no blank line after it**, like llama's.
+- **`temperature` is still never sent to Claude — on purpose.** Current Claude models reject it
+  (Opus 5.5 always; Sonnet 5.5 and Haiku 5.5 for any non-default value; every model from API
+  version `2026-10-21`), so sending the 0.1–0.3 that Books, wiki and decompose ask for would turn
+  those calls into 400s. The pin is kept and relabelled.
+Live: `CLAUDE_MAX_TOKENS=60` → the notice naming `CLAUDE_MAX_TOKENS`; `LLAMA_MAX_COMPLETION_TOKENS=400`
+→ the llama notice, unchanged; a normal Claude tool turn unaffected. 470 tests.
 
 ### Phase 2 — format, vision and window move into the client
 

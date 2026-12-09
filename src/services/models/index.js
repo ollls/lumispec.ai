@@ -4,9 +4,9 @@ import config from '../../config.js';
 import { LlamaClient } from './llama.js';
 import { ClaudeClient } from './claude.js';
 
-export { ModelClient, promptText, estimateTokens } from './ModelClient.js';
+export { ModelClient, promptText, estimateTokens, networkFailure } from './ModelClient.js';
 export { LlamaClient, describeLlamaFetchError } from './llama.js';
-export { ClaudeClient } from './claude.js';
+export { ClaudeClient, describeClaudeFetchError, finishReasonOf } from './claude.js';
 
 /**
  * The model one call goes to. `target` = { kind: 'llama' | 'claude', model?, url? }; without one

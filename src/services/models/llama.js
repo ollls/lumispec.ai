@@ -2,7 +2,7 @@
 import config from '../../config.js';
 import { noteProps } from '../toolFormat.js';
 import { recordTimings } from '../llamaDashboard.js';
-import { ModelClient, promptText } from './ModelClient.js';
+import { ModelClient, promptText, networkFailure } from './ModelClient.js';
 
 /**
  * A failed connection to llama-server in words. Node's fetch reports every network failure as
@@ -10,22 +10,19 @@ import { ModelClient, promptText } from './ModelClient.js';
  * server ended with just that. Aborts and everything else pass through untouched.
  */
 export function describeLlamaFetchError(err, baseUrl) {
-  if (!err || err.name === 'AbortError' || err.message !== 'fetch failed') return err;
-  const code = err.cause?.code || err.cause?.errors?.[0]?.code || '';
-  const why = {
-    ECONNREFUSED: 'nothing is listening there: the server is not running, or was stopped during this turn',
-    ECONNRESET: 'the connection was cut: the server stopped or crashed while answering',
-    UND_ERR_SOCKET: 'the connection was cut: the server stopped or crashed while answering',
-    ENOTFOUND: 'the host name does not resolve',
-    EAI_AGAIN: 'the host name does not resolve',
-    ETIMEDOUT: 'the connection timed out',
-    UND_ERR_CONNECT_TIMEOUT: 'the connection timed out',
-    EHOSTUNREACH: 'the host is unreachable',
-  }[code] || err.cause?.message || 'network error';
+  const failed = networkFailure(err, LLAMA_REASONS);
+  if (!failed) return err;
+  const { code, why } = failed;
   const out = new Error(`llama-server is not reachable at ${baseUrl} (${why}${code ? `, ${code}` : ''}). Start it again and resend.`);
   out.cause = err;
   return out;
 }
+
+const LLAMA_REASONS = {
+  ECONNREFUSED: 'nothing is listening there: the server is not running, or was stopped during this turn',
+  ECONNRESET: 'the connection was cut: the server stopped or crashed while answering',
+  UND_ERR_SOCKET: 'the connection was cut: the server stopped or crashed while answering',
+};
 
 export class LlamaClient extends ModelClient {
   constructor({ url }) {
@@ -37,6 +34,7 @@ export class LlamaClient extends ModelClient {
   get kind() { return 'llama'; }
   get label() { return 'llama.cpp'; }
   get maxCompletionTokens() { return config.llama.maxCompletionTokens; }
+  get maxCompletionTokensSetting() { return 'LLAMA_MAX_COMPLETION_TOKENS'; }
 
   fetch(path, init) {
     return fetch(`${this.url}${path}`, init)

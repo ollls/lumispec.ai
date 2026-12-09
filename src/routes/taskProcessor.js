@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import conversations from '../services/conversations.js';
 import slots from '../services/slots.js';
-import { streamChatCompletion, parseSSEChunks, countPromptTokens, trimOldToolResults, hitCompletionCap } from '../services/llm.js';
+import { streamChatCompletion, parseSSEChunks, countPromptTokens, trimOldToolResults } from '../services/llm.js';
+import { clientFor } from '../services/models/index.js';
 import { fitToolResultsToContext } from '../services/toolResultLimits.js';
 import { getSystemPrompt, getDatetimeStamp, parseToolCalls, detectArgFixes, capToolCalls, droppedCallsNote, executeTool, requestConfirmation, confirmPayload, cancelConfirmation, isToolGroupEnabled } from '../services/tools.js';
 import { evalPredicates, logRouteDecision } from '../services/routeLog.js';
@@ -641,9 +642,11 @@ CRITICAL RULES:
     // A "length" finish means the step ran out of context mid-sentence. Downstream steps read
     // this output as fact, so mark the seam rather than passing a sentence that just stops.
     if (finalContent && lastFinishReason === 'length') {
-      if (hitCompletionCap(lastUsage)) {
-        console.warn(`[task-processor] ${stepLabel}: output truncated at the per-answer cap (${lastUsage.completion_tokens} generated, LLAMA_MAX_COMPLETION_TOKENS=${config.llama.maxCompletionTokens})`);
-        finalContent += `\n\n---\n⚠ **Step output cut off at the per-answer limit** (${lastUsage.completion_tokens} tokens generated, cap ${config.llama.maxCompletionTokens}). Anything the step had left to say is missing from this output.`;
+      // The cap and its setting are the model's own (llama: LLAMA_MAX_COMPLETION_TOKENS, Claude: CLAUDE_MAX_TOKENS).
+      const model = clientFor();
+      if (model.hitCompletionCap(lastUsage)) {
+        console.warn(`[task-processor] ${stepLabel}: output truncated at the per-answer cap (${lastUsage.completion_tokens} generated, ${model.maxCompletionTokensSetting}=${model.maxCompletionTokens})`);
+        finalContent += `\n\n---\n⚠ **Step output cut off at the per-answer limit** (${lastUsage.completion_tokens} tokens generated, cap ${model.maxCompletionTokens}). Anything the step had left to say is missing from this output.`;
       } else {
         console.warn(`[task-processor] ${stepLabel}: output truncated at the context limit (${promptTokens}/${ctxLimit} tokens)`);
         finalContent += `\n\n---\n⚠ **Step output cut off at the context limit** (${promptTokens} of ${ctxLimit} tokens). Anything the step had left to say is missing from this output.`;

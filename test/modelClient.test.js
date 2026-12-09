@@ -5,7 +5,7 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import config from '../src/config.js';
 import {
-  clientFor, _resetClientsForTests, ModelClient, LlamaClient, ClaudeClient, estimateTokens, promptText,
+  clientFor, _resetClientsForTests, ModelClient, LlamaClient, ClaudeClient, estimateTokens, promptText, networkFailure,
 } from '../src/services/models/index.js';
 
 const saved = {
@@ -59,8 +59,10 @@ test('kind, label, remote and per-answer cap belong to each client', () => {
   config.claude.maxTokens = 8192;
   const llama = clientFor({ kind: 'llama' });
   const claude = clientFor({ kind: 'claude', model: 'claude-sonnet-5-5' });
-  assert.deepEqual([llama.kind, llama.label, llama.remote, llama.maxCompletionTokens], ['llama', 'llama.cpp', false, 24576]);
-  assert.deepEqual([claude.kind, claude.label, claude.remote, claude.maxCompletionTokens], ['claude', 'Claude · claude-sonnet-5-5', true, 8192]);
+  assert.deepEqual([llama.kind, llama.label, llama.remote, llama.maxCompletionTokens, llama.maxCompletionTokensSetting],
+    ['llama', 'llama.cpp', false, 24576, 'LLAMA_MAX_COMPLETION_TOKENS']);
+  assert.deepEqual([claude.kind, claude.label, claude.remote, claude.maxCompletionTokens, claude.maxCompletionTokensSetting],
+    ['claude', 'Claude · claude-sonnet-5-5', true, 8192, 'CLAUDE_MAX_TOKENS']);
   assert.equal(llama.hitCompletionCap({ completion_tokens: 24576 }), true);
   assert.equal(claude.hitCompletionCap({ completion_tokens: 8192 }), true);
   assert.equal(claude.hitCompletionCap({ completion_tokens: 8191 }), false);
@@ -98,6 +100,14 @@ test('countTokens: the base estimate; llama asks its own server', async () => {
   globalThis.fetch = async (url) => { urls.push(String(url)); return new Response('{"tokens":[1,2]}'); };
   assert.equal(await clientFor({ kind: 'llama', url: 'http://gpu2:8080' }).countTokens(msgs), 2 + 4);
   assert.deepEqual(urls, ['http://gpu2:8080/tokenize']);
+});
+
+test('networkFailure: shared reasons, a type\'s own words win, non-network errors are null', () => {
+  const failed = (code) => Object.assign(new TypeError('fetch failed'), { cause: { code } });
+  assert.deepEqual(networkFailure(failed('ENETUNREACH')), { code: 'ENETUNREACH', why: 'the network is unreachable' });
+  assert.deepEqual(networkFailure(failed('ECONNREFUSED'), { ECONNREFUSED: 'nobody home' }), { code: 'ECONNREFUSED', why: 'nobody home' });
+  assert.equal(networkFailure(new Error('boom')), null);
+  assert.equal(networkFailure(Object.assign(new Error('fetch failed'), { name: 'AbortError' })), null);
 });
 
 test('ModelClient is abstract: an unimplemented type says which method is missing', async () => {

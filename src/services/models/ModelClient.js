@@ -16,6 +16,8 @@ export class ModelClient {
   get remote() { return false; }
   /** Generated tokens one answer may use (reasoning + content); 0 = no cap. */
   get maxCompletionTokens() { return 0; }
+  /** The .env setting that sets maxCompletionTokens, named in the "cut off" notice. */
+  get maxCompletionTokensSetting() { return ''; }
 
   /**
    * Send a streaming request. Resolves to the raw HTTP Response once the server accepted it;
@@ -75,4 +77,29 @@ export function promptText(messages) {
 export function estimateTokens(messages) {
   const { text, overhead } = promptText(messages);
   return Math.ceil(text.length / 3.5) + overhead;
+}
+
+// Why a request never reached the server, in words, by Node's error code. A model type may
+// override entries where it can say more (llama-server: "the server is not running").
+const NETWORK_REASONS = {
+  ECONNREFUSED: 'the connection was refused',
+  ECONNRESET: 'the connection was cut',
+  UND_ERR_SOCKET: 'the connection was cut',
+  ENOTFOUND: 'the host name does not resolve',
+  EAI_AGAIN: 'the host name does not resolve',
+  ETIMEDOUT: 'the connection timed out',
+  UND_ERR_CONNECT_TIMEOUT: 'the connection timed out',
+  EHOSTUNREACH: 'the host is unreachable',
+  ENETUNREACH: 'the network is unreachable',
+};
+
+/**
+ * Node's fetch reports every network failure as "fetch failed" with the reason on `cause`.
+ * Returns { code, why } for such an error, null for anything else (aborts, HTTP errors). Pure.
+ */
+export function networkFailure(err, reasons = {}) {
+  if (!err || err.name === 'AbortError' || err.message !== 'fetch failed') return null;
+  const code = err.cause?.code || err.cause?.errors?.[0]?.code || '';
+  const why = reasons[code] || NETWORK_REASONS[code] || err.cause?.message || 'network error';
+  return { code, why };
 }

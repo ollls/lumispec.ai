@@ -237,8 +237,9 @@ test/                      # node --test suites (npm test); obsidian.test.js cov
   `max_tokens` on every streaming completion (default: 24576 — a 16K reasoning budget plus an 8K
   answer; `0` disables). Without it one answer could run to the context wall: on 2026-11-07 a round
   generated ~30K tokens over 3.5 minutes before its first tool call. A round that hits the cap
-  finishes with `"length"`; `hitCompletionCap(usage)` (`services/llm.js`) tells both loops to label
-  the cut "per-answer limit" instead of "context limit"
+  finishes with `"length"`; the model client's `hitCompletionCap(usage)` (`services/models/`) tells both loops to label
+  the cut "per-answer limit" instead of "context limit", naming the model's own setting (Claude: `CLAUDE_MAX_TOKENS`,
+  whose `max_tokens` stop now arrives as `"length"` too — before 2026-12-09 a Claude answer cut there ended with no notice)
 - `TOOL_CALL_FORMAT` — `auto` (default: read from the loaded model's chat template), `json` or `xml`; see **Tool Call Format**
 - `LLAMA_MAX_CONTEXT` — fallback max context tokens (default: 131072). Only used when `/slots` is
   unreachable; the live slot `n_ctx` wins otherwise. Keep it at or below llama-server's

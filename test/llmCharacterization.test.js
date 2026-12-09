@@ -207,16 +207,20 @@ test('Claude stream: no system message → no system field; an HTTP error throws
   await assert.rejects(streamChatCompletion([{ role: 'user', content: 'x' }]), { message: 'Claude API 529: overloaded' });
 });
 
-test('Claude stream and collect: a network failure is not reworded (quirk: only llama is)', async () => {
+test('Claude stream and collect: a network failure is described in words', async () => {
   config.llm.backend = 'claude';
   globalThis.fetch = async () => { const e = new TypeError('fetch failed'); e.cause = { code: 'ENOTFOUND' }; throw e; };
-  await assert.rejects(streamChatCompletion(RICH), { message: 'fetch failed' });
-  await assert.rejects(collectChatCompletion(RICH), { message: 'fetch failed' });
+  const expected = 'Claude API is not reachable at api.anthropic.com (the host name does not resolve, ENOTFOUND). Check the internet connection and resend.';
+  await assert.rejects(streamChatCompletion(RICH), { message: expected });
+  await assert.rejects(collectChatCompletion(RICH), { message: expected });
+  // An abort passes through untouched.
+  globalThis.fetch = async () => { throw Object.assign(new Error('fetch failed'), { name: 'AbortError' }); };
+  await assert.rejects(streamChatCompletion(RICH), { name: 'AbortError' });
 });
 
 // ── Claude: non-streaming ────────────────────────────────
 
-test('Claude collect: maxTokens overrides CLAUDE_MAX_TOKENS; slot and temperature are not sent (quirk)', async () => {
+test('Claude collect: maxTokens overrides CLAUDE_MAX_TOKENS; slot and temperature are never sent (current models reject temperature)', async () => {
   config.llm.backend = 'claude';
   config.claude.apiKey = 'sk-test';
   config.claude.model = 'claude-sonnet-5-5';
@@ -269,7 +273,7 @@ test('parseSSEChunks llama: a last event without a blank line is still read; any
 
 const claudeEvent = (type, data) => `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`;
 
-test('parseSSEChunks Claude: text deltas become OpenAI deltas, usage from start + delta, stop ends', async () => {
+test('parseSSEChunks Claude: text deltas become OpenAI deltas; finish reason and usage in one chunk; stop ends', async () => {
   const text = [
     claudeEvent('message_start', { message: { usage: { input_tokens: 120, output_tokens: 1 } } }),
     claudeEvent('content_block_start', { index: 0, content_block: { type: 'thinking', thinking: '' } }),
@@ -288,14 +292,31 @@ test('parseSSEChunks Claude: text deltas become OpenAI deltas, usage from start 
   assert.deepEqual(await collect(parseSSEChunks(streamed(pieces), 'claude')), [
     { choices: [{ delta: { content: 'Hi ' } }] },
     { choices: [{ delta: { content: 'there' } }] },
-    { usage: { prompt_tokens: 120, completion_tokens: 7, total_tokens: 127 } },
+    { choices: [{ delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 120, completion_tokens: 7, total_tokens: 127 } },
   ]);
 });
 
-test('parseSSEChunks Claude: a last event without a blank line is dropped (quirk)', async () => {
+test('parseSSEChunks Claude: each stop reason as the finish_reason the loops read', async () => {
+  const finishOf = async (stop_reason) => {
+    const text = claudeEvent('message_delta', { delta: { stop_reason }, usage: { output_tokens: 1 } });
+    const [chunk] = await collect(parseSSEChunks(streamed([text]), 'claude'));
+    return chunk.choices[0].finish_reason;
+  };
+  assert.equal(await finishOf('end_turn'), 'stop');
+  assert.equal(await finishOf('stop_sequence'), 'stop');
+  assert.equal(await finishOf('max_tokens'), 'length', 'the cut-off notice fires on Claude too');
+  assert.equal(await finishOf('refusal'), 'content_filter');
+  assert.equal(await finishOf('pause_turn'), 'pause_turn');
+  assert.equal(await finishOf(undefined), null);
+});
+
+test('parseSSEChunks Claude: a last event without a blank line is still read', async () => {
   const text = claudeEvent('content_block_delta', { delta: { type: 'text_delta', text: 'a' } })
     + `event: content_block_delta\ndata: ${JSON.stringify({ delta: { type: 'text_delta', text: 'b' } })}`;
-  assert.deepEqual(await collect(parseSSEChunks(streamed([text]), 'claude')), [{ choices: [{ delta: { content: 'a' } }] }]);
+  assert.deepEqual(await collect(parseSSEChunks(streamed([text]), 'claude')), [
+    { choices: [{ delta: { content: 'a' } }] },
+    { choices: [{ delta: { content: 'b' } }] },
+  ]);
 });
 
 // ── Prompt size ──────────────────────────────────────────
@@ -408,7 +429,9 @@ test('describeLlamaFetchError: each code in words; aborts and other errors pass 
   assert.equal(describeLlamaFetchError(null, base), null);
 });
 
-test('hitCompletionCap: default cap is LLAMA_MAX_COMPLETION_TOKENS, for every backend (quirk)', () => {
+// The loops use client.hitCompletionCap() (test/modelClient.test.js); the free function keeps its
+// llama default until phase 6 retires it.
+test('hitCompletionCap (free function): default cap is LLAMA_MAX_COMPLETION_TOKENS, for every backend', () => {
   config.llama.maxCompletionTokens = 100;
   config.llm.backend = 'claude';
   assert.equal(hitCompletionCap({ completion_tokens: 100 }), true);
