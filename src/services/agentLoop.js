@@ -197,7 +197,12 @@ export async function runAgent(agentDef, task, opts = {}) {
 
   async function streamRound() {
     let content = '', reasoning = '', usage = null, finish = null;
+    const round = rounds;
+    const t0 = Date.now();
+    let firstAt = null;
+    emit({ type: 'round_start', round, promptTokens, limit, load: model.serverLoad?.() ?? null });
     for await (const chunk of model.stream(messages, { slotId, signal })) {
+      if (firstAt == null) { firstAt = Date.now(); emit({ type: 'first_token', round, waitMs: firstAt - t0 }); }
       const choice = chunk.choices?.[0];
       if (choice?.finish_reason) finish = choice.finish_reason;
       const delta = choice?.delta;
@@ -215,6 +220,12 @@ export async function runAgent(agentDef, task, opts = {}) {
     rounds++;
     if (usage) lastUsage = usage;
     lastFinish = finish;
+    emit({
+      type: 'round_end', round, ms: Date.now() - t0,
+      completionTokens: usage?.completion_tokens ?? null,
+      tokPerSec: usage?.speed?.gen ?? null, promptProcessed: usage?.speed?.promptN ?? null, promptCached: usage?.speed?.cacheN ?? null,
+      reasoningChars: reasoning.length, contentChars: content.length, finish,
+    });
     return { content, reasoning, usage, finish };
   }
 
@@ -231,10 +242,16 @@ export async function runAgent(agentDef, task, opts = {}) {
   });
 
   async function runCalls(calls) {
-    const results = await Promise.all(calls.map(tc => execute(tc.name, tc.arguments, toolContext)));
+    const results = await Promise.all(calls.map(async (tc) => {
+      const call = toolUses.length + calls.indexOf(tc);
+      emit({ type: 'tool_start', call, name: tc.name, args: tc.arguments });
+      const t0 = Date.now();
+      const result = await execute(tc.name, tc.arguments, toolContext);
+      emit({ type: 'tool_use', call, name: tc.name, args: tc.arguments, result, ms: Date.now() - t0 });
+      return result;
+    }));
     return calls.map((tc, i) => {
       toolUses.push({ name: tc.name, args: tc.arguments, result: results[i] });
-      emit({ type: 'tool_use', name: tc.name, args: tc.arguments, result: results[i] });
       return agentToolResultText(tc.name, results[i]);
     });
   }

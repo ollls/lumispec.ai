@@ -4,6 +4,10 @@
  *   GET    /api/agents          list: every field but the prompt, plus errors / warnings
  *   POST   /api/agents          create (missing fields take the form defaults) → 201
  *   GET    /api/agents/options  what the editor needs: models, tools, defaults, limits
+ *   GET    /api/agents/events   server-sent events: every agent run's progress, live (step 5b);
+ *                               first a { type: 'snapshot', runs } of the runs in progress
+ *   GET    /api/agents/runs     recent runs, newest first (?conversation=ID, ?running=1)
+ *   GET    /api/agents/runs/:runId  one run with its events and clipped tool results
  *   GET    /api/agents/:id      one agent in full
  *   PATCH  /api/agents/:id      change any fields
  *   DELETE /api/agents/:id      remove its file
@@ -19,6 +23,7 @@ import {
   listAgents, getAgent, createAgent, updateAgent, deleteAgent,
 } from '../services/agents.js';
 import { toolCatalog } from '../tools/index.js';
+import { subscribe as subscribeRuns, listRuns, getRun } from '../services/agentRuns.js';
 
 export { modelOptions };
 
@@ -28,6 +33,8 @@ export function createAgentRouter({
   root = AGENTS_ROOT,
   tools = () => toolCatalog(),
   models = () => modelOptions(),
+  runs = { subscribe: subscribeRuns, listRuns, getRun },
+  heartbeatMs = 25000,
 } = {}) {
   const router = Router();
   const env = () => ({ tools: tools(), models: models() });
@@ -45,6 +52,24 @@ export function createAgentRouter({
       defaults: NEW_AGENT_DEFAULTS,
       limits: LIMITS,
     });
+  });
+
+  router.get('/events', (req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+    res.write(`data: ${JSON.stringify({ type: 'snapshot', runs: runs.listRuns({ running: true }) })}\n\n`);
+    const off = runs.subscribe((msg) => res.write(`data: ${JSON.stringify(msg)}\n\n`));
+    const beat = setInterval(() => res.write(': ping\n\n'), heartbeatMs);
+    req.on('close', () => { off(); clearInterval(beat); });
+  });
+
+  router.get('/runs', (req, res) => {
+    res.json(runs.listRuns({ conversationId: req.query.conversation || undefined, running: req.query.running === '1' }));
+  });
+
+  router.get('/runs/:runId', (req, res) => {
+    const run = runs.getRun(req.params.runId);
+    if (!run) return res.status(404).json({ error: `No run "${req.params.runId}" (only the last runs are kept in memory; older ones are in logs/agent-runs_*.jsonl).` });
+    res.json(run);
   });
 
   router.get('/:id', (req, res) => {

@@ -16,13 +16,16 @@
  * - No nesting: refused when called from inside an agent (the allow-list also never holds it).
  * - What the chat's model reads: the answer and a short list of the agent's steps (`_markdown`,
  *   also shown under "Used agent"); the agent's full tool results stay out of the chat's context.
- *   Not built: live progress while the agent works — the chat loop gives a tool no channel to the
- *   page, and the chat loop is not changed for this feature; the steps appear when it finishes.
+ * - Observable (step 5b): every call is a run in services/agentRuns.js — live on
+ *   GET /api/agents/events (drawn in the chat bubble by public/js/agent-runs.js), kept in
+ *   logs/agent-runs_*.jsonl; the result carries its `runId`. The chat loop is not changed.
  */
 import {
   listAgents, findAgent, runnableAgent, unavailableReason, modelOptions, MAIN_MODEL,
 } from '../services/agents.js';
 import { runAgent } from '../services/agentLoop.js';
+import { startRun, recordEvent, finishRun } from '../services/agentRuns.js';
+import { clientFor } from '../services/models/index.js';
 import { toolCatalog, watchTurnCancel } from './index.js';
 
 const env = () => ({ tools: toolCatalog(), models: modelOptions() });
@@ -104,6 +107,8 @@ export async function runAgentTool(args, context = {}, deps = {}) {
     list = () => listAgents(env()),
     run = runAgent,
     watch = watchTurnCancel,
+    track = { startRun, recordEvent, finishRun },
+    resolveModel = (def, ctx) => (def.target ? clientFor(def.target) : ctx.model || clientFor()),
   } = deps;
   if (context.agent || context.allowedTools) return { error: 'An agent cannot call another agent.' };
   const name = String(args.name ?? '').trim();
@@ -125,23 +130,31 @@ export async function runAgentTool(args, context = {}, deps = {}) {
         return context.confirmFn(`${tag} asks: ${command}`, opts);
       }
     : undefined;
+  const model = resolveModel(def, context);   // main = the model answering this turn
+  const record = track.startRun({ conversationId: context.conversationId ?? null, agent: agent.name, model, task });
   const turn = watch(context.conversationId);
   let out;
   try {
     out = await run(def, task, {
       context: { ...context, confirmFn },
-      model: def.target ? undefined : context.model,   // main = the model answering this turn
+      model,
       signal: turn.signal,
+      onEvent: (e) => track.recordEvent(record, e),
     });
+  } catch (err) {
+    out = { text: '', toolUses: [], rounds: 0, ended: 'error', error: err?.message || String(err) };
   } finally {
     turn.done();
   }
+  await track.finishRun(record, out);
+  const runId = record?.id ?? null;
 
   const steps = stepLines(out.toolUses || []);
   const failed = (out.toolUses || []).filter(tu => { try { return !!JSON.parse(tu.result)?.error; } catch { return false; } }).length;
-  const head = `**${tag}** · ${out.rounds} round${out.rounds === 1 ? '' : 's'} · ${out.toolUses.length} tool call${out.toolUses.length === 1 ? '' : 's'}${failed ? ` (${failed} failed)` : ''}`;
+  const head = `**${tag}**${runId ? ` (run \`${runId}\`)` : ''} · ${out.rounds} round${out.rounds === 1 ? '' : 's'} · ${out.toolUses.length} tool call${out.toolUses.length === 1 ? '' : 's'}${failed ? ` (${failed} failed)` : ''}`;
   const result = {
     agent: agent.name,
+    runId,
     answer: out.text,
     rounds: out.rounds,
     toolCalls: out.toolUses.length,
@@ -152,7 +165,7 @@ export async function runAgentTool(args, context = {}, deps = {}) {
   if (out.truncated) result.truncated = true;
   if (out.missing?.length) result.toolsUnavailable = out.missing;
   if (out.error) {
-    if (!out.text) return { error: `${tag}: ${out.error}`, agent: agent.name, rounds: out.rounds, toolCalls: out.toolUses.length, _markdown: result._markdown };
+    if (!out.text) return { error: `${tag}: ${out.error}`, agent: agent.name, runId, rounds: out.rounds, toolCalls: out.toolUses.length, _markdown: result._markdown };
     result.note = out.error;
   }
   return result;

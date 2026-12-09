@@ -1,6 +1,6 @@
 # Agents — design discussion (2026-12-08, resumed 2026-12-09)
 
-Status (2026-12-09): **steps 1–5 built.** The ModelClient migration (`modelclient.md`) is done
+Status (2026-12-09): **steps 1–5 and 5b built.** The ModelClient migration (`modelclient.md`) is done
 (phases 0–4, 6); Agents resumed with step 3, the engine (`services/agentLoop.js`), step 4, the
 agent store with its REST routes, and step 5, the `agent` tool (`tools/plugin-agents.js`). Next:
 step 6, the Agents panel. See "Build plan" at the end.
@@ -703,9 +703,8 @@ Then the ModelClient migration (`modelclient.md`, phases 0–4 and 6, done 2026-
      when a turn's connection closes in both the chat and the pipeline, and now also aborts the
      watchers. The chat loop is not changed.
    - **No nesting**: refused when the context carries an agent's allow-list.
-   - **Not built: live progress.** The chat loop gives a tool no channel to the page (no `sendSSE`
-     on the context despite CLAUDE.md's plugin docs), so the step list appears when the agent
-     finishes. Needs one line in the chat loop — the user's decision.
+   - Live progress: not through the chat loop (it gives a tool no channel to the page) but through
+     the agents' own channel — step 5b.
    - Measured 2026-12-09 on a private instance (one slot, Qwen4-35B-A3B): one chat turn called the
      Researcher (web_search + web_fetch, 6 rounds, 9 calls; every web_search failed with HTTP 401 —
      the extension was on the main app, the HTTP search key was refused — and the agent said so and
@@ -714,7 +713,34 @@ Then the ModelClient migration (`modelclient.md`, phases 0–4 and 6, done 2026-
      during an agent run: the run ended at the stop, the slot idle 2 s later, the message stored
      `Stopped before the agent answered.`
    Tests: `test/agentTool.test.js` (fake store and run; the cancel hook).
-6. **Agents panel** — over the step 4 REST: top-bar icon next to the Llama Dashboard chip, list +
+5b. **Observable and traceable runs** (done 2026-12-09; chosen over a `sendSSE` line in the chat
+   loop, which would have edited both loops, shown nothing for agents in pipeline steps and kept
+   nothing afterwards). `services/agentRuns.js`: every `agent` call is a run — id, conversation,
+   agent, model (kind, label, name), task, status `running | done | failed | stopped`, and events
+   from `runAgent()`'s `onEvent`: `round_start` (prompt tokens, window, `model.serverLoad()` —
+   slots in use, from the 3 s slot poll, a new ModelClient method: llama → `{ busy, total }`, an API
+   → null), `first_token` (`waitMs`: queued or reading the prompt), `round_end` (ms, tokens, tok/s,
+   prompt tokens processed / cached), `tool_start`, `tool_use` (ms, outcome ok / failed / denied /
+   fallback, result clipped to 4,000 chars), `status` (wind-down), `end`. Reasoning tokens are not
+   recorded. In memory: running runs + the last 50 finished; each finished run is one line of
+   `logs/agent-runs_YYYY-MM-DD.jsonl`. The tool result and its step list carry the `runId`.
+   REST: `GET /api/agents/events` (server-sent events; a `snapshot` of running runs, then every
+   event without result text; 25 s heartbeat), `GET /api/agents/runs` (`?conversation`,
+   `?running=1`), `GET /api/agents/runs/:runId`. Agent ids `options` / `events` / `runs` get a
+   `-agent` suffix. Page: `public/js/agent-runs.js` (plain script after app.js) opens the stream
+   and draws each run in its turn's assistant bubble, found through app.js's `liveStreams` — so it
+   follows the conversation when you switch away and back, and works for pipeline steps; the
+   block counts seconds, shows "waiting for the first token — Ns · server slots in use: b of t"
+   (stated as a reading: the poll is up to 3 s old and may count the run itself), "writing — Ns",
+   and each tool call as it starts and ends; when the turn ends the answer is re-rendered from the
+   server and the stored "Used agent" details take its place. The chat loop and the pipeline are
+   not changed. Seen in Chrome on a private instance (one slot, Qwen4): the block appeared with
+   the first round, listed four fetches as they finished, read "✓ Agent Researcher finished · 3
+   rounds · 4 tool calls · 56s"; the run record showed round 3 = 33 s of writing (2,217 tokens at
+   73 tok/s), waits 0.9–5.1 s, 8,121 of 10,667 prompt tokens from the cache. Tests:
+   `test/agentRuns.test.js` (record, log, pruning, the stream over HTTP),
+   `test/agentRunsPage.test.js` (the page's pure part in a vm).
+6. **Agents panel** — over the step 4 REST, with a **Runs** tab over the 5b routes: top-bar icon next to the Llama Dashboard chip, list +
    editor with a model choice per agent ("sent to Anthropic" from the client's `dataRecipient` next to a remote one).
 7. Later: agents calling agents (review the allow-list approach first, see above), a batch tool
    (same), "create an agent" from chat.

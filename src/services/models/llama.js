@@ -249,6 +249,14 @@ export class LlamaClient extends ModelClient {
    * LLAMA_MAX_CONTEXT. The slot monitor polls the configured server only; a client for another
    * URL gets LLAMA_MAX_CONTEXT until slots are tracked per server.
    */
+  /** Slots busy / total from the slot poll (this app's server only), for "waiting for a free slot". */
+  serverLoad() {
+    if (this.url !== config.llama.baseUrl) return null;
+    const list = slots.getCachedSlots() || [];
+    if (!list.length) return null;
+    return { busy: list.filter(s => s.is_processing).length, total: list.length };
+  }
+
   contextLimit({ slotId } = {}) {
     if (this.url !== config.llama.baseUrl) return config.llama.maxContextTokens;
     return slots.getSlotContextSize(slotId);

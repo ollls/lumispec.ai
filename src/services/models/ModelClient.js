@@ -76,6 +76,9 @@ export class ModelClient {
    */
   promptRules() { return []; }
 
+  /** How busy the server is now, when it can tell: { busy, total } slots, else null (an API). */
+  serverLoad() { return null; }
+
   /** Whether this client has what it needs to be selected (a URL, an API key). */
   configured() { return false; }
 

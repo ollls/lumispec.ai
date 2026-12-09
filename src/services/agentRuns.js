@@ -1,0 +1,159 @@
+/**
+ * Agents, step 5b (AGENTS.MD): every agent run is observable while it runs and traceable after.
+ *
+ * - A run record per `agent` call: id, conversation, agent, model, task, start, status, and the
+ *   events runAgent() emits — round_start (prompt tokens, server load), first_token (the wait:
+ *   queued for a slot or reading the prompt), round_end (ms, tokens, tok/s, cache), tool_start,
+ *   tool_use (ms, outcome, the result clipped), status (wind-down), end.
+ * - Live: subscribe() — GET /api/agents/events streams it to the page (public/js/agent-runs.js),
+ *   which draws the run in the chat bubble while it works. This is the agents' own channel: the
+ *   chat loop and the pipeline are not changed, and agents inside pipeline steps show the same way.
+ * - Kept: in memory the running runs and the last KEEP_FINISHED finished ones (GET /api/agents/runs,
+ *   /runs/:id); every finished run is also one line in logs/agent-runs_YYYY-MM-DD.jsonl, so it
+ *   survives a restart. The `agent` tool's result carries the runId, tying the answer to its run.
+ */
+import { EventEmitter } from 'events';
+import { appendFile, mkdir } from 'fs/promises';
+import { randomBytes } from 'crypto';
+import { resolve, dirname, join } from 'path';
+import { fileURLToPath } from 'url';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+export const RUN_LOG_DIR = resolve(__dirname, '../../logs');
+
+export const KEEP_FINISHED = 50;
+export const MAX_EVENTS = 300;          // per run; past it the oldest tool results are dropped first
+export const RESULT_CHARS = 4000;       // of each tool result kept on the run
+export const ARG_CHARS = 500;           // of each argument value
+export const TASK_CHARS = 4000;
+
+const runs = new Map();                 // runId → run (insertion order = start order)
+const bus = new EventEmitter();
+bus.setMaxListeners(200);
+
+const clip = (s, n) => {
+  const str = typeof s === 'string' ? s : JSON.stringify(s ?? null);
+  return str.length > n ? `${str.slice(0, n)}… [${str.length} chars]` : str;
+};
+const clipArgs = (args) => Object.fromEntries(Object.entries(args || {}).map(([k, v]) => [k, typeof v === 'string' ? clip(v, ARG_CHARS) : v]));
+
+/** ok / failed / denied / fallback from a tool result string. Pure. */
+export function outcomeOf(result) {
+  try {
+    const r = JSON.parse(result);
+    if (r?.error) return { outcome: 'failed', detail: clip(String(r.error), 300) };
+    if (r?.denied) return { outcome: 'denied' };
+    if (r?.fallback) return { outcome: 'fallback', detail: clip(String(r.fallback), 200) };
+  } catch {}
+  return { outcome: 'ok' };
+}
+
+/** A run as the page and the log see it (the events included). */
+export function publicRun(run) {
+  const { _t0, ...rest } = run;
+  return { ...rest, elapsedMs: run.status === 'running' ? Date.now() - _t0 : run.durationMs };
+}
+
+function publish(run, event) {
+  bus.emit('event', { runId: run.id, conversationId: run.conversationId, agent: run.agent, event });
+}
+
+/** Start a run. `model`: the client that will answer ({ kind, backendLabel, model }). */
+export function startRun({ conversationId = null, agent, model = null, task = '' }, now = Date.now()) {
+  const run = {
+    id: `run-${now.toString(36)}-${randomBytes(3).toString('hex')}`,
+    conversationId,
+    agent,
+    model: model ? { kind: model.kind ?? null, label: model.backendLabel ?? model.kind ?? null, name: model.model ?? null } : null,
+    task: clip(String(task), TASK_CHARS),
+    startedAt: new Date(now).toISOString(),
+    status: 'running',
+    rounds: 0,
+    toolCalls: 0,
+    failedCalls: 0,
+    events: [],
+    _t0: now,
+  };
+  runs.set(run.id, run);
+  const event = { type: 'start', t: 0, task: run.task, model: run.model };
+  run.events.push(event);
+  publish(run, event);
+  return run;
+}
+
+/** Add one of runAgent()'s events (reasoning tokens are not recorded: round_end counts them). */
+export function recordEvent(run, e, now = Date.now()) {
+  if (!run || !e || e.type === 'reasoning') return;
+  const event = { ...e, t: now - run._t0 };
+  if (event.args) event.args = clipArgs(event.args);
+  if (e.type === 'tool_use') {
+    Object.assign(event, outcomeOf(e.result));
+    event.resultChars = typeof e.result === 'string' ? e.result.length : 0;
+    event.result = clip(e.result, RESULT_CHARS);
+    run.toolCalls++;
+    if (event.outcome === 'failed') run.failedCalls++;
+  }
+  if (e.type === 'round_end') run.rounds = Math.max(run.rounds, (e.round ?? 0) + 1);
+  run.events.push(event);
+  if (run.events.length > MAX_EVENTS) {
+    const i = run.events.findIndex(x => x.type === 'tool_use' && x.result);
+    if (i >= 0) run.events[i] = { ...run.events[i], result: undefined, dropped: true };
+    else run.events.splice(1, 1);
+  }
+  // The page gets a light copy: no result text, it shows outcomes.
+  const { result, ...light } = event;
+  publish(run, light);
+}
+
+/** Finish a run with runAgent()'s result; write it to the day's log. */
+export async function finishRun(run, out = {}, { now = Date.now(), logDir = RUN_LOG_DIR } = {}) {
+  if (!run || run.status !== 'running') return run;
+  run.status = out.ended === 'aborted' ? 'stopped' : (out.text ? 'done' : 'failed');
+  run.ended = out.ended ?? null;
+  run.durationMs = now - run._t0;
+  run.answerChars = (out.text || '').length;
+  run.answer = clip(out.text || '', RESULT_CHARS);
+  if (out.truncated) run.truncated = true;
+  if (out.error) run.error = out.error;
+  if (out.missing?.length) run.toolsUnavailable = out.missing;
+  if (out.promptTokens) run.promptTokens = out.promptTokens;
+  if (out.contextLimit) run.contextLimit = out.contextLimit;
+  const event = { type: 'end', t: run.durationMs, status: run.status, ended: run.ended, error: run.error ?? null, rounds: run.rounds, toolCalls: run.toolCalls, failedCalls: run.failedCalls };
+  run.events.push(event);
+  publish(run, event);
+  prune();
+  try {
+    await mkdir(logDir, { recursive: true });
+    await appendFile(join(logDir, `agent-runs_${run.startedAt.slice(0, 10)}.jsonl`), JSON.stringify(publicRun(run)) + '\n', 'utf-8');
+  } catch (err) {
+    console.warn(`[agentRuns] log write failed: ${err.message}`);
+  }
+  return run;
+}
+
+function prune() {
+  const finished = [...runs.values()].filter(r => r.status !== 'running');
+  for (const r of finished.slice(0, Math.max(0, finished.length - KEEP_FINISHED))) runs.delete(r.id);
+}
+
+export function getRun(id) {
+  const r = runs.get(id);
+  return r ? publicRun(r) : null;
+}
+
+/** Newest first, without events. `running: true` → only those still running. */
+export function listRuns({ conversationId, running = false, limit = KEEP_FINISHED } = {}) {
+  return [...runs.values()].reverse()
+    .filter(r => (!conversationId || r.conversationId === conversationId) && (!running || r.status === 'running'))
+    .slice(0, limit)
+    .map(r => { const { events, answer, ...rest } = publicRun(r); return { ...rest, events: running ? events.map(({ result, ...e }) => e) : undefined }; });
+}
+
+/** fn({ runId, conversationId, agent, event }) for every event of every run → unsubscribe(). */
+export function subscribe(fn) {
+  bus.on('event', fn);
+  return () => bus.off('event', fn);
+}
+
+/** Tests only. */
+export function _resetRunsForTests() { runs.clear(); }

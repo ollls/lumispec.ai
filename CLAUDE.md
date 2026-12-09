@@ -132,6 +132,7 @@ src/
     llamaDashboard.js      # Llama Dashboard: server/process/GPU/Xid/updates collectors, per-answer speed recorder (pure parsers tested)
     agentLoop.js           # Agents (AGENTS.MD), step 3: runAgent() — one agent's own prompt, tool allow-list, model client and tool loop; names no slot (server picks), budgets on the smallest window
     agents.js              # Agents (AGENTS.MD), step 4: the store — data/agents/<id>.md, validateAgent() (errors refuse a save, warnings are stored), runnableAgent() → runAgent()
+    agentRuns.js           # Agents step 5b: a record per agent run (rounds, waits, tokens, tool calls with outcomes and timing), live event bus, logs/agent-runs_YYYY-MM-DD.jsonl
     browserBridge.js       # WebSocket endpoint /ws/browser for the Chrome extension (search/fetch requests, heartbeat, token)
     pdfToMarkdown.js       # Books: runs scripts/pdf_to_md.py (PyMuPDF) with page progress
     books.js               # Books library (data/books/<id>/), section splitting, index entries, search/read (pure parts tested)
@@ -155,6 +156,7 @@ src/
   views/index.html         # Main chat UI (full-width top bar, sidebar, slot panel)
   public/js/app.js         # Client-side: conversations, streaming, slots, images, applets, prompts, sessions UI
   public/js/llama-dashboard.js # Llama Dashboard panel (plain script, inline styles, loaded after app.js)
+  public/js/agent-runs.js  # Agents' live progress: listens to /api/agents/events and draws each running agent in its turn's bubble (plain script after app.js, window.AgentRuns)
   public/js/print.js       # Markdown printer: Print button on answers (hidden-frame print of the re-rendered markdown); plain script, window.Printer
   public/print.html        # /print.html?file=NAME — prints a markdown file of the project directory, a local file or pasted text
   public/js/troubleshoot.js # Troubleshoot prompt builder for any answer (turn report + conversation_read call); plain script, window.Troubleshoot
@@ -199,6 +201,8 @@ test/                      # node --test suites (npm test); obsidian.test.js cov
 | `/api/health/browser-engines` | POST | Live check of the Browser Search engines through the extension (opens hidden tabs); body `{ engines?, query?, pages? }` → one row per engine with `status` ok / drift / blocked / empty / unreachable |
 | `/api/agents` | GET/POST | List agents (no prompt; `errors` / `warnings` per agent) / create one (missing fields take the form defaults; 400 with `errors: [{ field, message }]`) |
 | `/api/agents/options` | GET | Agent editor data: model choices (`main` + every backend, `configured`, `dataRecipient`), every tool of every plugin with `available`, defaults, limits |
+| `/api/agents/events` | GET | Server-sent events: every agent run's progress live (a `snapshot` of running runs first) |
+| `/api/agents/runs` | GET | Recent agent runs, newest first (`?conversation=ID`, `?running=1`); `/runs/:runId` one run with its events and clipped tool results |
 | `/api/agents/:id` | GET/PATCH/DELETE | One agent in full / change any fields (renaming keeps the file) / remove its file |
 | `/api/llama/dashboard` | GET | Llama Dashboard data: server, process, slots, GPU, Xid events, speed, checkout, updates, alerts |
 | `/api/llama/check-updates` | POST | Ask GitHub again how far the llama.cpp checkout is behind (at most once a minute), awaited |

@@ -23,6 +23,8 @@ const deps = (agents, run) => ({
   list: () => agents,
   run,
   watch: () => ({ signal: new AbortController().signal, done() {} }),
+  track: { startRun: () => ({ id: 'run-test' }), recordEvent() {}, async finishRun() {} },
+  resolveModel: (def, ctx) => (def.target ? { kind: def.target.kind } : ctx.model),
 });
 
 test('agentsSection lists only agents that can run, with their tools and a non-main model', () => {
@@ -54,7 +56,7 @@ test('the tool runs the named agent with the turn\'s model for "main" and its ow
 
   const second = fakeRun();
   await runAgentTool({ name: 'Researcher', task: 't' }, { model }, deps([agent({ model: 'claude' })], second.run));
-  assert.equal(second.calls[0].opts.model, undefined, 'a backend id picks its own client');
+  assert.deepEqual(second.calls[0].opts.model, { kind: 'claude' }, 'a backend id picks its own client');
   assert.deepEqual(second.calls[0].def.target, { kind: 'claude' });
 });
 
@@ -90,7 +92,8 @@ test('the result: answer, a step list, failed calls counted; no answer → an er
   const { run } = fakeRun({ toolUses, rounds: 3 });
   const r = await runAgentTool({ name: 'researcher', task: 't' }, {}, deps([agent()], run));
   assert.equal(r.failedCalls, 1);
-  assert.match(r._markdown, /\*\*Agent "Researcher"\*\* · 3 rounds · 2 tool calls \(1 failed\)/);
+  assert.match(r._markdown, /\*\*Agent "Researcher"\*\* \(run `run-test`\) · 3 rounds · 2 tool calls \(1 failed\)/);
+  assert.equal(r.runId, 'run-test');
   assert.match(r._markdown, /1\. web_search — query: x → ok/);
   assert.match(r._markdown, /2\. web_fetch — url: https:\/\/a\.example\/ → ⚠ failed: timeout/);
 

@@ -40,6 +40,7 @@ export const MAX_PROMPT_CHARS = 20000;
 export const MAX_TOOLS = 30;
 const NAME_RE = /^[\p{L}\p{N}][\p{L}\p{N} _.-]*$/u;
 const ID_RE = /^[a-z0-9][a-z0-9-]{0,59}$/;
+export const RESERVED_IDS = new Set(['options', 'events', 'runs']);
 
 /** What a new agent's form starts with. Saved agents keep their own values. */
 export const NEW_AGENT_DEFAULTS = Object.freeze({
@@ -265,7 +266,9 @@ export function createAgent(input, env = {}, root = AGENTS_ROOT, now = new Date(
   const v = validateAgent({ ...NEW_AGENT_DEFAULTS, ...input }, { ...env, others: existing });
   if (v.errors.length) return { errors: v.errors, status: 400 };
   mkdirSync(root, { recursive: true });
-  const base = slugify(v.agent.name) || 'agent';
+  // Ids that are routes under /api/agents get a suffix, so an agent called "Events" stays reachable.
+  const slug = slugify(v.agent.name) || 'agent';
+  const base = RESERVED_IDS.has(slug) ? `${slug}-agent` : slug;
   let id = base, n = 2;
   while (existsSync(fileOf(root, id))) id = `${base}-${n++}`.slice(0, 60);
   const ts = now.toISOString();
