@@ -64,6 +64,7 @@ export class LlamaClient extends ModelClient {
 
   get kind() { return 'llama'; }
   get serverUrl() { return this.url; }
+  get backendLabel() { return 'llama.cpp'; }
   get label() { return this.model ? `llama.cpp · ${this.model}` : 'llama.cpp'; }
   get maxCompletionTokens() { return config.llama.maxCompletionTokens; }
   get maxCompletionTokensSetting() { return 'LLAMA_MAX_COMPLETION_TOKENS'; }
@@ -225,6 +226,20 @@ export class LlamaClient extends ModelClient {
   async modelName({ now = Date.now(), fetchImpl = fetch } = {}) {
     if (now - this.propsAt >= PROPS_REFRESH_MS) await this.readProps({ now, fetchImpl });
     return this.model || '';
+  }
+
+  // ── Health ──
+
+  configured() { return !!this.url; }
+
+  /** llama-server's own /health (3 s): ok once the model is loaded. */
+  async ping({ fetchImpl = fetch } = {}) {
+    try {
+      const res = await fetchImpl(`${this.url}/health`, { signal: AbortSignal.timeout(3000) });
+      return res.ok;
+    } catch {
+      return false;
+    }
   }
 
   // ── Window ──

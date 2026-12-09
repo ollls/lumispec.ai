@@ -1,5 +1,5 @@
-// Which model client a call goes to. The only place outside the backend switch route that reads
-// config.llm.backend (modelclient.md, "Rule: never ask which model it is").
+// Which model client a call goes to, and the backend switch. The only place in the app that reads or
+// writes config.llm.backend (modelclient.md, "Rule: never ask which model it is").
 import config from '../../config.js';
 import { LlamaClient } from './llama.js';
 import { ClaudeClient } from './claude.js';
@@ -36,6 +36,28 @@ export function clientFor(target) {
   const key = `llama ${url}`;
   if (!clients.has(key)) clients.set(key, new LlamaClient({ url }));
   return clients.get(key);
+}
+
+// ── The backend switch ──
+
+// The model types the user can select for the app, in the switch's order. A new type is added here.
+const BACKENDS = ['llama', 'claude'];
+
+/** One client per selectable backend (the selected URL / model of each), for the switch's list. */
+export function backendOptions() {
+  return BACKENDS.map(kind => ({ id: kind, client: clientFor({ kind }) }));
+}
+
+/**
+ * Select the model the app uses (POST /api/health/llm). The only writer of config.llm.backend.
+ * → { backend, label } or { error, status: 400 } for an unknown or unconfigured backend.
+ */
+export function selectBackend(id) {
+  const option = backendOptions().find(o => o.id === id);
+  if (!option) return { error: `Unknown backend: ${id}`, status: 400 };
+  if (!option.client.configured()) return { error: `${option.client.backendLabel} requires configuration`, status: 400 };
+  config.llm.backend = id;
+  return { backend: id, label: option.client.backendLabel };
 }
 
 /** Drop cached clients (tests). */

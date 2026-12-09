@@ -17,7 +17,7 @@ const SRC = join(ROOT, 'src');
 const KINDS = '(?:claude|llama|openai)';
 
 const RULES = [
-  { id: 'backend-config', why: 'reads config.llm.backend (only clientFor() and the backend switch route may)',
+  { id: 'backend-config', why: 'reads config.llm.backend (only clientFor() and selectBackend() in services/models/ may)',
     re: /\bconfig\.llm\??\.backend\b/ },
   { id: 'claude-config', why: 'reads config.claude (Claude settings belong to ClaudeClient)',
     re: /\bconfig\.claude\b/ },
@@ -33,11 +33,9 @@ const RULES = [
     re: /\bbackend\s*(?:===|!==|==|!=)|(?:===|!==|==|!=)\s*[\w.?]*\bbackend\b/ },
 ];
 
-// Where a rule does not apply. `pending` entries name the phase that removes them.
-const ALLOWED = [
-  { file: 'src/routes/health.js', rules: ['backend-config'], why: 'the backend switch route sets and reports config.llm.backend' },
-  { file: 'src/routes/health.js', rules: ['claude-config', 'kind-compare'], pending: 'phase 4: pingBackend() and LLM_BACKENDS become client.ping() / configured() / label' },
-];
+// Where a rule does not apply: { file, rules, why }. Empty since phase 4 — the backend switch
+// (selectBackend()) and every Claude setting live in services/models/. Keep it that way.
+const ALLOWED = [];
 
 const SKIP_DIRS = [join('src', 'services', 'models'), join('src', 'public', 'lib')];
 

@@ -30,6 +30,7 @@ export class ClaudeClient extends ModelClient {
   get label() { return `Claude · ${this.model}`; }
   get remote() { return true; }
   get dataRecipient() { return 'Anthropic'; }
+  get backendLabel() { return 'Claude'; }
   get maxCompletionTokens() { return config.claude.maxTokens; }
   get maxCompletionTokensSetting() { return 'CLAUDE_MAX_TOKENS'; }
 
@@ -107,6 +108,30 @@ export class ClaudeClient extends ModelClient {
   }
 
   async modelName() { return this.model; }
+
+  configured() { return !!config.claude.apiKey; }
+
+  /**
+   * An empty request (no messages, 1 token, 5 s): the API answers 400 for the empty request when
+   * the key is good, 401/403 when it is not. Nothing is generated or billed.
+   */
+  async ping({ fetchImpl = fetch } = {}) {
+    try {
+      const res = await fetchImpl(API_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': config.claude.apiKey,
+          'anthropic-version': '2023-06-01',
+        },
+        body: JSON.stringify({ model: this.model, max_tokens: 1, messages: [] }),
+        signal: AbortSignal.timeout(5000),
+      });
+      return res.status !== 401 && res.status !== 403;
+    } catch {
+      return false;
+    }
+  }
 }
 
 // ── Request shaping ──────────────────────────────────────

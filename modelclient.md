@@ -1,6 +1,6 @@
 # ModelClient — migration plan
 
-Status: **in progress** — phases 0, 1, 1b, 2 and 3 done 2026-12-09, phase 4 next. Decided 2026-12-09 (user): the Agents work is
+Status: **in progress** — phases 0–4 (and 1b) done 2026-12-09; phase 6 next (phase 5, OpenAI, later). Decided 2026-12-09 (user): the Agents work is
 paused after its step 1, and ModelClient is built **now, before Agents resumes** — not with the
 OpenAI work as first planned — and with **no compromises**: abstract the model away as far as
 it goes, so that when Agents resumes the client is everywhere and the agent loop is written on
@@ -20,7 +20,7 @@ this plan, phase 6 included, is in scope now.
   `context.allowedTools` check in `executeTool()`. Model-independent; ModelClient does not touch it.
 - **Rule:** "never ask which model it is — call the method" (below). It is the point of the
   whole migration.
-- **Tests:** `npm test` — 431 passing at the start, 459 after phase 0, 468 after phase 1, 470 after 1b, 475 after phase 2, 479 after phase 3. No server or llama needed.
+- **Tests:** `npm test` — 431 passing at the start, 459 after phase 0, 468 after phase 1, 470 after 1b, 475 after phase 2, 479 after phase 3, 481 after phase 4. No server or llama needed.
 - **Live checks** need the app (`npm run dev`, port 3000) and llama-server (port 8080, currently
   Qwen4-35B-A3B, tool format `xml`). Claude needs `CLAUDE_API_KEY` in `.env`; the backend is
   switched at runtime with `POST /api/health/llm { backend }`.
@@ -91,14 +91,14 @@ return client.countTokens(messages);
 
 - `kind` and `label` exist for **display and logging only** (route log, Obsidian note, the
   backend switch's list). They are never compared.
-- `config.llm.backend` is read in exactly two places: `clientFor()` (which client is selected)
-  and the switch route that sets it.
+- `config.llm.backend` is read and written only in `services/models/index.js`: `clientFor()`
+  (which client is selected) and `selectBackend()` (the switch, called by `POST /api/health/llm`).
 - A new model type is added by writing a subclass. If adding it would need an `if` anywhere
   else, the missing piece is a method on `ModelClient`.
 - **Enforced by a test** (phase 3 on): `test/modelClientRule.test.js` scans `src/` outside
-  `services/models/` for `config.llm.backend` (except `clientFor()` and the switch route) and
-  for comparisons with a kind name (`=== 'claude'`, `'llama'`, `'openai'`, `kind ===`,
-  `backend ===`) and fails, naming the file and line.
+  `services/models/` for `config.llm.backend`, `config.claude`, and comparisons / `case` /
+  `includes` with a kind name or a `backend` value, and fails naming the file and line. It has
+  no exceptions since phase 4.
 
 ## Where model-specific knowledge lives today
 
@@ -326,6 +326,19 @@ so an agent's prompt is built for its own model.
 This phase ends with the rule's test (see "Rule: never ask which model it is") passing.
 
 ### Phase 4 — health route and the backend switch
+
+**Done 2026-12-09.** Clients gained `backendLabel` (the switch's short name: "llama.cpp", "Claude"),
+`configured()` and `ping()` (never throws; llama `/health` 3 s; Claude the empty 1-token request,
+only 401/403 mean no — as before). `models/index.js` holds the list of selectable backends
+(`BACKENDS`, `backendOptions()`) and the switch itself, `selectBackend(id)` → `{ backend, label }`
+or `{ error, status: 400 }` — so, going one step past the plan, **`config.llm.backend` is now read
+and written only in `services/models/index.js`**, and `routes/health.js` knows no backend names.
+The route's response shapes are unchanged (GET `{ ok, backend, backends: [{ id, label, configured,
+active }] }`, POST `{ backend, label }` / 400 `{ error }`); a POST without a body now answers 400
+instead of throwing. The rule test's allowance list is empty. Live: GET on both backends, switch
+both ways, unknown and empty backend → 400, real Claude ping ok. 481 tests.
+
+Planned scope:
 
 - `LLM_BACKENDS` / `pingBackend()` in `routes/health.js` → `client.configured()`,
   `client.ping()`, `client.label`, over the registered clients (`allClients()`), so the

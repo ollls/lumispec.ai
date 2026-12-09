@@ -6,13 +6,14 @@ import assert from 'node:assert/strict';
 import config from '../src/config.js';
 import { toolFormat, toolFormatInfo, noteProps } from '../src/services/toolFormat.js';
 import {
-  clientFor, _resetClientsForTests, ModelClient, LlamaClient, ClaudeClient, estimateTokens, promptText, networkFailure,
+  clientFor, _resetClientsForTests, backendOptions, selectBackend, ModelClient, LlamaClient, ClaudeClient, estimateTokens, promptText, networkFailure,
 } from '../src/services/models/index.js';
 
 const saved = {
   fetch: globalThis.fetch, backend: config.llm.backend, model: config.claude.model,
   llamaCap: config.llama.maxCompletionTokens, claudeMax: config.claude.maxTokens,
   claudeContext: config.claude.maxContext, toolCallFormat: config.toolCallFormat,
+  claudeKey: config.claude.apiKey,
 };
 afterEach(() => {
   globalThis.fetch = saved.fetch;
@@ -22,6 +23,7 @@ afterEach(() => {
   config.claude.maxTokens = saved.claudeMax;
   config.claude.maxContext = saved.claudeContext;
   config.toolCallFormat = saved.toolCallFormat;
+  config.claude.apiKey = saved.claudeKey;
   _resetClientsForTests();
 });
 
@@ -175,6 +177,42 @@ test('contextLimit: Claude = CLAUDE_MAX_CONTEXT; llama = slot window, LLAMA_MAX_
   assert.equal(clientFor({ kind: 'llama', url: 'http://gpu2:8080' }).contextLimit({ slotId: 0 }), config.llama.maxContextTokens);
 });
 
+test('backend switch: the list, configured, and selection with the route\'s errors', () => {
+  config.llm.backend = 'llama';
+  config.claude.apiKey = '';
+  const opts = backendOptions();
+  assert.deepEqual(opts.map(o => [o.id, o.client.backendLabel, o.client.configured()]),
+    [['llama', 'llama.cpp', true], ['claude', 'Claude', false]]);
+  assert.equal(opts[0].client, clientFor(), 'the selected client is the listed one (the route marks it active)');
+  assert.deepEqual(selectBackend('gpt'), { error: 'Unknown backend: gpt', status: 400 });
+  assert.deepEqual(selectBackend(undefined), { error: 'Unknown backend: undefined', status: 400 });
+  assert.deepEqual(selectBackend('claude'), { error: 'Claude requires configuration', status: 400 });
+  assert.equal(config.llm.backend, 'llama', 'a refused switch changes nothing');
+  config.claude.apiKey = 'sk-test';
+  assert.deepEqual(selectBackend('claude'), { backend: 'claude', label: 'Claude' });
+  assert.equal(config.llm.backend, 'claude');
+  assert.equal(clientFor(), backendOptions()[1].client);
+  assert.deepEqual(selectBackend('llama'), { backend: 'llama', label: 'llama.cpp' });
+});
+
+test('ping: llama /health; Claude an empty request where only 401/403 mean no; never throws', async () => {
+  const seen = [];
+  const answer = (status) => async (url, init = {}) => { seen.push({ url: String(url), body: init.body ? JSON.parse(init.body) : null, timeout: !!init.signal }); return new Response('{}', { status }); };
+  const llama = clientFor({ kind: 'llama', url: 'http://h:1' });
+  assert.equal(await llama.ping({ fetchImpl: answer(200) }), true);
+  assert.equal(await llama.ping({ fetchImpl: answer(503) }), false, 'loading the model');
+  assert.equal(await llama.ping({ fetchImpl: async () => { throw new TypeError('fetch failed'); } }), false);
+  assert.deepEqual(seen[0], { url: 'http://h:1/health', body: null, timeout: true });
+  config.claude.apiKey = 'sk-test';
+  const claude = clientFor({ kind: 'claude', model: 'claude-haiku-5-5' });
+  seen.length = 0;
+  assert.equal(await claude.ping({ fetchImpl: answer(400) }), true, 'the empty request is refused, the key is accepted');
+  assert.equal(await claude.ping({ fetchImpl: answer(401) }), false);
+  assert.equal(await claude.ping({ fetchImpl: answer(403) }), false);
+  assert.equal(await claude.ping({ fetchImpl: async () => { throw new TypeError('fetch failed'); } }), false);
+  assert.deepEqual(seen[0], { url: 'https://api.anthropic.com/v1/messages', body: { model: 'claude-haiku-5-5', max_tokens: 1, messages: [] }, timeout: true });
+});
+
 test('ModelClient is abstract: an unimplemented type says which method is missing', async () => {
   class Half extends ModelClient { get kind() { return 'half'; } }
   const h = new Half();
@@ -189,5 +227,8 @@ test('ModelClient is abstract: an unimplemented type says which method is missin
   assert.equal(h.toolFormat(), 'json');
   assert.equal(await h.refreshToolFormat(), 'json');
   assert.deepEqual(h.toolFormatInfo(), { format: 'json', source: 'half (fixed)' });
+  assert.equal(h.backendLabel, 'half');
+  assert.equal(h.configured(), false);
+  assert.equal(await h.ping(), false);
   assert.throws(() => new ModelClient().kind, /not implemented/);
 });

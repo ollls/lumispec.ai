@@ -12,6 +12,8 @@ export class ModelClient {
   get kind() { throw new Error('ModelClient.kind not implemented'); }
   /** Human-readable name, e.g. "llama.cpp" or "Claude · claude-sonnet-5-5". Display only. */
   get label() { return this.kind; }
+  /** The model type's short name for the backend switch ("llama.cpp", "Claude"). Display only. */
+  get backendLabel() { return this.kind; }
   /** True when prompts leave the machine. */
   get remote() { return false; }
   /**
@@ -73,6 +75,12 @@ export class ModelClient {
    * "\n- <line>"). Empty for most: the llama prompt, and its KV prefix, must not change.
    */
   promptRules() { return []; }
+
+  /** Whether this client has what it needs to be selected (a URL, an API key). */
+  configured() { return false; }
+
+  /** Whether the model answers now (short timeouts). Never throws: false when it cannot tell. */
+  async ping() { return false; }
 
   /** The model's name for notes and exports (Obsidian frontmatter): a model id, or what the server reports. */
   async modelName() { return this.model || this.label; }
