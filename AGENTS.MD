@@ -595,8 +595,9 @@ is a parameter: every branch read the global `config.llm.backend`.
 - `parseSSEChunks(response, backend)` was already per call (the stream result says which).
 - Tests fake the model by giving the agent loop its functions as arguments, defaulting to
   the real ones — no client type needed for that either.
-- Not yet: a llama `url` in the target (one llama-server for now), the context limit per
-  target (step 3: llama = the slot's `n_ctx`, Claude = a configured window), OpenAI.
+- Not yet: a llama `url` in the target (one llama-server for now), OpenAI. (The context limit
+  per target is done: the ModelClient migration's `contextLimit()` — llama = the slot's `n_ctx`,
+  Claude = `CLAUDE_MAX_CONTEXT`.)
 - When OpenAI comes, the `if (kind === 'claude')` branches become three-way in five places:
   that is the moment to fold them into one per-kind table inside `llm.js`, not before.
 
@@ -659,7 +660,8 @@ Then the ModelClient migration (`modelclient.md`, phases 0–4 and 6, done 2026-
    slot 0, then an agent with `current_datetime` + `llm_status` (both in one round, answered in 2
    rounds, 22 s) and a no-tools translator, then the chat prompt again: **4 of 6,739 tokens
    re-processed** — llama-server restored the chat from its prompt cache. Not yet measured: a
-   multi-slot layout, and a chat prompt beyond the prompt-cache limit (8 GB by default).
+   chat prompt beyond the prompt-cache limit (8 GB by default). Multi-slot: measured 2026-12-10,
+   see "Measured 2026-12-10" under step 6.
    Tests: `test/agentLoop.test.js` (fake client, fake executor).
 4. **Agent store + REST** (done 2026-12-09; REST moved here from step 6 so every way an agent
    changes — panel, hand-edited file, later chat — goes through the same checks).
@@ -827,6 +829,41 @@ Then the ModelClient migration (`modelclient.md`, phases 0–4 and 6, done 2026-
      `reasoning_content` (counted in the run). A model missing from the table gets no setting, as
      before — the wrong one is a 400. Chat, pipeline and `complete()` send nothing, so their requests
      are unchanged. Not yet run against the API: the settings come from Anthropic's reference.
+   - **Measured 2026-12-10** (RX 9060 XT 16 GB, Qwen4-35B-A3B UD-IQ2_XXS, `q8_0` KV, MTP draft 3,
+     `-c 131072`; `~/run_qwen2.sh` = `run_qwen4.sh` with `NP` slots). This llama.cpp build splits
+     `-c` between the slots (`kv_unified = 'false'` at startup): `-np 2` → 2 × 65,536,
+     `-np 3` → 3 × 43,776, with the same KV memory as one 128K slot (llama-server ~14.6 GB of VRAM
+     at `-np 2`). The CLAUDE.md "shared pool by default" note was measured on another build.
+     - **CNN HEADLINES on one slot**, after the prompt rewrite and with `web_fetch` ticked: 18.1 s,
+       2 rounds, 592 output tokens, 25 headlines — the first run (prompt without a list limit,
+       Think off) took 69.4 s and 4,546 tokens for ~70 items. An 8-tool-round limit was cut to 3.
+     - **2 slots:** the chat on slot 0 (11.6K prompt), the agent on slot 1 (server-picked;
+       `load` 1 of 2 busy at its start), budget 65,536; 18.7 s, 84 tok/s — the same as on one
+       slot. The chat's next round processed 929 tokens (the agent's answer) and took 11,732 from
+       its cache.
+     - **3 slots, two agents in one round** (CNN HEADLINES + BBC HEADLINES, "get me the CNN and the
+       BBC headlines"): started 1 ms apart on slots 1 and 2, the chat keeping slot 0; done in 21.8
+       and 24.8 s (one after the other ≈ 40 s). Generation 55 + 74 tok/s while overlapping (~84
+       alone, ~130 combined); round 0's first token waited 3.8 s for both (1.2 s alone; both
+       prompts read while the chat's request was still finishing — guessed, not checked). Budget
+       43,776 each. The chat's round 1 processed 1,827 tokens (both answers), 11,682 cached.
+     - **Where the turn's time went:** the chat's final answer took 50 s (3,461 tokens): both
+       lists again plus ~2,000 tokens of its own. See TODO.md, "let the chat show an agent's
+       answer as it is".
+     - **Claude Sonnet 5.5 as the agent's model** (same agent, ~7K input tokens per run):
+
+       | | no setting (before the fix) | Think on | Think off |
+       |---|---|---|---|
+       | sent | — (adaptive by default) | adaptive, summarized | `between_tools` |
+       | total | 19.7 s | 21.6 s | 12.9 s |
+       | round 2 first token | 9.0 s | 2.2 s | 0.4 s |
+       | round 2 output tokens | 2,311 | 2,589 | 1,304 |
+       | reasoning shown | 0 | 1,337 chars | 0 |
+
+       Both settings accepted by the API. Think off followed the prompt less closely (listed the
+       skipped video items, took sections from link addresses); Think on and the earlier default
+       kept to it. Local Qwen glued CNN's "Analysis" label onto a headline in 2 of 3 runs; Claude
+       never did. Haiku 5.5, Opus 5.5 and Fable are still unrun.
 7. Later: agents calling agents (review the allow-list approach first, see above), a batch tool
    (same), "create an agent" from chat.
 
