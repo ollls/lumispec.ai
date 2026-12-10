@@ -56,6 +56,11 @@ Notes that matter for the code:
     one slot may use all of it — which is why the old test (one slot took a 56,001-token prompt with
     4 slots live) passed. It never meant 4 × 64K. `--parallel 4 --no-kv-unified` splits instead
     (16,128 per slot at 64000).
+    **The default depends on the llama.cpp build** — read `kv_unified` in the startup log: the build
+    on the RX 9060 XT machine (2026-12-10, Qwen4-35B-A3B) starts `-np 2` / `-np 3` with
+    `kv_unified = 'false'`, i.e. `--ctx-size` split per slot (2 × 65,536, 3 × 43,776), and each
+    slot's `n_ctx` is its share. `--kv-unified` asks for the shared pool there. Agents budget on
+    the smallest slot window either way (AGENTS.MD, "Measured 2026-12-10").
   - What each slot does cost is **~600 MiB of recurrent state** (`llama_memory_recurrent`, 598.5 MiB
     per sequence), independent of the window.
   - KV cache at `q8_0`: 2,125 MiB for 64,000 tokens, 3,808 MiB for 114,688 (plus the MTP draft's
