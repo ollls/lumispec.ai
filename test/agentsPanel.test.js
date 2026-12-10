@@ -146,3 +146,14 @@ test('the picker: off-plugin groups fold away unless the agent already uses one 
   assert.equal(H.firstSentence('Fetch a web page. Give a "url" or a "tab".'), 'Fetch a web page.');
   assert.equal(H.firstSentence('Version 1.2 of x'), 'Version 1.2 of x', 'a dot inside a word is not a sentence end');
 });
+
+test('no tools: a live warning when the prompt asks to fetch or search; none for the presets; the list says so', async () => {
+  const f = { ...H.formFromAgent({}), description: 'CNN headlines', role: 'Fetch headlines from cnn.com' };
+  assert.match(H.noToolsWarning(f), /No tools are ticked, but the prompt asks it to reach outside the task \("Fetch"\)/);
+  assert.equal(H.noToolsWarning({ ...f, tools: ['web_fetch'] }), null);
+  for (const p of H.PRESETS) assert.equal(H.noToolsWarning(H.formFromPreset(p)), null, p.id);
+  const o = H.offerState({ enabled: true, errors: [], warnings: [{ field: 'prompt', message: 'x' }] });
+  assert.deepEqual(plain(o), { offered: true, warn: true, text: 'offered — but it has no tools for what its prompt asks' });
+  const { NEEDS_TOOLS_RE } = await import('../src/services/agents.js');
+  assert.equal(H.NEEDS_TOOLS_RE.source, NEEDS_TOOLS_RE.source, 'page and server use the same expression');
+});

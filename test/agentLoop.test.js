@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  runAgent, normalizeAgent, buildAgentPrompt, finishAgentText, agentToolResultText, limitsSection,
+  runAgent, normalizeAgent, buildAgentPrompt, finishAgentText, agentToolResultText, limitsSection, NO_TOOLS_LINE,
   AGENT_DEFAULTS, MAX_AGENT_ROUNDS,
 } from '../src/services/agentLoop.js';
 
@@ -226,4 +226,12 @@ test('Think: every round asks the model for the agent\'s setting (off unless the
   const on = fakeClient(['done']);
   await runAgent({ name: 'a', think: true }, 't', { model: on, ...base });
   assert.equal(streamed(on)[0].thinking, true);
+});
+
+test('an agent with no tools is told so in its prompt; one with tools is not', () => {
+  const none = buildAgentPrompt(normalizeAgent({ name: 'a', prompt: 'Translate.' })).prompt;
+  assert.ok(none.endsWith(NO_TOOLS_LINE));
+  assert.match(none, /You have no tools: you cannot fetch pages, search or look anything up/);
+  const withTools = buildAgentPrompt(normalizeAgent({ name: 'a', prompt: 'P', tools: ['web_fetch'] }), { describe }).prompt;
+  assert.doesNotMatch(withTools, /You have no tools/);
 });

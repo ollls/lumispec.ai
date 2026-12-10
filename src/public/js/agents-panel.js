@@ -196,7 +196,18 @@
     if (a.errors?.length) return { offered: false, text: a.errors[0].message };
     const w = (a.warnings || []).find(x => x.field === 'tools' || x.field === 'model');
     if (w) return { offered: false, text: w.message };
+    if ((a.warnings || []).some(x => x.field === 'prompt')) return { offered: true, warn: true, text: 'offered — but it has no tools for what its prompt asks' };
     return { offered: true, text: 'offered to the chat' };
+  }
+
+  // Same expression as NEEDS_TOOLS_RE in services/agents.js (the server stores the warning).
+  const NEEDS_TOOLS_RE = /\b(fetch\w*|search\w*|look(?:s|ing)? up|brows\w*|download\w*|web ?pages?|websites?|urls?|https?:\/\/\S+|[\w-]+\.(?:com|org|net|io|gov|edu))\b/i;
+
+  /** Live, in the editor: a form with no tools whose description or prompt asks to fetch or search. Pure. */
+  function noToolsWarning(f) {
+    if (!f || f.tools.length) return null;
+    const m = `${f.description}\n${promptOf(f)}`.match(NEEDS_TOOLS_RE);
+    return m ? `No tools are ticked, but the prompt asks it to reach outside the task ("${m[0]}"). Without web_fetch or web_search it can only say it cannot — tick the tool it needs.` : null;
   }
 
   const secs = (ms) => (ms == null ? '—' : ms < 1000 ? `${ms} ms` : ms < 60000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.floor(ms / 60000)}m ${Math.round((ms % 60000) / 1000)}s`);
@@ -232,7 +243,7 @@
     return r.status === 'running' ? '⏳' : r.status === 'done' ? '✓' : r.status === 'stopped' ? '■' : '⚠';
   }
 
-  const helpers = { composePrompt, parsePrompt, PRESETS, formFromPreset, switchMode, promptOf, splitGroups, firstSentence, thinkState, formFromAgent, payloadFromForm, sameForm, toolGroups, errorsByField, offerState, runRows, runIcon, secs, FIELDS, OPEN_ACCESS };
+  const helpers = { NEEDS_TOOLS_RE, noToolsWarning, composePrompt, parsePrompt, PRESETS, formFromPreset, switchMode, promptOf, splitGroups, firstSentence, thinkState, formFromAgent, payloadFromForm, sameForm, toolGroups, errorsByField, offerState, runRows, runIcon, secs, FIELDS, OPEN_ACCESS };
   if (typeof window !== 'undefined') window.AgentsPanel = helpers;
   if (typeof document === 'undefined' || (typeof window !== 'undefined' && window.__agentsPanelNoUI)) return;
 
@@ -449,7 +460,7 @@
       return `<div class="ap-item ${a.id === st.selected ? 'on' : ''}" data-act="select" data-id="${esc(a.id)}">
         <div class="ap-name">${esc(a.name)}</div>
         <div class="ap-meta">${esc(model)} · ${a.tools.length ? `${a.tools.length} tool${a.tools.length === 1 ? '' : 's'}` : 'no tools'}</div>
-        <div class="ap-meta ${o.offered ? 'ap-ok' : a.enabled ? 'ap-warn' : 'ap-dim'}" title="${esc(o.text)}">${o.offered ? '● ' : '○ '}${esc(o.text)}</div></div>`;
+        <div class="ap-meta ${o.offered && !o.warn ? 'ap-ok' : a.enabled ? 'ap-warn' : 'ap-dim'}" title="${esc(o.text)}">${o.offered ? '● ' : '○ '}${esc(o.text)}</div></div>`;
     }).join('') || '<div class="ap-dim" style="padding:8px">No agents yet.</div>';
     const left = `<div class="ap-card"><button class="ap-btn primary" data-act="select" data-id="new" style="width:100%;margin-bottom:10px">+ New agent</button>${list}</div>`;
     return `<div class="ap-cols">${left}<div class="ap-card">${editor()}</div></div>`;
@@ -457,7 +468,8 @@
 
   function fieldNotes(field) {
     const errs = (st.errors[field] || []).map(m => `<div class="ap-fielderr">${esc(m)}</div>`).join('');
-    const warns = st.warnings.filter(w => w.field === field).map(w => `<div class="ap-fieldwarn">${esc(w.message)}</div>`).join('');
+    const warns = st.warnings.filter(w => w.field === field && field !== 'prompt')   // the no-tools warning is shown live under Tools
+      .map(w => `<div class="ap-fieldwarn">${esc(w.message)}</div>`).join('');
     return errs + warns;
   }
 
@@ -520,6 +532,7 @@
       <div class="ap-hint">None = an agent that only writes (it can still run on another model). "Open access" tools can run anything your account can.</div>
       ${unknown.length ? `<div class="ap-fielderr">Not a tool any more: ${esc(unknown.join(', '))} — untick it below or it cannot be saved.</div>` : ''}
       ${fieldNotes('tools')}
+      <div class="ap-fieldwarn" data-notools>${esc(noToolsWarning(f) || '')}</div>
       <div class="ap-tools">${groups}${unknown.map(t => `<label class="ap-tool"><input type="checkbox" data-tool="${esc(t)}" checked><span>${esc(t)}<span class="ap-tag offp">unknown</span></span></label>`).join('')}</div>
       ${fold}
       <label class="ap-l">Prompt <span class="ap-count" data-count="prompt" data-max="${L.prompt || 20000}"></span>
@@ -678,6 +691,8 @@
     if (st.notice?.tone === 'ok') { st.notice = null; panel.querySelector('.ap-banner.ok')?.remove(); }
     updateCounters();
     renderActions();
+    const nt = panel.querySelector('[data-notools]');
+    if (nt) nt.textContent = noToolsWarning(st.form) || '';
   });
 
   // Chip dot while any agent runs (agent-runs.js announces starts and ends); Runs tab follows.

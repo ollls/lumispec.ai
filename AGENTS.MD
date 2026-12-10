@@ -807,6 +807,16 @@ Then the ModelClient migration (`modelclient.md`, phases 0–4 and 6, done 2026-
      built from the agent's own tools (`describeTools()` returns their parameters; a parameter named
      url / query / code / command / path / text / task gets a plausible value, others `…`). The
      chat's `toolProtocolSection()` is unchanged, so its KV prefix is too.
+   - **No-tools safeguards** (same day). The user's "CNN HEADLINES" was saved with no tools and a
+     prompt saying "fetch URL: cnn.com"; asked for breaking headlines, it answered (correctly) that
+     it could not fetch anything. Now: (1) an agent with no tools gets `NO_TOOLS_LINE` in its prompt
+     ("You have no tools: you cannot fetch pages, search or look anything up…"); (2) `validateAgent()`
+     stores a `prompt` warning when a no-tools agent's description or prompt matches
+     `NEEDS_TOOLS_RE` (fetch, search, look up, browse, download, web page, website, URL, an address,
+     a `name.com`-style domain). It is a warning, not a block: the agent is still offered (only
+     `tools` / `model` warnings stop that), the list marks it amber "offered — but it has no tools for
+     what its prompt asks", and the editor shows the same warning live under Tools as you type
+     (`noToolsWarning()`, the same expression, checked equal in the tests). No preset trips it.
 7. Later: agents calling agents (review the allow-list approach first, see above), a batch tool
    (same), "create an agent" from chat.
 

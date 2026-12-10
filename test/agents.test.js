@@ -8,7 +8,7 @@ import { join } from 'path';
 import express from 'express';
 import {
   validateAgent, renderAgentFile, parseAgentFile, runnableAgent, parseToolList, slugify,
-  listAgents, createAgent, updateAgent, deleteAgent, findAgent, NEW_AGENT_DEFAULTS,
+  listAgents, createAgent, updateAgent, deleteAgent, findAgent, NEW_AGENT_DEFAULTS, unavailableReason, needsToolsHint,
 } from '../src/services/agents.js';
 import { createAgentRouter, modelOptions } from '../src/routes/agents.js';
 
@@ -230,4 +230,17 @@ test('REST preview: the prompt a run would build from unsaved fields, and the ch
     assert.match(body.chatLine, /^- Researcher — .*\. Use when: research questions\. Not for: one named page\. \(tools: web_search/);
     assert.deepEqual(readdirSync(root), [], 'nothing written');
   } finally { server.close(); }
+});
+
+test('a no-tools agent whose prompt asks it to fetch or search is warned about — and still offered', () => {
+  const asked = validateAgent({ ...RESEARCHER, tools: [], prompt: '## Role\nFetch headlines from news site: cnn.com' }, ENV);
+  assert.deepEqual(asked.errors, []);
+  const w = asked.warnings.find(x => x.field === 'prompt');
+  assert.match(w.message, /no tools, but its prompt asks it to reach outside the task \("web pages"\)/, "the first match, here in the description");
+  assert.equal(unavailableReason({ ...asked.agent, errors: asked.errors, warnings: asked.warnings }), null, 'a warning, not a block');
+  const translator = validateAgent({ ...RESEARCHER, description: 'Translates text given in the task.', tools: [], prompt: 'Translate the text into Spanish; keep names and formatting.' }, ENV);
+  assert.equal(translator.warnings.some(x => x.field === 'prompt'), false);
+  const withTool = validateAgent({ ...RESEARCHER, tools: ['web_search'], prompt: 'fetch cnn.com' }, ENV);
+  assert.equal(withTool.warnings.some(x => x.field === 'prompt'), false);
+  for (const t of ['look up the price', 'read https://x.org/a', 'open cnn.com', 'browse the web']) assert.ok(needsToolsHint(t), t);
 });

@@ -94,12 +94,15 @@ export function limitsSection(agent, { tools = false } = {}) {
   return `\n\n## Your limits\n${lines.join('\n')}`;
 }
 
+/** An agent given no tools is told so, so it never claims to have fetched or looked anything up. */
+export const NO_TOOLS_LINE = `\n\nYou have no tools: you cannot fetch pages, search or look anything up. Work only from the task text, and if the task needs more than that, say so plainly.`;
+
 export function buildAgentPrompt(agent, { fmt = 'json', model, describe = describeTools } = {}) {
   const own = agent.prompt || `You are "${agent.name}", an assistant that completes one task and reports the result.`;
   const role = `\n\n## Your role here
 You were called by another assistant to do one task. Your final answer goes back to it, not to the user, and it is all that assistant will see of your work: make it complete and self-contained — facts, figures, names, sources — with no questions back and no offers of further help.`;
   const limits = (tools) => (agent.tellLimits ? limitsSection(agent, { tools }) : '');
-  if (!agent.tools.length) return { prompt: own + role + limits(false), missing: [] };
+  if (!agent.tools.length) return { prompt: own + role + limits(false) + NO_TOOLS_LINE, missing: [] };
   const { lines, missing, tools: defs } = describe(agent.tools);
   if (!lines) return { prompt: own + role + limits(false) + `\n\nYou have no tools available right now; answer from what you know and say so.`, missing };
   const modelRules = (model?.promptRules?.() || []).map(r => `\n- ${r}`).join('');

@@ -95,6 +95,18 @@ const toBool = (v, dflt) => {
 };
 
 /**
+ * Words that mean an agent is asked to reach outside the task: fetch, search, a web address…
+ * Checked on "What it does" and the prompt of an agent with no tools. A heuristic: it only warns.
+ * The page's agents-panel.js carries the same expression; keep them alike. Pure.
+ */
+export const NEEDS_TOOLS_RE = /\b(fetch\w*|search\w*|look(?:s|ing)? up|brows\w*|download\w*|web ?pages?|websites?|urls?|https?:\/\/\S+|[\w-]+\.(?:com|org|net|io|gov|edu))\b/i;
+
+export function needsToolsHint(text) {
+  const m = String(text || '').match(NEEDS_TOOLS_RE);
+  return m ? m[0] : null;
+}
+
+/**
  * Check an agent and bring it to its stored shape. Pure.
  * @param input   the fields (from a request body, a file, or a merge of both)
  * @param env.tools   toolCatalog() entries: { name, available, plugin }
@@ -143,6 +155,12 @@ export function validateAgent(input = {}, { tools = [], models = [], others = []
     const known = tools.find(c => c.name === t);
     if (!known) err('tools', `There is no tool called "${t}".`);
     else if (!known.available) warn('tools', `"${t}" is not available now (${known.plugin} is off or the tool is switched off); the agent runs without it until it is.`);
+  }
+
+  // A no-tools agent asked to fetch or search: legal (it says it cannot), but almost always a missed tick.
+  if (!toolNames.length) {
+    const hint = needsToolsHint(`${description}\n${prompt}`);
+    if (hint) warn('prompt', `It has no tools, but its prompt asks it to reach outside the task ("${hint}"). Tick web_fetch or web_search, or it can only say it cannot.`);
   }
 
   const intIn = (field, { min, max }) => {
