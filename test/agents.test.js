@@ -224,7 +224,7 @@ test('REST preview: the prompt a run would build from unsaved fields, and the ch
     });
     const body = await r.json();
     assert.equal(r.status, 200);
-    assert.match(body.prompt, /^## Role\nYou research\.\n\n## Your role here/);
+    assert.match(body.prompt, /^## Role\nYou research\.\n\n## Where your answer goes/);
     assert.match(body.prompt, /## Your limits[\s\S]*up to 5 tool-call rounds[\s\S]*- web_search: does web_search/);
     assert.equal(body.chars, body.prompt.length);
     assert.match(body.chatLine, /^- Researcher — .*\. Use when: research questions\. Not for: one named page\. \(tools: web_search/);

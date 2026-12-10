@@ -99,7 +99,7 @@ export const NO_TOOLS_LINE = `\n\nYou have no tools: you cannot fetch pages, sea
 
 export function buildAgentPrompt(agent, { fmt = 'json', model, describe = describeTools } = {}) {
   const own = agent.prompt || `You are "${agent.name}", an assistant that completes one task and reports the result.`;
-  const role = `\n\n## Your role here
+  const role = `\n\n## Where your answer goes
 You were called by another assistant to do one task. Your final answer goes back to it, not to the user, and it is all that assistant will see of your work: make it complete and self-contained — facts, figures, names, sources — with no questions back and no offers of further help.`;
   const limits = (tools) => (agent.tellLimits ? limitsSection(agent, { tools }) : '');
   if (!agent.tools.length) return { prompt: own + role + limits(false) + NO_TOOLS_LINE, missing: [] };
