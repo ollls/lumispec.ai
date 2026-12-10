@@ -103,3 +103,35 @@ docs:
       template and does not copy into the applet.
 - [ ] Describe notes in the user docs (README's Templates section), including the leading-comment
       convention and `template_save` writing them back.
+
+## Agents: pass material to an agent by reference
+
+Added 2026-12-10 (`dev2`, Agents — see `AGENTS.MD`).
+
+**Problem.** An agent's only input is the `task` text the chat writes (`agent { name, task }`;
+`runAgent()` sends the agent's prompt plus that one user message). To give an agent material the
+chat already has — two answers to compare, a fetched page, an earlier tool result — the chat must
+write it all out again inside `task`:
+
+- it costs generation time: the material is produced again token by token (two 1,500-token answers
+  ≈ 40 s at ~80 tok/s) before the agent even starts;
+- the chat may shorten or paraphrase while copying, so the agent works on the chat's version, not
+  the original — more likely with a small model;
+- a long text in a tool-call argument is where call syntax breaks most often.
+
+**Idea.** Let the task point at stored material, and have the app put the text in:
+
+- [ ] Decide the reference form, e.g. `{"name": "Judge", "task": "…", "attach": [3, 5]}` with the
+      numbers of this turn's tool results (the numbering `conversation_read` already uses), or
+      `"attach": ["message:4"]` for an earlier answer.
+- [ ] In `runAgentTool()` (`src/tools/plugin-agents.js`), resolve each reference from the turn's
+      tool results / stored messages and append it to the agent's user message under its own
+      heading ("Attached 1 — web_fetch https://…"), word for word; refuse an unknown reference with
+      the list of valid ones.
+- [ ] Count attachments against the agent's context budget before the run starts, and cut each to a
+      stated size with a note (as tool results are) rather than letting the first round overflow.
+- [ ] The tool loop must expose the current turn's tool results to `runAgentTool()` without changing
+      the chat loop's behaviour (Agents stay isolated from `conversations.js` / `taskProcessor.js`:
+      read what is already in the tool `context`, or add a read-only accessor).
+- [ ] Tell the chat in the `## Agents` section how to attach, and record attachments in the run
+      record (which reference, how many characters) so the Runs tab shows what the agent was given.
