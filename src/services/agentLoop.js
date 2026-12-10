@@ -32,7 +32,7 @@ import {
   capToolCalls, droppedCallsNote,
 } from '../tools/index.js';
 import {
-  toolProtocolSection, toolRulesReminder, toolFinalReminder, toolReminder, repairMessage,
+  toolProtocolSection, agentToolProtocolSection, toolRulesReminder, toolFinalReminder, toolReminder, repairMessage,
   stripToolCallBlocks,
 } from './toolFormat.js';
 import { fitToolResultsToContext, trimOldToolResults } from './toolResultLimits.js';
@@ -100,12 +100,12 @@ export function buildAgentPrompt(agent, { fmt = 'json', model, describe = descri
 You were called by another assistant to do one task. Your final answer goes back to it, not to the user, and it is all that assistant will see of your work: make it complete and self-contained — facts, figures, names, sources — with no questions back and no offers of further help.`;
   const limits = (tools) => (agent.tellLimits ? limitsSection(agent, { tools }) : '');
   if (!agent.tools.length) return { prompt: own + role + limits(false), missing: [] };
-  const { lines, missing } = describe(agent.tools);
+  const { lines, missing, tools: defs } = describe(agent.tools);
   if (!lines) return { prompt: own + role + limits(false) + `\n\nYou have no tools available right now; answer from what you know and say so.`, missing };
   const modelRules = (model?.promptRules?.() || []).map(r => `\n- ${r}`).join('');
   const prompt = `${own}${role}${limits(true)}
 
-${toolProtocolSection(fmt)}
+${defs?.length ? agentToolProtocolSection(fmt, defs) : toolProtocolSection(fmt)}
 
 Available tools:
 ${lines}

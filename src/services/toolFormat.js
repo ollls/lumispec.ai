@@ -148,6 +148,99 @@ export function toolProtocolSection(format) {
   return format === 'xml' ? XML_SECTION : JSON_SECTION;
 }
 
+// ── The section for an agent: the same text, its examples built from the agent's own tools ──
+// The chat keeps toolProtocolSection() unchanged (its KV prefix); an agent's prompt is its own.
+
+const SAMPLE_VALUES = {
+  url: ['https://example.com/', 'https://example.org/'],
+  query: ['latest news on AAPL', 'AAPL earnings date'],
+  code: ["print('hello')", 'print(2 + 2)'],
+  command: ['ls', 'pwd'],
+  path: ['README.md', 'package.json'],
+  text: ['Hello', 'Good morning'],
+  task: ['Summarize this text', 'List the headlines'],
+};
+
+/** One example call: the tool's first parameter we have a sample for (else its first), or none. */
+function sampleCall(tool, i = 0) {
+  const names = Object.keys(tool.parameters || {});
+  if (!names.length) return { name: tool.name, args: {} };
+  const p = names.find(n => SAMPLE_VALUES[n]) || names[0];
+  const type = String(tool.parameters[p]).toLowerCase();
+  const v = SAMPLE_VALUES[p] ? SAMPLE_VALUES[p][i % 2]
+    : type.startsWith('number') ? (i + 1) : type.startsWith('bool') ? true : '…';
+  return { name: tool.name, args: { [p]: v } };
+}
+
+/** The example tools: one with a parameter we can fill well first, then a second for "several calls". Pure. */
+export function exampleCalls(tools = []) {
+  const usable = tools.filter(t => t && t.name);
+  if (!usable.length) return null;
+  const score = (t) => (Object.keys(t.parameters || {}).some(n => SAMPLE_VALUES[n]) ? 2 : Object.keys(t.parameters || {}).length ? 1 : 0);
+  const ranked = [...usable].sort((a, b) => score(b) - score(a));
+  const first = ranked[0];
+  const second = ranked.find(t => t !== first);
+  return { single: sampleCall(first, 0), pair: [sampleCall(first, 1), second ? sampleCall(second, 0) : sampleCall(first, 0)] };
+}
+
+const jsonArgs = (args) => `{${Object.entries(args).map(([k, v]) => `${JSON.stringify(k)}: ${JSON.stringify(v)}`).join(', ')}}`;
+const jsonCall = (c) => `{"name": ${JSON.stringify(c.name)}, "arguments": ${jsonArgs(c.args)}}`;
+const xmlCall = (c) => `<tool_call>\n<function=${c.name}>\n${Object.entries(c.args).map(([k, v]) => `<parameter=${k}>\n${typeof v === 'string' ? v : JSON.stringify(v)}\n</parameter>\n`).join('')}</function>\n</tool_call>`;
+
+/**
+ * The "## Tool Call Format" section for an agent, its examples calling only the agent's own
+ * tools ({ name, parameters }). With no tools, the chat's section. Pure.
+ */
+export function agentToolProtocolSection(format, tools = []) {
+  const ex = exampleCalls(tools);
+  if (!ex) return toolProtocolSection(format);
+  const [a, b] = ex.pair;
+  if (format === 'xml') {
+    return `## Tool Call Format (MANDATORY)
+
+CRITICAL: Every tool call is one <function=NAME> block wrapped in <tool_call></tool_call> tags.
+
+Example (this executes):
+${xmlCall(ex.single)}
+
+Multiple tool calls (executed in parallel):
+${xmlCall(a)}
+${xmlCall(b)}
+
+Parameter rules:
+- One <parameter=NAME>…</parameter> per argument, each closed before the next one opens; then </function> and </tool_call>.
+- Write text and code exactly as they are: no quotes around a value, no escaping of quotes, backslashes or newlines.
+- Numbers and true/false as plain text. An object or a list as JSON inside the tag, e.g. <parameter=options>{"limit": 5}</parameter>.
+- There is no "arguments" wrapper: every argument is its own <parameter=…>.`;
+  }
+  const s = ex.single;
+  return `## Tool Call Format (MANDATORY — bare JSON without tags is SILENTLY DROPPED)
+
+CRITICAL: Every tool call MUST be wrapped in <tool_call></tool_call> tags. Bare JSON without these tags will NOT execute — it will be displayed as plain text and the tool will never run.
+
+WRONG (silently ignored — tool never runs):
+${jsonCall(s)}
+
+CORRECT (this actually executes):
+<tool_call>
+${jsonCall(s)}
+</tool_call>
+
+Multiple tool calls (executed in parallel):
+<tool_call>
+${jsonCall(a)}
+</tool_call>
+<tool_call>
+${jsonCall(b)}
+</tool_call>
+
+CRITICAL JSON rules:
+- All arguments go FLAT in the "arguments" object. NEVER nest "arguments" inside "arguments".
+- Every opening { must have a matching closing }.
+- WRONG: {"name": ${JSON.stringify(s.name)}, "arguments": {"arguments": ${jsonArgs(s.args)}}}
+- RIGHT: ${jsonCall(s)}`;
+}
+
 /** The last "Tool rules" bullet. */
 export function toolRulesReminder(format) {
   return format === 'xml'

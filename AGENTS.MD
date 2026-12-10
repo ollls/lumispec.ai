@@ -801,8 +801,12 @@ Then the ModelClient migration (`modelclient.md`, phases 0–4 and 6, done 2026-
      researcher, Extractor / list maker, Translator, Summarizer), each filling every field — the
      researcher with Think on, the others off. **Preview prompt**: `POST /api/agents/preview` builds
      the system prompt from the unsaved fields with the run's own `buildAgentPrompt()` and the chat's
-     line with `agentsSection()`, stored nowhere. Seen in the preview: the tool-call format section
-     is the chat's, so its example calls `run_python` even for an agent without it.
+     line with `agentsSection()`, stored nowhere. The preview showed the tool-call format section was
+     the chat's, its examples calling `run_python` and `web_search` for an agent without them; it is
+     now `agentToolProtocolSection(fmt, tools)` (`toolFormat.js`): the same text with every example
+     built from the agent's own tools (`describeTools()` returns their parameters; a parameter named
+     url / query / code / command / path / text / task gets a plausible value, others `…`). The
+     chat's `toolProtocolSection()` is unchanged, so its KV prefix is too.
 7. Later: agents calling agents (review the allow-list approach first, see above), a batch tool
    (same), "create an agent" from chat.
 

@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import config from '../src/config.js';
 import {
   formatFromTemplate, forcedFormat, repairMessage, toolReminder, formatExample, toolProtocolSection,
+  agentToolProtocolSection, exampleCalls,
   stripToolCallBlocks, looksLikeToolCall,
 } from '../src/services/toolFormat.js';
 import { noteProps, refreshToolFormat, toolFormat, toolFormatInfo, _resetToolFormatForTests } from './helpers/selectedModel.js';
@@ -133,4 +134,28 @@ test('stripping and recognising calls covers bare <function=> blocks', () => {
   assert.equal(stripToolCallBlocks('A<tool_call>\n{"name": "x"}\n</tool_call>B'), 'AB');
   assert.ok(looksLikeToolCall('text <function=web_fetch>'));
   assert.ok(!looksLikeToolCall('a function = 3'));
+});
+
+test('an agent\'s tool-call examples call only its own tools, and every one parses into the call it shows', () => {
+  const tools = [{ name: 'web_fetch', parameters: { url: 'string', view: 'string' } }, { name: 'current_datetime', parameters: {} }];
+  for (const fmt of ['json', 'xml']) {
+    const section = agentToolProtocolSection(fmt, tools);
+    assert.doesNotMatch(section, /run_python|web_search/, fmt);
+    const calls = parseToolCalls(section, null, fmt);
+    assert.ok(calls.length >= 3, fmt);
+    for (const c of calls) assert.ok(['web_fetch', 'current_datetime'].includes(c.name), `${fmt}: ${c.name}`);
+    assert.deepEqual(calls.find(c => c.name === 'web_fetch').arguments, { url: 'https://example.com/' });
+  }
+  // the same text as the chat's section apart from the examples
+  assert.equal(agentToolProtocolSection('json', tools).split('\n')[0], toolProtocolSection('json').split('\n')[0]);
+  assert.equal(agentToolProtocolSection('json', []), toolProtocolSection('json'), 'no tools → the chat\'s section');
+});
+
+test('exampleCalls: a tool with a parameter we can fill comes first; one tool fills both parallel calls', () => {
+  const ex = exampleCalls([{ name: 'mail', parameters: { action: 'string' } }, { name: 'web_search', parameters: { query: 'string' } }]);
+  assert.deepEqual(ex.single, { name: 'web_search', args: { query: 'latest news on AAPL' } });
+  assert.deepEqual(ex.pair.map(c => c.name), ['web_search', 'mail']);
+  const one = exampleCalls([{ name: 'run_python', parameters: { code: 'string' } }]);
+  assert.deepEqual(one.pair.map(c => c.args.code), ["print(2 + 2)", "print('hello')"]);
+  assert.equal(exampleCalls([]), null);
 });

@@ -1027,13 +1027,14 @@ const toolLine = (name, t) => `- ${name}: ${t.description.replace(/\n(?=.)/g, '\
  * (their plugin is off), which the agent cannot use this run.
  */
 export function describeTools(names = []) {
-  const lines = [], missing = [];
+  const lines = [], missing = [], defs = [];
   for (const name of names) {
     const t = tools[name];
-    if (t && !disabledTools.has(name)) lines.push(toolLine(name, t));
+    if (t && !disabledTools.has(name)) { lines.push(toolLine(name, t)); defs.push({ name, parameters: t.parameters || {} }); }
     else missing.push(name);
   }
-  return { lines: lines.join('\n'), missing };
+  // defs: what the agent's tool-call examples are built from (agentToolProtocolSection()).
+  return { lines: lines.join('\n'), missing, tools: defs };
 }
 
 export function getSystemPrompt({ applets = false, precision = false, cite = false, session = null, model = clientFor(), toolFormat: fmt = model.toolFormat() } = {}) {
