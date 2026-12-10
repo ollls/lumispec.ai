@@ -5,6 +5,8 @@
  *   ---
  *   name: Researcher
  *   description: Finds and reads web pages on a question and reports what they say, with sources.
+ *   useWhen: questions that need several pages read and compared   (optional; the chat's routing hint)
+ *   notFor: a single page the user named                          (optional)
  *   model: main                  (main = the chat's model at the time; else a backend id: llama, claude)
  *   tools: web_search, web_fetch (empty = no tools)
  *   maxRounds: 8
@@ -38,6 +40,7 @@ export const AGENTS_ROOT = resolve(__dirname, '../../data/agents');
 export const MAIN_MODEL = 'main';
 export const MAX_NAME_CHARS = 40;
 export const MAX_DESCRIPTION_CHARS = 500;
+const MAX_ROUTING_CHARS = 150;      // useWhen / notFor
 export const MAX_PROMPT_CHARS = 20000;
 export const MAX_TOOLS = 30;
 const NAME_RE = /^[\p{L}\p{N}][\p{L}\p{N} _.-]*$/u;
@@ -60,6 +63,8 @@ export const LIMITS = Object.freeze({
   resultChars: { min: MIN_RESULT_CHARS, max: MAX_RESULT_CHARS },
   name: MAX_NAME_CHARS,
   description: MAX_DESCRIPTION_CHARS,
+  useWhen: MAX_ROUTING_CHARS,
+  notFor: MAX_ROUTING_CHARS,
   prompt: MAX_PROMPT_CHARS,
   tools: MAX_TOOLS,
 });
@@ -112,6 +117,15 @@ export function validateAgent(input = {}, { tools = [], models = [], others = []
   if (!description) err('description', 'Describe what the agent does: the chat reads this to decide when to hand it a task.');
   else if (description.length > MAX_DESCRIPTION_CHARS) err('description', `A description has at most ${MAX_DESCRIPTION_CHARS} characters.`);
 
+  // Routing hints for the chat: one short line each, in every chat prompt while the agent is offered.
+  const routing = (field, label) => {
+    const v = oneLine(input[field]).replace(/[.;,\s]+$/, '');
+    if (v.length > MAX_ROUTING_CHARS) err(field, `"${label}" has at most ${MAX_ROUTING_CHARS} characters: it is in every chat prompt.`);
+    return v;
+  };
+  const useWhen = routing('useWhen', 'Use it when');
+  const notFor = routing('notFor', 'Not for');
+
   const prompt = String(input.prompt ?? '').replace(/\r\n/g, '\n').trim();
   if (!prompt) err('prompt', "Write the agent's prompt: its instructions.");
   else if (prompt.length > MAX_PROMPT_CHARS) err('prompt', `A prompt has at most ${MAX_PROMPT_CHARS} characters.`);
@@ -145,7 +159,7 @@ export function validateAgent(input = {}, { tools = [], models = [], others = []
   const think = toBool(input.think, NEW_AGENT_DEFAULTS.think);
 
   return {
-    agent: { name, description, model, tools: toolNames, maxRounds, resultChars, tellLimits, think, enabled, prompt },
+    agent: { name, description, useWhen, notFor, model, tools: toolNames, maxRounds, resultChars, tellLimits, think, enabled, prompt },
     errors,
     warnings,
   };
@@ -156,6 +170,8 @@ export function renderAgentFile(a) {
   return `---
 name: ${oneLine(a.name)}
 description: ${oneLine(a.description)}
+useWhen: ${oneLine(a.useWhen)}
+notFor: ${oneLine(a.notFor)}
 model: ${a.model}
 tools: ${(a.tools || []).join(', ')}
 maxRounds: ${a.maxRounds}
@@ -183,6 +199,8 @@ export function parseAgentFile(text, id) {
     id,
     name: fm.name ?? id,
     description: fm.description ?? '',
+    useWhen: fm.useWhen ?? '',
+    notFor: fm.notFor ?? '',
     model: fm.model ?? MAIN_MODEL,
     tools: parseToolList(fm.tools ?? ''),
     maxRounds: fm.maxRounds ?? NEW_AGENT_DEFAULTS.maxRounds,
@@ -295,7 +313,7 @@ export function updateAgent(id, changes, env = {}, root = AGENTS_ROOT, now = new
   const all = listAgents(env, root);
   const current = all.find(a => a.id === id);
   if (!current) return { error: `No agent "${id}".`, status: 404 };
-  const fields = ['name', 'description', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'enabled', 'prompt'];
+  const fields = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'enabled', 'prompt'];
   const merged = Object.fromEntries(fields.map(f => [f, changes[f] !== undefined ? changes[f] : current[f]]));
   const v = validateAgent(merged, { ...env, others: all.filter(a => a.id !== id) });
   if (v.errors.length) return { errors: v.errors, status: 400 };

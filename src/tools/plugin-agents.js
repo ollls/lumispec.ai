@@ -59,7 +59,10 @@ export function agentsSection(agents, models = []) {
   const lines = offered.map(a => {
     const bits = [a.tools.length ? `tools: ${a.tools.join(', ')}` : 'no tools'];
     if (a.model !== MAIN_MODEL) bits.push(`runs on ${label(a.model)}`);
-    return `- ${a.name} — ${a.description} (${bits.join('; ')})`;
+    const desc = a.description.replace(/[.\s]+$/, '');
+    const when = a.useWhen ? ` Use when: ${a.useWhen}.` : '';
+    const not = a.notFor ? ` Not for: ${a.notFor}.` : '';
+    return `- ${a.name} — ${desc}.${when}${not} (${bits.join('; ')})`;
   });
   return `## Agents
 Agents are assistants you can hand one task to with the "agent" tool: {"name": "<agent>", "task": "<the task>"}.

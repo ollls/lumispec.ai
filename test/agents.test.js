@@ -197,3 +197,37 @@ test('REST: the whole cycle over HTTP', async () => {
     server.close();
   }
 });
+
+test('routing lines: "Use it when" / "Not for" are one short line each, stored and read back', () => {
+  const a = { ...NEW_AGENT_DEFAULTS, ...RESEARCHER, useWhen: '  headlines,\n top news.  ', notFor: 'whole articles;', created: 'c', updated: 'u' };
+  const v = validateAgent(a, ENV);
+  assert.deepEqual(v.errors, []);
+  assert.equal(v.agent.useWhen, 'headlines, top news', 'one line, trailing punctuation dropped');
+  assert.equal(v.agent.notFor, 'whole articles');
+  assert.equal(validateAgent(parseAgentFile(renderAgentFile({ ...a, ...v.agent }), 'r'), ENV).agent.useWhen, 'headlines, top news');
+  const long = validateAgent({ ...RESEARCHER, useWhen: 'x'.repeat(151) }, ENV);
+  assert.match(long.errors.find(e => e.field === 'useWhen').message, /at most 150 characters: it is in every chat prompt/);
+});
+
+test('REST preview: the prompt a run would build from unsaved fields, and the chat\'s line; nothing stored', async () => {
+  const root = tempRoot();
+  const app = express();
+  app.use(express.json());
+  const fake = { refreshToolFormat: async () => 'json', promptRules: () => [] };
+  app.use('/api/agents', createAgentRouter({ root, tools: () => TOOLS, models: () => MODELS, client: () => fake,
+    describe: (names) => ({ lines: names.map(n => `- ${n}: does ${n}`).join('\n'), missing: [] }) }));
+  const server = app.listen(0);
+  try {
+    const r = await fetch(`http://127.0.0.1:${server.address().port}/api/agents/preview`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...RESEARCHER, useWhen: 'research questions', notFor: 'one named page', prompt: '## Role\nYou research.', tellLimits: true, maxRounds: 5 }),
+    });
+    const body = await r.json();
+    assert.equal(r.status, 200);
+    assert.match(body.prompt, /^## Role\nYou research\.\n\n## Your role here/);
+    assert.match(body.prompt, /## Your limits[\s\S]*up to 5 tool-call rounds[\s\S]*- web_search: does web_search/);
+    assert.equal(body.chars, body.prompt.length);
+    assert.match(body.chatLine, /^- Researcher — .*\. Use when: research questions\. Not for: one named page\. \(tools: web_search/);
+    assert.deepEqual(readdirSync(root), [], 'nothing written');
+  } finally { server.close(); }
+});

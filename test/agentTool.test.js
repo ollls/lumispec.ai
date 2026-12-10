@@ -43,6 +43,11 @@ test('agentsSection lists only agents that can run, with their tools and a non-m
   assert.equal(agentsSection([agent({ enabled: false })]), '', 'nothing to offer → no block at all');
 });
 
+test('agentsSection: the routing lines follow the description', () => {
+  const s = agentsSection([agent({ description: 'Lists headlines', useWhen: 'headlines, top news', notFor: 'whole articles' })]);
+  assert.match(s, /- Researcher — Lists headlines\. Use when: headlines, top news\. Not for: whole articles\. \(tools: web_search\)/);
+});
+
 test('the tool runs the named agent with the turn\'s model for "main" and its own target otherwise', async () => {
   const { run, calls } = fakeRun();
   const model = { kind: 'turn-model' };

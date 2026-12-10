@@ -167,7 +167,7 @@ extension/                 # Lumispec Browser Search Chrome extension (MV3, load
 data/                      # Runtime data dir: saved files, prompts.json, sessions.json, tasks.json (served at /files/)
   plugins.json             # Plugin enable/disable config (auto-created on first toggle, gitignored)
   pinned/                  # Pinned conversation JSON files (<id>.json)
-  agents/                  # One markdown file per agent (frontmatter: name, description, model, tools, maxRounds, resultChars, tellLimits, think, enabled, created, updated; body = its prompt); gitignored
+  agents/                  # One markdown file per agent (frontmatter: name, description, useWhen, notFor, model, tools, maxRounds, resultChars, tellLimits, think, enabled, created, updated; body = its prompt); gitignored
   memory/                  # One markdown file per memory (frontmatter: name, color?, created, updated, description?); gitignored
   books/<id>/              # One directory per book: book.json + index/ (LLM-written section summaries); gitignored
 logs/                      # Tool call logs (tools_YYYY-MM-DD.log)
@@ -202,6 +202,7 @@ test/                      # node --test suites (npm test); obsidian.test.js cov
 | `/api/health/browser-engines` | POST | Live check of the Browser Search engines through the extension (opens hidden tabs); body `{ engines?, query?, pages? }` → one row per engine with `status` ok / drift / blocked / empty / unreachable |
 | `/api/agents` | GET/POST | List agents (no prompt; `errors` / `warnings` per agent) / create one (missing fields take the form defaults; 400 with `errors: [{ field, message }]`) |
 | `/api/agents/options` | GET | Agent editor data: model choices (`main` + every backend, `configured`, `dataRecipient`), every tool of every plugin with `available`, defaults, limits |
+| `/api/agents/preview` | POST | What an agent will see, from unsaved editor fields: its system prompt as a run builds it and the line the chat reads (`{ prompt, chars, chatLine, missing, errors }`); nothing stored |
 | `/api/agents/events` | GET | Server-sent events: every agent run's progress live (a `snapshot` of running runs first) |
 | `/api/agents/runs` | GET | Recent agent runs, newest first (`?conversation=ID`, `?running=1`); `/runs/:runId` one run with its events and clipped tool results |
 | `/api/agents/:id` | GET/PATCH/DELETE | One agent in full / change any fields (renaming keeps the file) / remove its file |

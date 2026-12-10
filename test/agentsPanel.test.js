@@ -15,16 +15,58 @@ function load() {
 const H = load();
 const plain = (x) => JSON.parse(JSON.stringify(x));
 
-test('a new agent\'s form starts from the defaults; a saved one keeps its own values', () => {
+test('a new agent\'s form starts from the defaults in Form mode; a saved one keeps its values and its prompt mode', () => {
   const defaults = { model: 'main', tools: [], maxRounds: 8, resultChars: 8000, tellLimits: true, think: false, enabled: true };
-  assert.deepEqual(plain(H.formFromAgent({}, defaults)), { name: '', description: '', model: 'main', tools: [], maxRounds: 8, resultChars: 8000, tellLimits: true, think: false, enabled: true, prompt: '' });
-  const saved = { name: 'R', description: 'd', model: 'claude', tools: ['web_fetch'], maxRounds: 3, resultChars: 2000, tellLimits: false, think: true, enabled: false, prompt: 'p' };
-  assert.deepEqual(plain(H.formFromAgent(saved, defaults)), saved);
+  assert.deepEqual(plain(H.formFromAgent({}, defaults)), { name: '', description: '', useWhen: '', notFor: '', model: 'main', tools: [], maxRounds: 8, resultChars: 8000, tellLimits: true, think: false, enabled: true, promptMode: 'form', role: '', how: '', ret: '', prompt: '' });
+  const saved = { name: 'R', description: 'd', useWhen: 'u', notFor: 'n', model: 'claude', tools: ['web_fetch'], maxRounds: 3, resultChars: 2000, tellLimits: false, think: true, enabled: false, prompt: 'p' };
+  const f = H.formFromAgent(saved, defaults);
+  assert.equal(f.promptMode, 'free', 'text that is not made of the sections opens as free text');
+  assert.equal(f.prompt, 'p');
+  assert.deepEqual(plain(H.payloadFromForm(f)), saved);
+  const sectioned = H.formFromAgent({ ...saved, prompt: '## Role\nR\n\n## What to return\nX' });
+  assert.equal(sectioned.promptMode, 'form');
+  assert.deepEqual([sectioned.role, sectioned.how, sectioned.ret], ['R', '', 'X']);
 });
 
 test('the REST body: trimmed text, numbers as numbers, a non-number left for the server to refuse', () => {
-  const body = H.payloadFromForm({ name: ' R ', description: ' d ', model: 'main', tools: ['a'], maxRounds: '12', resultChars: 'lots', tellLimits: 0, think: 'yes', enabled: 1, prompt: '  keep  ' });
-  assert.deepEqual(plain(body), { name: 'R', description: 'd', model: 'main', tools: ['a'], maxRounds: 12, resultChars: 'lots', tellLimits: false, think: true, enabled: true, prompt: '  keep  ' });
+  const body = H.payloadFromForm({ name: ' R ', description: ' d ', useWhen: ' u ', notFor: '', model: 'main', tools: ['a'], maxRounds: '12', resultChars: 'lots', tellLimits: 0, think: 'yes', enabled: 1, promptMode: 'free', prompt: '  keep  ' });
+  assert.deepEqual(plain(body), { name: 'R', description: 'd', useWhen: 'u', notFor: '', model: 'main', tools: ['a'], maxRounds: 12, resultChars: 'lots', tellLimits: false, think: true, enabled: true, prompt: '  keep  ' });
+});
+
+test('Form ↔ free text: the parts round-trip; form → free keeps everything typed; free → form splits or keeps it under How to work', () => {
+  const parts = { role: 'R', how: '- a\n## a heading of its own\n- b', ret: 'X' };
+  const text = H.composePrompt(parts);
+  assert.equal(text, '## Role\nR\n\n## How to work\n- a\n## a heading of its own\n- b\n\n## What to return\nX');
+  assert.deepEqual(plain(H.parsePrompt(text)), parts);
+  assert.equal(H.composePrompt({ role: '', how: 'only', ret: ' ' }), '## How to work\nonly', 'empty parts are left out');
+  assert.equal(H.parsePrompt('intro\n## Role\nR'), null, 'text before the first section');
+  assert.equal(H.parsePrompt('## What to return\nX\n## Role\nR'), null, 'out of order');
+  assert.equal(H.parsePrompt('fetch cnn.com'), null);
+
+  const form = { ...H.formFromAgent({}), ...parts };
+  const free = H.switchMode(form, 'free');
+  assert.equal(free.form.promptMode, 'free');
+  assert.equal(free.form.prompt, text, 'typed parts carried into the free text');
+  assert.equal(H.promptOf(free.form), H.promptOf(form), 'the same prompt either way: switching is not an unsaved change');
+  assert.equal(H.sameForm(form, free.form), true);
+  const back = H.switchMode(free.form, 'form');
+  assert.deepEqual([back.form.role, back.form.how, back.form.ret], ['R', parts.how, 'X']);
+  assert.equal(back.note, null);
+  const loose = H.switchMode({ ...H.formFromAgent({}), promptMode: 'free', prompt: 'fetch cnn.com, titles only' }, 'form');
+  assert.equal(loose.form.how, 'fetch cnn.com, titles only');
+  assert.match(loose.note, /under "How to work"/);
+});
+
+test('presets: five, each a complete, valid agent in Form mode', () => {
+  assert.deepEqual(plain(H.PRESETS.map(p => p.label)), ['Page reader', 'Web researcher', 'Extractor / list maker', 'Translator', 'Summarizer']);
+  for (const p of H.PRESETS) {
+    const f = H.formFromPreset(p, { model: 'main', tellLimits: true, enabled: true });
+    assert.equal(f.promptMode, 'form', p.id);
+    assert.ok(f.role && f.how && f.ret && f.description && f.useWhen && f.notFor, p.id);
+    assert.ok(f.useWhen.length <= 150 && f.notFor.length <= 150, p.id);
+    assert.equal(H.payloadFromForm(f).prompt, H.composePrompt(p));
+  }
+  assert.equal(H.PRESETS.find(p => p.id === 'web-researcher').think, true, 'the one that plans its calls thinks');
 });
 
 test('unsaved changes: tool order does not count, any field does', () => {

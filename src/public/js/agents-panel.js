@@ -11,15 +11,89 @@
   'use strict';
 
   // ── Pure helpers ────────────────────────────────────
-  const FIELDS = ['name', 'description', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'enabled', 'prompt'];
+  const FIELDS = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'enabled', 'prompt'];
   // Tools that can do anything the user's account can: marked in the picker.
   const OPEN_ACCESS = { run_python: 'runs any Python code', source_run: 'runs any shell command', source_write: 'writes files', source_edit: 'edits files', source_delete: 'deletes files', source_git: 'runs git' };
 
+  // The fixed form: three parts stored as `## <title>` sections of the prompt, in this order.
+  const SECTIONS = [['role', 'Role'], ['how', 'How to work'], ['ret', 'What to return']];
+
+  /** The form's parts → the prompt text (empty parts left out). Pure. */
+  function composePrompt(parts = {}) {
+    return SECTIONS.map(([k, title]) => [title, String(parts[k] ?? '').trim()])
+      .filter(([, text]) => text).map(([title, text]) => `## ${title}\n${text}`).join('\n\n');
+  }
+
+  /**
+   * A prompt → the form's parts, or null when it is not made of those sections only (nothing
+   * before the first, each at most once, in order). compose(parse(x)) gives x back. Pure.
+   */
+  function parsePrompt(text = '') {
+    const src = String(text).replace(/\r\n/g, '\n').trim();
+    const parts = { role: '', how: '', ret: '' };
+    if (!src) return parts;
+    const titles = SECTIONS.map(([, t]) => t);
+    const re = new RegExp(`^## (${titles.join('|')})[ \\t]*$`, 'gm');
+    const marks = [...src.matchAll(re)];
+    if (!marks.length || marks[0].index !== 0) return null;
+    let last = -1;
+    for (let i = 0; i < marks.length; i++) {
+      const at = titles.indexOf(marks[i][1]);
+      if (at <= last) return null;
+      last = at;
+      const end = i + 1 < marks.length ? marks[i + 1].index : src.length;
+      parts[SECTIONS[at][0]] = src.slice(marks[i].index + marks[i][0].length, end).trim();
+    }
+    return parts;
+  }
+
+  // "Start from…" for a new agent: every field filled, edited from there.
+  const PRESETS = [
+    { id: 'page-reader', label: 'Page reader', name: 'Page reader', tools: ['web_fetch'], think: false, maxRounds: 4, resultChars: 8000,
+      description: 'Reads the web pages named in the task and reports what they say, with each address.',
+      useWhen: 'the user names a page or site to read: "what does this page say", "read cnn.com"',
+      notFor: 'finding pages on a topic (no address given); questions that need a web search',
+      role: 'You read web pages carefully and report what they say.',
+      how: '- Fetch every page the task names, nothing else.\n- Report only what the pages say; quote names and figures exactly.\n- If a page cannot be read (error, sign-in page, blocked), say so for that page — never fill in from memory.',
+      ret: '- One section per page, headed by its address.\n- The facts the task asked for, as short points.\n- Finish with anything the task asked for that the pages did not contain.' },
+    { id: 'web-researcher', label: 'Web researcher', name: 'Web researcher', tools: ['web_search', 'web_fetch', 'current_datetime'], think: true, maxRounds: 10, resultChars: 12000,
+      description: 'Searches the web, reads several sources and answers a question with the sources named.',
+      useWhen: 'a question that needs current facts from several sources, comparisons, "find out", "research"',
+      notFor: 'one page the user already named; questions answerable without the web',
+      role: 'You are a careful web researcher.',
+      how: '- Search first, then read the 2–4 most relevant results in full; do not answer from search snippets.\n- Prefer primary sources (official sites, filings, the original report) over summaries.\n- When sources disagree, say so and give both.\n- Note the date of each fact when it matters.',
+      ret: '- The answer first, in a few sentences.\n- Then the key facts as points, each with its source address.\n- Finish with what you could not confirm.' },
+    { id: 'extractor', label: 'Extractor / list maker', name: 'List maker', tools: ['web_fetch'], think: false, maxRounds: 3, resultChars: 8000,
+      description: 'Pulls a list or table out of a page: headlines, prices, names, dates — exactly as written.',
+      useWhen: 'list / collect / extract items from a page: headlines, prices, schedules, names',
+      notFor: 'explaining or summarizing; anything that needs a web search',
+      role: 'You extract items from web pages exactly as they are written.',
+      how: '- Fetch the page named in the task.\n- Take items in page order, word for word; skip ads, videos and promotions unless asked.\n- Never guess or complete an item that is cut off on the page.',
+      ret: '- A numbered list, one item per line, with the fields the task asks for separated by " — ".\n- If the page did not load, say so and return no list.' },
+    { id: 'translator', label: 'Translator', name: 'Translator', tools: [], think: false, maxRounds: 1, resultChars: 16000,
+      description: 'Translates text given in the task, keeping meaning, tone and formatting.',
+      useWhen: 'translate, "in Spanish / German / …", "what does this say in English"',
+      notFor: 'text that is not in the task (it cannot read files or pages)',
+      role: 'You are a professional translator.',
+      how: '- Translate the text in the task into the language it asks for; if none is named, into English.\n- Keep meaning and tone; keep names, numbers and formatting (lists, headings, line breaks) as they are.\n- Do not add, explain or leave anything out.',
+      ret: '- Only the translation.\n- Then, only if needed, one line "Notes:" for words that have no exact equivalent.' },
+    { id: 'summarizer', label: 'Summarizer', name: 'Summarizer', tools: ['web_fetch'], think: false, maxRounds: 3, resultChars: 6000,
+      description: 'Summarizes a page or a text given in the task: the main points, nothing added.',
+      useWhen: 'summarize, "tl;dr", "key points of this article / page / text"',
+      notFor: 'collecting lists of items (use a list maker); research across several sources',
+      role: 'You write short, faithful summaries.',
+      how: '- Summarize the text in the task, or fetch the page it names first.\n- Keep only what the source says; no opinions, no outside facts.\n- Keep the figures, names and dates that carry the point.',
+      ret: '- One sentence with the main point.\n- Then 3–7 short points.\n- Finish with the source address when there was one.' },
+  ];
+
   function formFromAgent(agent, defaults = {}) {
     const a = agent || {};
+    const parts = parsePrompt(a.prompt ?? '');
     return {
       name: a.name ?? '',
       description: a.description ?? '',
+      useWhen: a.useWhen ?? '',
+      notFor: a.notFor ?? '',
       model: a.model ?? defaults.model ?? 'main',
       tools: [...(a.tools ?? defaults.tools ?? [])],
       maxRounds: a.maxRounds ?? defaults.maxRounds ?? 8,
@@ -27,17 +101,39 @@
       tellLimits: a.tellLimits ?? defaults.tellLimits ?? true,
       think: a.think ?? defaults.think ?? false,
       enabled: a.enabled ?? defaults.enabled ?? true,
-      prompt: a.prompt ?? '',
+      // The form when the prompt is made of its sections (or empty); free text otherwise.
+      promptMode: parts ? 'form' : 'free',
+      role: parts?.role ?? '', how: parts?.how ?? '', ret: parts?.ret ?? '',
+      prompt: parts ? '' : (a.prompt ?? ''),
     };
+  }
+
+  /** A preset over the defaults → a new agent's form. Pure. */
+  function formFromPreset(p, defaults = {}) {
+    return formFromAgent({ ...p, prompt: composePrompt(p) }, defaults);
+  }
+
+  /** The prompt the form stands for, in either mode. */
+  const promptOf = (f) => (f.promptMode === 'free' ? String(f.prompt) : composePrompt(f));
+
+  /** Switch the prompt editor: form → free carries the parts over as text; free → form splits it when it can. */
+  function switchMode(f, mode) {
+    if (mode === f.promptMode) return { form: f, note: null };
+    if (mode === 'free') return { form: { ...f, promptMode: 'free', prompt: composePrompt(f) }, note: null };
+    const parts = parsePrompt(f.prompt);
+    if (parts) return { form: { ...f, promptMode: 'form', ...parts, prompt: '' }, note: null };
+    return { form: { ...f, promptMode: 'form', role: '', how: String(f.prompt).trim(), ret: '', prompt: '' },
+      note: 'Your text is under "How to work" — move what belongs to Role and What to return.' };
   }
 
   /** The body the REST takes. Numbers stay numbers when they parse; the server checks ranges. */
   function payloadFromForm(f) {
     const num = (v) => (String(v).trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : v);
     return {
-      name: String(f.name).trim(), description: String(f.description).trim(), model: f.model,
+      name: String(f.name).trim(), description: String(f.description).trim(),
+      useWhen: String(f.useWhen ?? '').trim(), notFor: String(f.notFor ?? '').trim(), model: f.model,
       tools: [...f.tools], maxRounds: num(f.maxRounds), resultChars: num(f.resultChars), tellLimits: !!f.tellLimits, think: !!f.think,
-      enabled: !!f.enabled, prompt: String(f.prompt),
+      enabled: !!f.enabled, prompt: promptOf(f),
     };
   }
 
@@ -136,7 +232,7 @@
     return r.status === 'running' ? '⏳' : r.status === 'done' ? '✓' : r.status === 'stopped' ? '■' : '⚠';
   }
 
-  const helpers = { splitGroups, firstSentence, thinkState, formFromAgent, payloadFromForm, sameForm, toolGroups, errorsByField, offerState, runRows, runIcon, secs, FIELDS, OPEN_ACCESS };
+  const helpers = { composePrompt, parsePrompt, PRESETS, formFromPreset, switchMode, promptOf, splitGroups, firstSentence, thinkState, formFromAgent, payloadFromForm, sameForm, toolGroups, errorsByField, offerState, runRows, runIcon, secs, FIELDS, OPEN_ACCESS };
   if (typeof window !== 'undefined') window.AgentsPanel = helpers;
   if (typeof document === 'undefined' || (typeof window !== 'undefined' && window.__agentsPanelNoUI)) return;
 
@@ -174,6 +270,14 @@
   #agents-panel .ap-count.over{color:#f87171}
   #agents-panel input[type=text],#agents-panel input[type=number],#agents-panel select,#agents-panel textarea{width:100%;background:#09090b;border:1px solid #3f3f46;border-radius:6px;color:#e4e4e7;padding:6px 8px;font:inherit}
   #agents-panel textarea{resize:vertical}
+  #agents-panel .ap-presets{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px}
+  #agents-panel .ap-modes{display:inline-flex;gap:2px;float:right;font-size:11px}
+  #agents-panel .ap-mode{padding:1px 8px;border-radius:5px;color:#a1a1aa;cursor:pointer;border:1px solid transparent}
+  #agents-panel .ap-mode.on{background:#27272a;color:#e4e4e7;border-color:#3f3f46}
+  #agents-panel textarea.ap-part{min-height:64px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+  #agents-panel .ap-modal{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:60;display:flex;align-items:center;justify-content:center;padding:24px}
+  #agents-panel .ap-modal>div{background:#18181b;border:1px solid #3f3f46;border-radius:10px;padding:14px 16px;max-width:900px;width:100%;max-height:90vh;overflow-y:auto}
+  #agents-panel .ap-modal pre{max-height:none}
   #agents-panel textarea.ap-prompt{min-height:260px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
   #agents-panel input:focus,#agents-panel select:focus,#agents-panel textarea:focus{outline:none;border-color:#6366f1}
   #agents-panel .ap-fielderr{color:#f87171;font-size:12px;margin-top:3px}
@@ -260,7 +364,7 @@
 
   async function select(id, { force = false } = {}) {
     if (!force && dirty() && id !== st.selected) { st.pending = { id }; render(); return; }
-    st.pending = null; st.deleteArmed = false; st.errors = {}; st.notice = null;
+    st.pending = null; st.deleteArmed = false; st.errors = {}; st.notice = null; st.modeNote = null; st.preset = null; st.preview = null;
     st.selected = id;
     if (id === 'new') {
       st.form = formFromAgent({ name: '', description: '', prompt: '' }, st.options?.defaults);
@@ -326,7 +430,14 @@
     const plug = st.pluginOn === false
       ? `<div class="ap-banner warn">The Agents plugin is off: you can edit agents here, but the chat cannot call them. <button class="ap-btn" data-act="plugin-on">Turn it on</button></div>` : '';
     const note = st.notice ? `<div class="ap-banner ${st.notice.tone}">${esc(st.notice.text)}</div>` : '';
-    panel.innerHTML = `<div class="ap-wrap">${head}${plug}${note}${st.tab === 'agents' ? agentsTab() : runsTab()}</div>`;
+    const pv = st.preview;
+    const modal = pv ? `<div class="ap-modal" data-act="preview-close"><div data-stop>
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px"><strong style="color:#e4e4e7">What "${esc(st.form?.name || 'this agent')}" will see</strong><span class="ap-dim">${pv.chars.toLocaleString('en-US')} characters · unsaved changes included</span><button class="ap-close" data-act="preview-close" style="margin-left:auto">×</button></div>
+      ${pv.errors?.length ? `<div class="ap-fieldwarn">Not saveable yet: ${esc(pv.errors.map(e => e.message).join(' '))}</div>` : ''}
+      <label class="ap-l">The line the chat reads to pick it</label><pre>${esc(pv.chatLine)}</pre>
+      <label class="ap-l">Its system prompt</label><pre>${esc(pv.prompt)}</pre>
+      <div class="ap-hint">The task the chat writes arrives as the user message, with the date and time.${pv.missing?.length ? ` Left out because their plugin is off: ${esc(pv.missing.join(', '))}.` : ''}</div></div></div>` : '';
+    panel.innerHTML = `<div class="ap-wrap">${head}${plug}${note}${st.tab === 'agents' ? agentsTab() : runsTab()}</div>${modal}`;
     if (st.tab === 'agents') { updateCounters(); renderActions(); }
   }
 
@@ -377,13 +488,21 @@
     const isNew = st.selected === 'new';
     return `
       ${(st.errors.form || []).map(m => `<div class="ap-banner warn">${esc(m)}</div>`).join('')}
+      ${isNew ? `<div class="ap-presets"><span class="ap-dim">Start from:</span>${PRESETS.map(p => `<button class="ap-btn ${st.preset === p.id ? 'primary' : ''}" data-act="preset" data-id="${p.id}">${esc(p.label)}</button>`).join('')}<button class="ap-btn ${!st.preset ? 'primary' : ''}" data-act="preset" data-id="">Blank</button></div>
+      <div class="ap-hint" style="margin-bottom:4px">A preset fills every field below — name, routing lines, model settings, tools and prompt — as a starting point.</div>` : ''}
       <label class="ap-l">Name <span class="ap-count" data-count="name" data-max="${L.name || 40}"></span></label>
       <input type="text" data-field="name" value="${esc(f.name)}" placeholder="e.g. Researcher" maxlength="${(L.name || 40) + 20}">
       ${fieldNotes('name')}
-      <label class="ap-l">Description <span class="ap-count" data-count="description" data-max="${L.description || 500}"></span></label>
-      <textarea data-field="description" rows="2" placeholder="What it does and when to use it, in one or two sentences">${esc(f.description)}</textarea>
-      <div class="ap-hint">The chat reads only this to decide when to hand this agent a task.</div>
+      <label class="ap-l">What it does <span class="ap-count" data-count="description" data-max="${L.description || 500}"></span></label>
+      <textarea data-field="description" rows="2" placeholder="One or two sentences: what it does and what it returns">${esc(f.description)}</textarea>
       ${fieldNotes('description')}
+      <div class="ap-row">
+        <div><label class="ap-l">Use it when <span class="ap-count" data-count="useWhen" data-max="${L.useWhen || 150}"></span></label>
+          <input type="text" data-field="useWhen" value="${esc(f.useWhen)}" placeholder="the requests that fit, in the user's words">${fieldNotes('useWhen')}</div>
+        <div><label class="ap-l">Not for <span class="ap-count" data-count="notFor" data-max="${L.notFor || 150}"></span></label>
+          <input type="text" data-field="notFor" value="${esc(f.notFor)}" placeholder="requests that look similar but should not come here">${fieldNotes('notFor')}</div>
+      </div>
+      <div class="ap-hint">The chat reads these three lines — nothing else about this agent — to decide when to hand it a task. Preview shows the line.</div>
       <div class="ap-row">
         <div><label class="ap-l">Model</label><select data-field="model">${models}</select>${modelNote}${fieldNotes('model')}</div>
         <div class="ap-row">
@@ -403,9 +522,18 @@
       ${fieldNotes('tools')}
       <div class="ap-tools">${groups}${unknown.map(t => `<label class="ap-tool"><input type="checkbox" data-tool="${esc(t)}" checked><span>${esc(t)}<span class="ap-tag offp">unknown</span></span></label>`).join('')}</div>
       ${fold}
-      <label class="ap-l">Prompt <span class="ap-count" data-count="prompt" data-max="${L.prompt || 20000}"></span></label>
-      <textarea class="ap-prompt" data-field="prompt" placeholder="Its instructions: its role, how to work, what to return.">${esc(f.prompt)}</textarea>
-      <div class="ap-hint">The app adds the rest itself: that the answer goes back to the chat, and — when it has tools — the tool-call format and its tools.</div>
+      <label class="ap-l">Prompt <span class="ap-count" data-count="prompt" data-max="${L.prompt || 20000}"></span>
+        <span class="ap-modes"><span class="ap-mode ${f.promptMode === 'form' ? 'on' : ''}" data-act="mode" data-mode="form">Form</span><span class="ap-mode ${f.promptMode === 'free' ? 'on' : ''}" data-act="mode" data-mode="free">Free text</span></span></label>
+      ${st.modeNote ? `<div class="ap-fieldwarn">${esc(st.modeNote)}</div>` : ''}
+      ${f.promptMode === 'form' ? `
+        <label class="ap-l">Role</label>
+        <textarea class="ap-part" data-field="role" rows="2" placeholder="Who it is and what it is good at, in a line or two">${esc(f.role)}</textarea>
+        <label class="ap-l">How to work</label>
+        <textarea class="ap-part" data-field="how" rows="5" placeholder="The order of work, what to check, what never to do — one point per line">${esc(f.how)}</textarea>
+        <label class="ap-l">What to return</label>
+        <textarea class="ap-part" data-field="ret" rows="3" placeholder="Format, order, what to include or leave out (length comes from the limits above)">${esc(f.ret)}</textarea>`
+      : `<textarea class="ap-prompt" data-field="prompt" placeholder="Its instructions: its role, how to work, what to return.">${esc(f.prompt)}</textarea>`}
+      <div class="ap-hint">${f.promptMode === 'form' ? 'Stored as "## Role / ## How to work / ## What to return" sections of the prompt. Switching to Free text keeps everything typed here. ' : ''}The app adds the rest itself: that the answer goes back to the chat, the limits when that switch is on, and — with tools — the tool-call format and the tools.</div>
       ${fieldNotes('prompt')}
       <label class="ap-check"><input type="checkbox" data-field="enabled" ${f.enabled ? 'checked' : ''}> On — the chat may call it</label>
       <div class="ap-actions" id="ap-actions"></div>
@@ -420,6 +548,7 @@
       ${dirty() && !isNew ? '<button class="ap-btn" data-act="revert">Revert</button>' : ''}
       ${dirty() ? '<span class="ap-dirty">Unsaved changes</span>' : ''}
       <span style="flex:1"></span>
+      <button class="ap-btn" data-act="preview" title="The prompt exactly as the agent will get it, and the line the chat reads">Preview prompt</button>
       ${isNew ? '' : `<button class="ap-btn danger ${st.deleteArmed ? 'armed' : ''}" data-act="delete">${st.deleteArmed ? 'Delete? Click again' : 'Delete'}</button>`}`;
   }
 
@@ -428,7 +557,7 @@
     for (const el of panel.querySelectorAll('[data-count]')) {
       const k = el.dataset.count;
       if (k === 'tools') { el.textContent = st.form.tools.length ? `${st.form.tools.length} selected` : 'none selected'; continue; }
-      const n = String(st.form[k] || '').length, max = Number(el.dataset.max);
+      const n = (k === 'prompt' ? promptOf(st.form) : String(st.form[k] || '')).length, max = Number(el.dataset.max);
       el.textContent = `${n.toLocaleString('en-US')} / ${max.toLocaleString('en-US')}`;
       el.classList.toggle('over', n > max);
     }
@@ -487,6 +616,7 @@
   document.getElementById('llama-toggle')?.addEventListener('click', () => { if (isOpen()) close(); });
   document.addEventListener('keydown', (e) => {
     if (!isOpen()) return;
+    if (e.key === 'Escape' && st.preview) { e.preventDefault(); st.preview = null; render(); return; }
     if (e.key === 'Escape' && !e.defaultPrevented) close();
     if ((e.ctrlKey || e.metaKey) && e.key === 's' && st.tab === 'agents' && st.form) { e.preventDefault(); save(); }
   });
@@ -503,6 +633,26 @@
     if (act === 'save') return save();
     if (act === 'revert') { st.form = formFromAgent(st.saved); st.errors = {}; return render(); }
     if (act === 'delete') return remove();
+    if (act === 'preset' && st.form) {
+      const p = PRESETS.find(x => x.id === t.dataset.id);
+      st.preset = p ? p.id : null; st.errors = {}; st.modeNote = null;
+      st.form = p ? formFromPreset(p, st.options?.defaults) : formFromAgent({}, st.options?.defaults);
+      return render();
+    }
+    if (act === 'mode' && st.form) {
+      const r = switchMode(st.form, t.dataset.mode);
+      st.form = r.form; st.modeNote = r.note;
+      return render();
+    }
+    if (act === 'preview' && st.form) {
+      const r = await api('/api/agents/preview', { method: 'POST', body: JSON.stringify(payloadFromForm(st.form)) });
+      st.preview = r.ok ? r.body : { prompt: r.body?.error || 'Preview failed.', chars: 0, chatLine: '' };
+      return render();
+    }
+    if (act === 'preview-close') {
+      if (e.target.closest('[data-stop]') && !e.target.matches('button')) return;
+      st.preview = null; return render();
+    }
     if (act === 'plugin-on') return pluginOn();
     if (act === 'run') { st.runId = t.dataset.id; await loadRuns(); render(); }
   });

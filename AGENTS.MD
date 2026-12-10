@@ -789,6 +789,20 @@ Then the ModelClient migration (`modelclient.md`, phases 0–4 and 6, done 2026-
      headlines run spent half its 4,546 written tokens on reasoning. Measured on Qwen4-35B-A3B:
      the same 4-headline sort took 3.2 s with 0 chars of reasoning off, 7.5 s with 421 on — and
      off it filed a foreign-news item under Politics. Run timelines show the reasoning per round.
+   - **Prompt form, routing lines, presets, preview** (same day). The Prompt box became a form —
+     **Role**, **How to work**, **What to return** — stored as `## Role` / `## How to work` /
+     `## What to return` sections of the prompt body (`composePrompt()` / `parsePrompt()` in the
+     panel; a body that is not made of those sections only opens as free text). **Free text** mode:
+     switching from the form carries everything typed over as that sectioned text; switching back
+     splits it, or puts it all under How to work with a note. The chat's routing got two optional
+     one-line fields beside "What it does" (the description): **Use it when** and **Not for**
+     (`useWhen`, `notFor`, ≤150 chars, in every chat prompt), rendered in the `## Agents` line as
+     `Use when: … Not for: …`. **Start from** five presets for a new agent (Page reader, Web
+     researcher, Extractor / list maker, Translator, Summarizer), each filling every field — the
+     researcher with Think on, the others off. **Preview prompt**: `POST /api/agents/preview` builds
+     the system prompt from the unsaved fields with the run's own `buildAgentPrompt()` and the chat's
+     line with `agentsSection()`, stored nowhere. Seen in the preview: the tool-call format section
+     is the chat's, so its example calls `run_python` even for an agent without it.
 7. Later: agents calling agents (review the allow-list approach first, see above), a batch tool
    (same), "create an agent" from chat.
 

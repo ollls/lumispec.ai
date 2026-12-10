@@ -20,9 +20,11 @@
 import { Router } from 'express';
 import {
   AGENTS_ROOT, NEW_AGENT_DEFAULTS, LIMITS, modelOptions,
-  listAgents, getAgent, createAgent, updateAgent, deleteAgent,
+  listAgents, getAgent, createAgent, updateAgent, deleteAgent, validateAgent, runnableAgent,
 } from '../services/agents.js';
-import { toolCatalog } from '../tools/index.js';
+import { toolCatalog, describeTools } from '../tools/index.js';
+import { normalizeAgent, buildAgentPrompt } from '../services/agentLoop.js';
+import { agentsSection } from '../tools/plugin-agents.js';
 import { clientFor, backendOptions } from '../services/models/index.js';
 import { subscribe as subscribeRuns, listRuns, getRun } from '../services/agentRuns.js';
 
@@ -46,6 +48,8 @@ export function createAgentRouter(opts = {}) {
     // Re-read each model's /props (at most once a minute, 3 s) so canThink() is current. Injected
     // models (tests) get no refresh.
     refresh = opts.models ? async () => {} : refreshModels,
+    describe = describeTools,
+    client = (target) => clientFor(target),
   } = opts;
   const router = Router();
   const env = () => ({ tools: tools(), models: models() });
@@ -72,6 +76,19 @@ export function createAgentRouter(opts = {}) {
     const off = runs.subscribe((msg) => res.write(`data: ${JSON.stringify(msg)}\n\n`));
     const beat = setInterval(() => res.write(': ping\n\n'), heartbeatMs);
     req.on('close', () => { off(); clearInterval(beat); });
+  });
+
+  // What an agent will see, from the editor's unsaved fields: the system prompt exactly as a run
+  // builds it (same function, the model's current tool-call format, tools whose plugin is off left
+  // out) and the line the chat reads to pick it. Nothing is stored.
+  router.post('/preview', async (req, res) => {
+    const v = validateAgent({ ...NEW_AGENT_DEFAULTS, ...(req.body || {}) }, { ...env(), others: [] });
+    const agent = normalizeAgent(runnableAgent(v.agent));
+    const model = client(agent.target);
+    const fmt = agent.tools.length ? await model.refreshToolFormat().catch(() => 'json') : 'json';
+    const { prompt, missing } = buildAgentPrompt(agent, { fmt, model, describe });
+    const chatLine = agentsSection([{ ...v.agent, errors: [], warnings: [] }], models()).split('\n').at(-1);
+    res.json({ prompt, chars: prompt.length, chatLine, missing, errors: v.errors });
   });
 
   router.get('/runs', (req, res) => {
