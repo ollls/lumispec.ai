@@ -164,3 +164,26 @@ test('Think on a model that always thinks: shown on and fixed, whatever is store
   assert.equal(t.always, true);
   assert.match(t.note, /^Claude \(claude-opus-5-5\) always thinks: its thinking cannot be switched off/);
 });
+
+test('field chips: where each field goes, and the limits are enforced whether or not the agent is told', () => {
+  const base = { name: 'R', description: 'd', model: 'main', tools: [], maxRounds: 8, resultChars: 8000, tellLimits: false, think: false, enabled: true, promptMode: 'free', prompt: 'p' };
+  const at = (field, form) => Object.fromEntries(H.fieldRoutes(field, form).map(r => [r.to, r.on]));
+  for (const f of H.FIELDS) assert.ok(H.fieldRoutes(f, base).length, `${f} has a chip`);
+  for (const f of ['description', 'useWhen', 'notFor']) assert.deepEqual(at(f, base), { chat: true });
+  assert.deepEqual(at('prompt', base), { agent: true });
+  assert.deepEqual(at('think', base), { run: true });
+  // limits: enforced always; in the prompt only with tellLimits
+  assert.deepEqual(at('maxRounds', base), { agent: false, run: true });
+  assert.deepEqual(at('resultChars', base), { agent: false, run: true });
+  assert.deepEqual(at('maxRounds', { ...base, tellLimits: true }), { agent: true, run: true });
+  assert.deepEqual(at('tellLimits', { ...base, tellLimits: true }), { agent: true });
+  // name reaches the agent only as the empty-prompt fallback
+  assert.deepEqual(at('name', base), { chat: true, agent: false });
+  assert.deepEqual(at('name', { ...base, prompt: '  ' }), { chat: true, agent: true });
+  assert.deepEqual(at('name', { ...base, promptMode: 'form', role: '', how: '', ret: '' }), { chat: true, agent: true });
+  // model: shown to the chat only when not main; shapes the prompt only with tools
+  assert.deepEqual(at('model', base), { chat: false, agent: false, run: true });
+  assert.deepEqual(at('model', { ...base, model: 'claude', tools: ['web_fetch'] }), { chat: true, agent: true, run: true });
+  assert.deepEqual(at('enabled', { ...base, enabled: false }), { chat: false, run: true });
+  assert.ok(H.fieldRoutes('maxRounds', base)[0].tip.includes('Rounds left'));
+});

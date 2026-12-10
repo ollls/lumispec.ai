@@ -244,7 +244,58 @@
     return r.status === 'running' ? '⏳' : r.status === 'done' ? '✓' : r.status === 'stopped' ? '■' : '⚠';
   }
 
-  const helpers = { NEEDS_TOOLS_RE, noToolsWarning, composePrompt, parsePrompt, PRESETS, formFromPreset, switchMode, promptOf, splitGroups, firstSentence, thinkState, formFromAgent, payloadFromForm, sameForm, toolGroups, errorsByField, offerState, runRows, runIcon, secs, FIELDS, OPEN_ACCESS };
+  /**
+   * Where a field ends up, for the chips beside its label: `chat` = the agent's line in the chat's
+   * "## Agents" block, `agent` = the agent's own system prompt, `run` = applied by the app (no text).
+   * `on` false = not at the moment, with the tip saying why. Mirrors agentsSection() and
+   * buildAgentPrompt(); the Preview button shows the real text. Pure.
+   */
+  const DESTS = { chat: 'Chat', agent: 'Agent', run: 'Enforced' };
+  function fieldRoutes(field, form = {}) {
+    const f = form || {};
+    const told = f.tellLimits === true;
+    const hasTools = (f.tools || []).length > 0;
+    const promptEmpty = !String(promptOf(f) || '').trim();
+    const main = !f.model || f.model === 'main';
+    const R = (to, on, tip) => ({ to, label: DESTS[to], on, tip });
+    switch (field) {
+      case 'name': return [
+        R('chat', true, 'Starts its line in the chat. The chat calls the agent by this name.'),
+        R('agent', promptEmpty, 'Used in the agent\'s prompt only when the Prompt field is blank.'),
+      ];
+      case 'description': return [R('chat', true, 'Tells the chat what the agent does. The agent never sees it.')];
+      case 'useWhen': return [R('chat', true, 'Shown to the chat as "Use when: …". The agent never sees it.')];
+      case 'notFor': return [R('chat', true, 'Shown to the chat as "Not for: …". The agent never sees it.')];
+      case 'model': return [
+        R('chat', !main, main ? 'Not shown for "main". Any other model is shown as "runs on …".' : 'Shown to the chat as "runs on …".'),
+        R('agent', hasTools, hasTools ? 'Sets the tool-call syntax its prompt teaches.' : 'No effect on the prompt while the agent has no tools.'),
+        R('run', true, 'The model that runs the agent. "main" = the chat\'s current model.'),
+      ];
+      case 'maxRounds': return [
+        R('agent', told, told ? 'Stated in its prompt under "Your limits".' : 'Not stated up front, but it sees "Rounds left: N" after each tool round.'),
+        R('run', true, 'After this many tool rounds it must answer, without tools.'),
+      ];
+      case 'resultChars': return [
+        R('agent', told, told ? 'Stated in its prompt under "Your limits".' : 'Not stated. It finds out only when its answer is cut.'),
+        R('run', true, 'A longer answer is cut to this length.'),
+      ];
+      case 'tellLimits': return [R('agent', told, told ? 'Adds a "Your limits" section to its prompt.' : 'No "Your limits" section. The limits are enforced anyway.')];
+      case 'think': return [R('run', true, 'A model setting, not prompt text. Works only on models that can switch thinking.')];
+      case 'tools': return [
+        R('chat', true, hasTools ? 'Shown to the chat as "(tools: …)".' : 'Shown to the chat as "(no tools)".'),
+        R('agent', true, hasTools ? 'Its prompt lists these tools and how to call them.' : 'Its prompt says it has no tools.'),
+        R('run', true, 'It can call only these tools, and never another agent.'),
+      ];
+      case 'prompt': return [R('agent', true, 'Your instructions to the agent. The chat never sees them. The Preview prompt button at the bottom shows everything the agent gets.')];
+      case 'enabled': return [
+        R('chat', f.enabled !== false, f.enabled !== false ? 'Listed for the chat, unless it has errors or a tool or model problem.' : 'Not listed for the chat.'),
+        R('run', true, 'When off, it cannot be called, even by name.'),
+      ];
+      default: return [];
+    }
+  }
+
+  const helpers = { fieldRoutes, DESTS, NEEDS_TOOLS_RE, noToolsWarning, composePrompt, parsePrompt, PRESETS, formFromPreset, switchMode, promptOf, splitGroups, firstSentence, thinkState, formFromAgent, payloadFromForm, sameForm, toolGroups, errorsByField, offerState, runRows, runIcon, secs, FIELDS, OPEN_ACCESS };
   if (typeof window !== 'undefined') window.AgentsPanel = helpers;
   if (typeof document === 'undefined' || (typeof window !== 'undefined' && window.__agentsPanelNoUI)) return;
 
@@ -283,9 +334,13 @@
   #agents-panel input[type=text],#agents-panel input[type=number],#agents-panel select,#agents-panel textarea{width:100%;background:#09090b;border:1px solid #3f3f46;border-radius:6px;color:#e4e4e7;padding:6px 8px;font:inherit}
   #agents-panel textarea{resize:vertical}
   #agents-panel .ap-presets{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px}
-  #agents-panel .ap-modes{display:inline-flex;gap:2px;float:right;font-size:11px}
-  #agents-panel .ap-mode{padding:1px 8px;border-radius:5px;color:#a1a1aa;cursor:pointer;border:1px solid transparent}
-  #agents-panel .ap-mode.on{background:#27272a;color:#e4e4e7;border-color:#3f3f46}
+  #agents-panel .ap-modes{display:inline-flex;align-items:center;gap:6px;float:right;margin-right:12px;margin-top:-3px;font-size:11px;color:#71717a}
+  #agents-panel .ap-seg{display:inline-flex;border:1px solid #3f3f46;border-radius:6px;overflow:hidden}
+  #agents-panel .ap-mode{font:inherit;font-size:11px;padding:2px 10px;background:transparent;color:#d4d4d8;border:0;cursor:pointer}
+  #agents-panel .ap-mode+.ap-mode{border-left:1px solid #3f3f46}
+  #agents-panel .ap-mode:hover{background:#27272a;color:#fff}
+  #agents-panel .ap-mode.on{background:#4f46e5;color:#fff;cursor:default}
+  #agents-panel .ap-mode:focus-visible{outline:2px solid #818cf8;outline-offset:-2px}
   #agents-panel textarea.ap-part{min-height:64px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
   #agents-panel .ap-modal{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:60;display:flex;align-items:center;justify-content:center;padding:24px}
   #agents-panel .ap-modal>div{background:#18181b;border:1px solid #3f3f46;border-radius:10px;padding:14px 16px;max-width:900px;width:100%;max-height:90vh;overflow-y:auto}
@@ -316,6 +371,20 @@
   #agents-panel .ap-actions{display:flex;gap:8px;align-items:center;margin-top:14px;position:sticky;bottom:-32px;background:#18181b;padding:10px 0}
   #agents-panel .ap-dirty{color:#fbbf24;font-size:12px}
   #agents-panel .ap-check{display:flex;gap:6px;align-items:center;margin-top:12px;cursor:pointer}
+  #agents-panel .ap-checkrow{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px}
+  #agents-panel .ap-checkrow .ap-check{margin-top:0}
+  #agents-panel .ap-dests{display:inline-flex;gap:4px;margin-left:6px;vertical-align:1px}
+  #agents-panel .ap-dest{font-size:10px;line-height:15px;border-radius:4px;padding:0 5px;border:1px solid transparent;cursor:help;letter-spacing:.02em}
+  #agents-panel .ap-dest:focus-visible{outline:2px solid #6366f1;outline-offset:1px}
+  #agents-panel .ap-dest.chat{background:#1e1b4b;color:#c7d2fe;border-color:#312e81}
+  #agents-panel .ap-dest.agent{background:#052e16;color:#86efac;border-color:#14532d}
+  #agents-panel .ap-dest.run{background:#082f49;color:#7dd3fc;border-color:#0c4a6e}
+  #agents-panel .ap-dest.off{background:transparent;color:#71717a;border:1px dashed #3f3f46}
+  #agents-panel .ap-legend{color:#71717a;font-size:12px;margin:2px 0 4px;line-height:1.9}
+  #agents-panel .ap-legend .ap-dest{cursor:default}
+  #ap-tip{position:fixed;z-index:70;max-width:300px;background:#27272a;color:#e4e4e7;border:1px solid #3f3f46;border-radius:6px;padding:6px 9px;font-size:12px;line-height:1.4;box-shadow:0 6px 20px rgba(0,0,0,.5);pointer-events:none}
+  #ap-tip[hidden]{display:none}
+  #ap-tip b{font-weight:600}
   #agents-panel table{width:100%;border-collapse:collapse;font-size:12px}
   #agents-panel td,#agents-panel th{padding:5px 6px;border-top:1px solid #27272a;text-align:left;vertical-align:top}
   #agents-panel th{color:#71717a;font-weight:600}
@@ -436,6 +505,7 @@
   // ── render ──────────────────────────────────────────
   function render() {
     if (!isOpen()) return;
+    hideTip();   // the chip it points at is about to be replaced
     const head = `<div class="ap-head"><h2>Agents</h2>
       <div class="ap-tabs"><span class="ap-tab ${st.tab === 'agents' ? 'on' : ''}" data-act="tab" data-tab="agents">Agents</span><span class="ap-tab ${st.tab === 'runs' ? 'on' : ''}" data-act="tab" data-tab="runs">Runs</span></div>
       <button class="ap-close" data-act="close" title="Close (Esc)">×</button></div>`;
@@ -474,6 +544,18 @@
     return errs + warns;
   }
 
+  /** The chips beside a field's label (see fieldRoutes); refreshed in place as the form changes. */
+  function destChips(field) {
+    return fieldRoutes(field, st.form).map(r => {
+      const tip = r.tip;
+      return `<span class="ap-dest ${r.to}${r.on ? '' : ' off'}" tabindex="0" role="note" data-tip="${esc(tip)}" data-tip-title="${esc(r.label)}" aria-label="${esc(`${r.label}: ${tip}`)}">${esc(r.label)}</span>`;
+    }).join('');
+  }
+  const dests = (field) => `<span class="ap-dests" data-dests="${field}">${destChips(field)}</span>`;
+  function refreshDests() {
+    for (const el of panel.querySelectorAll('[data-dests]')) el.innerHTML = destChips(el.dataset.dests);
+  }
+
   function editor() {
     if (st.pending) {
       return `<div class="ap-banner warn">This agent has unsaved changes.
@@ -503,41 +585,46 @@
       ${(st.errors.form || []).map(m => `<div class="ap-banner warn">${esc(m)}</div>`).join('')}
       ${isNew ? `<div class="ap-presets"><span class="ap-dim">Start from:</span>${PRESETS.map(p => `<button class="ap-btn ${st.preset === p.id ? 'primary' : ''}" data-act="preset" data-id="${p.id}">${esc(p.label)}</button>`).join('')}<button class="ap-btn ${!st.preset ? 'primary' : ''}" data-act="preset" data-id="">Blank</button></div>
       <div class="ap-hint" style="margin-bottom:4px">A preset fills every field below — name, routing lines, model settings, tools and prompt — as a starting point.</div>` : ''}
-      <label class="ap-l">Name <span class="ap-count" data-count="name" data-max="${L.name || 40}"></span></label>
+      <div class="ap-legend">Where each field goes:
+        <span class="ap-dest chat">Chat</span> the line the chat reads to choose an agent ·
+        <span class="ap-dest agent">Agent</span> the agent's own prompt ·
+        <span class="ap-dest run">Enforced</span> applied by the app, never shown as text.
+        A dashed mark means not right now. Hover or focus a mark for details; the <b>Preview prompt</b> button at the bottom shows the exact text.</div>
+      <label class="ap-l">Name ${dests('name')} <span class="ap-count" data-count="name" data-max="${L.name || 40}"></span></label>
       <input type="text" data-field="name" value="${esc(f.name)}" placeholder="e.g. Researcher" maxlength="${(L.name || 40) + 20}">
       ${fieldNotes('name')}
-      <label class="ap-l">What it does <span class="ap-count" data-count="description" data-max="${L.description || 500}"></span></label>
+      <label class="ap-l">What it does ${dests('description')} <span class="ap-count" data-count="description" data-max="${L.description || 500}"></span></label>
       <textarea data-field="description" rows="2" placeholder="One or two sentences: what it does and what it returns">${esc(f.description)}</textarea>
       ${fieldNotes('description')}
       <div class="ap-row">
-        <div><label class="ap-l">Use it when <span class="ap-count" data-count="useWhen" data-max="${L.useWhen || 150}"></span></label>
+        <div><label class="ap-l">Use it when ${dests('useWhen')} <span class="ap-count" data-count="useWhen" data-max="${L.useWhen || 150}"></span></label>
           <input type="text" data-field="useWhen" value="${esc(f.useWhen)}" placeholder="the requests that fit, in the user's words">${fieldNotes('useWhen')}</div>
-        <div><label class="ap-l">Not for <span class="ap-count" data-count="notFor" data-max="${L.notFor || 150}"></span></label>
+        <div><label class="ap-l">Not for ${dests('notFor')} <span class="ap-count" data-count="notFor" data-max="${L.notFor || 150}"></span></label>
           <input type="text" data-field="notFor" value="${esc(f.notFor)}" placeholder="requests that look similar but should not come here">${fieldNotes('notFor')}</div>
       </div>
       <div class="ap-hint">The chat reads these three lines — nothing else about this agent — to decide when to hand it a task. Preview shows the line.</div>
       <div class="ap-row">
-        <div><label class="ap-l">Model</label><select data-field="model">${models}</select>${modelNote}${fieldNotes('model')}</div>
+        <div><label class="ap-l">Model ${dests('model')}</label><select data-field="model">${models}</select>${modelNote}${fieldNotes('model')}</div>
         <div class="ap-row">
-          <div><label class="ap-l">Tool rounds (${L.maxRounds?.min ?? 1}–${L.maxRounds?.max ?? 20})</label><input type="number" data-field="maxRounds" value="${esc(f.maxRounds)}" min="${L.maxRounds?.min ?? 1}" max="${L.maxRounds?.max ?? 20}">${fieldNotes('maxRounds')}</div>
-          <div><label class="ap-l">Answer length, chars</label><input type="number" data-field="resultChars" value="${esc(f.resultChars)}" min="${L.resultChars?.min ?? 500}" max="${L.resultChars?.max ?? 40000}" step="500">${fieldNotes('resultChars')}</div>
+          <div><label class="ap-l">Tool rounds (${L.maxRounds?.min ?? 1}–${L.maxRounds?.max ?? 20}) ${dests('maxRounds')}</label><input type="number" data-field="maxRounds" value="${esc(f.maxRounds)}" min="${L.maxRounds?.min ?? 1}" max="${L.maxRounds?.max ?? 20}">${fieldNotes('maxRounds')}</div>
+          <div><label class="ap-l">Answer length, chars ${dests('resultChars')}</label><input type="number" data-field="resultChars" value="${esc(f.resultChars)}" min="${L.resultChars?.min ?? 500}" max="${L.resultChars?.max ?? 40000}" step="500">${fieldNotes('resultChars')}</div>
         </div>
       </div>
-      <div class="ap-hint">Tool rounds: how many times it may call tools before it must answer. Answer length: the most the chat receives back (${L.resultChars?.min ?? 500}–${L.resultChars?.max ?? 40000}); a longer answer is cut at the last full line.</div>
-      <label class="ap-check"><input type="checkbox" data-field="tellLimits" ${f.tellLimits ? 'checked' : ''}> Tell the agent its limits</label>
+      <div class="ap-hint">Tool rounds: how many times it may call tools before it must answer. Answer length: the most the chat receives back (${L.resultChars?.min ?? 500}–${L.resultChars?.max ?? 40000}); a longer answer is cut at the last full line. Both are enforced whether or not the agent is told.</div>
+      <div class="ap-checkrow"><label class="ap-check"><input type="checkbox" data-field="tellLimits" ${f.tellLimits ? 'checked' : ''}> Tell the agent its limits</label>${dests('tellLimits')}</div>
       <div class="ap-hint">On: the app adds both limits to the agent's prompt, so it can fit its answer and plan its tool calls. Off: the limits are still enforced, the agent just isn't told.</div>
       ${fieldNotes('tellLimits')}
-      ${(() => { const t = thinkState(chosen, f.think); return `<label class="ap-check" style="${t.can ? '' : 'opacity:.55;cursor:default'}"><input type="checkbox" data-field="think" ${f.think || t.always ? 'checked' : ''} ${t.can || (f.think && !t.always) ? '' : 'disabled'}> Think — let the model reason before it answers</label><div class="ap-hint" data-think-note>${esc(t.note)}</div>`; })()}
+      ${(() => { const t = thinkState(chosen, f.think); return `<div class="ap-checkrow"><label class="ap-check" style="${t.can ? '' : 'opacity:.55;cursor:default'}"><input type="checkbox" data-field="think" ${f.think || t.always ? 'checked' : ''} ${t.can || (f.think && !t.always) ? '' : 'disabled'}> Think — let the model reason before it answers</label>${dests('think')}</div><div class="ap-hint" data-think-note>${esc(t.note)}</div>`; })()}
       ${fieldNotes('think')}
-      <label class="ap-l">Tools <span class="ap-count" data-count="tools"></span></label>
+      <label class="ap-l">Tools ${dests('tools')} <span class="ap-count" data-count="tools"></span></label>
       <div class="ap-hint">None = an agent that only writes (it can still run on another model). "Open access" tools can run anything your account can.</div>
       ${unknown.length ? `<div class="ap-fielderr">Not a tool any more: ${esc(unknown.join(', '))} — untick it below or it cannot be saved.</div>` : ''}
       ${fieldNotes('tools')}
       <div class="ap-fieldwarn" data-notools>${esc(noToolsWarning(f) || '')}</div>
       <div class="ap-tools">${groups}${unknown.map(t => `<label class="ap-tool"><input type="checkbox" data-tool="${esc(t)}" checked><span>${esc(t)}<span class="ap-tag offp">unknown</span></span></label>`).join('')}</div>
       ${fold}
-      <label class="ap-l">Prompt <span class="ap-count" data-count="prompt" data-max="${L.prompt || 20000}"></span>
-        <span class="ap-modes"><span class="ap-mode ${f.promptMode === 'form' ? 'on' : ''}" data-act="mode" data-mode="form">Form</span><span class="ap-mode ${f.promptMode === 'free' ? 'on' : ''}" data-act="mode" data-mode="free">Free text</span></span></label>
+      <label class="ap-l">Prompt ${dests('prompt')} <span class="ap-count" data-count="prompt" data-max="${L.prompt || 20000}"></span>
+        <span class="ap-modes">Edit as<span class="ap-seg" role="group" aria-label="Edit the prompt as">${[['form', 'Form'], ['free', 'Free text']].map(([m, label]) => `<button type="button" class="ap-mode ${f.promptMode === m ? 'on' : ''}" data-act="mode" data-mode="${m}" aria-pressed="${f.promptMode === m}" title="${m === 'form' ? 'Three boxes: Role, How to work, What to return' : 'One box for the whole prompt'}">${label}</button>`).join('')}</span></span></label>
       ${st.modeNote ? `<div class="ap-fieldwarn">${esc(st.modeNote)}</div>` : ''}
       ${f.promptMode === 'form' ? `
         <label class="ap-l">Role</label>
@@ -549,7 +636,7 @@
       : `<textarea class="ap-prompt" data-field="prompt" placeholder="Its instructions: its role, how to work, what to return.">${esc(f.prompt)}</textarea>`}
       <div class="ap-hint">${f.promptMode === 'form' ? 'Stored as "## Role / ## How to work / ## What to return" sections of the prompt. Switching to Free text keeps everything typed here. ' : ''}The app adds the rest itself: that the answer goes back to the chat, the limits when that switch is on, and — with tools — the tool-call format and the tools.</div>
       ${fieldNotes('prompt')}
-      <label class="ap-check"><input type="checkbox" data-field="enabled" ${f.enabled ? 'checked' : ''}> On — the chat may call it</label>
+      <div class="ap-checkrow"><label class="ap-check"><input type="checkbox" data-field="enabled" ${f.enabled ? 'checked' : ''}> On — the chat may call it</label>${dests('enabled')}</div>
       <div class="ap-actions" id="ap-actions"></div>
       ${isNew ? '' : '<div class="ap-hint">Saved as data/agents/' + esc(st.selected) + '.md — you can also edit that file by hand.</div>'}`;
   }
@@ -623,13 +710,39 @@
   function close() {
     panel.classList.add('ap-hidden');
     clearInterval(runsTimer); runsTimer = null;
+    hideTip();
   }
+
+  // One tooltip for the field chips: fixed position (the panel scrolls and the cards clip), placed
+  // under the chip or above it near the bottom, kept inside the window; hover and keyboard focus.
+  const tipEl = document.createElement('div');
+  tipEl.id = 'ap-tip'; tipEl.hidden = true; tipEl.setAttribute('role', 'tooltip');
+  document.body.appendChild(tipEl);
+  let tipFor = null;
+  function showTip(chip) {
+    if (!chip?.dataset.tip) return;
+    tipFor = chip;
+    tipEl.innerHTML = `<b>${esc(chip.dataset.tipTitle)}</b> — ${esc(chip.dataset.tip)}`;
+    tipEl.hidden = false;
+    const r = chip.getBoundingClientRect(), w = tipEl.offsetWidth, h = tipEl.offsetHeight;
+    const left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8));
+    const below = r.bottom + 6 + h <= window.innerHeight - 8;
+    tipEl.style.left = `${left}px`;
+    tipEl.style.top = `${below ? r.bottom + 6 : Math.max(8, r.top - h - 6)}px`;
+  }
+  function hideTip() { tipFor = null; tipEl.hidden = true; }
+  panel.addEventListener('mouseover', (e) => { const c = e.target.closest?.('.ap-dest[data-tip]'); if (c && c !== tipFor) showTip(c); });
+  panel.addEventListener('mouseout', (e) => { if (tipFor && !tipFor.contains(e.relatedTarget) && document.activeElement !== tipFor) hideTip(); });
+  panel.addEventListener('focusin', (e) => { if (e.target.matches?.('.ap-dest[data-tip]')) showTip(e.target); });
+  panel.addEventListener('focusout', (e) => { if (e.target === tipFor) hideTip(); });
+  panel.addEventListener('scroll', hideTip, true);
 
   button.addEventListener('click', (e) => { e.stopPropagation(); isOpen() ? close() : open(); });
   document.getElementById('plugins-toggle')?.addEventListener('click', () => { if (isOpen()) close(); });
   document.getElementById('llama-toggle')?.addEventListener('click', () => { if (isOpen()) close(); });
   document.addEventListener('keydown', (e) => {
     if (!isOpen()) return;
+    if (e.key === 'Escape' && tipFor) { e.preventDefault(); hideTip(); return; }
     if (e.key === 'Escape' && st.preview) { e.preventDefault(); st.preview = null; render(); return; }
     if (e.key === 'Escape' && !e.defaultPrevented) close();
     if ((e.ctrlKey || e.metaKey) && e.key === 's' && st.tab === 'agents' && st.form) { e.preventDefault(); save(); }
@@ -691,6 +804,7 @@
     } else return;
     if (st.notice?.tone === 'ok') { st.notice = null; panel.querySelector('.ap-banner.ok')?.remove(); }
     updateCounters();
+    refreshDests();
     renderActions();
     const nt = panel.querySelector('[data-notools]');
     if (nt) nt.textContent = noToolsWarning(st.form) || '';
