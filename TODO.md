@@ -119,6 +119,23 @@ write it all out again inside `task`:
   the original — more likely with a small model;
 - a long text in a tool-call argument is where call syntax breaks most often.
 
+**Design it together with `conversation_read`.** The two are complementary ways to get the same
+conversation's material to an agent, and must share one model of "what can be referred to":
+
+- `conversation_read` (core tool, `src/services/conversationRead.js`) already works for an agent
+  that has it ticked: its tool calls carry the chat's `conversationId`, so it can *pull* earlier
+  turns' tool results, applets and reasoning by `message` / `tool` index, verbatim, at the cost of
+  one tool round. It cannot see the turn in progress (its placeholder is skipped) and cannot read
+  an answer's own text.
+- The reference mechanism below would let the app *push* material into the agent's task — the
+  current turn's results included — with no round spent.
+
+Decide both together: one numbering and one reference form for messages and tool results (the
+chat must not juggle two), which side handles earlier turns vs the current one, whether
+`conversation_read` gains `what: "answer"` (needed for "pick the better of answers 3 and 5"), and
+how the `## Agents` section tells the chat which to use. An agent with `conversation_read` is no
+longer "sees only its task" — that stays a per-agent choice, stated in the editor.
+
 **Idea.** Let the task point at stored material, and have the app put the text in:
 
 - [ ] Decide the reference form, e.g. `{"name": "Judge", "task": "…", "attach": [3, 5]}` with the
