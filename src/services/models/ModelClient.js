@@ -49,6 +49,12 @@ export class ModelClient {
   canThink() { return false; }
 
   /**
+   * Does this model think whatever a request says (no way to switch it off)? The editor then shows
+   * Think as on and fixed. False here.
+   */
+  alwaysThinks() { return false; }
+
+  /**
    * Send a prompt and iterate its normalized chunks. opts: { slotId, signal, thinking? } —
    * `thinking` true/false asks for the model's reasoning on or off (only where canThink());
    * left out, the model's own default, as every chat and pipeline request does.

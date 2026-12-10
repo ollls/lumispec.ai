@@ -157,3 +157,10 @@ test('no tools: a live warning when the prompt asks to fetch or search; none for
   const { NEEDS_TOOLS_RE } = await import('../src/services/agents.js');
   assert.equal(H.NEEDS_TOOLS_RE.source, NEEDS_TOOLS_RE.source, 'page and server use the same expression');
 });
+
+test('Think on a model that always thinks: shown on and fixed, whatever is stored', () => {
+  const t = H.thinkState({ id: 'claude', label: 'Claude', model: 'claude-opus-5-5', canThink: false, alwaysThinks: true }, false);
+  assert.equal(t.can, false);
+  assert.equal(t.always, true);
+  assert.match(t.note, /^Claude \(claude-opus-5-5\) always thinks: its thinking cannot be switched off/);
+});

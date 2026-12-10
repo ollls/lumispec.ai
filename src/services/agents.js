@@ -254,6 +254,7 @@ export function modelOptions({ main = clientFor(), backends = backendOptions() }
     configured: client.configured(),
     dataRecipient: client.dataRecipient,   // "Anthropic" → the editor says where the data goes
     canThink: !!client.canThink?.(),       // the editor's Think checkbox
+    alwaysThinks: !!client.alwaysThinks?.(),
   });
   return [
     { id: MAIN_MODEL, ...describe(main), label: `Main — the chat's model (now ${main.backendLabel})`, configured: true },

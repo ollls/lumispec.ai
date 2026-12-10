@@ -817,6 +817,16 @@ Then the ModelClient migration (`modelclient.md`, phases 0–4 and 6, done 2026-
      `tools` / `model` warnings stop that), the list marks it amber "offered — but it has no tools for
      what its prompt asks", and the editor shows the same warning live under Tools as you type
      (`noToolsWarning()`, the same expression, checked equal in the tests). No preset trips it.
+   - **Claude thinking per model** (same day). A CNN HEADLINES run on Claude Sonnet 5.5 with Think
+     off billed 2,311 output tokens for ~700 tokens of answer and waited 9 s before round 2's first
+     word: the client sent no `thinking` setting and Sonnet 5.5 thinks by default. `claude.js` now
+     has a per-model table (`thinkingRule()` / `thinkingParam()`): Sonnet 5.5 off =
+     `{type: "between_tools"}`, Haiku 5.5 off = `{type: "disabled"}` (both `canThink()`), Opus 5.5 /
+     Fable 5.x / Mythos 5.x cannot be switched off (`alwaysThinks()`: the editor shows Think on and
+     fixed). On = `{type: "adaptive", display: "summarized"}`, and summarized thinking arrives as
+     `reasoning_content` (counted in the run). A model missing from the table gets no setting, as
+     before — the wrong one is a 400. Chat, pipeline and `complete()` send nothing, so their requests
+     are unchanged. Not yet run against the API: the settings come from Anthropic's reference.
 7. Later: agents calling agents (review the allow-list approach first, see above), a batch tool
    (same), "create an agent" from chat.
 

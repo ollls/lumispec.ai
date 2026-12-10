@@ -290,6 +290,8 @@ test('parseSSEChunks Claude: text deltas become OpenAI deltas; finish reason and
   ].join('');
   const pieces = text.match(/[\s\S]{1,11}/g);
   assert.deepEqual(await collect(parseSSEChunks(streamed(pieces), 'claude')), [
+    // Thinking text (only sent with display "summarized" — an agent with Think on) is reasoning.
+    { choices: [{ delta: { reasoning_content: 'hmm' } }] },
     { choices: [{ delta: { content: 'Hi ' } }] },
     { choices: [{ delta: { content: 'there' } }] },
     { choices: [{ delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 120, completion_tokens: 7, total_tokens: 127 } },

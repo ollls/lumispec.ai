@@ -56,7 +56,8 @@ class ModelClient {                       // abstract
   contextLimit({ slotId })                // → window in tokens
   async toolFormat({ refresh })           // → 'json' | 'xml'
   async seesImages()                      // → boolean
-  canThink()                              // → can a request switch its reasoning on/off (llama: template reads enable_thinking; Claude: false for now). Added for Agents, 2026-12-09
+  canThink()                              // → can a request switch its reasoning on/off (llama: template reads enable_thinking; Claude: per-model table in claude.js — Sonnet 5.5, Haiku 5.5). Added for Agents, 2026-12-09
+  alwaysThinks()                          // → thinks whatever is asked (Claude Opus 5.5, Fable 5.x, Mythos 5.x); the editor shows Think on and fixed. 2026-12-10
   configured()                            // → boolean (keys / URL present)
   async ping()                            // → boolean (reachable now)
   promptRules()                           // → extra Tool rules lines for this type ('' for most)

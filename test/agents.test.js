@@ -144,7 +144,7 @@ test('modelOptions: main first, then every backend with its label, configured st
   });
   assert.deepEqual(opts.map(o => o.id), ['main', 'llama', 'claude']);
   assert.match(opts[0].label, /now llama\.cpp/);
-  assert.deepEqual(opts[2], { id: 'claude', label: 'Claude', model: 'claude-x', configured: false, dataRecipient: 'Anthropic', canThink: false });
+  assert.deepEqual(opts[2], { id: 'claude', label: 'Claude', model: 'claude-x', configured: false, dataRecipient: 'Anthropic', canThink: false, alwaysThinks: false });
 });
 
 test('REST: the whole cycle over HTTP', async () => {

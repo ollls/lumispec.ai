@@ -162,6 +162,7 @@
   /** The Think checkbox for the chosen model: can it be ticked, and the note under it. */
   function thinkState(model, think) {
     if (!model) return { can: false, note: 'Pick a model first.' };
+    if (model.alwaysThinks) return { can: false, always: true, note: `${model.id === 'main' ? 'The chat\'s current model' : model.label}${model.model ? ` (${model.model})` : ''} always thinks: its thinking cannot be switched off, so this box has no effect. Slower and more output tokens than a model with Think off.` };
     if (model.canThink) return { can: true, note: think ? 'The model reasons before each step: slower, better at planning several calls.' : 'No reasoning: faster; fine for fetching, extracting and reformatting.' };
     const who = model.id === 'main' ? 'The chat\'s current model' : model.label;
     return { can: false, note: `${who} cannot have its thinking switched${model.model ? ` (${model.model})` : ''}, so this has no effect${think ? ' — it is stored as on and applies when the model can' : ''}.` };
@@ -526,7 +527,7 @@
       <label class="ap-check"><input type="checkbox" data-field="tellLimits" ${f.tellLimits ? 'checked' : ''}> Tell the agent its limits</label>
       <div class="ap-hint">On: the app adds both limits to the agent's prompt, so it can fit its answer and plan its tool calls. Off: the limits are still enforced, the agent just isn't told.</div>
       ${fieldNotes('tellLimits')}
-      ${(() => { const t = thinkState(chosen, f.think); return `<label class="ap-check" style="${t.can ? '' : 'opacity:.55;cursor:default'}"><input type="checkbox" data-field="think" ${f.think ? 'checked' : ''} ${t.can || f.think ? '' : 'disabled'}> Think — let the model reason before it answers</label><div class="ap-hint" data-think-note>${esc(t.note)}</div>`; })()}
+      ${(() => { const t = thinkState(chosen, f.think); return `<label class="ap-check" style="${t.can ? '' : 'opacity:.55;cursor:default'}"><input type="checkbox" data-field="think" ${f.think || t.always ? 'checked' : ''} ${t.can || (f.think && !t.always) ? '' : 'disabled'}> Think — let the model reason before it answers</label><div class="ap-hint" data-think-note>${esc(t.note)}</div>`; })()}
       ${fieldNotes('think')}
       <label class="ap-l">Tools <span class="ap-count" data-count="tools"></span></label>
       <div class="ap-hint">None = an agent that only writes (it can still run on another model). "Open access" tools can run anything your account can.</div>

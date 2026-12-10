@@ -8,6 +8,7 @@ import { toolFormat, toolFormatInfo, noteProps } from './helpers/selectedModel.j
 import {
   clientFor, _resetClientsForTests, backendOptions, selectBackend, ModelClient, LlamaClient, ClaudeClient, estimateTokens, promptText, networkFailure,
 } from '../src/services/models/index.js';
+import { thinkingParam } from '../src/services/models/claude.js';
 
 const saved = {
   fetch: globalThis.fetch, backend: config.llm.backend, model: config.claude.model,
@@ -253,5 +254,46 @@ test('canThink(): a llama template that reads enable_thinking can switch it; the
   c.noteProps({ chat_template: '{{ messages }}' });
   assert.equal(c.canThink(), false, 'a template that ignores it');
   assert.equal(new ModelClient().canThink(), false);
-  assert.equal(new ClaudeClient({ model: 'm' }).canThink(), false, 'no thinking support in the Claude client yet');
+  assert.equal(new ModelClient().alwaysThinks(), false);
+  assert.equal(new ClaudeClient({ model: 'm' }).canThink(), false, 'a Claude model missing from the table');
+});
+
+test('Claude thinking: switched per model; the setting each model accepts; nothing sent unless asked', async () => {
+  const want = {
+    'claude-sonnet-5-5': { can: true, always: false, off: { type: 'between_tools' } },
+    'claude-haiku-5-5': { can: true, always: false, off: { type: 'disabled' } },
+    'claude-opus-5-5': { can: false, always: true, off: undefined },
+    'claude-fable-5-2': { can: false, always: true, off: undefined },
+    'claude-sonnet-4-6': { can: false, always: false, off: undefined },
+  };
+  for (const [model, w] of Object.entries(want)) {
+    const c = new ClaudeClient({ model });
+    assert.equal(c.canThink(), w.can, model);
+    assert.equal(c.alwaysThinks(), w.always, model);
+    assert.deepEqual(thinkingParam(model, false), w.off, model);
+    assert.deepEqual(thinkingParam(model, true), w.can || w.always ? { type: 'adaptive', display: 'summarized' } : undefined, model);
+    assert.equal(thinkingParam(model, undefined), undefined, `${model}: chat and pipeline send nothing`);
+  }
+  config.claude.apiKey = 'k';
+  const bodies = [];
+  globalThis.fetch = async (_url, init) => { bodies.push(JSON.parse(init.body)); return new Response('', { status: 200 }); };
+  const c = new ClaudeClient({ model: 'claude-sonnet-5-5' });
+  await c.request([{ role: 'user', content: 'x' }], { thinking: false });
+  assert.deepEqual(bodies.at(-1).thinking, { type: 'between_tools' });
+  await c.request([{ role: 'user', content: 'x' }], {});
+  assert.equal('thinking' in bodies.at(-1), false);
+  await c.complete([{ role: 'user', content: 'x' }]).catch(() => {});
+  assert.equal('thinking' in bodies.at(-1), false, 'complete() never sends it');
+});
+
+test('Claude stream: summarized thinking arrives as reasoning_content, text as content', async () => {
+  const ev = (type, data) => `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
+  const sse = ev('message_start', { message: { usage: { input_tokens: 9 } } })
+    + ev('content_block_delta', { delta: { type: 'thinking_delta', thinking: 'Plan: fetch.' } })
+    + ev('content_block_delta', { delta: { type: 'thinking_delta', thinking: '' } })
+    + ev('content_block_delta', { delta: { type: 'text_delta', text: 'Done.' } })
+    + ev('message_delta', { delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 4 } })
+    + ev('message_stop', {});
+  const out = await collect(new ClaudeClient({ model: 'claude-sonnet-5-5' }).chunks(new Response(sse)));
+  assert.deepEqual(out.map(c => c.choices[0].delta), [{ reasoning_content: 'Plan: fetch.' }, { content: 'Done.' }, {}]);
 });

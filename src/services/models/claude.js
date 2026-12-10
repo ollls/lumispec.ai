@@ -20,6 +20,33 @@ export function describeClaudeFetchError(err) {
 const FINISH_REASONS = { end_turn: 'stop', stop_sequence: 'stop', max_tokens: 'length', refusal: 'content_filter' };
 export const finishReasonOf = (stopReason) => FINISH_REASONS[stopReason] ?? stopReason ?? null;
 
+/**
+ * How each current model's thinking is switched (Anthropic API reference, 2026-12). The wrong
+ * setting is a 400, not a fallback, so a model missing here gets no setting at all — its default,
+ * as before — and the editor says it cannot be switched.
+ * - Sonnet 5.5: off is {type: "between_tools"} ("disabled" is refused; no other field allowed with it).
+ * - Haiku 5.5: off is {type: "disabled"} (accepted at effort high or below; the default is medium).
+ * - Opus 5.5, Fable 5.x, Mythos 5.x: cannot be switched off ("disabled" is refused); `always`.
+ * On is {type: "adaptive", display: "summarized"} everywhere here: adaptive is these models'
+ * default, and "summarized" returns the thinking's text (the default "omitted" returns none).
+ */
+const THINKING = [
+  { re: /^claude-sonnet-5-5\b/, off: { type: 'between_tools' } },
+  { re: /^claude-haiku-5-5\b/, off: { type: 'disabled' } },
+  { re: /^claude-(?:opus-5-5|fable-5|mythos-5)\b/, always: true },
+];
+const THINKING_ON = { type: 'adaptive', display: 'summarized' };
+export const thinkingRule = (model) => THINKING.find(r => r.re.test(String(model || ''))) || null;
+
+/** The request's `thinking` field for an agent's Think choice, or undefined (send nothing). Pure. */
+export function thinkingParam(model, thinking) {
+  if (thinking == null) return undefined;            // chat, pipeline: the model's own default
+  const rule = thinkingRule(model);
+  if (!rule) return undefined;
+  if (thinking) return { ...THINKING_ON };
+  return rule.off ? { ...rule.off } : undefined;     // `always`: off cannot be asked for
+}
+
 export class ClaudeClient extends ModelClient {
   constructor({ model }) {
     super();
@@ -35,7 +62,7 @@ export class ClaudeClient extends ModelClient {
   get maxCompletionTokensSetting() { return 'CLAUDE_MAX_TOKENS'; }
 
   /** The request body shared by stream and complete: system split out, roles merged, images converted. */
-  body(messages, { maxTokens, stream }) {
+  body(messages, { maxTokens, stream, thinking }) {
     const { system, messages: msgs } = extractSystemMessage(messages);
     const body = {
       model: this.model,
@@ -44,6 +71,8 @@ export class ClaudeClient extends ModelClient {
       messages: convertVision(mergeConsecutiveRoles(msgs)),
     };
     if (system) body.system = system;
+    const t = thinkingParam(this.model, thinking);
+    if (t) body.thinking = t;
     return body;
   }
 
@@ -66,9 +95,13 @@ export class ClaudeClient extends ModelClient {
   }
 
   // slotId is llama's; Claude has no slots.
-  async request(messages, { signal } = {}) {
-    return this.post(this.body(messages, { maxTokens: config.claude.maxTokens, stream: true }), signal);
+  async request(messages, { signal, thinking } = {}) {
+    return this.post(this.body(messages, { maxTokens: config.claude.maxTokens, stream: true, thinking }), signal);
   }
+
+  /** Switchable both ways on the models THINKING gives an "off" for. */
+  canThink() { return !!thinkingRule(this.model)?.off; }
+  alwaysThinks() { return !!thinkingRule(this.model)?.always; }
 
   async *chunks(response) {
     yield* parseClaudeSSE(response);
@@ -228,6 +261,10 @@ function* claudeEvent(part, state) {
     const delta = parsed.delta;
     if (delta?.type === 'text_delta' && delta.text) {
       yield { choices: [{ delta: { content: delta.text } }] };
+    } else if (delta?.type === 'thinking_delta' && delta.thinking) {
+      // Text only with display "summarized" (asked by an agent with Think on) and Sonnet 5.5's
+      // between-tools notes; the default "omitted" sends none, so chat turns are unchanged.
+      yield { choices: [{ delta: { reasoning_content: delta.thinking } }] };
     }
   } else if (eventType === 'message_delta') {
     const outputTokens = parsed.usage?.output_tokens || 0;
