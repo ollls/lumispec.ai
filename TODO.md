@@ -152,3 +152,40 @@ longer "sees only its task" — that stays a per-agent choice, stated in the edi
       read what is already in the tool `context`, or add a read-only accessor).
 - [ ] Tell the chat in the `## Agents` section how to attach, and record attachments in the run
       record (which reference, how many characters) so the Runs tab shows what the agent was given.
+
+## Agents: let the chat show an agent's answer as it is
+
+Added 2026-12-10 (`dev2`, Agents — see `AGENTS.MD`).
+
+**Problem.** An agent's answer reaches the user only through the chat's final answer, so the chat
+generates it again. Measured on 2026-12-10, 3 slots, local Qwen: CNN HEADLINES and BBC HEADLINES ran
+in parallel in 25 s and returned ~1,400 tokens of headlines; the chat's final answer was 3,461
+tokens and took 50 s — the two lists copied plus ~2,000 tokens of its own formatting and comment.
+Copying can also reword, drop or merge lines.
+
+This is right when the chat really works with the text (compares sources, finds duplicates,
+answers a question from it); it is waste when the user asked for the agent's output itself.
+
+**Option 1 — one sentence per agent (no code).** The chat reads only an agent's routing line
+(`What it does` / `Use it when` / `Not for`), never its prompt, so the sentence goes in
+`What it does`, and it must name the condition — a bare "show it as it is" risks a small model
+pasting both lists and skipping the requested comparison, or doing both:
+
+> When the user asked only for the headlines, show its list as it is, without rewording or
+> commentary; when they asked for more (compare, find duplicates, summarize), work from the list
+> instead.
+
+Saves the chat's extras (~2,000 tokens in the test), not the copying (~1,400 tokens, ~20 s); a
+request the model may not follow. Costs ~30 tokens per agent in every chat's `## Agents` block.
+
+**Option 2 — the app shows the answer.** The `agent` tool result carries the answer for the page;
+the bubble shows it open, the chat is told the user already sees it and writes a line or two
+around it. Removes the copying entirely.
+
+- [ ] A per-agent choice ("show its answer to the user as it is"): for agents whose answer is only
+      material for the chat, showing it is noise.
+- [ ] Store the shown text with the reply, so printing, Obsidian export and later turns ("tell me
+      more about headline 7") still have it — tool results are not replayed in history.
+- [ ] Say in the `## Agents` block, for those agents only, that the user already sees the answer;
+      the chat still works from it when the request asks for more than the list.
+- [ ] Decide together with the reference entry above: both are about not re-typing an agent's text.
