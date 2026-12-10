@@ -89,3 +89,18 @@ test('the Think checkbox: tickable only for a model that can think; the note say
   assert.match(claude.note, /^Claude cannot have its thinking switched \(claude-opus-5-5\), so this has no effect\.$/);
   assert.match(H.thinkState({ id: 'main', canThink: false }, true).note, /^The chat's current model .* stored as on/);
 });
+
+test('the picker: off-plugin groups fold away unless the agent already uses one of their tools', () => {
+  const groups = H.toolGroups([
+    { name: 'web_fetch', plugin: 'Browser Search', available: true },
+    { name: 'mail', plugin: 'Mail', available: false },
+    { name: 'memory', plugin: 'Memories', available: false },
+  ]);
+  const a = H.splitGroups(groups, []);
+  assert.deepEqual(plain(a.shown.map(g => g.plugin)), ['Browser Search']);
+  assert.deepEqual(plain(a.folded.map(g => g.plugin)), ['Mail', 'Memories']);
+  const b = H.splitGroups(groups, ['mail']);
+  assert.deepEqual(plain(b.shown.map(g => g.plugin)), ['Browser Search', 'Mail'], 'a chosen tool stays in view');
+  assert.equal(H.firstSentence('Fetch a web page. Give a "url" or a "tab".'), 'Fetch a web page.');
+  assert.equal(H.firstSentence('Version 1.2 of x'), 'Version 1.2 of x', 'a dot inside a word is not a sentence end');
+});

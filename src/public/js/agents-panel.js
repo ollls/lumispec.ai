@@ -71,6 +71,22 @@
     return { can: false, note: `${who} cannot have its thinking switched${model.model ? ` (${model.model})` : ''}, so this has no effect${think ? ' — it is stored as on and applies when the model can' : ''}.` };
   }
 
+  /**
+   * The picker's groups: those with a usable tool, or with a tool this agent already has, are
+   * shown; groups whose plugin is off fold into one row. Pure.
+   */
+  function splitGroups(groups, selected = []) {
+    const shown = [], folded = [];
+    for (const g of groups) (g.tools.some(t => t.available || selected.includes(t.name)) ? shown : folded).push(g);
+    return { shown, folded };
+  }
+
+  /** A tool's description cut to its first sentence, for the one-line row (the tooltip has it all). */
+  function firstSentence(text = '') {
+    const m = String(text).match(/^.*?[.!?](?=\s|$)/);
+    return (m ? m[0] : String(text)).trim();
+  }
+
   /** The server's 400 errors → { field: [messages] }. */
   function errorsByField(errors = []) {
     const out = {};
@@ -120,7 +136,7 @@
     return r.status === 'running' ? '⏳' : r.status === 'done' ? '✓' : r.status === 'stopped' ? '■' : '⚠';
   }
 
-  const helpers = { thinkState, formFromAgent, payloadFromForm, sameForm, toolGroups, errorsByField, offerState, runRows, runIcon, secs, FIELDS, OPEN_ACCESS };
+  const helpers = { splitGroups, firstSentence, thinkState, formFromAgent, payloadFromForm, sameForm, toolGroups, errorsByField, offerState, runRows, runIcon, secs, FIELDS, OPEN_ACCESS };
   if (typeof window !== 'undefined') window.AgentsPanel = helpers;
   if (typeof document === 'undefined' || (typeof window !== 'undefined' && window.__agentsPanelNoUI)) return;
 
@@ -163,12 +179,16 @@
   #agents-panel .ap-fielderr{color:#f87171;font-size:12px;margin-top:3px}
   #agents-panel .ap-fieldwarn{color:#fbbf24;font-size:12px;margin-top:3px}
   #agents-panel .ap-row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-  #agents-panel .ap-tools{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px;margin-top:4px}
-  #agents-panel .ap-group{border:1px solid #27272a;border-radius:8px;padding:6px 10px}
+  #agents-panel .ap-tools{columns:260px;column-gap:10px;margin-top:4px}
+  #agents-panel .ap-group{border:1px solid #27272a;border-radius:8px;padding:6px 10px;break-inside:avoid;display:inline-block;width:100%;margin-bottom:10px}
+  #agents-panel details.ap-fold>summary{color:#a1a1aa;font-size:12px;padding:4px 0 8px;list-style:none}
+  #agents-panel details.ap-fold>summary::before{content:'▸ ';color:#71717a} #agents-panel details.ap-fold[open]>summary::before{content:'▾ '}
   #agents-panel .ap-group h4{margin:0 0 4px;font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:#71717a;font-weight:600}
-  #agents-panel .ap-tool{display:flex;gap:6px;align-items:flex-start;padding:2px 0;cursor:pointer}
+  #agents-panel .ap-tool{display:flex;gap:6px;align-items:center;padding:2px 0;cursor:pointer;min-width:0}
+  #agents-panel .ap-tool .ap-tline{display:flex;gap:6px;align-items:baseline;min-width:0;white-space:nowrap}
+  #agents-panel .ap-tool .ap-tname{flex-shrink:0}
   #agents-panel .ap-tool.off{opacity:.55}
-  #agents-panel .ap-tool small{color:#71717a;font-size:11px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  #agents-panel .ap-tool small{color:#71717a;font-size:11px;overflow:hidden;text-overflow:ellipsis;min-width:0}
   #agents-panel .ap-tag{font-size:10px;border-radius:4px;padding:0 4px;margin-left:4px}
   #agents-panel .ap-tag.open{background:#422006;color:#fde68a} #agents-panel .ap-tag.offp{background:#27272a;color:#a1a1aa}
   #agents-panel .ap-btn{font-size:12px;color:#c7d2fe;border:1px solid #3f3f46;border-radius:6px;padding:4px 12px;cursor:pointer;background:transparent}
@@ -212,7 +232,7 @@
   };
 
   const st = {
-    tab: 'agents', options: null, agents: [], pluginOn: null,
+    tab: 'agents', options: null, foldOpen: false, agents: [], pluginOn: null,
     selected: null,        // agent id, 'new', or null
     form: null, saved: null, errors: {}, warnings: [], notice: null,
     pending: null,         // { id } — a switch waiting for "discard unsaved changes?"
@@ -343,11 +363,16 @@
     const models = o.models.map(m => `<option value="${esc(m.id)}" ${m.id === f.model ? 'selected' : ''}>${esc(m.label)}${m.model && m.id !== 'main' ? ` — ${esc(m.model)}` : ''}${m.configured === false ? ' (not set up)' : ''}</option>`).join('');
     const chosen = o.models.find(m => m.id === f.model);
     const modelNote = chosen?.dataRecipient ? `<div class="ap-fieldwarn">This agent's task, prompt and tool results are sent to ${esc(chosen.dataRecipient)}.</div>` : '';
-    const groups = toolGroups(o.tools).map(g => `<div class="ap-group"><h4>${esc(g.plugin)}</h4>${g.tools.map(t => `
+    const box = (g) => `<div class="ap-group"><h4>${esc(g.plugin)}</h4>${g.tools.map(t => `
       <label class="ap-tool ${t.available ? '' : 'off'}" title="${esc(t.description)}">
         <input type="checkbox" data-tool="${esc(t.name)}" ${f.tools.includes(t.name) ? 'checked' : ''}>
-        <span>${esc(t.name)}${t.openAccess ? `<span class="ap-tag open" title="${esc(t.openAccess)}">open access</span>` : ''}${t.available ? '' : '<span class="ap-tag offp">plugin off</span>'}<small>${esc(t.description)}</small></span>
-      </label>`).join('')}</div>`).join('');
+        <span class="ap-tline"><span class="ap-tname">${esc(t.name)}${t.openAccess ? `<span class="ap-tag open" title="${esc(t.openAccess)}">open access</span>` : ''}${t.available ? '' : '<span class="ap-tag offp">plugin off</span>'}</span><small>${esc(firstSentence(t.description))}</small></span>
+      </label>`).join('')}</div>`;
+    const { shown, folded } = splitGroups(toolGroups(o.tools), f.tools);
+    const groups = shown.map(box).join('');
+    const fold = folded.length
+      ? `<details class="ap-fold" ${st.foldOpen ? 'open' : ''}><summary>Plugin off: ${esc(folded.map(g => g.plugin).join(', '))} — ${folded.reduce((n, g) => n + g.tools.length, 0)} tools you can pick now and use once the plugin is on</summary><div class="ap-tools">${folded.map(box).join('')}</div></details>`
+      : '';
     const unknown = f.tools.filter(t => !o.tools.some(x => x.name === t));
     const isNew = st.selected === 'new';
     return `
@@ -377,6 +402,7 @@
       ${unknown.length ? `<div class="ap-fielderr">Not a tool any more: ${esc(unknown.join(', '))} — untick it below or it cannot be saved.</div>` : ''}
       ${fieldNotes('tools')}
       <div class="ap-tools">${groups}${unknown.map(t => `<label class="ap-tool"><input type="checkbox" data-tool="${esc(t)}" checked><span>${esc(t)}<span class="ap-tag offp">unknown</span></span></label>`).join('')}</div>
+      ${fold}
       <label class="ap-l">Prompt <span class="ap-count" data-count="prompt" data-max="${L.prompt || 20000}"></span></label>
       <textarea class="ap-prompt" data-field="prompt" placeholder="Its instructions: its role, how to work, what to return.">${esc(f.prompt)}</textarea>
       <div class="ap-hint">The app adds the rest itself: that the answer goes back to the chat, and — when it has tools — the tool-call format and its tools.</div>
@@ -480,6 +506,9 @@
     if (act === 'plugin-on') return pluginOn();
     if (act === 'run') { st.runId = t.dataset.id; await loadRuns(); render(); }
   });
+
+  // The "Plugin off" fold stays as the user left it across re-renders (toggle does not bubble).
+  panel.addEventListener('toggle', (e) => { if (e.target.matches?.('details.ap-fold')) st.foldOpen = e.target.open; }, true);
 
   panel.addEventListener('input', (e) => {
     if (!st.form) return;
