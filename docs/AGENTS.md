@@ -1,0 +1,136 @@
+# Agents
+
+An **agent** is an assistant of your own that the chat can hand one job to: it has its own
+instructions, its own short list of tools and its own model, does the job in a context of its own,
+and gives back only its answer. The chat then uses that answer in its reply.
+
+Typical uses:
+
+- **Keep the chat small.** A "headlines" or "research" agent reads long pages in its own context
+  and returns a 2,000-character list. The chat never carries the pages.
+- **Fewer tools, better focus.** A small local model given only `web_fetch` and one clear job stays
+  on task better than one choosing from thirty tools.
+- **Another model for one job.** A local chat with one agent on Claude for hard questions, or a
+  Claude chat with a free local agent for bulk work.
+- **Work in parallel.** On a llama-server with several slots, two agents asked in one round run at
+  the same time.
+
+Design notes, decisions and measurements: [`AGENTS.MD`](../AGENTS.MD) at the repository root.
+
+---
+
+## Turning it on
+
+1. **Plugins** → **Agents** → switch it on (off by default). While it is off you can still create
+   and edit agents; the chat just cannot call them.
+2. Open the **Agents panel**: the agents icon in the top bar, right after the Llama Dashboard
+   icon.
+
+## Making an agent
+
+Click **New agent**, or start from a **preset**: *Page reader*, *Web researcher*,
+*Extractor / list maker*, *Translator*, *Summarizer*. A preset fills every field; change what you
+like and **Create agent**.
+
+| Field | What it is for |
+|---|---|
+| **Name** | How you and the chat refer to it (≤ 40 characters). |
+| **What it does** | One or two sentences. **The chat reads this** to decide when to call the agent (≤ 500). |
+| **Use it when** / **Not for** | Short lists of request types (≤ 150 each). Also read by the chat; they keep it from calling the agent for the wrong thing. |
+| **Model** | *Main* follows whatever model the chat uses; *llama.cpp* always runs on your local server; *Claude* always runs on Claude (its task, prompt and tool results go to Anthropic). |
+| **Tool rounds** | How many times it may call tools before it must answer (1–20, default 8). |
+| **Answer length** | The most the chat gets back (500–40,000 characters, default 8,000). A longer answer is cut at the last full line, and the chat is told. |
+| **Tell the agent its limits** | On (default): its prompt states the rounds and answer length, so it plans its calls and keeps its answer short enough. Off: the limits still apply, it just is not told. |
+| **Think** | Lets the model reason before it answers: slower, better at planning several calls. Off suits fetching, extracting and reformatting. Greyed out when the model cannot switch it (see below). |
+| **Tools** | Tick what it may use. Tools of plugins that are off are folded away. "Open access" tools (`run_python`, `source_*` commands) can do anything your account can. |
+| **Prompt** | Its own instructions, in three boxes — **Role**, **How to work**, **What to return** — or as **Free text** (switching keeps what you typed). |
+
+**Preview prompt** shows exactly what the agent will read (its prompt plus the app's own sections)
+and the line the chat sees, before you save.
+
+### What the chat sees, and what the agent sees
+
+- **The chat sees one line per agent:** its name, *What it does*, *Use it when*, *Not for*, its
+  tools, and its model if it is not Main. Nothing else — never the agent's prompt. So anything the
+  chat should know about the agent belongs in those fields.
+- **The agent sees only the task the chat writes** (plus the date and time). Not your conversation,
+  not earlier results, not your files. The chat is told to put everything the agent needs into the
+  task. To compare two answers, for example, the chat has to copy both into it.
+
+### Asking for an agent
+
+You do not have to name it: the chat calls an agent when your request fits its description. Naming
+it ("use the CNN HEADLINES agent") always works. Several agents can be called in one round when
+their jobs are independent ("get me the CNN and the BBC headlines").
+
+## Watching and stopping a run
+
+- **While it runs**, the reply shows a live block: the agent, its model, the round, how long it has
+  waited for a free slot, and each tool call with its outcome.
+- **Afterwards**, *Used agent* under the reply lists its rounds and tool calls. The answer itself
+  reaches you through the chat's reply.
+- **Runs tab** in the Agents panel: recent runs, newest first, with a timeline per run — rounds,
+  waits, tokens, speed, each tool call and its result. A dot on the panel icon shows an agent
+  is running.
+- **Approvals** an agent's tools ask for (mail, memories, source writes) appear in the chat as
+  usual, prefixed with the agent's name. Autorun does not skip the ones it never skips.
+- **Stop** ends the agent's run together with the turn.
+- Every finished run is also written to `logs/agent-runs_YYYY-MM-DD.jsonl`.
+
+## Think, per model
+
+| Model | Think box |
+|---|---|
+| Local llama.cpp model whose chat template has a thinking switch (Qwen3.8, Qwen4) | works both ways |
+| Claude Sonnet 5.5, Haiku 5.5 | works both ways |
+| Claude Opus 5.5, Fable, Mythos | shown on and fixed: these models always think |
+| Any other model | greyed out: the model's own default applies |
+
+Measured with a headlines agent on Claude Sonnet 5.5: Think off 12.9 s and 1,304 output tokens,
+Think on 21.6 s and 2,589 — but Think on followed the agent's rules more closely. On the local
+model Think off was the right choice for the same job (18 s against 69 s for the first,
+unpolished version).
+
+## Slots: running agents next to the chat
+
+An agent run on llama-server takes whatever slot is free; the app never names one, and the agent
+plans with the smallest slot window on offer.
+
+- **One slot** (most setups): the agent runs after the chat's request, in the same slot.
+  llama-server keeps the chat's conversation in its prompt cache meanwhile, so the chat continues
+  without reading its prompt again.
+- **Two slots:** the agent gets the second slot; the chat's slot and its cache stay untouched.
+- **Three or more:** several agents run at the same time. Two headline agents asked in one round
+  finished in 25 s instead of about 40, each a little slower than alone.
+
+On some llama.cpp builds `--parallel N` splits `--ctx-size` between the slots (`kv_unified =
+'false'` in the startup log): three slots of a 128K window are 43K each, for the chat too. Check
+the log, and see [Choosing a slot layout](../README.md#-choosing-a-slot-layout-for-llama-server).
+
+## Safeguards
+
+- **No tools ticked, but the prompt says "fetch" or names a site?** The editor warns under Tools as
+  you type, and the list marks the agent amber. It is a warning, not a block: an agent with no
+  tools (a translator, a rewriter) is fine. Such an agent is also told in its prompt that it has
+  no tools, so it never claims to have looked anything up.
+- **An agent whose tool's plugin is off, or whose model is not set up,** is not offered to the
+  chat; the list says why.
+- **Agents cannot call agents.**
+- **Tool-call examples in an agent's prompt** use only its own tools.
+
+## Files
+
+Each agent is a markdown file in `data/agents/<id>.md`: settings in the frontmatter, the prompt as
+the body. You can edit it by hand; the app reads it on each use. A file with a mistake is listed
+with the error and not offered to the chat until it is fixed.
+
+## Good to know
+
+- **The chat writes the agent's answer out again** to show it to you. For a plain list that costs
+  time (50 s for two 25-headline lists in one test). See `TODO.md` for the planned fixes.
+- **The chat copies, it does not refer.** Material the agent needs travels inside the task text.
+  Passing earlier results by reference is planned (`TODO.md`).
+- **An agent with `conversation_read` ticked** can read earlier answers' tool results of the same
+  conversation — a deliberate exception to "sees only its task".
+- Local agents' quality follows the model: a small quantized model may bend a rule (e.g. keep a
+  page label inside a headline) where Claude does not. Tighten *How to work* when you see it.

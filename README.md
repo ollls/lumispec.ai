@@ -37,6 +37,11 @@ launch scripts are under [Choosing & running your model](#-choosing--running-you
 
 ---
 
+## 🤖 v1.8.0 — Agents
+
+- **Agents** *(new plugin, off by default)*. Assistants of your own that the chat hands one job to: each with its own instructions, a short list of tools and its own model (local or Claude). It works in a context of its own and gives back only its answer, so long pages never fill the chat. Make them in the new **Agents panel** (icon after the Llama Dashboard's) from five presets, watch each run live, and look back at every run in the **Runs tab**. Think can be switched per agent where the model allows it. On a llama-server with several slots, agents run next to the chat and next to each other. See [`docs/AGENTS.md`](docs/AGENTS.md).
+- **One model client per backend** underneath: the chat, the pipeline, agents and tools use llama-server and Claude the same way. A Claude answer cut at its token limit now says so. See [`releases/1.8.0.md`](releases/1.8.0.md).
+
 ## 🧩 v1.7.2 — Qwen4 tool calls, AMD / ROCm on the dashboard
 
 - **Qwen4 support.** The app now asks each model for tool calls in the syntax it was trained on, read from llama-server's chat template. Qwen4 (also Qwen3-Coder and Qwen3.5) writes `<function=…>` calls: before this release every one was dropped and a World NEWS refresh fetched nothing; now all eight pages are fetched. Models that use JSON calls, Qwen3.8 included, get the same prompt as before.
@@ -618,8 +623,10 @@ The README is a launchpad. Detailed docs live under [`docs/`](docs/) and are mir
 | [`docs/BOOKS.md`](docs/BOOKS.md) | **Books** — add a folder, file or PDF as a book, open it, chat against it; Book only, sections, limits |
 | [`docs/MEMORY.md`](docs/MEMORY.md) | **Memories** — facts kept across conversations: saving, approval, colors, list size, files |
 | [`docs/MAIL.md`](docs/MAIL.md) | **Mail** — drafts that are never sent, reading, inbox and archive clean-up in approved batches; the app password, what is and is not verified |
+| [`docs/AGENTS.md`](docs/AGENTS.md) | **Agents** — make an agent, what the chat and the agent each see, Think per model, runs, slots, safeguards; design in [`AGENTS.MD`](AGENTS.MD) |
 | [`docs/AMAZON_CART.md`](docs/AMAZON_CART.md) | **Amazon Cart** *(experimental)* — search, product, cart and add in your own Chrome; approvals, pacing, what it cannot do |
-| [`releases/1.7.2.md`](releases/1.7.2.md) | v1.7.2 release notes (latest) — tool calls in each model's own syntax (Qwen4), AMD / ROCm on the Llama Dashboard, long files read in parts, file addresses fetched directly |
+| [`releases/1.8.0.md`](releases/1.8.0.md) | v1.8.0 release notes (latest) — Agents plugin and panel, Think per agent, agents on several slots; model clients for llama-server and Claude |
+| [`releases/1.7.2.md`](releases/1.7.2.md) | v1.7.2 release notes — tool calls in each model's own syntax (Qwen4), AMD / ROCm on the Llama Dashboard, long files read in parts, file addresses fetched directly |
 | [`releases/1.7.1.md`](releases/1.7.1.md) | v1.7.1 release notes — Mail: pictures of a letter shown in the chat; commands that reach the mailbox outside the Mail plugin always ask |
 | [`releases/1.7.0.md`](releases/1.7.0.md) | v1.7.0 release notes — Mail plugin (drafts, reading, inbox and archive clean-up), `llm_status`, llama-server stop guard, process-tree timeouts, hidden `.env` values (extension v0.10.0, reload required) |
 | [`releases/1.6.5.b.md`](releases/1.6.5.b.md) | v1.6.5.b release notes — Amazon Cart: product links, links open in a new tab, thumbnail-sized pictures in tables, a refusal stops waiting searches |
