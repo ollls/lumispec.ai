@@ -373,11 +373,17 @@ export async function runAgent(agentDef, task, opts = {}) {
         if (windDown) { route(round, result, 'end', 'ctx-budget', fixes, calls); finalContent = result.content; ended = 'ctx-budget'; break; }
 
         if (calls.length) {
-          for (const tc of calls) { const s = sigOf(tc); sigCounts[s] = (sigCounts[s] || 0) + 1; }
-          const over = calls.filter(tc => sigCounts[sigOf(tc)] > MAX_SAME_TOOL_REPEATS);
+          // Count what will run: identical calls in one answer run once (capToolCalls collapses
+          // them) and calls past the parallel cap do not run, so neither counts as a repeat.
+          // 2026-12-11: a Claude Coder wrote each of five reads twice (<invoke> and JSON) in one
+          // answer; all ten counted, its one later read of src/cli.js made four and the tool was
+          // switched off in round 1 with nothing written.
+          const { kept, dropped } = capToolCalls(calls, MAX_PARALLEL_TOOLS);
+          for (const tc of kept) { const s = sigOf(tc); sigCounts[s] = (sigCounts[s] || 0) + 1; }
+          const over = kept.filter(tc => sigCounts[sigOf(tc)] > MAX_SAME_TOOL_REPEATS);
           if (over.length) {
             route(round, result, 'force', 'repeat-limit', fixes, calls);
-            const rest = calls.filter(tc => sigCounts[sigOf(tc)] <= MAX_SAME_TOOL_REPEATS);
+            const rest = kept.filter(tc => sigCounts[sigOf(tc)] <= MAX_SAME_TOOL_REPEATS);
             const parts = rest.length ? await runCalls(rest) : [];
             messages.push({ role: 'assistant', content: result.content });
             messages.push({ role: 'user', content: `${parts.length ? parts.join('\n\n') + '\n\n' : ''}Tool "${over[0].name}" was called ${sigCounts[sigOf(over[0])]} times with identical arguments and is now DISABLED. Write your answer NOW from the results you have. Do NOT call any tools.` });
@@ -386,7 +392,6 @@ export async function runAgent(agentDef, task, opts = {}) {
             ended = 'repeat-limit';
             break;
           }
-          const { kept, dropped } = capToolCalls(calls, MAX_PARALLEL_TOOLS);
           route(round, result, 'tools', null, fixes, calls);
           repairRounds = 0;
           const parts = await runCalls(kept);

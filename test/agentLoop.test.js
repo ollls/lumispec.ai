@@ -135,6 +135,16 @@ test('identical calls are cut off after three repeats', async () => {
   assert.equal(r.text, 'Done anyway.');
 });
 
+test('a call written twice in one answer, or past the parallel cap, is no repeat (Claude, 2026-12-11)', async () => {
+  const twice = (path) => call('t', { path }) + '\n' + call('t', { path });
+  const first = ['a', 'b', 'c', 'd', 'e'].map(twice).join('\n');   // 10 calls: 5 distinct, cap 4 → e does not run
+  const model = fakeClient([first, call('t', { path: 'e' }), call('t', { path: 'e' }), 'Done.']);
+  const r = await runAgent({ name: 'a', tools: ['t'] }, 'go', { model, ...base, execute: async () => '{"ok":true}' });
+  assert.equal(r.ended, 'answer');
+  assert.equal(r.toolUses.filter(u => u.args.path === 'e').length, 2);
+  assert.equal(r.toolUses.length, 6);
+});
+
 test('unreadable calls get repair messages, then the agent must answer', async () => {
   const bad = '<tool_call>{not json</tool_call>';
   const model = fakeClient([bad, bad, bad, bad, 'Could not search.']);
