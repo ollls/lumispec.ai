@@ -61,6 +61,7 @@ export function agentLine(a, models = [], all = []) {
   if (a.members?.length) bits.push(`team: ${all.filter(m => a.members.includes(m.id)).map(m => m.name).join(', ')}`);
   bits.push(a.tools.length ? `tools: ${a.tools.join(', ')}` : (a.members?.length ? 'no tools of its own' : 'no tools'));
   if (a.model !== MAIN_MODEL) bits.push(`runs on ${label(a.model)}`);
+  if (a.project) bits.push(`works in ${a.project}`);
   const desc = a.description.replace(/[.\s]+$/, '');
   const when = a.useWhen ? ` Use when: ${a.useWhen}.` : '';
   const not = a.notFor ? ` Not for: ${a.notFor}.` : '';

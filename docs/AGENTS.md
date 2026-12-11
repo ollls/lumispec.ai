@@ -98,8 +98,22 @@ the chat with what the team did. For example *Lead* (on Claude) with *Coder* and
 - Approvals read *Agent "Lead › Coder" asks…*. In the live block and the Runs tab a member's run sits
   under its coordinator's. Stop ends them all.
 - **Main** for a member still means the chat's model, not the coordinator's.
-- Members work in the same project folder. Have the coordinator send members that change the same
-  files one at a time (its prompt already says so).
+- Members work in the app's project folder unless they have one of their own (next section).
+
+### Project folders: agents that change files side by side
+
+**Project folder** on an agent points its source tools and `run_python` at another folder, for that
+agent only — the chat and your other agents stay where they are. **Test command** is what its
+`source_test` runs there (blank = `SOURCE_TEST`). A member with no folder works where its
+coordinator does.
+
+**Make a git worktree for it** (on a saved agent) does it for you: it adds a folder next to the
+project, `<project>-<agent id>`, on a new branch `agent/<agent id>` from the last commit, links
+`node_modules`, and saves the folder on the agent. Two coders with a worktree each can work at the
+same time without seeing each other's half-done edits. When the work is good, merge its branch in
+your project (`git merge agent/coder`); remove the folder with `git worktree remove`. The app never
+merges, pushes or removes anything. Not in the new folder: changes you have not committed, and files
+git ignores (`.env`, `data/`).
 
 ## Watching and stopping a run
 

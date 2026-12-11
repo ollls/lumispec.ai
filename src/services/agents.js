@@ -16,6 +16,8 @@
  *   enabled: true
  *   team: coder, tester          (only on a coordinator: the agents it may hand tasks to, by id)
  *   offeredTo: team              (only when the chat must not call it: its coordinators only)
+ *   project: /home/me/lumi-coder (only when set: its source tools work there instead of SOURCE_DIR)
+ *   testCommand: npm test        (only when set: what its source_test runs there)
  *   app: designer                (only on an app agent: see APP_AGENT_KINDS)
  *   created: 2026-12-09T19:00:00.000Z
  *   updated: 2026-12-09T19:00:00.000Z
@@ -30,8 +32,9 @@
  * (backendOptions()), so a new backend appears here with no change. Synchronous like memory.js;
  * every function takes the root directory so the tests run against a temp directory.
  */
-import { mkdirSync, readdirSync, readFileSync, writeFileSync, renameSync, rmSync, existsSync } from 'fs';
-import { resolve, dirname, join } from 'path';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync, renameSync, rmSync, existsSync, statSync } from 'fs';
+import { resolve, dirname, join, isAbsolute } from 'path';
+import { homedir } from 'os';
 import { fileURLToPath } from 'url';
 import { parseFrontmatter } from './frontmatter.js';
 import { AGENT_DEFAULTS, MAX_AGENT_ROUNDS, MIN_RESULT_CHARS, MAX_RESULT_CHARS, AGENT_TOOL, MAX_TEAM } from './agentLoop.js';
@@ -71,7 +74,16 @@ export const NEW_AGENT_DEFAULTS = Object.freeze({
   enabled: true,
   team: [],
   offeredTo: 'chat',
+  project: '',
+  testCommand: '',
 });
+
+/** `~` and `~/…` expanded; anything else as typed. Pure apart from the home directory. */
+export function expandHome(p) {
+  const s = String(p ?? '').trim();
+  return s === '~' ? homedir() : s.startsWith('~/') ? join(homedir(), s.slice(2)) : s;
+}
+const isDir = (p) => { try { return statSync(p).isDirectory(); } catch { return false; } };
 
 /** Who may call an agent: the chat (and any coordinator that lists it), or its coordinators only. */
 export const OFFERED_TO = Object.freeze(['chat', 'team']);
@@ -139,10 +151,10 @@ export function needsToolsHint(text) {
  * @param env.others  the other agents (unique names, team rules): [{ id, name, team?, app? }]
  * → { agent, errors: [{ field, message }], warnings: [{ field, message }] }
  */
-export function validateAgent(input = {}, { tools = [], models = [], others = [] } = {}) {
+export function validateAgent(input = {}, { tools = [], models = [], others = [], dirExists = isDir } = {}) {
   const errors = [], warnings = [];
   const err = (field, message) => errors.push({ field, message });
-  const warn = (field, message) => warnings.push({ field, message });
+  const warn = (field, message, blocks = false) => warnings.push(blocks ? { field, message, blocks } : { field, message });
 
   const name = oneLine(input.name);
   if (!name) err('name', 'Give the agent a name.');
@@ -220,10 +232,19 @@ export function validateAgent(input = {}, { tools = [], models = [], others = []
     if (leaders.length) err('team', `It is in the team of ${leaders.map(l => `"${l.name}"`).join(', ')}: a team member cannot lead a team of its own (one level only).`);
   }
   const offeredTo = OFFERED_TO.includes(input.offeredTo) ? input.offeredTo : 'chat';
+
+  // Its own project folder: the source tools and run_python work there for this agent only. A
+  // folder that is not there (a worktree not made yet, a drive not mounted) stops it from running.
+  const project = expandHome(oneLine(input.project));
+  if (project && !isAbsolute(project)) err('project', 'Give the full path of the folder (starting with / or ~).');
+  else if (project && !dirExists(project)) warn('project', `The folder ${project} does not exist, so this agent cannot run until it does.`, true);
+  if (project && app) err('project', 'An app agent works in no project folder.');
+  const testCommand = oneLine(input.testCommand);
+  if (testCommand.length > 300) err('testCommand', 'A test command has at most 300 characters.');
   if (app && offeredTo !== 'chat') err('offeredTo', 'An app agent is never offered to anyone.');
 
   return {
-    agent: { name, description, useWhen, notFor, model, tools: toolNames, maxRounds, resultChars, tellLimits, think, enabled, team, offeredTo, prompt, ...(app ? { app } : {}) },
+    agent: { name, description, useWhen, notFor, model, tools: toolNames, maxRounds, resultChars, tellLimits, think, enabled, team, offeredTo, project, testCommand, prompt, ...(app ? { app } : {}) },
     errors,
     warnings,
   };
@@ -243,7 +264,7 @@ resultChars: ${a.resultChars}
 tellLimits: ${a.tellLimits === false ? 'false' : 'true'}
 think: ${a.think ? 'true' : 'false'}
 enabled: ${a.enabled ? 'true' : 'false'}
-${a.team?.length ? `team: ${a.team.join(', ')}\n` : ''}${a.offeredTo === 'team' ? 'offeredTo: team\n' : ''}${a.app ? `app: ${a.app}\n` : ''}created: ${a.created}
+${a.team?.length ? `team: ${a.team.join(', ')}\n` : ''}${a.offeredTo === 'team' ? 'offeredTo: team\n' : ''}${a.project ? `project: ${oneLine(a.project)}\n` : ''}${a.testCommand ? `testCommand: ${oneLine(a.testCommand)}\n` : ''}${a.app ? `app: ${a.app}\n` : ''}created: ${a.created}
 updated: ${a.updated}
 ---
 
@@ -274,6 +295,8 @@ export function parseAgentFile(text, id) {
     enabled: fm.enabled ?? 'true',
     team: parseToolList(fm.team ?? ''),
     offeredTo: fm.offeredTo ?? 'chat',
+    project: fm.project ?? '',
+    testCommand: fm.testCommand ?? '',
     app: fm.app ?? '',
     created: fm.created || null,
     updated: fm.updated || null,
@@ -293,6 +316,8 @@ export function runnableAgent(a) {
     think: a.think === true,
     target: a.model && a.model !== MAIN_MODEL ? { kind: a.model } : undefined,
     team: a.team || [],     // ids / names; the `agent` tool resolves them into team.lines per run
+    project: a.project || '',
+    testCommand: a.testCommand || '',
   };
 }
 
@@ -423,7 +448,7 @@ export function updateAgent(id, changes, env = {}, root = AGENTS_ROOT, now = new
   const all = listAgents(env, root);
   const current = all.find(a => a.id === id);
   if (!current) return { error: `No agent "${id}".`, status: 404 };
-  const fields = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'enabled', 'team', 'offeredTo', 'prompt'];
+  const fields = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'enabled', 'team', 'offeredTo', 'project', 'testCommand', 'prompt'];
   const merged = { id, ...Object.fromEntries(fields.map(f => [f, changes[f] !== undefined ? changes[f] : current[f]])) };
   if (current.app) merged.app = current.app;   // an app agent stays one, whatever the request says
   const v = validateAgent(merged, { ...env, others: all.filter(a => a.id !== id) });

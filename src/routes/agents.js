@@ -13,6 +13,8 @@
  *   GET    /api/agents/:id      one agent in full
  *   PATCH  /api/agents/:id      change any fields
  *   DELETE /api/agents/:id      remove its file; an app agent is written again from its default
+ *   POST   /api/agents/:id/worktree  make (or find) a git worktree of SOURCE_DIR for the agent —
+ *                               <repo>-<id> on branch agent/<id> — and set it as its project folder
  *
  * Invalid input → 400 { error, errors: [{ field, message }] }; a duplicate name is one of those
  * errors. Warnings (a tool whose plugin is off, a backend not configured) never block a save and
@@ -32,6 +34,8 @@ import { normalizeAgent, buildAgentPrompt } from '../services/agentLoop.js';
 import { agentLine, resolveTeam } from '../tools/plugin-agents.js';
 import { clientFor, backendOptions } from '../services/models/index.js';
 import { subscribe as subscribeRuns, listRuns, getRun } from '../services/agentRuns.js';
+import { ensureWorktree } from '../services/worktrees.js';
+import config from '../config.js';
 
 export { modelOptions };
 
@@ -57,6 +61,8 @@ export function createAgentRouter(opts = {}) {
     client = (target) => clientFor(target),
     run = runAgent,
     track = { startRun, recordEvent, finishRun },
+    repo = () => config.sourceDir,
+    worktree = ensureWorktree,
   } = opts;
   const router = Router();
   const env = () => ({ tools: tools(), models: models() });
@@ -173,6 +179,17 @@ export function createAgentRouter(opts = {}) {
     const out = createAgent(req.body || {}, env(), root);
     if (!out.agent) return fail(res, out);
     res.status(201).json(out.agent);
+  });
+
+  router.post('/:id/worktree', async (req, res) => {
+    const agent = getAgent(req.params.id, env(), root);
+    if (!agent) return res.status(404).json({ error: `No agent "${req.params.id}".` });
+    if (agent.app) return res.status(400).json({ error: 'An app agent works in no project folder.' });
+    const wt = await worktree(repo(), agent.id);
+    if (wt.error) return res.status(400).json({ error: wt.error });
+    const out = updateAgent(agent.id, { project: wt.path }, env(), root);
+    if (out.errors || out.error) return fail(res, out);
+    res.json({ ...wt, agent: out.agent });
   });
 
   router.patch('/:id', (req, res) => {

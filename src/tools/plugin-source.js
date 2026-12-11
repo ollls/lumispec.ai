@@ -102,6 +102,15 @@ async function runCiteCheck(diff, newContent, filePath, sourceRoot) {
 // Original SOURCE_DIR from .env — used by source_project to reset
 const originalSourceDir = config.sourceDir;
 
+/**
+ * The folder the source tools act in for this call: an agent's own project folder
+ * (`context.projectDir`, set by services/agentLoop.js from the agent's `project` field) or the
+ * app's SOURCE_DIR. Per call, nothing global changes — two agents in two folders run side by side
+ * and the chat keeps its own. Same for the test command (`context.testCommand` / SOURCE_TEST).
+ */
+export const projectRoot = (context) => context?.projectDir || config.sourceDir;
+export const testCommandOf = (context) => context?.testCommand || config.sourceTest;
+
 // ── source_edit helpers ────────────────────────────────
 const fileEditLocks = new Map();
 
@@ -169,6 +178,8 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         path: 'string (optional, absolute path for switch action)',
       },
       execute: async ({ action, path: targetPath }, context) => {
+        // An agent's folder is set on the agent; switching would move the chat and every other agent.
+        if (context?.agent) return { error: `Agent "${context.agent}" cannot switch projects: its folder is ${projectRoot(context)}. Set another one on the agent in the Agents panel.` };
         if (!context?.confirmFn) return { error: 'No confirmation channel available' };
 
         switch (action) {
@@ -239,7 +250,7 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         pattern: 'string (optional, regex for grep)',
         glob: 'string (optional, file glob for grep: "*.js" matches names, "src/**/*.js" matches paths)',
       },
-      execute: async ({ action, path: filePath, pattern, glob: fileGlob, offset, limit, startLine, endLine }) => {
+      execute: async ({ action, path: filePath, pattern, glob: fileGlob, offset, limit, startLine, endLine }, context) => {
         // The names the model reaches for when it has not read the description (2026-11-30)
         if (offset == null && startLine != null) offset = startLine;
         if (limit == null && endLine != null && Number(endLine) >= (Number(offset) || 1)) limit = Number(endLine) - (Number(offset) || 1) + 1;
@@ -247,8 +258,8 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         if (!action && pattern) action = 'grep';
         if (!action) action = 'tree';
 
-        if (!config.sourceDir) return { error: 'SOURCE_DIR not configured in .env' };
-        const sourceRoot = resolve(config.sourceDir);
+        if (!projectRoot(context)) return { error: 'SOURCE_DIR not configured in .env' };
+        const sourceRoot = resolve(projectRoot(context));
 
         switch (action) {
           case 'tree': {
@@ -382,7 +393,7 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         path: 'string (optional, relative file path)',
       },
       execute: async ({ name, path: filePath }, context) => {
-        if (!config.sourceDir) return { error: 'SOURCE_DIR not configured in .env' };
+        if (!projectRoot(context)) return { error: 'SOURCE_DIR not configured in .env' };
         if (!name?.trim()) {
           const all = listTemplates();
           if (!all.length) return { error: 'No templates saved' };
@@ -398,7 +409,7 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         const safeName = tpl.name.replace(/[^a-zA-Z0-9_-]/g, '_');
         if (!filePath?.trim()) filePath = `${safeName}.html`;
 
-        const sourceRoot = resolve(config.sourceDir);
+        const sourceRoot = resolve(projectRoot(context));
         const full = resolve(sourceRoot, filePath);
         if (!full.startsWith(sourceRoot)) return { error: 'Path escapes source directory' };
 
@@ -440,14 +451,14 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         content: 'string (file content)',
       },
       execute: async ({ path: filePath, content }, context) => {
-        if (!config.sourceDir) return { error: 'SOURCE_DIR not configured in .env' };
+        if (!projectRoot(context)) return { error: 'SOURCE_DIR not configured in .env' };
         if (!filePath?.trim()) return { error: 'path is required' };
         if (content == null) return { error: 'content is required' };
         if (!context?.confirmFn) return { error: 'No confirmation channel available' };
 
         const { resolve: resolvePath, dirname } = await import('path');
         const { mkdir: mkdirFn, writeFile: fsWriteFile } = await import('fs/promises');
-        const sourceRoot = resolvePath(config.sourceDir);
+        const sourceRoot = resolvePath(projectRoot(context));
         const full = resolvePath(sourceRoot, filePath);
         if (!full.startsWith(sourceRoot)) return { error: 'Path escapes source directory' };
 
@@ -497,12 +508,12 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         new_string: 'string (replacement text)',
       },
       execute: async ({ path: filePath, old_string: oldStr, new_string: newStr }, context) => {
-        if (!config.sourceDir) return { error: 'SOURCE_DIR not configured in .env' };
+        if (!projectRoot(context)) return { error: 'SOURCE_DIR not configured in .env' };
         if (!filePath?.trim()) return { error: 'path is required' };
         if (newStr == null) return { error: 'new_string is required' };
         if (!context?.confirmFn) return { error: 'No confirmation channel available' };
 
-        const sourceRoot = resolve(config.sourceDir);
+        const sourceRoot = resolve(projectRoot(context));
         const full = resolve(sourceRoot, filePath);
         if (!full.startsWith(sourceRoot)) return { error: 'Path escapes source directory' };
 
@@ -632,11 +643,11 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         path: 'string (relative file path)',
       },
       execute: async ({ path: filePath }, context) => {
-        if (!config.sourceDir) return { error: 'SOURCE_DIR not configured in .env' };
+        if (!projectRoot(context)) return { error: 'SOURCE_DIR not configured in .env' };
         if (!filePath?.trim()) return { error: 'path is required' };
         if (!context?.confirmFn) return { error: 'No confirmation channel available' };
 
-        const sourceRoot = resolve(config.sourceDir);
+        const sourceRoot = resolve(projectRoot(context));
         const full = resolve(sourceRoot, filePath);
         if (!full.startsWith(sourceRoot)) return { error: 'Path escapes source directory' };
 
@@ -680,11 +691,11 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         command: 'string (git subcommand + args, without "git" prefix)',
       },
       execute: async ({ command }, context) => {
-        if (!config.sourceDir) return { error: 'SOURCE_DIR not configured in .env' };
+        if (!projectRoot(context)) return { error: 'SOURCE_DIR not configured in .env' };
         if (!command?.trim()) return { error: 'command is required — use {"command": "status"} not {"action": "status"}' };
         if (!context?.confirmFn) return { error: 'No confirmation channel available' };
 
-        const sourceRoot = resolve(config.sourceDir);
+        const sourceRoot = resolve(projectRoot(context));
         const parts = command.trim().split(/\s+/);
         const sub = parts[0];
         const fullCmd = command.trim();
@@ -749,7 +760,7 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         command: 'string (shell command to run in the source project directory)',
       },
       execute: async ({ command }, context) => {
-        if (!config.sourceDir) return { error: 'SOURCE_DIR not configured in .env' };
+        if (!projectRoot(context)) return { error: 'SOURCE_DIR not configured in .env' };
         if (!command?.trim()) return { error: 'command is required' };
         // A `pip install` that cannot reach run_python's interpreter (venv without pip → system pip)
         // is answered with the right command instead of modifying the system Python (2026-11-07).
@@ -758,7 +769,7 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         if (redirect) return redirect;
         if (!context?.confirmFn) return { error: 'No confirmation channel available' };
 
-        const sourceRoot = resolve(config.sourceDir);
+        const sourceRoot = resolve(projectRoot(context));
         // Stopping llama-server ends the turn that asked for it: always the user's call, Autorun or not
         const stop = await findLlamaStop(command, { cwd: sourceRoot });
         const mailbox = stop ? null : await findMailboxAccess(command, { cwd: sourceRoot });
@@ -794,16 +805,16 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         + 'Call this after making code changes with source_edit or source_write to catch errors early. '
         + 'If tests fail, review the output, fix the issue with source_edit, and run source_test again.',
       parameters: {},
-      execute: async () => {
-        if (!config.sourceDir) return { error: 'SOURCE_DIR not configured in .env' };
-        if (!config.sourceTest) return { error: 'SOURCE_TEST not configured in .env — set it to your project\'s test command (e.g. "npm test", "pytest -x", "cargo test", "go test ./...")' };
+      execute: async (_args, context) => {
+        if (!projectRoot(context)) return { error: 'SOURCE_DIR not configured in .env' };
+        if (!testCommandOf(context)) return { error: 'SOURCE_TEST not configured in .env — set it to your project\'s test command (e.g. "npm test", "pytest -x", "cargo test", "go test ./...")' };
 
-        const sourceRoot = resolve(config.sourceDir);
-        const { exitCode, stdout, stderr, timedOut } = await runShell(config.sourceTest, {
+        const sourceRoot = resolve(projectRoot(context));
+        const { exitCode, stdout, stderr, timedOut } = await runShell(testCommandOf(context), {
           cwd: sourceRoot, env: toolEnv(getPythonEnv(config.python.venvPath)), timeoutMs: config.toolTimeoutSec * 1000,
         });
         return {
-          command: config.sourceTest,
+          command: testCommandOf(context),
           exitCode,
           passed: exitCode === 0,
           stdout: tagLineCount(stdout, 8000),

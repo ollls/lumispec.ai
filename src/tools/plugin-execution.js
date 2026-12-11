@@ -61,7 +61,7 @@ export default {
         // Fix double-escaping: LLM sometimes produces a backslash + real newline
         code = fixEscapedNewlines(code);
 
-        const projectDir = resolve(config.sourceDir || process.env.HOME);
+        const projectDir = resolve(context?.projectDir || config.sourceDir || process.env.HOME);   // an agent's own folder first
         const tmpFile = join(projectDir, '.tmp_script.py');
         await writeFile(tmpFile, code, 'utf-8');
 

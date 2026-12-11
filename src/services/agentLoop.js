@@ -77,6 +77,8 @@ export function normalizeAgent(agent = {}) {
     think: agent.think === true,
     // A coordinator's team as resolved for this run: the members' lines (who it may call) and its
     // call budget. null = not a coordinator.
+    project: String(agent.project || '').trim(),
+    testCommand: String(agent.testCommand || '').trim(),
     team: agent.team?.lines ? { lines: String(agent.team.lines), maxCalls: clampInt(agent.team.maxCalls, 1, 50, MAX_TEAM_CALLS) } : null,
   };
 }
@@ -93,6 +95,13 @@ You lead a team of agents. Hand one of them a task with the "agent" tool: {"name
 - You have ${team.maxCalls} team call${team.maxCalls === 1 ? '' : 's'} in this run. Do the simple parts yourself.
 - Your final answer reports what the team did: who did what, what was checked, what is still open.
 ${team.lines}`;
+}
+
+/** Where its file tools work, when the agent has a folder of its own. Pure. */
+export function projectSection(agent) {
+  if (!agent.project) return '';
+  return `\n\n## Your project folder
+Your source tools and run_python work in ${agent.project}${agent.testCommand ? `; source_test runs \`${agent.testCommand}\` there` : ''}. Paths you give them are relative to that folder. Other agents may work in other folders: name files by their path in yours.`;
 }
 
 /** The tool line a coordinator sees for its team, and the parameters its examples are built from. */
@@ -138,7 +147,7 @@ export function buildAgentPrompt(agent, { fmt = 'json', model, describe = descri
   const role = `\n\n## Where your answer goes
 You were called by another assistant to do one task. Your final answer goes back to it, not to the user, and it is all that assistant will see of your work: make it complete and self-contained — facts, figures, names, sources — with no questions back and no offers of further help.`;
   const limits = (tools) => (agent.tellLimits ? limitsSection(agent, { tools }) : '');
-  const team = teamSection(agent.team);
+  const team = teamSection(agent.team) + projectSection(agent);
   if (!agent.tools.length && !agent.team) return { prompt: own + role + limits(false) + NO_TOOLS_LINE, missing: [] };
   const { lines, missing, tools: defs } = agent.team ? describeWithTeam(agent, describe) : describe(agent.tools);
   if (!lines) return { prompt: own + role + limits(false) + `\n\nYou have no tools available right now; answer from what you know and say so.`, missing };
@@ -250,6 +259,9 @@ export async function runAgent(agentDef, task, opts = {}) {
     agentPath: context.agentPath || [agent.name],
     rootConfirmFn: context.rootConfirmFn || context.confirmFn,
     team: agent.team ? context.team : undefined,
+    // Its own folder, else the caller's (a member without one works where its coordinator does).
+    projectDir: agent.project || context.projectDir || undefined,
+    testCommand: agent.project ? (agent.testCommand || undefined) : (agent.testCommand || context.testCommand || undefined),
     chatModel: context.chatModel,   // what "main" means for a team member: the chat's model
   };
 

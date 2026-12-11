@@ -11,7 +11,7 @@
   'use strict';
 
   // ── Pure helpers ────────────────────────────────────
-  const FIELDS = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'enabled', 'team', 'offeredTo', 'prompt'];
+  const FIELDS = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'enabled', 'team', 'offeredTo', 'project', 'testCommand', 'prompt'];
   // Tools that can do anything the user's account can: marked in the picker.
   const OPEN_ACCESS = { run_python: 'runs any Python code', source_run: 'runs any shell command', source_write: 'writes files', source_edit: 'edits files', source_delete: 'deletes files', source_git: 'runs git' };
 
@@ -103,6 +103,8 @@
       enabled: a.enabled ?? defaults.enabled ?? true,
       team: [...(a.team ?? [])],                       // ids of the agents it may hand tasks to
       offeredTo: a.offeredTo === 'team' ? 'team' : 'chat',
+      project: a.project ?? '',
+      testCommand: a.testCommand ?? '',
       // The form when the prompt is made of its sections (or empty); free text otherwise.
       promptMode: parts ? 'form' : 'free',
       role: parts?.role ?? '', how: parts?.how ?? '', ret: parts?.ret ?? '',
@@ -135,7 +137,8 @@
       name: String(f.name).trim(), description: String(f.description).trim(),
       useWhen: String(f.useWhen ?? '').trim(), notFor: String(f.notFor ?? '').trim(), model: f.model,
       tools: [...f.tools], maxRounds: num(f.maxRounds), resultChars: num(f.resultChars), tellLimits: !!f.tellLimits, think: !!f.think,
-      enabled: !!f.enabled, team: [...(f.team || [])], offeredTo: f.offeredTo === 'team' ? 'team' : 'chat', prompt: promptOf(f),
+      enabled: !!f.enabled, team: [...(f.team || [])], offeredTo: f.offeredTo === 'team' ? 'team' : 'chat',
+      project: String(f.project ?? '').trim(), testCommand: String(f.testCommand ?? '').trim(), prompt: promptOf(f),
     };
   }
 
@@ -349,6 +352,18 @@
           R('chat', !team, team ? 'Not listed for the chat: only coordinators that have it in their team call it.' : 'Listed for the chat, and for any coordinator that has it in its team.'),
         ];
       }
+      case 'project': {
+        const has = !!String(f.project || '').trim();
+        return [
+          R('chat', has, has ? 'Shown to the chat as "works in …".' : 'Nothing shown: it works in the app\'s project folder.'),
+          R('agent', has, has ? 'Its prompt gets a "Your project folder" section.' : 'No folder section in its prompt.'),
+          R('run', true, has ? 'Its source tools and run_python work in this folder only.' : 'Its source tools work in the app\'s project folder (or its coordinator\'s).'),
+        ];
+      }
+      case 'testCommand': return [
+        R('agent', !!String(f.testCommand || '').trim() && !!String(f.project || '').trim(), 'Named in the "Your project folder" section.'),
+        R('run', true, 'What source_test runs for this agent. Blank = the app\'s SOURCE_TEST.'),
+      ];
       case 'enabled': return [
         R('chat', f.enabled !== false && f.offeredTo !== 'team', f.enabled === false ? 'Not listed for the chat.' : f.offeredTo === 'team' ? 'Kept for its coordinators (see Offered to).' : 'Listed for the chat, unless it has errors or a tool or model problem.'),
         R('run', true, 'When off, it cannot be called, even by name.'),
@@ -748,6 +763,7 @@
       <div class="ap-fieldwarn" data-notools>${esc(noToolsWarning(f) || '')}</div>
       <div class="ap-tools">${groups}${unknown.map(t => `<label class="ap-tool"><input type="checkbox" data-tool="${esc(t)}" checked><span>${esc(t)}<span class="ap-tag offp">unknown</span></span></label>`).join('')}</div>
       ${fold}
+      ${st.app ? '' : projectBox(f)}
       ${st.app ? '' : teamBox(f)}
       <label class="ap-l">Prompt ${dests('prompt')} <span class="ap-count" data-count="prompt" data-max="${L.prompt || 20000}"></span>
         <span class="ap-modes">Edit as<span class="ap-seg" role="group" aria-label="Edit the prompt as">${[['form', 'Form'], ['free', 'Free text']].map(([m, label]) => `<button type="button" class="ap-mode ${f.promptMode === m ? 'on' : ''}" data-act="mode" data-mode="${m}" aria-pressed="${f.promptMode === m}" title="${m === 'form' ? 'Three boxes: Role, How to work, What to return' : 'One box for the whole prompt'}">${label}</button>`).join('')}</span></span></label>
@@ -765,6 +781,19 @@
       ${st.app ? '' : `<div class="ap-checkrow"><label class="ap-check"><input type="checkbox" data-field="enabled" ${f.enabled ? 'checked' : ''}> On — it may be called</label>${dests('enabled')}</div>`}
       <div class="ap-actions" id="ap-actions"></div>
       ${isNew ? '' : '<div class="ap-hint">Saved as data/agents/' + esc(st.selected) + '.md — you can also edit that file by hand.</div>'}`;
+  }
+
+  /** Project folder (its own copy of the code) and test command, with the worktree helper. */
+  function projectBox(f) {
+    const saved = st.selected && st.selected !== 'new';
+    return `<div class="ap-row">
+        <div><label class="ap-l">Project folder ${dests('project')}</label>
+          <input type="text" data-field="project" value="${esc(f.project)}" placeholder="blank = the app's project folder">${fieldNotes('project')}</div>
+        <div><label class="ap-l">Test command ${dests('testCommand')}</label>
+          <input type="text" data-field="testCommand" value="${esc(f.testCommand)}" placeholder="blank = SOURCE_TEST, e.g. npm test">${fieldNotes('testCommand')}</div>
+      </div>
+      <div class="ap-hint">Its source tools and run_python work in this folder only, so agents that change files can work side by side.
+        ${saved ? `<button class="ap-btn" data-act="worktree" ${st.worktreeBusy ? 'disabled' : ''} title="git worktree add: the project's own folder and branch for this agent, next to the project">${st.worktreeBusy ? 'Making it…' : 'Make a git worktree for it'}</button>` : 'Save the agent first to make a git worktree for it.'}</div>`;
   }
 
   /** Team (makes it a coordinator) and Offered to (keep it for coordinators only). */
@@ -933,6 +962,21 @@
     }
     if (act === 'plugin-on') return pluginOn();
     if (act === 'draft') return draft();
+    if (act === 'worktree' && st.selected && st.selected !== 'new') {
+      st.worktreeBusy = true; render();
+      const r = await api(`/api/agents/${encodeURIComponent(st.selected)}/worktree`, { method: 'POST' });
+      st.worktreeBusy = false;
+      if (r.ok) {
+        // The agent was saved with the folder; keep any other unsaved edits in the form.
+        st.saved = formFromAgent(r.body.agent);
+        st.form = { ...st.form, project: r.body.path };
+        st.notice = { tone: 'ok', text: r.body.note };
+        await loadAll();
+      } else {
+        st.notice = { tone: 'warn', text: r.body?.error || 'Could not make the worktree.' };
+      }
+      return render();
+    }
     if (act === 'run') { st.runId = t.dataset.id; await loadRuns(); render(); }
   });
 
