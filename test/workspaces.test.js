@@ -9,7 +9,7 @@ import { execFileSync } from 'child_process';
 import { PROVIDERS, resolveProvider, listWorkspaces, findWorkspace, workspaceChoices } from '../src/workspaces/index.js';
 import gitProvider, { workspacePlan } from '../src/workspaces/provider-git.js';
 import { runWorkspaceTool } from '../src/tools/plugin-workspaces.js';
-import { runAgentTool, prepareWorkspace } from '../src/tools/plugin-agents.js';
+import { runAgentTool, prepareWorkspace, continueWorkspace } from '../src/tools/plugin-agents.js';
 import { validateAgent, renderAgentFile, parseAgentFile } from '../src/services/agents.js';
 import { normalizeAgent, projectSection } from '../src/services/agentLoop.js';
 
@@ -208,4 +208,55 @@ test('no workspace possible: the runs take turns in the folder, and the result s
   assert.equal(most, 1, 'one at a time');
   assert.match(out[0].workspaceNote, /not a git repository.*one run at a time/);
   assert.equal(out[0].workspace, undefined);
+});
+
+test('continue in a workspace: the same folder with the earlier work; only its own, not busy, not with the setting off', async () => {
+  const r = repo();
+  const coder = { id: 'coder', name: 'Coder', description: 'd', model: 'main', tools: ['source_write'], maxRounds: 4, resultChars: 4000, enabled: true, prompt: 'Code.', errors: [], warnings: [], workspace: 'auto', project: '' };
+  const on = { enabled: async () => ['git'] };
+  const seen = [];
+  let release = null;
+  const deps = {
+    find: (n) => (n.toLowerCase() === 'coder' ? coder : null), list: () => [coder],
+    run: async (def, task) => {
+      seen.push(def);
+      if (task === 'hold') await new Promise(r => { release = r; });
+      if (task === 'write') writeFileSync(join(def.project, 'draft.txt'), 'not committed yet\n');
+      return { text: 'ok', toolUses: [], rounds: 1, ended: 'answer', missing: [] };
+    },
+    watch: () => ({ signal: new AbortController().signal, done() {} }),
+    track: { startRun: () => ({ id: 'r' }), recordEvent() {}, async finishRun() {} },
+    resolveModel: () => ({ kind: 'llama' }),
+    workspaces: { prepare: (a, f) => prepareWorkspace(a, f, on), resume: (a, f, s) => continueWorkspace(a, f, s, on) },
+  };
+  const first = await runAgentTool({ name: 'Coder', task: 'write' }, { projectDir: r }, deps);
+  assert.equal(first.workspace.name, 'coder-1');
+  assert.match(first.workspace.note, /"workspace": "coder-1"/);
+
+  const again = await runAgentTool({ name: 'Coder', task: 'fix it', workspace: 'coder-1' }, { projectDir: r }, deps);
+  assert.equal(again.workspace.path, first.workspace.path, 'the same folder');
+  assert.ok(existsSync(join(seen[1].project, 'draft.txt')), 'the earlier, uncommitted work is there');
+  assert.equal(seen[1].workspace.continued, true);
+  assert.match(again._markdown, /continued in workspace `coder-1`/);
+  assert.match(projectSection(normalizeAgent({ name: 'C', prompt: 'p', tools: [], project: seen[1].project, workspace: seen[1].workspace })), /continues in a workspace an earlier run worked in/);
+
+  assert.match((await runAgentTool({ name: 'Coder', task: 't', workspace: 'coder-9' }, { projectDir: r }, deps)).error, /no workspace "coder-9".*Coder's workspaces: coder-1/);
+  const other = await gitProvider.prepare({ folder: r, agentId: 'tester' });
+  assert.match((await runAgentTool({ name: 'Coder', task: 't', workspace: other.name }, { projectDir: r }, deps)).error, /no workspace "tester-1"/, 'another agent\'s workspace is not its own');
+
+  const holding = runAgentTool({ name: 'Coder', task: 'hold', workspace: 'coder-1' }, { projectDir: r }, deps);
+  await new Promise(r => setTimeout(r, 50));
+  assert.match((await runAgentTool({ name: 'Coder', task: 't', workspace: 'coder-1' }, { projectDir: r }, deps)).error, /being worked in by another run/);
+  release();
+  await holding;
+
+  const plain = { ...coder, workspace: 'off' };
+  const off = await runAgentTool({ name: 'Coder', task: 't', workspace: 'coder-1' }, { projectDir: r }, { ...deps, find: () => plain });
+  assert.match(off.error, /does not work in workspaces/);
+});
+
+test('a team with a workspace member is told how to send it back to its workspace', async () => {
+  const { teamSection } = await import('../src/services/agentLoop.js');
+  assert.match(teamSection({ lines: '- Coder — x.', maxCalls: 6, workspaces: true }), /"workspace": "coder-1"/);
+  assert.doesNotMatch(teamSection({ lines: '- Coder — x.', maxCalls: 6 }), /workspace/);
 });

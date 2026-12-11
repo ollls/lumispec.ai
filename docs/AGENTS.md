@@ -129,6 +129,13 @@ call Coder twice in one round and both copies work at once. The run's result, th
 Runs tab name the workspace. A copy sees the project as of its last commit, and only what it commits
 comes back.
 
+**Sending a copy back to its own work.** If the coordinator finds a problem in what Coder did before
+integrating it, it calls Coder again with the workspace named in the result —
+`{"name": "Coder", "task": "fix …", "workspace": "coder-1"}` — and that run continues in coder-1,
+with the earlier work there (committed or not). Without `workspace` it would get a fresh copy of the
+project and not see that work. A workspace another run is working in right now cannot be continued
+until that run has answered.
+
 Bringing the work back: give the coordinator the **workspace** tool (and `source_test`). It can
 `list` the workspaces (commits not merged, files not committed), `diff` one, `integrate` one (on
 git: a merge into the branch your project is on; a merge that conflicts is undone and reported, so

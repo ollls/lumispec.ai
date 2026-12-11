@@ -31,7 +31,7 @@ import { startRun, recordEvent, finishRun } from '../services/agentRuns.js';
 import { clientFor } from '../services/models/index.js';
 import { toolCatalog, watchTurnCancel } from './index.js';
 import config from '../config.js';
-import { resolveProvider, WORKSPACE_OFF } from '../workspaces/index.js';
+import { resolveProvider, listWorkspaces, findWorkspace, WORKSPACE_OFF } from '../workspaces/index.js';
 import { enabledProviderIds } from './plugin-workspaces.js';
 
 /**
@@ -44,6 +44,24 @@ export async function prepareWorkspace(agent, folder, { enabled = enabledProvide
   const w = await provider.prepare({ folder, agentId: agent.id });
   return w.error ? { reason: w.error } : { workspace: w };
 }
+
+/**
+ * Continue in a workspace an earlier run of `agent` worked in (the `agent` tool's "workspace"):
+ * one of its own, still there, and not being worked in right now. → { workspace } or { error }.
+ */
+export async function continueWorkspace(agent, folder, spec, { enabled = enabledProviderIds, list = listWorkspaces, busy = (p) => inUse.has(p) } = {}) {
+  if (!agent.workspace || agent.workspace === WORKSPACE_OFF) return { error: `"${agent.name}" does not work in workspaces (its "Each run" setting is off): call it without "workspace".` };
+  const own = (await list(folder, { enabled: await enabled() })).filter(w => new RegExp(`^${agent.id}-\\d+$`).test(w.name));
+  const pick = findWorkspace(own, spec);
+  if (pick.error) return { error: `${pick.error} ${agent.name}'s workspaces: ${own.map(w => w.name).join(', ') || 'none'}.` };
+  const w = pick.workspace;
+  if (w.missing) return { error: `The folder of workspace "${w.name}" (${w.path}) is gone.` };
+  if (busy(w.path)) return { error: `Workspace "${w.name}" is being worked in by another run right now: wait for its answer, then call again.` };
+  return { workspace: { ...w, continued: true, note: `Continued in workspace ${w.name} (${w.path}, ${w.label}): the earlier run's work is there, committed or not.` } };
+}
+
+// Workspace folders a run is working in now: a second run cannot continue in one of them.
+const inUse = new Set();
 
 // Runs of one agent that could not get a workspace share its folder: they run one at a time.
 const folderQueues = new Map();
@@ -85,6 +103,7 @@ export function agentLine(a, models = [], all = []) {
   bits.push(a.tools.length ? `tools: ${a.tools.join(', ')}` : (a.members?.length ? 'no tools of its own' : 'no tools'));
   if (a.model !== MAIN_MODEL) bits.push(`runs on ${label(a.model)}`);
   if (a.project) bits.push(`works in ${a.project}`);
+  if (a.workspace && a.workspace !== 'off') bits.push('each run in a workspace of its own');
   const desc = a.description.replace(/[.\s]+$/, '');
   const when = a.useWhen ? ` Use when: ${a.useWhen}.` : '';
   const not = a.notFor ? ` Not for: ${a.notFor}.` : '';
@@ -105,6 +124,7 @@ export function resolveTeam(agent, all = [], models = [], maxCalls = MAX_TEAM_CA
     ids: new Set(members.map(m => m.id)),
     names: members.map(m => m.name),
     maxCalls,
+    workspaces: members.some(m => m.workspace && m.workspace !== 'off'),   // the team rules then explain "workspace"
   };
 }
 
@@ -172,7 +192,7 @@ export async function runAgentTool(args, context = {}, deps = {}) {
     // main = the chat's model this turn — for a team member too, not its coordinator's model.
     resolveModel = (def, ctx) => (def.target ? clientFor(def.target) : ctx.chatModel || ctx.model || clientFor()),
     models = () => env().models,
-    workspaces = { prepare: prepareWorkspace },
+    workspaces = { prepare: prepareWorkspace, resume: continueWorkspace },
   } = deps;
   // Called from inside an agent: only a coordinator may, and only its own team.
   const team = context.team || null;
@@ -203,7 +223,7 @@ export async function runAgentTool(args, context = {}, deps = {}) {
   const def = runnableAgent(agent);
   // A coordinator's run: its team resolved now (only members that can run), and the budget.
   const resolved = agent.members?.length ? resolveTeam(agent, list(), models()) : null;
-  def.team = resolved ? { lines: resolved.lines, maxCalls: resolved.maxCalls } : null;
+  def.team = resolved ? { lines: resolved.lines, maxCalls: resolved.maxCalls, workspaces: resolved.workspaces } : null;
   const ownTeam = resolved ? { ids: resolved.ids, names: resolved.names, maxCalls: resolved.maxCalls, used: 0 } : undefined;
   // Approvals go to the user's own confirmFn, labelled with the whole path: Agent "Lead › Coder".
   const path = [...(context.agentPath || []), agent.name];
@@ -221,14 +241,16 @@ export async function runAgentTool(args, context = {}, deps = {}) {
   let workspace = null;
   let workspaceNote = null;
   let queueKey = null;
-  if (agent.workspace && agent.workspace !== WORKSPACE_OFF) {
+  const again = String(args.workspace ?? '').trim();
+  if (again || (agent.workspace && agent.workspace !== WORKSPACE_OFF)) {
     const from = def.project || context.projectDir || config.sourceDir || '';
-    const got = await workspaces.prepare(agent, from);
+    const got = again ? await workspaces.resume(agent, from, again) : await workspaces.prepare(agent, from);
+    if (got.error) { if (team) team.used--; return { error: got.error }; }
     if (got.workspace) {
       workspace = got.workspace;
       if (!def.project) def.testCommand = def.testCommand || context.testCommand || '';
       def.project = workspace.path;
-      def.workspace = { label: workspace.label, from, provider: workspace.provider };
+      def.workspace = { label: workspace.label, from, provider: workspace.provider, name: workspace.name, continued: !!workspace.continued };
     } else {
       workspaceNote = `No workspace of its own: ${got.reason}. It worked in ${from || 'the project folder'}, one run at a time.`;
       queueKey = `${agent.id}\0${from}`;
@@ -248,7 +270,9 @@ export async function runAgentTool(args, context = {}, deps = {}) {
       signal: turn.signal,
       onEvent: (e) => track.recordEvent(record, e),
     });
-    out = await (queueKey ? oneAtATime(queueKey, go) : go());
+    if (workspace) inUse.add(workspace.path);
+    try { out = await (queueKey ? oneAtATime(queueKey, go) : go()); }
+    finally { if (workspace) inUse.delete(workspace.path); }
   } catch (err) {
     out = { text: '', toolUses: [], rounds: 0, ended: 'error', error: err?.message || String(err) };
   } finally {
@@ -259,7 +283,7 @@ export async function runAgentTool(args, context = {}, deps = {}) {
 
   const steps = stepLines(out.toolUses || []);
   const failed = (out.toolUses || []).filter(tu => { try { return !!JSON.parse(tu.result)?.error; } catch { return false; } }).length;
-  const where = workspace ? ` · workspace \`${workspace.name}\` (${workspace.label})` : '';
+  const where = workspace ? ` · ${workspace.continued ? 'continued in ' : ''}workspace \`${workspace.name}\` (${workspace.label})` : '';
   const head = `**${tag}**${runId ? ` (run \`${runId}\`)` : ''}${where} · ${out.rounds} round${out.rounds === 1 ? '' : 's'} · ${out.toolUses.length} tool call${out.toolUses.length === 1 ? '' : 's'}${failed ? ` (${failed} failed)` : ''}`;
   const result = {
     agent: agent.name,
@@ -270,7 +294,7 @@ export async function runAgentTool(args, context = {}, deps = {}) {
     ended: out.ended,
     _markdown: steps.length ? `${head}\n\n${steps.join('\n')}` : head,
   };
-  if (workspace) result.workspace = { name: workspace.name, provider: workspace.provider, path: workspace.path, label: workspace.label, note: `${workspace.note} Its committed work is on ${workspace.label}; bring it into the project with the workspace tool (integrate) or by hand.` };
+  if (workspace) result.workspace = { name: workspace.name, provider: workspace.provider, path: workspace.path, label: workspace.label, note: `${workspace.note} Its committed work is on ${workspace.label}; bring it into the project with the workspace tool (integrate) or by hand. To send it back to this work before that, call it again with "workspace": "${workspace.name}".` };
   if (workspaceNote) result.workspaceNote = workspaceNote;
   if (failed) result.failedCalls = failed;
   if (out.truncated) result.truncated = true;
