@@ -11,7 +11,7 @@
   'use strict';
 
   // ── Pure helpers ────────────────────────────────────
-  const FIELDS = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'enabled', 'team', 'offeredTo', 'project', 'testCommand', 'prompt'];
+  const FIELDS = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'enabled', 'team', 'offeredTo', 'project', 'testCommand', 'workspace', 'prompt'];
   // Tools that can do anything the user's account can: marked in the picker.
   const OPEN_ACCESS = { run_python: 'runs any Python code', source_run: 'runs any shell command', source_write: 'writes files', source_edit: 'edits files', source_delete: 'deletes files', source_git: 'runs git' };
 
@@ -105,6 +105,7 @@
       offeredTo: a.offeredTo === 'team' ? 'team' : 'chat',
       project: a.project ?? '',
       testCommand: a.testCommand ?? '',
+      workspace: a.workspace || 'off',                  // each run in a workspace of its own: off / auto / a provider id
       // The form when the prompt is made of its sections (or empty); free text otherwise.
       promptMode: parts ? 'form' : 'free',
       role: parts?.role ?? '', how: parts?.how ?? '', ret: parts?.ret ?? '',
@@ -138,7 +139,7 @@
       useWhen: String(f.useWhen ?? '').trim(), notFor: String(f.notFor ?? '').trim(), model: f.model,
       tools: [...f.tools], maxRounds: num(f.maxRounds), resultChars: num(f.resultChars), tellLimits: !!f.tellLimits, think: !!f.think,
       enabled: !!f.enabled, team: [...(f.team || [])], offeredTo: f.offeredTo === 'team' ? 'team' : 'chat',
-      project: String(f.project ?? '').trim(), testCommand: String(f.testCommand ?? '').trim(), prompt: promptOf(f),
+      project: String(f.project ?? '').trim(), testCommand: String(f.testCommand ?? '').trim(), workspace: f.workspace || 'off', prompt: promptOf(f),
     };
   }
 
@@ -364,6 +365,13 @@
         R('agent', !!String(f.testCommand || '').trim() && !!String(f.project || '').trim(), 'Named in the "Your project folder" section.'),
         R('run', true, 'What source_test runs for this agent. Blank = the app\'s SOURCE_TEST.'),
       ];
+      case 'workspace': {
+        const on = (f.workspace || 'off') !== 'off';
+        return [
+          R('agent', on, on ? 'Its "Your project folder" section names the workspace it got and says to commit there.' : 'Nothing.'),
+          R('run', true, on ? 'Each run gets a workspace of its own made from the project folder, so several runs work at once. With none possible, runs take turns in the folder.' : 'Its runs work in the project folder itself.'),
+        ];
+      }
       case 'enabled': return [
         R('chat', f.enabled !== false && f.offeredTo !== 'team', f.enabled === false ? 'Not listed for the chat.' : f.offeredTo === 'team' ? 'Kept for its coordinators (see Offered to).' : 'Listed for the chat, unless it has errors or a tool or model problem.'),
         R('run', true, 'When off, it cannot be called, even by name.'),
@@ -783,6 +791,16 @@
       ${isNew ? '' : '<div class="ap-hint">Saved as data/agents/' + esc(st.selected) + '.md — you can also edit that file by hand.</div>'}`;
   }
 
+  /** The "Each run" choices: off, auto, then every workspace provider (switched off ones marked). */
+  function workspaceOptions(value) {
+    const ws = st.options?.workspaces || [];
+    const opt = (v, label) => `<option value="${esc(v)}" ${v === (value || 'off') ? 'selected' : ''}>${esc(label)}</option>`;
+    const anyOn = ws.some(w => w.enabled);
+    return opt('off', 'works in the project folder')
+      + opt('auto', `gets a workspace of its own — auto${anyOn ? '' : ' (no provider switched on: Plugins → Workspaces)'}`)
+      + ws.map(w => opt(w.id, `gets a workspace of its own — ${w.label}${w.enabled ? '' : ' (switched off)'}`)).join('');
+  }
+
   /** Project folder (its own copy of the code) and test command, with the worktree helper. */
   function projectBox(f) {
     const saved = st.selected && st.selected !== 'new';
@@ -792,6 +810,8 @@
         <div><label class="ap-l">Test command ${dests('testCommand')}</label>
           <input type="text" data-field="testCommand" value="${esc(f.testCommand)}" placeholder="blank = SOURCE_TEST, e.g. npm test">${fieldNotes('testCommand')}</div>
       </div>
+      <div><label class="ap-l">Each run ${dests('workspace')}</label>
+        <select data-field="workspace">${workspaceOptions(f.workspace)}</select>${fieldNotes('workspace')}</div>
       <div class="ap-hint">Its source tools and run_python work in this folder only, so agents that change files can work side by side.
         ${saved ? `<button class="ap-btn" data-act="worktree" ${st.worktreeBusy ? 'disabled' : ''} title="git worktree add: the project's own folder and branch for this agent, next to the project">${st.worktreeBusy ? 'Making it…' : 'Make a git worktree for it'}</button>` : 'Save the agent first to make a git worktree for it.'}</div>`;
   }
@@ -857,7 +877,7 @@
   function runDetail(r) {
     const rows = runRows(r).map(row => `<tr><td>${esc(row.t)}</td><td class="ap-${row.tone}">${esc(row.text)}${row.result ? `<details><summary>result</summary><pre>${esc(row.result)}</pre></details>` : row.dropped ? ' <span class="ap-dim">(result dropped: the run had too many events)</span>' : ''}</td></tr>`).join('');
     return `<div style="display:flex;gap:12px;align-items:baseline;flex-wrap:wrap"><strong style="color:#e4e4e7">${runIcon(r)} ${esc(r.agent)}</strong>
-      <span class="ap-dim">${r.parentRunId ? `called by ${esc(st.runs.find(x => x.id === r.parentRunId)?.agent || 'its coordinator')} · ` : ''}${esc(r.id)} · ${esc(r.status)} · ${secs(r.elapsedMs ?? r.durationMs)} · ${plural(r.rounds, 'round')} · ${plural(r.toolCalls, 'tool call')}${r.conversationId ? ` · chat ${esc(r.conversationId.slice(0, 8))}` : ''}</span></div>
+      <span class="ap-dim">${r.parentRunId ? `called by ${esc(st.runs.find(x => x.id === r.parentRunId)?.agent || 'its coordinator')} · ` : ''}${esc(r.id)} · ${r.workspace ? `workspace ${esc(r.workspace.name)} (${esc(r.workspace.label)}) · ` : ''}${esc(r.status)} · ${secs(r.elapsedMs ?? r.durationMs)} · ${plural(r.rounds, 'round')} · ${plural(r.toolCalls, 'tool call')}${r.conversationId ? ` · chat ${esc(r.conversationId.slice(0, 8))}` : ''}</span></div>
       <label class="ap-l">Task</label><pre>${esc(r.task)}</pre>
       ${r.answer != null ? `<label class="ap-l">Answer (${(r.answerChars ?? 0).toLocaleString('en-US')} chars${r.truncated ? ', cut to the agent\'s answer length' : ''})</label><pre>${esc(r.answer)}</pre>` : ''}
       ${r.error ? `<div class="ap-fielderr">${esc(r.error)}</div>` : ''}

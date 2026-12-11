@@ -79,6 +79,8 @@ export function normalizeAgent(agent = {}) {
     // call budget. null = not a coordinator.
     project: String(agent.project || '').trim(),
     testCommand: String(agent.testCommand || '').trim(),
+    // The workspace this run got (plugin-agents.js): { label, from, provider } — project is then its path.
+    workspace: agent.workspace?.label ? { label: String(agent.workspace.label), from: String(agent.workspace.from || ''), provider: String(agent.workspace.provider || '') } : null,
     team: agent.team?.lines ? { lines: String(agent.team.lines), maxCalls: clampInt(agent.team.maxCalls, 1, 50, MAX_TEAM_CALLS) } : null,
   };
 }
@@ -100,6 +102,10 @@ ${team.lines}`;
 /** Where its file tools work, when the agent has a folder of its own. Pure. */
 export function projectSection(agent) {
   if (!agent.project) return '';
+  if (agent.workspace) {
+    return `\n\n## Your project folder
+This run has a workspace of its own: ${agent.project} (${agent.workspace.label}), made from ${agent.workspace.from || 'the project'} at its last commit. Other runs work in workspaces of their own, so you will not see their changes. Your source tools and run_python work here${agent.testCommand ? `; source_test runs \`${agent.testCommand}\` here` : ''}. Paths are relative to this folder. Commit your work here before you answer: only committed work comes back to the project. Do not create or switch branches.`;
+  }
   return `\n\n## Your project folder
 Your source tools and run_python work in ${agent.project}${agent.testCommand ? `; source_test runs \`${agent.testCommand}\` there` : ''}. Paths you give them are relative to that folder. Other agents may work in other folders: name files by their path in yours. If it is a git repository, commit on the branch it is on: do not create or switch branches.`;
 }

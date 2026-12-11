@@ -42,7 +42,7 @@
       map.set(msg.runId, v);
     }
     switch (e.type) {
-      case 'start': v.model = e.model; v.startedAt = now - (e.t || 0); break;
+      case 'start': v.model = e.model; v.workspace = e.workspace || null; v.startedAt = now - (e.t || 0); break;
       case 'round_start': v.phase = { kind: 'waiting', round: e.round, since: now, load: e.load || null, promptTokens: e.promptTokens }; break;
       case 'first_token': v.phase = { kind: 'writing', round: e.round, since: now, waitMs: e.waitMs }; break;
       case 'round_end': v.rounds = Math.max(v.rounds, (e.round ?? 0) + 1); v.phase = null; v.lastTokPerSec = e.tokPerSec ?? v.lastTokPerSec; break;
@@ -62,7 +62,7 @@
   /** The block's lines for a view: [{ text, tone }], tone = head | dim | ok | warn | note. Pure. */
   function lines(v, now = Date.now()) {
     const out = [];
-    const model = v.model?.label ? ` · ${v.model.label}` : '';
+    const model = (v.model?.label ? ` · ${v.model.label}` : '') + (v.workspace?.name ? ` · workspace ${v.workspace.name}` : '');
     const who = v.parentAgent ? `${v.parentAgent} › ${v.agent}` : v.agent;
     if (v.status === 'running') {
       const round = v.phase ? v.phase.round + 1 : v.rounds;

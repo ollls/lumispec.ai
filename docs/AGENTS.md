@@ -119,6 +119,29 @@ Inside its folder an agent commits on the branch the folder is on. It cannot cre
 branches, make or remove worktrees, run `git init`, or point git at another folder (`-C`) — through
 `source_git` or through a shell command — so its work is always on `agent/<agent id>` for you to merge.
 
+### Workspaces: copies of one agent working at the same time
+
+Instead of a Coder A and a Coder B with a folder each, make **one** Coder and set **Each run** (under
+Project folder) to **gets a workspace of its own — auto**. Every time it is called, the app makes a
+workspace for that run from the project folder before the run starts — on git, a worktree
+`<project>-coder-1` on branch `agent/coder-1`, the next run `coder-2`, and so on — so a coordinator can
+call Coder twice in one round and both copies work at once. The run's result, the live block and the
+Runs tab name the workspace. A copy sees the project as of its last commit, and only what it commits
+comes back.
+
+Bringing the work back: give the coordinator the **workspace** tool (and `source_test`). It can
+`list` the workspaces (commits not merged, files not committed), `diff` one, `integrate` one (on
+git: a merge into the branch your project is on; a merge that conflicts is undone and reported, so
+the project is never left half-merged) and `release` one whose work is in (the folder and branch are
+removed). Integrate and release ask for your approval unless Autorun is on; a workspace that still
+holds work is never removed. You can do the same by hand, or with the ✕ on the Workspaces card.
+
+**Plugins → Workspaces** shows the workspace providers — how a workspace is made and merged — with
+a switch each, and the workspaces in use. Git worktrees is the first; "auto" picks the first provider
+switched on that fits the folder (git needs a repository with at least one commit). When none fits,
+the runs of that agent take turns in the project folder, and the result says why. The Workspaces
+plugin needs Agents (turning it on turns Agents on).
+
 ## Watching and stopping a run
 
 - **While it runs**, the reply shows a live block: the agent, its model, the round, how long it has

@@ -1,0 +1,187 @@
+/**
+ * Workspace provider: git worktrees. One provider of src/workspaces/ (see index.js for the
+ * interface). A workspace is a worktree of the project's repository, next to it, on its own branch:
+ *
+ *   <repo>/../<repo name>-<name>   on branch   agent/<name>      name = <agent id>-<n>
+ *
+ * The project's history and branches live once in <repo>/.git. Integrating = `git merge` of the
+ * branch into the branch the project folder is on; a merge that conflicts is aborted, so the project
+ * is never left half-merged. Releasing = `git worktree remove` + `git branch -d`, only for a
+ * workspace whose work is merged and that has nothing uncommitted — git's own safe forms, no
+ * --force anywhere. The repo's node_modules (ignored by git, so absent from a new worktree) is linked.
+ */
+import { execFile } from 'child_process';
+import { existsSync, symlinkSync, realpathSync, lstatSync, unlinkSync } from 'fs';
+import { basename, dirname, join, resolve } from 'path';
+
+const BRANCH_PREFIX = 'agent/';
+const MAX_DIFF_CHARS = 12000;
+
+const sh = (cwd, args) => new Promise((res) => {
+  execFile('git', args, { cwd, timeout: 30000, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) =>
+    res({ ok: !err, stdout: String(stdout), stderr: String(stderr || err?.message || '') }));
+});
+const lastLine = (s) => String(s).trim().split('\n').pop();
+const same = (a, b) => { try { return realpathSync(a) === realpathSync(b); } catch { return resolve(a) === resolve(b); } };
+
+/** `git worktree list --porcelain` → [{ path, branch }]. Pure. */
+export function parseWorktreeList(text) {
+  const out = [];
+  let cur = null;
+  for (const line of String(text).split('\n')) {
+    if (line.startsWith('worktree ')) { cur = { path: line.slice(9), branch: null }; out.push(cur); }
+    else if (cur && line.startsWith('branch ')) cur.branch = line.slice(7).replace(/^refs\/heads\//, '');
+  }
+  return out;
+}
+
+/** Where workspace `name` of the repo goes, and its branch. Pure. */
+export function workspacePlan(root, name) {
+  const r = resolve(root);
+  return { path: join(dirname(r), `${basename(r)}-${name}`), branch: `${BRANCH_PREFIX}${name}` };
+}
+
+// Two copies of one agent started in the same round must not pick the same number.
+const locks = new Map();
+function locked(key, fn) {
+  const prev = locks.get(key) || Promise.resolve();
+  const next = prev.then(fn, fn);
+  locks.set(key, next.catch(() => {}));
+  return next;
+}
+
+export function createGitProvider({ run = sh } = {}) {
+  const top = async (folder) => {
+    const r = await run(folder, ['rev-parse', '--show-toplevel']);
+    return r.ok ? r.stdout.trim() : null;
+  };
+
+  /** Workspaces of this repo: worktrees on an agent/ branch. */
+  async function list({ folder }) {
+    const root = await top(folder);
+    if (!root) return [];
+    const wl = await run(root, ['worktree', 'list', '--porcelain']);
+    const out = [];
+    for (const w of parseWorktreeList(wl.stdout)) {
+      if (!w.branch?.startsWith(BRANCH_PREFIX) || same(w.path, root)) continue;
+      const ahead = await run(root, ['rev-list', '--count', `HEAD..${w.branch}`]);
+      const dirty = existsSync(w.path) ? await run(w.path, ['status', '--porcelain', '--untracked-files=normal']) : { ok: false, stdout: '' };
+      const pending = Number(ahead.stdout.trim()) || 0;
+      out.push({
+        provider: 'git',
+        name: w.branch.slice(BRANCH_PREFIX.length),
+        path: w.path,
+        label: w.branch,
+        unmerged: pending,                                  // commits not yet in the project's branch
+        uncommitted: dirty.ok ? dirty.stdout.split('\n').filter(l => l.trim() && !/ node_modules$/.test(l)).length : 0,
+        missing: !existsSync(w.path),
+      });
+    }
+    return out;
+  }
+
+  return {
+    id: 'git',
+    label: 'Git worktrees',
+    description: 'Each run of an agent gets a git worktree of the project — its own folder next to it, on its own branch agent/<agent>-<n>. Needs the project folder to be a git repository with at least one commit.',
+
+    async status() {
+      const v = await run(process.cwd(), ['--version']);
+      return v.ok ? { ok: true, text: v.stdout.trim() } : { ok: false, text: 'git was not found on PATH' };
+    },
+
+    /** Mine when the folder is inside a git repository that has a commit to start from. */
+    async detect(folder) {
+      const root = await top(folder);
+      if (!root) return { ok: false, reason: `${folder} is not a git repository` };
+      const head = await run(root, ['rev-parse', '--verify', '--quiet', 'HEAD']);
+      return head.ok ? { ok: true } : { ok: false, reason: `the repository at ${root} has no commit yet — commit once so a workspace has something to start from` };
+    },
+
+    /** A fresh workspace for one run: the first number whose folder and branch are both free. */
+    async prepare({ folder, agentId }) {
+      const root = await top(folder);
+      if (!root) return { error: `${folder} is not a git repository.` };
+      return locked(root, async () => {
+        let n = 1;
+        let plan;
+        for (; n < 1000; n++) {
+          plan = workspacePlan(root, `${agentId}-${n}`);
+          const taken = await run(root, ['rev-parse', '--verify', '--quiet', `refs/heads/${plan.branch}`]);
+          if (!existsSync(plan.path) && !taken.ok) break;
+        }
+        const head = await run(root, ['rev-parse', '--short', 'HEAD']);
+        const add = await run(root, ['worktree', 'add', '-b', plan.branch, plan.path, 'HEAD']);
+        if (!add.ok) return { error: `git worktree add failed: ${lastLine(add.stderr)}` };
+        const mods = join(root, 'node_modules');
+        let linked = false;
+        if (existsSync(mods) && !existsSync(join(plan.path, 'node_modules'))) {
+          try { symlinkSync(mods, join(plan.path, 'node_modules'), 'dir'); linked = true; } catch { /* the note says what is there */ }
+        }
+        const dirty = await run(root, ['status', '--porcelain', '--untracked-files=no']);
+        const note = [
+          `Git worktree ${plan.path} on a new branch ${plan.branch}, from the project's last commit (${head.stdout.trim()}).`,
+          dirty.stdout.trim() ? 'Changes not yet committed in the project are not in it.' : null,
+          linked ? 'node_modules is linked from the project.' : null,
+        ].filter(Boolean).join(' ');
+        return { provider: 'git', name: `${agentId}-${n}`, path: plan.path, label: plan.branch, base: head.stdout.trim(), note };
+      });
+    },
+
+    list,
+
+    /** What a workspace changed against the project's current branch: commits, files, the diff. */
+    async diff({ folder, workspace: w }) {
+      const root = await top(folder);
+      const log = await run(root, ['log', '--oneline', `HEAD..${w.label}`]);
+      const stat = await run(root, ['diff', '--stat', `HEAD...${w.label}`]);
+      const full = await run(root, ['diff', `HEAD...${w.label}`]);
+      const text = full.stdout;
+      return {
+        commits: log.stdout.trim().split('\n').filter(Boolean),
+        files: stat.stdout.trim(),
+        diff: text.length > MAX_DIFF_CHARS ? text.slice(0, MAX_DIFF_CHARS) + `\n…[diff cut at ${MAX_DIFF_CHARS} of ${text.length} characters]` : text,
+      };
+    },
+
+    /** Merge the workspace's branch into the project's branch; a conflict is aborted and reported. */
+    async integrate({ folder, workspace: w }) {
+      const root = await top(folder);
+      const dirty = await run(root, ['status', '--porcelain', '--untracked-files=no']);
+      if (dirty.stdout.trim()) return { error: `The project at ${root} has changes not committed: commit or stash them first, so a merge cannot mix with them.` };
+      if (!w.unmerged) return { merged: false, note: `Nothing to merge: ${w.label} has no commits that are not already in the project.` };
+      const branch = (await run(root, ['branch', '--show-current'])).stdout.trim() || '(detached HEAD)';
+      const m = await run(root, ['merge', '--no-edit', w.label]);
+      if (!m.ok) {
+        const u = await run(root, ['diff', '--name-only', '--diff-filter=U']);
+        await run(root, ['merge', '--abort']);
+        const conflicts = u.stdout.trim().split('\n').filter(Boolean);
+        return { merged: false, conflicts, error: conflicts.length
+          ? `Merging ${w.label} into ${branch} conflicts in ${conflicts.join(', ')}. The merge was undone; the project is as it was.`
+          : `git merge ${w.label} failed: ${lastLine(m.stderr)}. The project is as it was.` };
+      }
+      const head = await run(root, ['rev-parse', '--short', 'HEAD']);
+      return { merged: true, into: branch, commit: head.stdout.trim(), commits: w.unmerged,
+        note: w.uncommitted ? `${w.uncommitted} uncommitted file(s) in the workspace were not part of the merge.` : undefined };
+    },
+
+    /** Remove a finished workspace: only when its work is merged and nothing is left uncommitted. */
+    async release({ folder, workspace: w }) {
+      const root = await top(folder);
+      if (w.unmerged) return { error: `${w.label} has ${w.unmerged} commit(s) not merged into the project: integrate it first, or merge it yourself.` };
+      if (w.uncommitted) return { error: `${w.path} has ${w.uncommitted} uncommitted file(s): they would be lost. Commit or remove them first.` };
+      if (!w.missing) {
+        const nm = join(w.path, 'node_modules');
+        try { if (lstatSync(nm).isSymbolicLink()) unlinkSync(nm); } catch { /* none there; git refuses below if anything else is left */ }
+        const rm = await run(root, ['worktree', 'remove', w.path]);
+        if (!rm.ok) return { error: `git worktree remove failed: ${lastLine(rm.stderr)}` };
+      } else {
+        await run(root, ['worktree', 'prune']);
+      }
+      const del = await run(root, ['branch', '-d', w.label]);
+      return { released: true, path: w.path, branchDeleted: del.ok, note: del.ok ? undefined : `The branch ${w.label} was kept: ${lastLine(del.stderr)}` };
+    },
+  };
+}
+
+export default createGitProvider();

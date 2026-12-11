@@ -30,6 +30,29 @@ import { runAgent, MAX_TEAM_CALLS } from '../services/agentLoop.js';
 import { startRun, recordEvent, finishRun } from '../services/agentRuns.js';
 import { clientFor } from '../services/models/index.js';
 import { toolCatalog, watchTurnCancel } from './index.js';
+import config from '../config.js';
+import { resolveProvider, WORKSPACE_OFF } from '../workspaces/index.js';
+import { enabledProviderIds } from './plugin-workspaces.js';
+
+/**
+ * A workspace of its own for one run of `agent`, made from `folder` by the provider its setting
+ * resolves to among those switched on. → { workspace } or { reason } (no workspace: why).
+ */
+export async function prepareWorkspace(agent, folder, { enabled = enabledProviderIds, resolve = resolveProvider } = {}) {
+  const { provider, reason } = await resolve(agent.workspace, folder, { enabled: await enabled() });
+  if (!provider) return { reason };
+  const w = await provider.prepare({ folder, agentId: agent.id });
+  return w.error ? { reason: w.error } : { workspace: w };
+}
+
+// Runs of one agent that could not get a workspace share its folder: they run one at a time.
+const folderQueues = new Map();
+function oneAtATime(key, fn) {
+  const prev = folderQueues.get(key) || Promise.resolve();
+  const next = prev.then(fn, fn);
+  folderQueues.set(key, next.catch(() => {}));
+  return next;
+}
 
 const env = () => ({ tools: toolCatalog(), models: modelOptions() });
 
@@ -149,6 +172,7 @@ export async function runAgentTool(args, context = {}, deps = {}) {
     // main = the chat's model this turn — for a team member too, not its coordinator's model.
     resolveModel = (def, ctx) => (def.target ? clientFor(def.target) : ctx.chatModel || ctx.model || clientFor()),
     models = () => env().models,
+    workspaces = { prepare: prepareWorkspace },
   } = deps;
   // Called from inside an agent: only a coordinator may, and only its own team.
   const team = context.team || null;
@@ -191,12 +215,32 @@ export async function runAgentTool(args, context = {}, deps = {}) {
         return ask(`${tag} asks: ${command}`, opts);
       }
     : undefined;
+  // A workspace of its own for this run (src/workspaces/), made before it starts from its project
+  // folder — else the caller's, else SOURCE_DIR. No workspace (setting on, none possible): it works
+  // in that folder, and its runs take turns there.
+  let workspace = null;
+  let workspaceNote = null;
+  let queueKey = null;
+  if (agent.workspace && agent.workspace !== WORKSPACE_OFF) {
+    const from = def.project || context.projectDir || config.sourceDir || '';
+    const got = await workspaces.prepare(agent, from);
+    if (got.workspace) {
+      workspace = got.workspace;
+      if (!def.project) def.testCommand = def.testCommand || context.testCommand || '';
+      def.project = workspace.path;
+      def.workspace = { label: workspace.label, from, provider: workspace.provider };
+    } else {
+      workspaceNote = `No workspace of its own: ${got.reason}. It worked in ${from || 'the project folder'}, one run at a time.`;
+      queueKey = `${agent.id}\0${from}`;
+    }
+  }
   const model = resolveModel(def, context);   // main = the model answering this turn
-  const record = track.startRun({ conversationId: context.conversationId ?? null, agent: agent.name, model, task, parentRunId: team ? context.runId ?? null : null });
+  const record = track.startRun({ conversationId: context.conversationId ?? null, agent: agent.name, model, task, parentRunId: team ? context.runId ?? null : null,
+    workspace: workspace ? { provider: workspace.provider, name: workspace.name, path: workspace.path, label: workspace.label } : null });
   const turn = watch(context.conversationId);
   let out;
   try {
-    out = await run(def, task, {
+    const go = () => run(def, task, {
       // The caller's context, minus whatever belongs to the caller as an agent: the member gets
       // its own path and run id, and a team only if it leads one (never, for a member).
       context: { ...context, confirmFn, rootConfirmFn: ask, agentPath: path, runId: record?.id ?? null, team: ownTeam, agent: undefined, allowedTools: undefined, chatModel: context.chatModel || context.model },
@@ -204,6 +248,7 @@ export async function runAgentTool(args, context = {}, deps = {}) {
       signal: turn.signal,
       onEvent: (e) => track.recordEvent(record, e),
     });
+    out = await (queueKey ? oneAtATime(queueKey, go) : go());
   } catch (err) {
     out = { text: '', toolUses: [], rounds: 0, ended: 'error', error: err?.message || String(err) };
   } finally {
@@ -214,7 +259,8 @@ export async function runAgentTool(args, context = {}, deps = {}) {
 
   const steps = stepLines(out.toolUses || []);
   const failed = (out.toolUses || []).filter(tu => { try { return !!JSON.parse(tu.result)?.error; } catch { return false; } }).length;
-  const head = `**${tag}**${runId ? ` (run \`${runId}\`)` : ''} · ${out.rounds} round${out.rounds === 1 ? '' : 's'} · ${out.toolUses.length} tool call${out.toolUses.length === 1 ? '' : 's'}${failed ? ` (${failed} failed)` : ''}`;
+  const where = workspace ? ` · workspace \`${workspace.name}\` (${workspace.label})` : '';
+  const head = `**${tag}**${runId ? ` (run \`${runId}\`)` : ''}${where} · ${out.rounds} round${out.rounds === 1 ? '' : 's'} · ${out.toolUses.length} tool call${out.toolUses.length === 1 ? '' : 's'}${failed ? ` (${failed} failed)` : ''}`;
   const result = {
     agent: agent.name,
     runId,
@@ -224,6 +270,8 @@ export async function runAgentTool(args, context = {}, deps = {}) {
     ended: out.ended,
     _markdown: steps.length ? `${head}\n\n${steps.join('\n')}` : head,
   };
+  if (workspace) result.workspace = { name: workspace.name, provider: workspace.provider, path: workspace.path, label: workspace.label, note: `${workspace.note} Its committed work is on ${workspace.label}; bring it into the project with the workspace tool (integrate) or by hand.` };
+  if (workspaceNote) result.workspaceNote = workspaceNote;
   if (failed) result.failedCalls = failed;
   if (out.truncated) result.truncated = true;
   if (out.missing?.length) result.toolsUnavailable = out.missing;

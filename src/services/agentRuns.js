@@ -59,12 +59,13 @@ function publish(run, event) {
 }
 
 /** Start a run. `model`: the client that will answer ({ kind, backendLabel, model }). */
-export function startRun({ conversationId = null, agent, model = null, task = '', parentRunId = null }, now = Date.now()) {
+export function startRun({ conversationId = null, agent, model = null, task = '', parentRunId = null, workspace = null }, now = Date.now()) {
   const run = {
     id: `run-${now.toString(36)}-${randomBytes(3).toString('hex')}`,
     conversationId,
     agent,
     parentRunId,          // a team member's run: the run of the coordinator that called it
+    workspace,            // { provider, name, path, label } when the run had a workspace of its own
     model: model ? { kind: model.kind ?? null, label: model.backendLabel ?? model.kind ?? null, name: model.model ?? null } : null,
     task: clip(String(task), TASK_CHARS),
     startedAt: new Date(now).toISOString(),
@@ -76,7 +77,7 @@ export function startRun({ conversationId = null, agent, model = null, task = ''
     _t0: now,
   };
   runs.set(run.id, run);
-  const event = { type: 'start', t: 0, task: run.task, model: run.model };
+  const event = { type: 'start', t: 0, task: run.task, model: run.model, ...(workspace ? { workspace } : {}) };
   run.events.push(event);
   publish(run, event);
   return run;
