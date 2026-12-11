@@ -5,6 +5,9 @@ Status (2026-12-09): **steps 1–6 and 5b built.** The ModelClient migration (`m
 agent store with its REST routes, step 5, the `agent` tool (`tools/plugin-agents.js`), 5b, runs
 observable live, and step 6, the Agents panel. Next: step 7 (later work). See "Build plan" at the end.
 
+**Draft 2026-12-11, not built:** Before and After on every agent, with Planner / Tester / Coder Solo
+presets — see "Design 2026-12-11: Before and After" at the end (open points listed there).
+
 The sections below are the discussion in the order it happened; later decisions override
 earlier ones (marked *Superseded*). **Current state in short:**
 
@@ -868,3 +871,312 @@ Then the ModelClient migration (`modelclient.md`, phases 0–4 and 6, done 2026-
    (same), "create an agent" from chat.
 
 Test material kept: the five baseline questions (see "agents are workflow architecture").
+
+---
+
+## Design 2026-12-11: Before and After (draft — not built)
+
+Agreed in discussion on 2026-12-11; open points at the end. **Nothing here is built yet.**
+
+### Why
+
+Six runs of Lead on `~/mdcheck` (2026-12-10/11, the `--list-files`, `--output`, `--baseline` and
+`--max-report` tasks) and one direct check:
+
+| Run | Coordinator | Tester called? | Result |
+|---|---|---|---|
+| `--list-files` | Lead Claude, soft prompt line | no ("I did not use the Tester agent") | right; an expectation changed to fit the code, decided quietly |
+| `--output`, `--baseline` | Lead Claude, Tester as a required step | yes (21 and 41 tests) | right; no bugs to find; open questions reported |
+| `--max-report` ×3 | local Lead (3 slots/20 rounds; 3 slots/35 rounds; 1 slot/35 rounds) | **never** (out of rounds; out of context in round 10; 27 of 35 calls spent looking) | **JSON `omitted` wrong twice** with `--baseline`, reported as "Nothing Still Open" |
+| `--max-report` | Lead Claude | yes (49 tests) | right; open questions reported |
+| direct check of the buggy version | — | Tester on Claude and Tester on the local model, the six requirements only | **both found the bug** (Claude: 10 rounds, 65 s, $0.18, also found the cause; local: 20 rounds, 124 s, did not commit) |
+
+So: an independent check written from the requirements finds what the builders' own tests miss,
+on either model, but a coordinator that is told to call it in a prompt does not reliably do so.
+The check has to be part of the configuration, not of a model's memory.
+
+### The principle: the runner knows no roles
+
+Before and After are two optional fields on **every** agent. The runner runs what they name and
+passes text along; it knows nothing about planning, testing, Coders, workspaces or teams. "Planner"
+and "Tester" exist only as shipped presets (data). Anything role-specific — what a spec is, what a
+finding is, what still remains the main agent's job — lives in the agents' own descriptions and
+prompts, written by whoever configures them.
+
+A misconfiguration (an After on Coder that adds a Tester to every part, a noisy logger) is allowed:
+it costs time and output, never correctness of the main answer. Only cycles are refused.
+
+### Fields (agent frontmatter, editor form)
+
+| Field | Values | Default | Meaning |
+|---|---|---|---|
+| `before` | an agent id, or blank | blank | runs first, on the task as the caller wrote it |
+| `beforeReplaces` | true / false | false | **Replace** next to Before. Off: X's task is the original request followed by B's answer. On: X's task is B's answer only; the request is not passed on |
+| `after` | an agent id, or blank | blank | runs last, on the same task the main agent got |
+| `afterReplaces` | true / false | false | **Replace** next to After. Off: the caller gets X's answer followed by A's. On: A also gets X's answer, and the caller gets A's answer instead of X's (X's stays in its run record) |
+| `tellBeforeAfter` | true / false | true | tell this agent, and its caller, what runs before and after it. Grayed out in the editor while both fields are blank ("nothing runs before or after this agent") |
+
+One agent per field. A list would bring back the question of telling about some neighbours and not
+others; decided against for now.
+
+### What runs, in order
+
+For a call of agent **X** with task **T**, X having Before **B** and After **A**:
+
+1. **B** runs with task **T**, exactly as the caller wrote it. Its answer is **S**.
+2. **X** runs with:
+   - Replace off (default): **T, then S** below it under "From ‹B›:";
+   - Replace on: **S** alone.
+3. **A** runs with the **same task X got**, and:
+   - Replace off (default): **without X's answer** — it works from the task and from what it
+     finds (the project, files, the program). This is what keeps a check independent;
+   - Replace on: **with X's answer** below the task under "‹X›'s answer:" — an After that replaces
+     the answer has to see it (a summarizer, translator, formatter).
+4. The caller gets:
+   - Replace off: **X's answer, then A's answer**, as separate labelled parts (below);
+   - Replace on: **A's answer** alone.
+
+An appending After that needs X's answer (e.g. a logger recording it) is not covered: not needed
+by any agent yet; decide when one is.
+
+B, X and A are each a normal agent run: own prompt, tools, model, round and context budget, run
+record. B and A run with **their own** Before and After too (chains are allowed); the call is still
+finite because cycles are refused at save.
+
+**This applies wherever X runs** — called by the chat, or by a coordinator as a team member. No
+special rule for members: the shipped Coder has After blank, so a Lead's Coder calls stay as they
+are. A user who sets Coder's After gets what they configured.
+
+**What stops what:**
+
+| Event | Effect |
+|---|---|
+| B fails (error, stopped, out of rounds or context with no answer) | X and A do not run; the caller gets "‹B› did not finish: …" |
+| B finishes with an empty answer | same as a failure — X would have nothing to work on |
+| B asks to stop (open point 2) | X and A do not run; the caller gets B's answer |
+| X fails | A does not run (nothing to check); the caller gets X's error, as today |
+| A fails | the caller gets X's answer **and** "‹A› did not finish: …" — a check that did not happen is reported, never silent |
+| A finishes with an empty answer | Replace off: accepted, nothing is appended; the run record shows A ran ("no answer"). Replace on: the caller gets X's answer and "‹A› returned nothing" — a replacement never empties the result |
+| A fails with Replace on | the caller gets X's answer and "‹A› did not finish: …" — a failed replacement never loses the main work |
+| Stop (the user's) | ends all of them, as for teams today (each run watches the turn) |
+
+The last-but-one row needs one change in the loop: today `runAgent()` forces an answer ("You have
+used all your tool rounds. Write your answer now…") when a run ends with none. A run started as an
+After that **finished normally** (`ended` = answer) with empty text is exempt; one that ran out of
+rounds or context is not, and still counts as a failure.
+
+### Where B and A work, and everything else they inherit
+
+- **Project folder:** their own `project` if set, else the main agent's working folder for this run
+  (X's project, or where X was sent). Same rule as a team member with no folder. With `workspace`
+  set they get a workspace of their own, made from that folder **at the moment they start** — for
+  A, after X has finished (and, for a Lead, integrated).
+- **Model:** their own setting; `main` = the chat's model, as for members.
+- **Approvals:** through the caller's `confirmFn`, named after the chain: `Agent "Lead → Tester" asks: …`
+  (`›` stays for team calls: `Lead › Coder`).
+- **Run records:** B and A get `parentRunId` = X's run and `stage: "before" | "after"`; the Runs tab
+  and the live block draw them under X, labelled "before" / "after".
+- **Allowed tools, Think, limits, result size:** their own, unchanged.
+
+### What the agent is told (generated; `tellBeforeAfter` on)
+
+One pure function builds it from the configuration only — the neighbours' names and descriptions
+(quoted), their tools and workspace setting, and the runner's own data flow. No role words.
+
+**In X's system prompt**, a section after "Where your answer goes":
+
+> ## Before and after you
+> - Before you, **Planner** ran — "‹Planner's description›". It got the task as the caller wrote it. Your task is that request, followed by Planner's answer.
+> - After you, **Tester** runs — "‹Tester's description›" (reads, writes and runs commands, in a workspace of its own). It gets the same task you were given, not your answer. Leave its work to it and finish your own.
+
+The wording follows the two Replace checkboxes:
+
+| Setting | Sentence |
+|---|---|
+| Before, append | "…It got the task as the caller wrote it. Your task is that request, followed by ‹B›'s answer." |
+| Before, replace | "…It got the task as the caller wrote it; its answer is your task." |
+| After, append | "After you, ‹A› runs… It gets the same task you were given, not your answer. Leave its work to it and finish your own." |
+| After, replace | "After you, ‹A› gets your answer, and the caller receives ‹A›'s answer instead of yours: write for ‹A›." |
+
+**In the caller's line about X** (the chat's `## Agents` block, or a coordinator's `## Your team`),
+appended by `agentLine()` like "works in …":
+
+> (… ; Planner runs before it and Tester after it, both on the task as you send it: pass the request on as it was asked, and report everything that comes back)
+
+With After replace, the line says the answer comes back from ‹A› ("its answer comes back rewritten by ‹A›").
+
+**Only X is told.** An agent is told about what its **own** settings name. B and A are not told who
+uses them: nothing in their configuration points at X, and a runtime-only statement would make the
+same agent behave differently per caller, invisibly (Preview prompt could not show it). This is the
+rule teams already follow: a member never knows its coordinator. If a Planner should write for a
+builder, its own prompt says so. B or A with a Before or After **of their own** get the same section
+about those, like any agent.
+
+`tellBeforeAfter` off: no section, no addition to the caller's line. B and A still run. This is how a
+silent addition (a logger) is configured; no separate "unannounced" flag.
+
+**Preview prompt** shows the section exactly as a run builds it.
+
+### The result the caller gets
+
+```
+{ answer: "‹X's answer›", …X's usual fields…,
+  after: { agent: "Tester", answer: "‹A's answer›" } }        // absent when A was empty
+  // or  after: { agent: "Tester", error: "Tester did not finish: …" }
+```
+
+plus a `_markdown` with one heading per agent. Rules:
+
+- **Replace off: X's answer comes first, complete and untouched.** A only adds; nothing edits it.
+- **Replace on:** `answer` is A's answer, `replaced: { agent: "‹A›" }` says so, and X's answer is in
+  X's run record only. Only a user's own setting can make that happen.
+- **Each part is capped at its own agent's `resultChars`**, separately — a long-winded After can
+  waste only its own space, never push X's answer past a limit. With Replace on, A's limit applies.
+- **Chains nest:** if A has an After of its own, that part sits inside A's (`after.after`).
+- B's answer is not in the result (it became X's task); it is in B's run record.
+
+### Validation (on save)
+
+| Problem | Kind |
+|---|---|
+| `before` / `after` names the agent itself | error |
+| a cycle across `before`, `after` and `team` edges (e.g. Tester's After is Coder, Coder's After is Tester; or a Lead whose After calls the Lead) | error |
+| an app agent as Before or After | error (app agents are never run by other agents) |
+| Before or After names an agent that does not exist | warning |
+| Before or After cannot run now (off, errors, its tools or model unavailable) | **blocking** warning: X is not offered (open point 5) |
+| `offeredTo: team` and no coordinator, Before or After references it | warning "nothing can call it" (today counts coordinators only) |
+
+`offeredTo: team` is relabelled **"Other agents only"** (coordinators, Before and After); the stored
+value stays `team`.
+
+### Presets shipped (built-in agents)
+
+| Built-in | Role (in its description and prompt — data) | Offered to | Team | Before | After |
+|---|---|---|---|---|---|
+| **Planner** (new) | turns a request into a spec: numbered requirements, acceptance criteria, open questions. *What*, never *how*. Reads the project (`source_read`), changes nothing | other agents only | — | — | — |
+| **Tester** (new) | checks a finished change against the task it is given (the spec), from outside: acceptance tests, the program run by hand; commits its test file early; reports per requirement | other agents only | — | — | — |
+| **Coder** (changed) | builds one briefed part in a workspace | **other agents only** (was: chat) | — | — | — |
+| **Coder Solo** (new) | one-part job straight from the chat; its task *is* the spec | chat | — | — | Tester (append) |
+| **Lead** (changed) | splits the spec into parts, briefs Coders, integrates, runs the project's tests | chat | Coder | **Planner** (append) | **Tester** (append) |
+
+- **Why Coder becomes team-only:** otherwise the chat sees Coder and Coder Solo side by side with
+  near-identical lines (the lookalike problem). A user who wants the old behaviour switches it back.
+- **Why Coder has no After but Coder Solo does:** inside a team a Coder sees only Lead's brief (the
+  *how*), and its part often cannot run alone (`report.js` before the option is wired); a Tester
+  there would check the brief, not the request, once per part and per retry. Called alone, a
+  Coder's task is the request and its workspace holds the whole feature — exactly what a Tester
+  should check.
+- **Lead's prompt gets shorter:** it receives a spec, and the Tester lines go (now its After). One
+  line stays, because only a prompt written for the role can say it: "A Tester checks the finished
+  feature from outside after you; do not try the program by hand beyond a quick look, but the
+  project's own tests must pass before you answer."
+- **Tester's defaults from the trial:** model `main`, **30 rounds** (the local copy used all 20 and
+  did not commit), "commit your test file as soon as it is written, then run it".
+- **Models:** all presets on `main`. The user picks Claude per agent (Lead Claude stays the user's
+  own agent and is not touched).
+- **"My Lead"** = Duplicate Lead, then change its team, Before, After or model. Duplicates start
+  switched off, as today.
+
+**Installed agents:** `ensureBuiltinAgents()` writes the three new kinds; Coder and Lead move to the
+new defaults field by field through `BUILTIN_PREVIOUS` wherever the user has not changed the field
+(Coder's `offeredTo`, Lead's prompt, `before`, `after`). The current local Lead has a changed
+project, team, rounds and prompt, so it keeps them until **Reset to default**.
+
+### Open points (to decide before building)
+
+1. ~~X's task when B is set~~ — **decided 2026-12-11:** a **Replace** checkbox next to Before and
+   next to After, both off by default (append); see Fields and "What runs". The After's input
+   follows its checkbox (off: task only; on: task and X's answer).
+2. ~~Stopping after B~~ — **decided 2026-12-11: both modes, chosen per run.** These workflows are
+   meant to run unattended too. *Attended* (an operator is there): if B's answer starts with the
+   line `STOP`, the runner returns B's answer to the caller and X and A do not run; the operator
+   answers and the work is sent again with the answers. *Unattended*: a `STOP` is not honoured —
+   the run goes all the way through, and B's answer (questions included) travels on as usual, so
+   the final result shows what was assumed. B is told which mode it is in (a runner fact about its
+   own run, like "Your limits"): "If something must be answered before work starts, begin your
+   answer with the line STOP and ask" / "Nobody can answer questions during this run: decide, and
+   list what you assumed." The mode comes from the **Unattended** switch (below).
+3. ~~A's answer back to X~~ — **decided 2026-12-11: report only.** With Replace off, A's answer is
+   appended to X's; nothing runs X again.
+4. ~~A's own work~~ — **decided 2026-12-11, and wider than A:** see "Decision 2026-12-11: workspaces
+   are invisible" below.
+5. ~~Before/After that cannot run~~ — **decided 2026-12-11: not offered** (blocking warning with the
+   reason in the panel).
+
+### Decision 2026-12-11: workspaces are invisible
+
+User: "The user should know nothing about workspaces, this is an implementation artifact: the
+machine opens, merges, closes, cancels, reports errors. The user doesn't know workspaces exist. It
+happens seamlessly; it just works as if this is a solo agent."
+
+So, for **any** agent whose `workspace` setting is on (Coder, Tester, any user agent) — generic
+infrastructure, not a role:
+
+- **Open:** a workspace is made from the project when the run starts (as today).
+- **Close:** when the run ends the machine brings the work into the project and removes the
+  workspace — no `workspace integrate` / `release` call by anyone, no workspace names in answers.
+- **Cancel:** when the work cannot be brought in (a conflict, or the rules below say no), the merge
+  is undone, the workspace removed, and the caller gets an error saying what happened in project
+  terms ("your changes to src/report.js conflict with changes already in the project; nothing was
+  applied"), never in workspace terms.
+- **Consequences:**
+  - The `workspace` tool, "continue in a workspace" (`agent { workspace: "coder-1" }`), the workspace
+    names in results and prompts, and the Lead prompt's diff → integrate → release steps go away.
+    A fix is a new call on the project as it now is.
+  - The Workspaces card no longer lists workspaces to release by hand; at most it shows the ones in
+    use while runs are going.
+  - Lead's job shrinks to: split, brief, run the project's tests, send fixes. This also removes most
+    of the routine that cost the local Lead its rounds.
+  - Two parallel runs still work side by side; their work is brought in one after the other as each
+    finishes (a lock per project, as `prepare` has today).
+
+Decided the same day:
+
+| Case | The machine does |
+|---|---|
+| Run ends normally with uncommitted changes | commits them ("Work of ‹agent›"), then brings everything in |
+| Run does not end normally (error, stopped, out of rounds or context without an answer) | discards the workspace, brings nothing in; the caller is told the run failed and nothing was applied |
+| The project's tests fail in the workspace | brings the work in regardless — tests are the coordinator's or caller's business. A Tester's failing acceptance tests land in the project and document the bug until it is fixed |
+
+### Decision 2026-12-11: an "Unattended" switch
+
+Autorun means "skip approvals" and is often used with a person watching, so it cannot also mean
+"nobody will answer questions". A separate switch, **Unattended**, next to Autorun in the input
+area, decides the stop mode of a run (open point 2):
+
+- **Off (attended):** a Before agent may stop the run with `STOP` and questions; the operator answers.
+- **On:** no run stops to ask. Before agents are told "Nobody can answer questions during this run:
+  decide, and list what you assumed"; a `STOP` is ignored and the run goes through.
+- Tooltip: "Agents never stop to ask you; they decide and list what they assumed."
+- Independent of Autorun. With Unattended on and Autorun off, an approval still waits for someone
+  and is refused after its timeout, as today; the mailbox and llama-server guards ask even under
+  Autorun. A truly unattended run wants both on.
+- Name chosen over "Hands-off", "Don't ask" and "Run through": it is the established word for
+  "no operator present", and it says what the switch promises rather than what it suppresses.
+- **Plumbing:** like Autorun — a flag in the message POST body, read into the tool context. That is
+  one field read in `routes/conversations.js`; the chat loop itself is not changed (see the
+  isolation decision of 2026-12-08). A future scheduled trigger sets it per run.
+
+### Not part of this
+
+- Running the project's tests after work is brought in stays the coordinator's job (integrating
+  and releasing move into code — see "workspaces are invisible").
+- No general workflow engine: one Before, one After, chains through the agents' own fields.
+- The task pipeline (`taskProcessor.js`) and the chat loop stay untouched (decision 2026-12-08).
+
+### Build order
+
+1. Fields, store, validation (cycles over before/after/team edges), REST, editor form (two agent
+   pickers + the checkbox), `offeredTo` relabel. Tests: `test/agentStages.test.js`.
+2. The runner: wrap the run in `runAgentTool()` (B → X → A, the stop table, per-part caps, the empty
+   After rule in `runAgent()`), run records with `stage`. Tests with fake runs.
+3. The generated statement: one pure function for X's section and the caller's line; Preview prompt.
+4. Invisible workspaces: commit leftovers → merge → remove at the end of a normal run, discard on a
+   failed one, undo and report on a conflict (one lock per project); retire the `workspace` tool,
+   "continue in a workspace" and workspace names in answers. Tests on real temp repos.
+5. The **Unattended** switch: input checkbox, POST body flag, tool context, the Before agent's
+   stop-mode sentence and the `STOP` rule.
+6. Presets: Planner, Tester, Coder Solo; Coder and Lead updated with `BUILTIN_PREVIOUS` entries
+   (Lead's prompt without workspace steps).
+7. Live: the `--max-report` task on mdcheck with the local Lead (1 slot) — the JSON `omitted` bug
+   must be reported by its Tester — then once on Claude. Docs: `docs/AGENTS.md`, CLAUDE.md.
