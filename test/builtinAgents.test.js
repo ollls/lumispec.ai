@@ -54,7 +54,7 @@ test('a name or id already taken by the user\'s own agent: the built-in gets a n
 test('a built-in agent stays one through edits; a create cannot make one; changes are listed', () => {
   const root = temp();
   ensureBuiltinAgents(ENV, root);
-  const out = updateAgent('lead', { maxRounds: 20, project: root, prompt: 'Lead differently.' }, ENV, root);
+  const out = updateAgent('lead', { maxRounds: 15, project: root, prompt: 'Lead differently.' }, ENV, root);
   assert.equal(out.agent.builtin, 'lead');
   const all = listAgents(ENV, root);
   assert.deepEqual(changesFromBuiltin(all.find(a => a.id === 'lead'), all), ['maxRounds', 'prompt'], 'project is the user\'s to set');
@@ -130,3 +130,21 @@ test('Duplicate: every setting and the prompt, "<name> copy", off, never a built
   assert.ok(listAgents(ENV, root).every(a => !a.warnings.some(w => w.lookalike)), 'its own line: no longer a twin');
 });
 const STARTERS_LEAD_PROMPT = () => BUILTINS.lead.defaults.prompt;
+
+test('built-in agents written with an earlier default move to the new one; fields the user changed stay', async () => {
+  const { BUILTIN_PREVIOUS } = await import('../src/services/builtinAgents.js');
+  const root = temp();
+  ensureBuiltinAgents(ENV, root);
+  const old = BUILTIN_PREVIOUS.lead[0];
+  updateAgent('lead', { maxRounds: old.maxRounds, tools: old.tools, prompt: old.prompt }, ENV, root);
+  updateAgent('coder', { maxRounds: 9, prompt: BUILTIN_PREVIOUS.coder[0].prompt }, ENV, root);   // 9: the user's own
+  ensureBuiltinAgents(ENV, root);
+  const all = listAgents(ENV, root);
+  const lead = all.find(a => a.id === 'lead'), coder = all.find(a => a.id === 'coder');
+  assert.equal(lead.maxRounds, BUILTINS.lead.defaults.maxRounds);
+  assert.ok(lead.tools.includes('source_run'));
+  assert.equal(lead.prompt, BUILTINS.lead.defaults.prompt);
+  assert.equal(coder.prompt, BUILTINS.coder.defaults.prompt, 'an untouched old prompt moves on');
+  assert.equal(coder.maxRounds, 9, 'a value the user set stays');
+  assert.deepEqual(changesFromBuiltin(lead, all), []);
+});

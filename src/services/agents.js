@@ -42,7 +42,7 @@ import { parseFrontmatter } from './frontmatter.js';
 import { AGENT_DEFAULTS, MAX_AGENT_ROUNDS, MIN_RESULT_CHARS, MAX_RESULT_CHARS, AGENT_TOOL, MAX_TEAM } from './agentLoop.js';
 import { clientFor, backendOptions } from './models/index.js';
 import { PROVIDERS } from '../workspaces/index.js';
-import { BUILTINS, BUILTIN_ORDER, builtinChanges } from './builtinAgents.js';
+import { BUILTINS, BUILTIN_ORDER, BUILTIN_PREVIOUS, builtinChanges } from './builtinAgents.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export const AGENTS_ROOT = resolve(__dirname, '../../data/agents');
@@ -556,7 +556,8 @@ export function ensureAppAgent(kind, defaults, env = {}, root = AGENTS_ROOT, now
 export function ensureBuiltinAgents(env = {}, root = AGENTS_ROOT, now = new Date()) {
   for (const kind of BUILTIN_ORDER) {
     const all = listAgents(env, root);
-    if (all.some(a => a.builtin === kind)) continue;
+    const have = all.find(a => a.builtin === kind);
+    if (have) { upgradeBuiltin(have, kind, env, root, now); continue; }
     const spec = BUILTINS[kind];
     const team = kind === 'lead' ? [all.find(a => a.builtin === 'coder')?.id].filter(Boolean) : [];
     const taken = new Set(all.map(a => a.name.toLowerCase()));
@@ -571,6 +572,25 @@ export function ensureBuiltinAgents(env = {}, root = AGENTS_ROOT, now = new Date
     writeAtomic(fileOf(root, id), renderAgentFile({ ...v.agent, created: ts, updated: ts }));
   }
   return listAgents(env, root);
+}
+
+/**
+ * A built-in agent written with an earlier default: each field that still holds an earlier shipped
+ * value (BUILTIN_PREVIOUS) — so the user never changed it — moves to the current default. A field
+ * the user changed is left alone. → true when the file was rewritten.
+ */
+function upgradeBuiltin(agent, kind, env, root, now) {
+  const same = (x, y) => (Array.isArray(y)
+    ? Array.isArray(x) && [...x].sort().join(',') === [...y].sort().join(',')
+    : String(x ?? '').replace(/\r\n/g, '\n').trim() === String(y ?? '').replace(/\r\n/g, '\n').trim());
+  const changes = {};
+  for (const old of BUILTIN_PREVIOUS[kind] || []) {
+    for (const [field, value] of Object.entries(old)) {
+      if (!(field in changes) && same(agent[field], value)) changes[field] = BUILTINS[kind].defaults[field];
+    }
+  }
+  if (!Object.keys(changes).length) return false;
+  return !!updateAgent(agent.id, changes, env, root, now).agent;
 }
 
 /** For a built-in agent: which fields differ from its default (Lead's team against Coder's id). */
