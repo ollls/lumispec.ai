@@ -10,7 +10,7 @@ import { execFileSync } from 'child_process';
 import { validateAgent, createAgent, listAgents, cannotRunReason, expandHome, renderAgentFile, parseAgentFile } from '../src/services/agents.js';
 import { normalizeAgent, buildAgentPrompt, runAgent } from '../src/services/agentLoop.js';
 import { worktreePlan, parseWorktreeList, ensureWorktree } from '../src/services/worktrees.js';
-import source, { worktreeCommand, escapesFolder } from '../src/tools/plugin-source.js';
+import source, { worktreeCommand, escapesFolder, agentGitProblem } from '../src/tools/plugin-source.js';
 import express from 'express';
 import { createAgentRouter } from '../src/routes/agents.js';
 
@@ -165,4 +165,21 @@ test('source_git and worktrees: an agent cannot change them or leave its folder;
   assert.ok(!existsSync(join(parent, 'wt2')));
   await git({ command: 'add a.txt' }, chat);
   assert.equal(chatAsked.length, 1, 'other local writes still run under Autorun');
+});
+
+test('git through the shell: the same rules for an agent in source_run (the 2026-12-10 bypass)', async () => {
+  assert.match(agentGitProblem('git checkout -b wordcount 2>/dev/null || git checkout wordcount'), /create or switch branches/);
+  assert.match(agentGitProblem('git rev-parse --is-inside-work-tree || (git init && echo x)'), /cannot make a repository/);
+  assert.match(agentGitProblem('cd .. && git -C lumi worktree add ../x'), /own folder/);
+  assert.match(agentGitProblem('git switch main'), /switch branches/);
+  assert.match(agentGitProblem('git worktree remove ../x'), /cannot remove worktrees/);
+  for (const ok of ['git add a.js && git commit -m "x"', 'git log --oneline -1 && git branch --show-current', 'git checkout -- a.js', 'node --test x.test.js', 'echo digit init']) {
+    assert.equal(agentGitProblem(ok), null, ok);
+  }
+  const dir = temp();
+  const run = source.tools.source_run.execute;
+  const blocked = await run({ command: 'git checkout -b mine' }, { agent: 'Coder', projectDir: dir, autorun: true, confirmFn: async () => true });
+  assert.match(blocked.error, /^Blocked: agent "Coder" cannot create or switch branches/);
+  const chat = await run({ command: 'echo hi' }, { projectDir: dir, autorun: true, confirmFn: async () => true });
+  assert.ok(!chat.error, 'the chat is unaffected');
 });

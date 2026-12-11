@@ -115,6 +115,10 @@ your project (`git merge agent/coder`); remove the folder with `git worktree rem
 merges, pushes or removes anything. Not in the new folder: changes you have not committed, and files
 git ignores (`.env`, `data/`).
 
+Inside its folder an agent commits on the branch the folder is on. It cannot create or switch
+branches, make or remove worktrees, run `git init`, or point git at another folder (`-C`) — through
+`source_git` or through a shell command — so its work is always on `agent/<agent id>` for you to merge.
+
 ## Watching and stopping a run
 
 - **While it runs**, the reply shows a live block: the agent, its model, the round, how long it has

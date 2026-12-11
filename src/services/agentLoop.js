@@ -101,7 +101,7 @@ ${team.lines}`;
 export function projectSection(agent) {
   if (!agent.project) return '';
   return `\n\n## Your project folder
-Your source tools and run_python work in ${agent.project}${agent.testCommand ? `; source_test runs \`${agent.testCommand}\` there` : ''}. Paths you give them are relative to that folder. Other agents may work in other folders: name files by their path in yours.`;
+Your source tools and run_python work in ${agent.project}${agent.testCommand ? `; source_test runs \`${agent.testCommand}\` there` : ''}. Paths you give them are relative to that folder. Other agents may work in other folders: name files by their path in yours. If it is a git repository, commit on the branch it is on: do not create or switch branches.`;
 }
 
 /** The tool line a coordinator sees for its team, and the parameters its examples are built from. */

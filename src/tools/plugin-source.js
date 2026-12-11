@@ -125,6 +125,29 @@ export function escapesFolder(cmd) {
   return /(^|\s)(-C(\s|$)|--git-dir(=|\s|$)|--work-tree(=|\s|$))/.test(String(cmd || ''));
 }
 
+/**
+ * What an agent may not do with git, in source_git or in a shell command (source_run): change the
+ * worktree layout, point git at another folder, make a repository, or create / switch branches —
+ * its folder and branch are set up by the app, and its work must land on that branch for the user
+ * to merge. Seen 2026-12-10: two coders, each in its worktree, ran `git checkout -b wordcount`
+ * through source_run and committed there, leaving agent/<id> empty. Text recognition over each
+ * `git …` in the command, not a sandbox. → the reason (to follow the agent's name), or null. Pure.
+ */
+export function agentGitProblem(command) {
+  for (const m of String(command || '').matchAll(/(?:^|[\s;&|(`])git\s+([^;&|\n`)]*)/g)) {
+    const rest = m[1].trim();
+    if (escapesFolder(rest)) return 'runs git only in its own folder; -C, --git-dir and --work-tree are not allowed.';
+    const wt = worktreeCommand(rest);
+    if (wt && wt !== 'list') return `cannot ${wt} worktrees: they are set up in the Agents panel. Work inside yours.`;
+    const sub = rest.split(/\s+/).filter(p => !p.startsWith('-'))[0];
+    if (sub === 'init') return 'cannot make a repository: its folder is already one.';
+    if (sub === 'switch' || (sub === 'checkout' && /(^|\s)-[bB](\s|$)/.test(rest)) || (sub === 'branch' && /(^|\s)-[mMcC](\s|$)/.test(rest))) {
+      return 'cannot create or switch branches: commit on the branch its folder is on, which is where the user merges from.';
+    }
+  }
+  return null;
+}
+
 export const projectRoot = (context) => context?.projectDir || config.sourceDir;
 export const testCommandOf = (context) => context?.testCommand || config.sourceTest;
 
@@ -731,6 +754,8 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
           // An agent's folder and branch are set up by the app (Agents panel); it works inside them.
           if (wt && wt !== 'list') return { error: `Blocked: agent "${context.agent}" cannot ${wt} worktrees. Worktrees are set up in the Agents panel ("Make a git worktree for it"); you work inside yours.` };
           if (escapesFolder(fullCmd)) return { error: `Blocked: agent "${context.agent}" runs git only in its own folder (${sourceRoot}); -C, --git-dir and --work-tree are not allowed.` };
+          const why = agentGitProblem(`git ${fullCmd}`);
+          if (why) return { error: `Blocked: agent "${context.agent}" ${why}` };
         }
 
         const safe = ['status', 'diff', 'log', 'show', 'blame', 'shortlog', 'describe', 'remote', 'ls-files', 'rev-parse'];
@@ -787,6 +812,10 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
       execute: async ({ command }, context) => {
         if (!projectRoot(context)) return { error: 'SOURCE_DIR not configured in .env' };
         if (!command?.trim()) return { error: 'command is required' };
+        if (context?.agent) {
+          const why = agentGitProblem(command);
+          if (why) return { error: `Blocked: agent "${context.agent}" ${why}` };
+        }
         // A `pip install` that cannot reach run_python's interpreter (venv without pip → system pip)
         // is answered with the right command instead of modifying the system Python (2026-11-07).
         const pyEnv = getPythonEnv(config.python.venvPath);
