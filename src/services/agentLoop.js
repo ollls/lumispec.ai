@@ -43,7 +43,7 @@ export const AGENT_DEFAULTS = Object.freeze({
   maxRounds: 8,          // tool rounds; the chat and the pipeline allow 20
   resultChars: 8000,     // of the agent's answer handed back to the caller
 });
-export const MAX_AGENT_ROUNDS = 20;
+export const MAX_AGENT_ROUNDS = 40;  // a coordinator whose members need second runs used 20 up (2026-12-10)
 export const MIN_RESULT_CHARS = 500;
 export const MAX_RESULT_CHARS = 40000;
 const MAX_REPAIR_ROUNDS = 3;

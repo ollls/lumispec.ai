@@ -163,7 +163,7 @@ test('REST: the whole cycle over HTTP', async () => {
     assert.equal(opts.status, 200);
     assert.deepEqual(opts.body.models.map(m => m.id), ['main', 'llama', 'claude']);
     assert.equal(opts.body.defaults.maxRounds, 8);
-    assert.deepEqual(opts.body.limits.maxRounds, { min: 1, max: 20 });
+    assert.deepEqual(opts.body.limits.maxRounds, { min: 1, max: 40 });
     assert.equal(opts.body.tools.find(t => t.name === 'mail').available, false);
 
     const bad = await call('POST', '', { name: 'X' });
