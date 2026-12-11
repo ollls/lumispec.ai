@@ -48,6 +48,25 @@ like and **Create agent**.
 **Preview prompt** shows exactly what the agent will read (its prompt plus the app's own sections)
 and the line the chat sees, before you save.
 
+Every field carries small marks for where it goes: **Chat** (the line the chat reads), **Agent**
+(the agent's own prompt), **Enforced** (applied by the app, never text). A dashed mark means "not
+right now"; hover or tab to a mark for details.
+
+### Draft from description
+
+Instead of filling the fields yourself, describe the agent under **New agent** ("reads my bank's
+rates page and returns today's mortgage rates as a table") and click **Draft from description**.
+The **Agent designer** writes a first version of every field into the form. Nothing is saved: read
+it, change anything, then **Create agent**. Two rules it cannot break: it only picks tools that
+are on right now (a tool whose plugin is off does not exist for it — turn the plugin on first if
+the agent needs it), and it never ticks an "open access" tool for you — it names them, and you decide.
+
+The Agent designer is an **app agent**, listed under *App agents* in the panel: an agent the app's
+own features run, never offered to the chat. Open it to change its model (Main by default — a
+stronger model writes better drafts), Think, or its prompt (your house style for new agents).
+**Reset to default** brings back the shipped version on Main; deleting its file does the same the
+next time the panel opens.
+
 ### What the chat sees, and what the agent sees
 
 - **The chat sees one line per agent:** its name, *What it does*, *Use it when*, *Not for*, its

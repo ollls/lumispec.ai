@@ -8,9 +8,11 @@
  *                               first a { type: 'snapshot', runs } of the runs in progress
  *   GET    /api/agents/runs     recent runs, newest first (?conversation=ID, ?running=1)
  *   GET    /api/agents/runs/:runId  one run with its events and clipped tool results
+ *   POST   /api/agents/draft    run the Agent designer on { description } → an unsaved draft
+ *                               (services/agentDesigner.js); nothing is stored but the run record
  *   GET    /api/agents/:id      one agent in full
  *   PATCH  /api/agents/:id      change any fields
- *   DELETE /api/agents/:id      remove its file
+ *   DELETE /api/agents/:id      remove its file; an app agent is written again from its default
  *
  * Invalid input → 400 { error, errors: [{ field, message }] }; a duplicate name is one of those
  * errors. Warnings (a tool whose plugin is off, a backend not configured) never block a save and
@@ -20,8 +22,11 @@
 import { Router } from 'express';
 import {
   AGENTS_ROOT, NEW_AGENT_DEFAULTS, LIMITS, modelOptions,
-  listAgents, getAgent, createAgent, updateAgent, deleteAgent, validateAgent, runnableAgent,
+  listAgents, getAgent, createAgent, updateAgent, deleteAgent, validateAgent, runnableAgent, ensureAppAgent,
 } from '../services/agents.js';
+import { DESIGNER_DEFAULTS, MAX_DESCRIPTION_INPUT, designerTask, parseDesignerAnswer, draftFromAnswer } from '../services/agentDesigner.js';
+import { runAgent } from '../services/agentLoop.js';
+import { startRun, recordEvent, finishRun } from '../services/agentRuns.js';
 import { toolCatalog, describeTools } from '../tools/index.js';
 import { normalizeAgent, buildAgentPrompt } from '../services/agentLoop.js';
 import { agentsSection } from '../tools/plugin-agents.js';
@@ -50,13 +55,19 @@ export function createAgentRouter(opts = {}) {
     refresh = opts.models ? async () => {} : refreshModels,
     describe = describeTools,
     client = (target) => clientFor(target),
+    run = runAgent,
+    track = { startRun, recordEvent, finishRun },
   } = opts;
   const router = Router();
   const env = () => ({ tools: tools(), models: models() });
   const fail = (res, out) => res.status(out.status || 400).json(
     out.errors ? { error: out.errors.map(e => e.message).join(' '), errors: out.errors } : { error: out.error });
 
+  // The app agents exist whenever the list is read: one deleted by the user comes back on default.
+  const ensureAppAgents = () => { try { ensureAppAgent('designer', DESIGNER_DEFAULTS, env(), root); } catch (err) { console.warn('[agents]', err.message); } };
+
   router.get('/', (_req, res) => {
+    ensureAppAgents();
     res.json(listAgents(env(), root).map(summary));
   });
 
@@ -91,6 +102,50 @@ export function createAgentRouter(opts = {}) {
     res.json({ prompt, chars: prompt.length, chatLine, missing, errors: v.errors });
   });
 
+  // Draft from description: run the Agent designer (its own model, Think and prompt) on the
+  // description; its answer is checked and returned as an unsaved draft for the editor.
+  router.post('/draft', async (req, res) => {
+    const description = String(req.body?.description ?? '').trim();
+    if (!description) return res.status(400).json({ error: 'Describe the agent you want.' });
+    if (description.length > MAX_DESCRIPTION_INPUT) return res.status(400).json({ error: `A description has at most ${MAX_DESCRIPTION_INPUT} characters.` });
+    let designer;
+    try { designer = ensureAppAgent('designer', DESIGNER_DEFAULTS, env(), root); }
+    catch (err) { return res.status(500).json({ error: err.message }); }
+    if (designer.errors?.length) return res.status(409).json({ error: `Agent designer cannot run: ${designer.errors[0].message} Fix it under App agents.` });
+    const modelWarn = (designer.warnings || []).find(w => w.field === 'model');
+    if (modelWarn) return res.status(409).json({ error: `Agent designer cannot run: ${modelWarn.message} Pick another model for it under App agents.` });
+
+    const catalog = tools().filter(t => t.name !== 'agent');
+    const names = listAgents(env(), root).map(a => a.name);
+    const def = runnableAgent(designer);
+    const model = client(def.target);
+    const record = track.startRun({ conversationId: null, agent: designer.name, model, task: description });
+    const ac = new AbortController();
+    res.on('close', () => { if (!res.writableEnded) ac.abort(); });   // the page left: stop the run
+    let out;
+    try {
+      out = await run(def, designerTask(description, { catalog, names, limits: LIMITS }), {
+        model, signal: ac.signal, onEvent: (e) => track.recordEvent(record, e),
+      });
+    } catch (err) {
+      out = { text: '', toolUses: [], rounds: 0, ended: 'error', error: err?.message || String(err) };
+    }
+    await track.finishRun(record, out);
+    const runId = record?.id ?? null;
+    const by = { id: designer.id, name: designer.name, model: models().find(m => m.id === designer.model)?.label || designer.model };
+    if (ac.signal.aborted) return;
+    const parsed = parseDesignerAnswer(out.text);
+    if (!parsed) {
+      const error = out.error && !out.text
+        ? `${by.name} could not run: ${String(out.error).replace(/\.+$/, '')}.`   // transport: the model's own wording
+        : `${by.name} did not produce a draft: ${out.text ? 'its answer was not a JSON agent configuration' : 'it gave no answer'}. Try again, or give it a stronger model under App agents.`;
+      return res.status(502).json({ error, runId, by, answer: String(out.text || '').slice(0, 2000) });
+    }
+    const { draft, dropped, suggested } = draftFromAnswer(parsed, { catalog, names, limits: LIMITS, defaults: NEW_AGENT_DEFAULTS });
+    const v = validateAgent(draft, { ...env(), others: listAgents(env(), root) });
+    res.json({ draft, dropped, suggested, errors: v.errors, warnings: v.warnings, runId, by });
+  });
+
   router.get('/runs', (req, res) => {
     res.json(runs.listRuns({ conversationId: req.query.conversation || undefined, running: req.query.running === '1' }));
   });
@@ -120,8 +175,14 @@ export function createAgentRouter(opts = {}) {
   });
 
   router.delete('/:id', (req, res) => {
+    const was = getAgent(req.params.id, env(), root);
     const out = deleteAgent(req.params.id, root);
     if (out.error) return fail(res, out);
+    if (was?.app) {   // an app agent is not removed: it is written again from its default ("Reset to default")
+      ensureAppAgents();
+      const back = listAgents(env(), root).find(a => a.app === was.app);
+      return res.json({ ...out, reset: true, agent: back ? summary(back) : null });
+    }
     res.json(out);
   });
 

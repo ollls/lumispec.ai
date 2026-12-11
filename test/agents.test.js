@@ -176,9 +176,10 @@ test('REST: the whole cycle over HTTP', async () => {
     assert.equal(made.body.warnings[0].field, 'tools');
 
     const list = await call('GET');
-    assert.equal(list.body.length, 1);
-    assert.equal(list.body[0].prompt, undefined, 'the list leaves the prompt out');
-    assert.equal(list.body[0].promptChars, RESEARCHER.prompt.length);
+    assert.deepEqual(list.body.map(a => a.id).sort(), ['agent-designer', 'researcher'], 'the app agent is always listed');
+    const r = list.body.find(a => a.id === 'researcher');
+    assert.equal(r.prompt, undefined, 'the list leaves the prompt out');
+    assert.equal(r.promptChars, RESEARCHER.prompt.length);
 
     const one = await call('GET', '/researcher');
     assert.equal(one.body.prompt, RESEARCHER.prompt);

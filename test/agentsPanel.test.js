@@ -95,6 +95,11 @@ test('server errors land under their fields; the list says why an agent is not o
   assert.equal(H.offerState({ enabled: false }).text, 'switched off');
   assert.equal(H.offerState({ enabled: true, errors: [{ message: 'There is no tool called "x".' }] }).text, 'There is no tool called "x".');
   assert.equal(H.offerState({ enabled: true, errors: [], warnings: [{ field: 'tools', message: '"mail" is not available now' }] }).offered, false);
+  const two = H.offerState({ enabled: true, errors: [], warnings: [
+    { field: 'tools', message: '"web_fetch" is off (the Browser Search plugin, or the tool itself): …' },
+    { field: 'tools', message: '"mail" is off (the Mail plugin, or the tool itself): …' }] });
+  assert.equal(two.text, 'not offered — web_fetch, mail are off', 'a short row');
+  assert.match(two.tip, /Browser Search plugin[\s\S]*Mail plugin/, 'every reason in the tooltip');
 });
 
 test('a run\'s timeline: rounds with waits and speed, tool calls with outcome, the end', () => {

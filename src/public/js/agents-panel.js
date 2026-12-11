@@ -195,7 +195,13 @@
   function offerState(a) {
     if (!a.enabled) return { offered: false, text: 'switched off' };
     if (a.errors?.length) return { offered: false, text: a.errors[0].message };
-    const w = (a.warnings || []).find(x => x.field === 'tools' || x.field === 'model');
+    // Tools that are off: a short row ("not offered — web_fetch is off"), every message as the tooltip.
+    const off = (a.warnings || []).filter(x => x.field === 'tools');
+    if (off.length) {
+      const names = off.map(x => (x.message.match(/^"([^"]+)"/) || [])[1]).filter(Boolean);
+      return { offered: false, text: `not offered — ${names.join(', ') || 'a tool'} ${names.length > 1 ? 'are' : 'is'} off`, tip: off.map(x => x.message).join('\n') };
+    }
+    const w = (a.warnings || []).find(x => x.field === 'model');
     if (w) return { offered: false, text: w.message };
     if ((a.warnings || []).some(x => x.field === 'prompt')) return { offered: true, warn: true, text: 'offered — but it has no tools for what its prompt asks' };
     return { offered: true, text: 'offered to the chat' };
@@ -319,6 +325,14 @@
   #agents-panel .ap-banner.warn{background:#422006;border-color:#854d0e;color:#fde68a}
   #agents-panel .ap-banner.info{background:#1e1b4b;border-color:#3730a3;color:#c7d2fe}
   #agents-panel .ap-banner.ok{background:#052e16;border-color:#166534;color:#bbf7d0}
+  #agents-panel .ap-banner.info{display:block}
+  #agents-panel .ap-sec{color:#a1a1aa;font-size:11px;text-transform:uppercase;letter-spacing:.05em;font-weight:600;margin:14px 2px 6px;padding-top:10px;border-top:1px solid #27272a}
+  #agents-panel .ap-sec:first-of-type{border-top:0;padding-top:0;margin-top:4px}
+  #agents-panel .ap-sec small{display:block;text-transform:none;letter-spacing:0;font-weight:400;color:#71717a;font-size:11px;margin-top:1px}
+  #agents-panel .ap-draft{border:1px solid #27272a;border-radius:8px;padding:8px 10px 10px;margin:8px 0 4px}
+  #agents-panel .ap-draft label.ap-l{margin-top:0}
+  #agents-panel .ap-draftrow{display:flex;gap:10px;align-items:center;margin-top:6px;flex-wrap:wrap}
+  #agents-panel .ap-draftrow .ap-hint{margin:0}
   #agents-panel .ap-cols{display:grid;grid-template-columns:300px 1fr;gap:14px;align-items:start}
   #agents-panel .ap-card{background:#18181b;border:1px solid #27272a;border-radius:10px;padding:12px 14px;min-width:0}
   #agents-panel .ap-item{padding:8px 10px;border-radius:8px;cursor:pointer;border:1px solid transparent;margin-bottom:4px}
@@ -423,6 +437,8 @@
     pending: null,         // { id } — a switch waiting for "discard unsaved changes?"
     deleteArmed: false, saving: false,
     runs: [], runId: null, run: null,
+    app: '', feature: '',  // the selected agent is an app agent: its kind and the feature that runs it
+    draftText: '', drafting: false,
   };
   const dirty = () => st.form && !sameForm(st.form, st.saved);
   const isOpen = () => !panel.classList.contains('ap-hidden');
@@ -447,6 +463,7 @@
     if (!force && dirty() && id !== st.selected) { st.pending = { id }; render(); return; }
     st.pending = null; st.deleteArmed = false; st.errors = {}; st.notice = null; st.modeNote = null; st.preset = null; st.preview = null;
     st.selected = id;
+    st.app = ''; st.feature = '';
     if (id === 'new') {
       st.form = formFromAgent({ name: '', description: '', prompt: '' }, st.options?.defaults);
       st.saved = formFromAgent({ name: '', description: '', prompt: '' }, st.options?.defaults);
@@ -456,6 +473,7 @@
       if (!r.ok) { st.selected = null; st.form = st.saved = null; st.notice = { tone: 'warn', text: r.body?.error || 'Could not load the agent.' }; }
       else {
         st.form = formFromAgent(r.body); st.saved = formFromAgent(r.body);
+        st.app = r.body.app || ''; st.feature = r.body.feature || '';
         st.warnings = r.body.warnings || [];
         if (r.body.errors?.length) st.errors = errorsByField(r.body.errors);
       }
@@ -489,10 +507,51 @@
     const r = await api(`/api/agents/${encodeURIComponent(st.selected)}`, { method: 'DELETE' });
     st.deleteArmed = false;
     if (!r.ok) { st.notice = { tone: 'warn', text: r.body?.error || 'Delete failed.' }; render(); return; }
+    if (r.body.reset) {   // an app agent: written again from its default
+      await loadAll();
+      await select(r.body.agent?.id || null, { force: true });
+      st.notice = { tone: 'ok', text: `"${r.body.agent?.name || name}" is back to its default, on Main.` };
+      render();
+      return;
+    }
     st.selected = null; st.form = st.saved = null;
     await loadAll();
     st.notice = { tone: 'ok', text: `Agent "${name}" deleted.` };
     render();
+  }
+
+  /** Draft from description: the Agent designer writes a draft into the editor; nothing is saved. */
+  async function draft() {
+    const description = st.draftText.trim();
+    if (!description || st.drafting || st.selected !== 'new') return;
+    st.drafting = true; st.notice = null; render();
+    const r = await api('/api/agents/draft', { method: 'POST', body: JSON.stringify({ description }) });
+    st.drafting = false;
+    await loadAll();   // the designer may just have been (re)created
+    if (st.selected !== 'new') { render(); return; }   // the user moved on meanwhile
+    if (!r.ok) { st.notice = { tone: 'warn', text: r.body?.error || `Draft failed (${r.status}).` }; render(); return; }
+    const b = r.body;
+    st.preset = null; st.modeNote = null;
+    st.form = formFromAgent(b.draft, st.options?.defaults);
+    st.errors = b.errors?.length ? errorsByField(b.errors) : {};
+    st.warnings = b.warnings || [];
+    const extra = [
+      b.suggested?.length ? `It also suggests ${b.suggested.join(', ')} — open-access tools are never ticked for you; tick them yourself if you want them.` : '',
+      b.dropped?.length ? `Left out tools that do not exist here: ${b.dropped.join(', ')}.` : '',
+    ].filter(Boolean).join(' ');
+    st.notice = { tone: 'ok', text: `Drafted by ${b.by?.name || 'the Agent designer'} on ${b.by?.model || 'its model'}. Review it, change anything, then Create agent.${extra ? ' ' + extra : ''}` };
+    render();
+  }
+
+  function draftBox() {
+    const designer = st.agents.find(a => a.app === 'designer');
+    const model = designer ? (st.options?.models.find(m => m.id === designer.model)?.label || designer.model) : 'Main';
+    const busy = st.drafting;
+    return `<div class="ap-draft">
+      <label class="ap-l">Or describe the agent you want</label>
+      <textarea data-draft rows="3" placeholder="e.g. Reads my bank's rates page and returns today's mortgage rates as a table, with the date they were published" ${busy ? 'disabled' : ''}>${esc(st.draftText)}</textarea>
+      <div class="ap-draftrow"><button class="ap-btn primary" data-act="draft" ${busy || !st.draftText.trim() ? 'disabled' : ''}>${busy ? 'Drafting… (can take a minute)' : 'Draft from description'}</button>
+      <span class="ap-hint">Written by ${designer ? `<a href="#" data-act="select" data-id="${esc(designer.id)}" style="color:#a5b4fc">${esc(designer.name)}</a>` : 'the Agent designer'} on ${esc(model)} — fills the form below, nothing is saved.</span></div></div>`;
   }
 
   async function pluginOn() {
@@ -516,24 +575,32 @@
     const modal = pv ? `<div class="ap-modal" data-act="preview-close"><div data-stop>
       <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px"><strong style="color:#e4e4e7">What "${esc(st.form?.name || 'this agent')}" will see</strong><span class="ap-dim">${pv.chars.toLocaleString('en-US')} characters · unsaved changes included</span><button class="ap-close" data-act="preview-close" style="margin-left:auto">×</button></div>
       ${pv.errors?.length ? `<div class="ap-fieldwarn">Not saveable yet: ${esc(pv.errors.map(e => e.message).join(' '))}</div>` : ''}
-      <label class="ap-l">The line the chat reads to pick it</label><pre>${esc(pv.chatLine)}</pre>
+      ${st.app ? '' : `<label class="ap-l">The line the chat reads to pick it</label><pre>${esc(pv.chatLine)}</pre>`}
       <label class="ap-l">Its system prompt</label><pre>${esc(pv.prompt)}</pre>
-      <div class="ap-hint">The task the chat writes arrives as the user message, with the date and time.${pv.missing?.length ? ` Left out because their plugin is off: ${esc(pv.missing.join(', '))}.` : ''}</div></div></div>` : '';
+      <div class="ap-hint">${st.app ? `The task ${esc(st.feature || 'the app')} writes arrives as the user message, with the date and time.` : 'The task the chat writes arrives as the user message, with the date and time.'}${pv.missing?.length ? ` Left out because their plugin is off: ${esc(pv.missing.join(', '))}.` : ''}</div></div></div>` : '';
     panel.innerHTML = `<div class="ap-wrap">${head}${plug}${note}${st.tab === 'agents' ? agentsTab() : runsTab()}</div>${modal}`;
     if (st.tab === 'agents') { updateCounters(); renderActions(); }
   }
 
   function agentsTab() {
-    const list = st.agents.map(a => {
+    const modelLabel = (id) => st.options?.models.find(m => m.id === id)?.label || id;
+    const mine = st.agents.filter(a => !a.app), apps = st.agents.filter(a => a.app);
+    const appRows = apps.map(a => `<div class="ap-item ${a.id === st.selected ? 'on' : ''}" data-act="select" data-id="${esc(a.id)}">
+        <div class="ap-name">${esc(a.name)}</div>
+        <div class="ap-meta">${esc(modelLabel(a.model))}${a.think ? ' · Think' : ''}</div>
+        <div class="ap-meta ${a.errors?.length ? 'ap-err' : 'ap-dim'}" title="${esc(a.errors?.[0]?.message || '')}">used by ${esc(a.feature || 'the app')}</div></div>`).join('');
+    const list = mine.map(a => {
       const o = offerState(a);
       if (o.offered && st.pluginOn === false) o.text = 'ready — offered once the plugin is on';
       const model = st.options?.models.find(m => m.id === a.model)?.label || a.model;
       return `<div class="ap-item ${a.id === st.selected ? 'on' : ''}" data-act="select" data-id="${esc(a.id)}">
         <div class="ap-name">${esc(a.name)}</div>
         <div class="ap-meta">${esc(model)} · ${a.tools.length ? `${a.tools.length} tool${a.tools.length === 1 ? '' : 's'}` : 'no tools'}</div>
-        <div class="ap-meta ${o.offered && !o.warn ? 'ap-ok' : a.enabled ? 'ap-warn' : 'ap-dim'}" title="${esc(o.text)}">${o.offered ? '● ' : '○ '}${esc(o.text)}</div></div>`;
+        <div class="ap-meta ${o.offered && !o.warn ? 'ap-ok' : a.enabled ? 'ap-warn' : 'ap-dim'}" title="${esc(o.tip || o.text)}">${o.offered ? '● ' : '○ '}${esc(o.text)}</div></div>`;
     }).join('') || '<div class="ap-dim" style="padding:8px">No agents yet.</div>';
-    const left = `<div class="ap-card"><button class="ap-btn primary" data-act="select" data-id="new" style="width:100%;margin-bottom:10px">+ New agent</button>${list}</div>`;
+    const appSection = appRows ? `<div class="ap-sec" title="Agents the app's own features run. You can change how they work; the chat never calls them.">App agents<small>run by the app's features, never offered to the chat</small></div>${appRows}` : '';
+    const left = `<div class="ap-card"><button class="ap-btn primary" data-act="select" data-id="new" style="width:100%;margin-bottom:10px">+ New agent</button>
+      <div class="ap-sec">Your agents<small>the chat can hand them tasks</small></div>${list}${appSection}</div>`;
     return `<div class="ap-cols">${left}<div class="ap-card">${editor()}</div></div>`;
   }
 
@@ -546,7 +613,7 @@
 
   /** The chips beside a field's label (see fieldRoutes); refreshed in place as the form changes. */
   function destChips(field) {
-    return fieldRoutes(field, st.form).map(r => {
+    return fieldRoutes(field, st.form).filter(r => !(st.app && r.to === 'chat')).map(r => {
       const tip = r.tip;
       return `<span class="ap-dest ${r.to}${r.on ? '' : ' off'}" tabindex="0" role="note" data-tip="${esc(tip)}" data-tip-title="${esc(r.label)}" aria-label="${esc(`${r.label}: ${tip}`)}">${esc(r.label)}</span>`;
     }).join('');
@@ -584,7 +651,9 @@
     return `
       ${(st.errors.form || []).map(m => `<div class="ap-banner warn">${esc(m)}</div>`).join('')}
       ${isNew ? `<div class="ap-presets"><span class="ap-dim">Start from:</span>${PRESETS.map(p => `<button class="ap-btn ${st.preset === p.id ? 'primary' : ''}" data-act="preset" data-id="${p.id}">${esc(p.label)}</button>`).join('')}<button class="ap-btn ${!st.preset ? 'primary' : ''}" data-act="preset" data-id="">Blank</button></div>
-      <div class="ap-hint" style="margin-bottom:4px">A preset fills every field below — name, routing lines, model settings, tools and prompt — as a starting point.</div>` : ''}
+      <div class="ap-hint" style="margin-bottom:4px">A preset fills every field below — name, routing lines, model settings, tools and prompt — as a starting point.</div>
+      ${draftBox()}` : ''}
+      ${st.app ? `<div class="ap-banner info"><b>App agent</b> — run by ${esc(st.feature || 'the app')}, never offered to the chat. Change its model, Think, tools or prompt here. <b>Reset to default</b> (or deleting its file) brings back the shipped version on Main.</div>` : ''}
       <div class="ap-legend">Where each field goes:
         <span class="ap-dest chat">Chat</span> the line the chat reads to choose an agent ·
         <span class="ap-dest agent">Agent</span> the agent's own prompt ·
@@ -593,7 +662,7 @@
       <label class="ap-l">Name ${dests('name')} <span class="ap-count" data-count="name" data-max="${L.name || 40}"></span></label>
       <input type="text" data-field="name" value="${esc(f.name)}" placeholder="e.g. Researcher" maxlength="${(L.name || 40) + 20}">
       ${fieldNotes('name')}
-      <label class="ap-l">What it does ${dests('description')} <span class="ap-count" data-count="description" data-max="${L.description || 500}"></span></label>
+      ${st.app ? '' : `<label class="ap-l">What it does ${dests('description')} <span class="ap-count" data-count="description" data-max="${L.description || 500}"></span></label>
       <textarea data-field="description" rows="2" placeholder="One or two sentences: what it does and what it returns">${esc(f.description)}</textarea>
       ${fieldNotes('description')}
       <div class="ap-row">
@@ -602,7 +671,7 @@
         <div><label class="ap-l">Not for ${dests('notFor')} <span class="ap-count" data-count="notFor" data-max="${L.notFor || 150}"></span></label>
           <input type="text" data-field="notFor" value="${esc(f.notFor)}" placeholder="requests that look similar but should not come here">${fieldNotes('notFor')}</div>
       </div>
-      <div class="ap-hint">The chat reads these three lines — nothing else about this agent — to decide when to hand it a task. Preview shows the line.</div>
+      <div class="ap-hint">The chat reads these three lines — nothing else about this agent — to decide when to hand it a task. Preview shows the line.</div>`}
       <div class="ap-row">
         <div><label class="ap-l">Model ${dests('model')}</label><select data-field="model">${models}</select>${modelNote}${fieldNotes('model')}</div>
         <div class="ap-row">
@@ -636,7 +705,7 @@
       : `<textarea class="ap-prompt" data-field="prompt" placeholder="Its instructions: its role, how to work, what to return.">${esc(f.prompt)}</textarea>`}
       <div class="ap-hint">${f.promptMode === 'form' ? 'Stored as "## Role / ## How to work / ## What to return" sections of the prompt. Switching to Free text keeps everything typed here. ' : ''}The app adds the rest itself: that the answer goes back to the chat, the limits when that switch is on, and — with tools — the tool-call format and the tools.</div>
       ${fieldNotes('prompt')}
-      <div class="ap-checkrow"><label class="ap-check"><input type="checkbox" data-field="enabled" ${f.enabled ? 'checked' : ''}> On — the chat may call it</label>${dests('enabled')}</div>
+      ${st.app ? '' : `<div class="ap-checkrow"><label class="ap-check"><input type="checkbox" data-field="enabled" ${f.enabled ? 'checked' : ''}> On — the chat may call it</label>${dests('enabled')}</div>`}
       <div class="ap-actions" id="ap-actions"></div>
       ${isNew ? '' : '<div class="ap-hint">Saved as data/agents/' + esc(st.selected) + '.md — you can also edit that file by hand.</div>'}`;
   }
@@ -650,7 +719,9 @@
       ${dirty() ? '<span class="ap-dirty">Unsaved changes</span>' : ''}
       <span style="flex:1"></span>
       <button class="ap-btn" data-act="preview" title="The prompt exactly as the agent will get it, and the line the chat reads">Preview prompt</button>
-      ${isNew ? '' : `<button class="ap-btn danger ${st.deleteArmed ? 'armed' : ''}" data-act="delete">${st.deleteArmed ? 'Delete? Click again' : 'Delete'}</button>`}`;
+      ${isNew ? '' : st.app
+        ? `<button class="ap-btn danger ${st.deleteArmed ? 'armed' : ''}" data-act="delete" title="Bring back the shipped version, on Main">${st.deleteArmed ? 'Reset? Click again' : 'Reset to default'}</button>`
+        : `<button class="ap-btn danger ${st.deleteArmed ? 'armed' : ''}" data-act="delete">${st.deleteArmed ? 'Delete? Click again' : 'Delete'}</button>`}`;
   }
 
   function updateCounters() {
@@ -752,6 +823,7 @@
     const t = e.target.closest('[data-act]');
     if (!t) return;
     const act = t.dataset.act;
+    if (t.tagName === 'A') e.preventDefault();
     if (act === 'close') return close();
     if (act === 'tab') { st.tab = t.dataset.tab; st.notice = null; if (st.tab === 'runs') await loadRuns(); render(); setRunsPolling(); return; }
     if (act === 'select') return select(t.dataset.id);
@@ -781,6 +853,7 @@
       st.preview = null; return render();
     }
     if (act === 'plugin-on') return pluginOn();
+    if (act === 'draft') return draft();
     if (act === 'run') { st.runId = t.dataset.id; await loadRuns(); render(); }
   });
 
@@ -790,6 +863,12 @@
   panel.addEventListener('input', (e) => {
     if (!st.form) return;
     const el = e.target;
+    if (el.matches('[data-draft]')) {
+      st.draftText = el.value;
+      const b = panel.querySelector('[data-act="draft"]');
+      if (b) b.disabled = st.drafting || !st.draftText.trim();
+      return;
+    }
     if (el.dataset.tool) {
       const name = el.dataset.tool;
       st.form.tools = el.checked ? [...new Set([...st.form.tools, name])] : st.form.tools.filter(x => x !== name);

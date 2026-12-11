@@ -80,7 +80,7 @@ export default {
   defaults: { enabled: false },
 
   cardStatus() {
-    const agents = listAgents(env());
+    const agents = listAgents(env()).filter(a => !a.app);   // app agents are never the chat's
     if (!agents.length) return { ok: false, text: 'No agents yet. Create one in the Agents panel (the agents icon after the Llama Dashboard icon in the top bar).' };
     const off = agents.filter(a => unavailableReason(a));
     const n = agents.length - off.length;

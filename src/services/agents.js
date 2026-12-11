@@ -14,6 +14,7 @@
  *   tellLimits: true             (the app tells the agent its answer length and tool rounds)
  *   think: false                 (the model's reasoning; switched only where the model canThink())
  *   enabled: true
+ *   app: designer                (only on an app agent: see APP_AGENT_KINDS)
  *   created: 2026-12-09T19:00:00.000Z
  *   updated: 2026-12-09T19:00:00.000Z
  *   ---
@@ -45,7 +46,17 @@ export const MAX_PROMPT_CHARS = 20000;
 export const MAX_TOOLS = 30;
 const NAME_RE = /^[\p{L}\p{N}][\p{L}\p{N} _.-]*$/u;
 const ID_RE = /^[a-z0-9][a-z0-9-]{0,59}$/;
-export const RESERVED_IDS = new Set(['options', 'events', 'runs']);
+export const RESERVED_IDS = new Set(['options', 'events', 'runs', 'draft']);
+
+/**
+ * App agents: agents the app's own features run, never offered to the chat. Each kind is defined
+ * here by the code that uses it — users configure one (model, Think, prompt, tools) but cannot
+ * create a kind. The file carries `app: <kind>`; the default lives with the feature
+ * (agentDesigner.js) and is written again whenever no agent of that kind exists.
+ */
+export const APP_AGENT_KINDS = Object.freeze({
+  designer: Object.freeze({ id: 'agent-designer', feature: 'Draft from description' }),
+});
 
 /** What a new agent's form starts with. Saved agents keep their own values. */
 export const NEW_AGENT_DEFAULTS = Object.freeze({
@@ -154,7 +165,7 @@ export function validateAgent(input = {}, { tools = [], models = [], others = []
     if (t === AGENT_TOOL) continue;
     const known = tools.find(c => c.name === t);
     if (!known) err('tools', `There is no tool called "${t}".`);
-    else if (!known.available) warn('tools', `"${t}" is not available now (${known.plugin} is off or the tool is switched off); the agent runs without it until it is.`);
+    else if (!known.available) warn('tools', `"${t}" is off (the ${known.plugin} plugin, or the tool itself): the chat is not offered this agent until it is on again.`);
   }
 
   // A no-tools agent asked to fetch or search: legal (it says it cannot), but almost always a missed tick.
@@ -175,9 +186,10 @@ export function validateAgent(input = {}, { tools = [], models = [], others = []
   const enabled = toBool(input.enabled, NEW_AGENT_DEFAULTS.enabled);
   const tellLimits = toBool(input.tellLimits, NEW_AGENT_DEFAULTS.tellLimits);
   const think = toBool(input.think, NEW_AGENT_DEFAULTS.think);
+  const app = Object.hasOwn(APP_AGENT_KINDS, String(input.app ?? '')) ? String(input.app) : '';
 
   return {
-    agent: { name, description, useWhen, notFor, model, tools: toolNames, maxRounds, resultChars, tellLimits, think, enabled, prompt },
+    agent: { name, description, useWhen, notFor, model, tools: toolNames, maxRounds, resultChars, tellLimits, think, enabled, prompt, ...(app ? { app } : {}) },
     errors,
     warnings,
   };
@@ -197,7 +209,7 @@ resultChars: ${a.resultChars}
 tellLimits: ${a.tellLimits === false ? 'false' : 'true'}
 think: ${a.think ? 'true' : 'false'}
 enabled: ${a.enabled ? 'true' : 'false'}
-created: ${a.created}
+${a.app ? `app: ${a.app}\n` : ''}created: ${a.created}
 updated: ${a.updated}
 ---
 
@@ -226,6 +238,7 @@ export function parseAgentFile(text, id) {
     tellLimits: fm.tellLimits ?? 'true',
     think: fm.think ?? 'false',
     enabled: fm.enabled ?? 'true',
+    app: fm.app ?? '',
     created: fm.created || null,
     updated: fm.updated || null,
     prompt: body.replace(/^\n+/, ''),
@@ -267,6 +280,7 @@ export function modelOptions({ main = clientFor(), backends = backendOptions() }
  * configured. → null, or the reason in words (for the card).
  */
 export function unavailableReason(a) {
+  if (a.app) return `an app agent (run by ${APP_AGENT_KINDS[a.app]?.feature || 'the app'}), never offered to the chat`;
   if (!a.enabled) return 'switched off';
   if (a.errors?.length) return a.errors[0].message;
   const w = (a.warnings || []).find(x => x.field === 'tools' || x.field === 'model');
@@ -294,7 +308,8 @@ export function listAgents(env = {}, root = AGENTS_ROOT) {
   return raws.map(raw => {
     const others = raws.filter(o => o.id !== raw.id).map(o => ({ id: o.id, name: oneLine(o.name) }));
     const { agent, errors, warnings } = validateAgent(raw, { ...env, others });
-    return { id: raw.id, ...agent, created: raw.created, updated: raw.updated, errors, warnings };
+    const feature = agent.app ? { feature: APP_AGENT_KINDS[agent.app].feature } : {};
+    return { id: raw.id, ...agent, ...feature, created: raw.created, updated: raw.updated, errors, warnings };
   });
 }
 
@@ -313,7 +328,8 @@ export function findAgent(nameOrId, env = {}, root = AGENTS_ROOT) {
 /** → { agent, warnings } or { errors, status } (400 invalid). Missing fields take the form defaults. */
 export function createAgent(input, env = {}, root = AGENTS_ROOT, now = new Date()) {
   const existing = listAgents(env, root);
-  const v = validateAgent({ ...NEW_AGENT_DEFAULTS, ...input }, { ...env, others: existing });
+  const { app: _app, ...fields } = input || {};   // app agents come only from createAppAgent()
+  const v = validateAgent({ ...NEW_AGENT_DEFAULTS, ...fields }, { ...env, others: existing });
   if (v.errors.length) return { errors: v.errors, status: 400 };
   mkdirSync(root, { recursive: true });
   // Ids that are routes under /api/agents get a suffix, so an agent called "Events" stays reachable.
@@ -334,6 +350,7 @@ export function updateAgent(id, changes, env = {}, root = AGENTS_ROOT, now = new
   if (!current) return { error: `No agent "${id}".`, status: 404 };
   const fields = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'enabled', 'prompt'];
   const merged = Object.fromEntries(fields.map(f => [f, changes[f] !== undefined ? changes[f] : current[f]]));
+  if (current.app) merged.app = current.app;   // an app agent stays one, whatever the request says
   const v = validateAgent(merged, { ...env, others: all.filter(a => a.id !== id) });
   if (v.errors.length) return { errors: v.errors, status: 400 };
   const stored = { ...v.agent, created: current.created || now.toISOString(), updated: now.toISOString() };
@@ -345,4 +362,28 @@ export function deleteAgent(id, root = AGENTS_ROOT) {
   if (!isAgentId(id) || !existsSync(fileOf(root, id))) return { error: `No agent "${id}".`, status: 404 };
   rmSync(fileOf(root, id));
   return { deleted: id };
+}
+
+/**
+ * The agent of an app kind, written from `defaults` when there is none (first use, or deleted by
+ * the user — "recreated"). Its id is the kind's, with a suffix if a user agent holds it; a name
+ * taken by another agent gets " 2", " 3"… → the agent as listAgents() gives it.
+ */
+export function ensureAppAgent(kind, defaults, env = {}, root = AGENTS_ROOT, now = new Date()) {
+  const spec = APP_AGENT_KINDS[kind];
+  if (!spec) throw new Error(`Unknown app agent kind "${kind}".`);
+  const all = listAgents(env, root);
+  const found = all.find(a => a.app === kind);
+  if (found) return found;
+  const taken = new Set(all.map(a => a.name.toLowerCase()));
+  let name = defaults.name, n = 2;
+  while (taken.has(name.toLowerCase())) name = `${defaults.name} ${n++}`;
+  const v = validateAgent({ ...NEW_AGENT_DEFAULTS, ...defaults, name, app: kind }, { ...env, others: all });
+  if (v.errors.length) throw new Error(`The default ${kind} agent is invalid: ${v.errors.map(e => e.message).join(' ')}`);
+  mkdirSync(root, { recursive: true });
+  let id = spec.id; n = 2;
+  while (existsSync(fileOf(root, id))) id = `${spec.id}-${n++}`;
+  const ts = now.toISOString();
+  writeAtomic(fileOf(root, id), renderAgentFile({ ...v.agent, created: ts, updated: ts }));
+  return listAgents(env, root).find(a => a.id === id);
 }
