@@ -193,17 +193,7 @@ export function exampleCall(name, model) {
 
 /** The tool body, with its dependencies injectable for the tests. */
 export async function runAgentTool(args, context = {}, deps = {}) {
-  const {
-    find = (name) => findAgent(name, env()),
-    list = () => listAgents(env()),
-    run = runAgent,
-    watch = watchTurnCancel,
-    track = { startRun, recordEvent, finishRun },
-    // main = the chat's model this turn — for a team member too, not its coordinator's model.
-    resolveModel = (def, ctx) => (def.target ? clientFor(def.target) : ctx.chatModel || ctx.model || clientFor()),
-    models = () => env().models,
-    workspaces = { prepare: prepareWorkspace, resume: continueWorkspace },
-  } = deps;
+  const d = toolDeps(deps);
   // Called from inside an agent: only a coordinator may, and only its own team.
   const team = context.team || null;
   if ((context.agent || context.allowedTools) && !team) return { error: 'An agent cannot call another agent.' };
@@ -212,7 +202,7 @@ export async function runAgentTool(args, context = {}, deps = {}) {
   // coordinator: three calls with "task" only). Keys that can only mean the agent are accepted.
   const name = String(args.name ?? args.agent ?? args.member ?? args.to ?? '').trim();
   const task = String(args.task ?? '').trim();
-  const offeredNames = () => (team ? team.names : list().filter(a => !unavailableReason(a)).map(a => a.name));
+  const offeredNames = () => (team ? team.names : d.list().filter(a => !unavailableReason(a)).map(a => a.name));
   const who = team ? 'Your team' : 'Available';
   if (!name) {
     const first = offeredNames()[0] || 'Name';
@@ -220,7 +210,7 @@ export async function runAgentTool(args, context = {}, deps = {}) {
   }
   if (!task) return { error: 'Write the task for the agent: it sees nothing but "task".' };
 
-  const agent = find(name);
+  const agent = d.find(name);
   if (team && (!agent || !team.ids.has(agent.id))) return { error: `"${name}" is not in your team. ${who}: ${offeredNames().join(', ') || 'none'}.` };
   if (!agent) return { error: `There is no agent called "${name}". ${who}: ${offeredNames().join(', ') || 'none'}.` };
   const why = team ? cannotRunReason(agent) : unavailableReason(agent);
@@ -230,19 +220,131 @@ export async function runAgentTool(args, context = {}, deps = {}) {
   }
   if (team) team.used++;   // counted before the run, so calls made in one round count too
 
+  const out = await runStaged(agent, task, context, d, {
+    parentRunId: team ? context.runId ?? null : null,
+    path: [...(context.agentPath || []), agent.name],
+    label: [context.agentLabel || (context.agentPath || []).join(' › '), agent.name].filter(Boolean).join(' › '),
+    again: String(args.workspace ?? '').trim(),
+  });
+  if (out.refused && team) team.used--;   // a refused workspace call is not counted
+  delete out.refused;
+  return out;
+}
+
+function toolDeps(deps) {
+  return {
+    find: (name) => findAgent(name, env()),
+    list: () => listAgents(env()),
+    run: runAgent,
+    watch: watchTurnCancel,
+    track: { startRun, recordEvent, finishRun },
+    // main = the chat's model this turn — for a team member too, not its coordinator's model.
+    resolveModel: (def, ctx) => (def.target ? clientFor(def.target) : ctx.chatModel || ctx.model || clientFor()),
+    models: () => env().models,
+    workspaces: { prepare: prepareWorkspace, resume: continueWorkspace },
+    ...deps,
+  };
+}
+
+/** How deep Before / After may nest. Loops are refused at save; this only guards a file edited mid-run. */
+const MAX_STAGE_DEPTH = 6;
+
+/**
+ * One call of `agent` with its Before and After (AGENTS.MD, "Design 2026-12-11: Before and
+ * After"): B on the task as written → the agent on the task (followed by B's answer, or B's answer
+ * alone with Replace) → A on the same task (and the agent's answer, with Replace). The runner knows
+ * no roles: it runs what the fields name and passes text along. What stops what:
+ * - B fails or answers nothing → neither the agent nor A runs; the caller gets "‹B› did not finish".
+ * - the agent fails → A does not run; the caller gets the agent's error.
+ * - A fails or (Replace on) answers nothing → the caller gets the agent's answer and A's failure.
+ * - A answers nothing, Replace off → accepted, nothing appended.
+ * Each part keeps its own agent's answer limit. B and A run where the agent does (their own project
+ * folder first), each with a run record under the agent's (`stage`).
+ */
+async function runStaged(agent, task, context, d, opts) {
+  const { path, label } = opts;
+  const depth = context.stageDepth || 0;
+  const all = d.list();
+  const stageAgent = (field) => {
+    if (!agent[field]) return null;
+    const o = all.find(x => x.id !== agent.id && inTeam([agent[field]], x));
+    return o || null;   // a missing one is a warning on the agent: nothing runs there
+  };
+  const B = depth < MAX_STAGE_DEPTH ? stageAgent('before') : null;
+  const A = depth < MAX_STAGE_DEPTH ? stageAgent('after') : null;
+  const tag = `Agent "${label}"`;
+
+  // The agent's run record is made first, so Before's run sits under it.
   const def = runnableAgent(agent);
+  const record = B ? d.track.startRun({ conversationId: context.conversationId ?? null, agent: agent.name, model: d.resolveModel(def, context), task, parentRunId: opts.parentRunId, stage: opts.stage ?? null }) : null;
+  const stageCtx = (folder, testCommand) => ({ ...context, projectDir: folder || context.projectDir, testCommand: testCommand || context.testCommand, stageDepth: depth + 1 });
+  const parts = [];
+
+  let xTask = task;
+  if (B) {
+    const rB = await runStagePart(B, task, stageCtx(def.project || context.projectDir, def.testCommand), d, { stage: 'before', parentRunId: record?.id ?? null, path, label });
+    parts.push(rB._markdown);
+    const failure = rB.error ? `${B.name} did not finish: ${rB.error.replace(/^Agent "[^"]*": /, '')}` : !String(rB.answer || '').trim() ? `${B.name} did not finish: it returned nothing.` : null;
+    if (failure) {
+      await d.track.finishRun(record, { text: '', toolUses: [], rounds: 0, ended: 'error', error: `Did not run: ${failure}` });
+      return { error: `${tag}: ${failure} ${agent.name} did not run.`, agent: agent.name, runId: record?.id ?? null, before: { agent: B.name, runId: rB.runId ?? null }, _markdown: parts.join('\n\n') };
+    }
+    xTask = agent.beforeReplaces ? rB.answer : `${task}\n\nFrom ${B.name}:\n${rB.answer}`;
+  }
+
+  const x = await runSingle(agent, xTask, context, d, { ...opts, def, record });
+  if (x.refused) return x;
+  const result = x.result;
+  if (B) result._markdown = [...parts, result._markdown].join('\n\n');
+  if (!A || result.error) return result;
+
+  // After: where the agent worked (its workspace, if it had one), unless it has a folder of its own.
+  const aTask = agent.afterReplaces ? `${xTask}\n\n${agent.name}'s answer:\n${result.answer}` : xTask;
+  const rA = await runStagePart(A, aTask, stageCtx(x.folder, x.testCommand), d, { stage: 'after', parentRunId: result.runId, path, label, emptyAnswerOk: !agent.afterReplaces });
+  result._markdown = `${result._markdown}\n\n${rA._markdown}`;
+  const aFailed = rA.error ? `${A.name} did not finish: ${rA.error.replace(/^Agent "[^"]*": /, '')}` : null;
+  if (agent.afterReplaces) {
+    const why = aFailed || (!String(rA.answer || '').trim() ? `${A.name} returned nothing` : null);
+    if (why) { result.after = { agent: A.name, runId: rA.runId ?? null, error: `${why}. This is ${agent.name}'s own answer.` }; return result; }
+    result.answer = rA.answer;
+    result.replaced = { agent: A.name, runId: rA.runId ?? null };
+    if (rA.after) result.after = rA.after;
+    if (rA.replaced) result.replaced.replaced = rA.replaced;
+    return result;
+  }
+  if (aFailed) result.after = { agent: A.name, runId: rA.runId ?? null, error: aFailed };
+  else if (String(rA.answer || '').trim()) result.after = { agent: A.name, runId: rA.runId ?? null, answer: rA.answer, ...(rA.after ? { after: rA.after } : {}), ...(rA.replaced ? { replaced: rA.replaced } : {}) };
+  return result;
+}
+
+/** A Before or After run: an ordinary call of that agent (with its own Before and After), checked first. */
+async function runStagePart(S, task, context, d, { stage, parentRunId, path, label, emptyAnswerOk = false }) {
+  const sLabel = `${label} → ${S.name}`;
+  const why = cannotRunReason(S);
+  if (why) return { error: `Agent "${sLabel}" cannot run now: ${why}`, _markdown: `**Agent "${sLabel}"** · ${stage} · cannot run now: ${why}` };
+  return runStaged(S, task, context, d, { stage, parentRunId, path: [...path, S.name], label: sLabel, again: '', emptyAnswerOk });
+}
+
+/**
+ * One run of one agent: its workspace, its run record, the loop, the result. `opts.record` = a run
+ * record made earlier (the agent has a Before). → { result, folder, testCommand } or { refused, error }.
+ */
+async function runSingle(agent, task, context, d, opts) {
+  const { path, label, again = '', stage = null, emptyAnswerOk = false } = opts;
+  const team = context.team || null;
+  const def = opts.def || runnableAgent(agent);
   // A coordinator's run: its team resolved now (only members that can run), and the budget.
-  const resolved = agent.members?.length ? resolveTeam(agent, list(), models()) : null;
+  const resolved = agent.members?.length ? resolveTeam(agent, d.list(), d.models()) : null;
   def.team = resolved ? { lines: resolved.lines, maxCalls: resolved.maxCalls, workspaces: resolved.workspaces } : null;
   const ownTeam = resolved ? { ids: resolved.ids, names: resolved.names, maxCalls: resolved.maxCalls, used: 0 } : undefined;
-  // Approvals go to the user's own confirmFn, labelled with the whole path: Agent "Lead › Coder".
-  const path = [...(context.agentPath || []), agent.name];
-  const tag = `Agent "${path.join(' › ')}"`;
+  // Approvals go to the user's own confirmFn, labelled with the whole path: Agent "Lead › Coder",
+  // and "Lead → Tester" for a Before or After.
+  const tag = `Agent "${label}"`;
   const ask = context.rootConfirmFn || context.confirmFn;
   const confirmFn = typeof ask === 'function'
     ? (command, options) => {
-        const opts = options?.edit?.intro ? { ...options, edit: { ...options.edit, intro: `${tag}: ${options.edit.intro}` } } : options;
-        return ask(`${tag} asks: ${command}`, opts);
+        const o = options?.edit?.intro ? { ...options, edit: { ...options.edit, intro: `${tag}: ${options.edit.intro}` } } : options;
+        return ask(`${tag} asks: ${command}`, o);
       }
     : undefined;
   // A workspace of its own for this run (src/workspaces/), made before it starts from its project
@@ -251,11 +353,13 @@ export async function runAgentTool(args, context = {}, deps = {}) {
   let workspace = null;
   let workspaceNote = null;
   let queueKey = null;
-  const again = String(args.workspace ?? '').trim();
   if (again || (agent.workspace && agent.workspace !== WORKSPACE_OFF)) {
     const from = def.project || context.projectDir || config.sourceDir || '';
-    const got = again ? await workspaces.resume(agent, from, again) : await workspaces.prepare(agent, from);
-    if (got.error) { if (team) team.used--; return { error: got.error }; }
+    const got = again ? await d.workspaces.resume(agent, from, again) : await d.workspaces.prepare(agent, from);
+    if (got.error) {
+      if (opts.record) await d.track.finishRun(opts.record, { text: '', toolUses: [], rounds: 0, ended: 'error', error: got.error });
+      return { refused: true, error: got.error };
+    }
     if (got.workspace) {
       workspace = got.workspace;
       if (!def.project) def.testCommand = def.testCommand || context.testCommand || '';
@@ -266,19 +370,25 @@ export async function runAgentTool(args, context = {}, deps = {}) {
       queueKey = `${agent.id}\0${from}`;
     }
   }
-  const model = resolveModel(def, context);   // main = the model answering this turn
-  const record = track.startRun({ conversationId: context.conversationId ?? null, agent: agent.name, model, task, parentRunId: team ? context.runId ?? null : null,
-    workspace: workspace ? { provider: workspace.provider, name: workspace.name, path: workspace.path, label: workspace.label } : null });
-  const turn = watch(context.conversationId);
+  const model = d.resolveModel(def, context);   // main = the model answering this turn
+  const ws = workspace ? { provider: workspace.provider, name: workspace.name, path: workspace.path, label: workspace.label } : null;
+  let record = opts.record;
+  if (record) {
+    if (ws) { record.workspace = ws; d.track.recordEvent(record, { type: 'workspace', workspace: ws }); }
+  } else {
+    record = d.track.startRun({ conversationId: context.conversationId ?? null, agent: agent.name, model, task, parentRunId: opts.parentRunId ?? null, workspace: ws, stage });
+  }
+  const turn = d.watch(context.conversationId);
   let out;
   try {
-    const go = () => run(def, task, {
+    const go = () => d.run(def, task, {
       // The caller's context, minus whatever belongs to the caller as an agent: the member gets
       // its own path and run id, and a team only if it leads one (never, for a member).
-      context: { ...context, confirmFn, rootConfirmFn: ask, agentPath: path, runId: record?.id ?? null, team: ownTeam, agent: undefined, allowedTools: undefined, chatModel: context.chatModel || context.model },
+      context: { ...context, confirmFn, rootConfirmFn: ask, agentPath: path, agentLabel: label, runId: record?.id ?? null, team: ownTeam, agent: undefined, allowedTools: undefined, chatModel: context.chatModel || context.model },
       model,
       signal: turn.signal,
-      onEvent: (e) => track.recordEvent(record, e),
+      onEvent: (e) => d.track.recordEvent(record, e),
+      ...(emptyAnswerOk ? { emptyAnswerOk: true } : {}),
     });
     if (workspace) inUse.add(workspace.path);
     try { out = await (queueKey ? oneAtATime(queueKey, go) : go()); }
@@ -288,19 +398,20 @@ export async function runAgentTool(args, context = {}, deps = {}) {
   } finally {
     turn.done();
   }
-  await track.finishRun(record, out);
+  await d.track.finishRun(record, out);
   const runId = record?.id ?? null;
+  const toolUses = out.toolUses || [];
 
-  const steps = stepLines(out.toolUses || []);
-  const failed = (out.toolUses || []).filter(tu => { try { return !!JSON.parse(tu.result)?.error; } catch { return false; } }).length;
+  const steps = stepLines(toolUses);
+  const failed = toolUses.filter(tu => { try { return !!JSON.parse(tu.result)?.error; } catch { return false; } }).length;
   const where = workspace ? ` · ${workspace.continued ? 'continued in ' : ''}workspace \`${workspace.name}\` (${workspace.label})` : '';
-  const head = `**${tag}**${runId ? ` (run \`${runId}\`)` : ''}${where} · ${out.rounds} round${out.rounds === 1 ? '' : 's'} · ${out.toolUses.length} tool call${out.toolUses.length === 1 ? '' : 's'}${failed ? ` (${failed} failed)` : ''}`;
+  const head = `**${tag}**${stage ? ` · ${stage}` : ''}${runId ? ` (run \`${runId}\`)` : ''}${where} · ${out.rounds} round${out.rounds === 1 ? '' : 's'} · ${toolUses.length} tool call${toolUses.length === 1 ? '' : 's'}${failed ? ` (${failed} failed)` : ''}${!out.text && !out.error ? ' · nothing to add' : ''}`;
   const result = {
     agent: agent.name,
     runId,
     answer: out.text,
     rounds: out.rounds,
-    toolCalls: out.toolUses.length,
+    toolCalls: toolUses.length,
     ended: out.ended,
     _markdown: steps.length ? `${head}\n\n${steps.join('\n')}` : head,
   };
@@ -309,9 +420,10 @@ export async function runAgentTool(args, context = {}, deps = {}) {
   if (failed) result.failedCalls = failed;
   if (out.truncated) result.truncated = true;
   if (out.missing?.length) result.toolsUnavailable = out.missing;
+  const done = { folder: def.project || context.projectDir || '', testCommand: def.testCommand || context.testCommand || '' };
   if (out.error) {
-    if (!out.text) return { error: `${tag}: ${out.error}`, agent: agent.name, runId, rounds: out.rounds, toolCalls: out.toolUses.length, _markdown: result._markdown };
+    if (!out.text) return { ...done, result: { error: `${tag}: ${out.error}`, agent: agent.name, runId, rounds: out.rounds, toolCalls: toolUses.length, _markdown: result._markdown } };
     result.note = out.error;
   }
-  return result;
+  return { ...done, result };
 }

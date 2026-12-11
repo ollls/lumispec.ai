@@ -69,3 +69,13 @@ test('a team member\'s run is headed with its coordinator: "Agent Lead › Coder
   assert.equal(lines(v, 5000)[0].text, '⏳ Agent Lead › Coder · Claude · round 1 · 3s');
   assert.match(lines(map.get('run-lead'), 5000)[0].text, /^⏳ Agent Lead ·/);
 });
+
+test('a Before or After run is headed "Lead → Tester (after)", and a workspace made later shows', () => {
+  const { reduce, lines } = load();
+  const map = new Map();
+  reduce(map, { runId: 'run-lead', conversationId: 'c1', agent: 'Lead', event: { type: 'start', t: 0 } }, 1000);
+  reduce(map, { runId: 'run-lead', conversationId: 'c1', agent: 'Lead', event: { type: 'workspace', workspace: { name: 'lead-1' } } }, 1500);
+  const v = reduce(map, { runId: 'run-t', conversationId: 'c1', agent: 'Tester', parentRunId: 'run-lead', stage: 'after', event: { type: 'start', t: 0, model: { label: 'Claude' } } }, 2000);
+  assert.equal(lines(v, 5000)[0].text, '⏳ Agent Lead → Tester (after) · Claude · round 1 · 3s');
+  assert.match(lines(map.get('run-lead'), 5000)[0].text, /workspace lead-1/);
+});

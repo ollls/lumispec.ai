@@ -17,8 +17,8 @@ const plain = (x) => JSON.parse(JSON.stringify(x));
 
 test('a new agent\'s form starts from the defaults in Form mode; a saved one keeps its values and its prompt mode', () => {
   const defaults = { model: 'main', tools: [], maxRounds: 8, resultChars: 8000, tellLimits: true, think: false, enabled: true };
-  assert.deepEqual(plain(H.formFromAgent({}, defaults)), { name: '', description: '', useWhen: '', notFor: '', model: 'main', tools: [], maxRounds: 8, resultChars: 8000, tellLimits: true, think: false, enabled: true, team: [], offeredTo: 'chat', project: '', testCommand: '', workspace: 'off', promptMode: 'form', role: '', how: '', ret: '', prompt: '' });
-  const saved = { name: 'R', description: 'd', useWhen: 'u', notFor: 'n', model: 'claude', tools: ['web_fetch'], maxRounds: 3, resultChars: 2000, tellLimits: false, think: true, enabled: false, team: [], offeredTo: 'chat', project: '', testCommand: '', workspace: 'off', prompt: 'p' };
+  assert.deepEqual(plain(H.formFromAgent({}, defaults)), { name: '', description: '', useWhen: '', notFor: '', model: 'main', tools: [], maxRounds: 8, resultChars: 8000, tellLimits: true, think: false, enabled: true, team: [], offeredTo: 'chat', project: '', testCommand: '', workspace: 'off', before: '', beforeReplaces: false, after: '', afterReplaces: false, tellBeforeAfter: true, promptMode: 'form', role: '', how: '', ret: '', prompt: '' });
+  const saved = { name: 'R', description: 'd', useWhen: 'u', notFor: 'n', model: 'claude', tools: ['web_fetch'], maxRounds: 3, resultChars: 2000, tellLimits: false, think: true, enabled: false, team: [], offeredTo: 'chat', project: '', testCommand: '', workspace: 'off', before: '', beforeReplaces: false, after: '', afterReplaces: false, tellBeforeAfter: true, prompt: 'p' };
   const f = H.formFromAgent(saved, defaults);
   assert.equal(f.promptMode, 'free', 'text that is not made of the sections opens as free text');
   assert.equal(f.prompt, 'p');
@@ -30,7 +30,7 @@ test('a new agent\'s form starts from the defaults in Form mode; a saved one kee
 
 test('the REST body: trimmed text, numbers as numbers, a non-number left for the server to refuse', () => {
   const body = H.payloadFromForm({ name: ' R ', description: ' d ', useWhen: ' u ', notFor: '', model: 'main', tools: ['a'], maxRounds: '12', resultChars: 'lots', tellLimits: 0, think: 'yes', enabled: 1, promptMode: 'free', prompt: '  keep  ' });
-  assert.deepEqual(plain(body), { name: 'R', description: 'd', useWhen: 'u', notFor: '', model: 'main', tools: ['a'], maxRounds: 12, resultChars: 'lots', tellLimits: false, think: true, enabled: true, team: [], offeredTo: 'chat', project: '', testCommand: '', workspace: 'off', prompt: '  keep  ' });
+  assert.deepEqual(plain(body), { name: 'R', description: 'd', useWhen: 'u', notFor: '', model: 'main', tools: ['a'], maxRounds: 12, resultChars: 'lots', tellLimits: false, think: true, enabled: true, team: [], offeredTo: 'chat', project: '', testCommand: '', workspace: 'off', before: '', beforeReplaces: false, after: '', afterReplaces: false, tellBeforeAfter: true, prompt: '  keep  ' });
 });
 
 test('Form ↔ free text: the parts round-trip; form → free keeps everything typed; free → form splits or keeps it under How to work', () => {
@@ -202,12 +202,21 @@ test('teams in the panel: picker rows, a member cannot lead, offer lines, nested
   ];
   const forNew = H.teamChoices(agents, null, ['coder']);
   assert.deepEqual(plain(forNew.rows.map(r => [r.id, r.checked, !!r.blocked, r.note])), [
-    ['lead', false, true, ''], ['coder', true, false, 'team only'], ['tester', false, false, ''],
+    ['lead', false, true, ''], ['coder', true, false, 'other agents only'], ['tester', false, false, ''],
   ], 'app agents never appear; a coordinator cannot be picked');
   assert.deepEqual(plain(H.teamChoices(agents, 'coder', []).leadBy), ['Lead']);
 
   assert.deepEqual(plain(H.offerState({ enabled: true, errors: [], warnings: [], offeredTo: 'team', leaders: ['Lead'] })),
-    { offered: false, team: true, text: 'team only — called by Lead' });
+    { offered: false, team: true, text: 'other agents only — called by Lead' });
+  assert.equal(H.offerState({ enabled: true, errors: [], warnings: [], offeredTo: 'team', leaders: ['Lead'], stagedBy: ['Lead', 'Solo'] }).text,
+    'other agents only — called by Lead, Solo', 'a coordinator that also runs it before or after is named once');
+  assert.deepEqual(plain(H.stageChoices(agents, 'lead', 'ghost').map(r => [r.id, r.note])),
+    [['', ''], ['coder', 'other agents only'], ['tester', ''], ['ghost', 'missing']], 'blank first, no self, no app agent, a missing saved value kept');
+  const f = H.formFromAgent({ name: 'X', before: 'planner', beforeReplaces: true, afterReplaces: true });
+  assert.deepEqual(plain([f.before, f.beforeReplaces, f.after, f.afterReplaces, f.tellBeforeAfter]), ['planner', true, '', false, true]);
+  const p = H.payloadFromForm({ ...f, after: 'tester', afterReplaces: true, tellBeforeAfter: false });
+  assert.deepEqual(plain([p.before, p.beforeReplaces, p.after, p.afterReplaces, p.tellBeforeAfter]), ['planner', true, 'tester', true, false]);
+  assert.deepEqual(plain(H.fieldRoutes('after', { after: 'tester', tellBeforeAfter: false }).map(r => [r.to, r.on])), [['chat', false], ['agent', false], ['run', true]]);
   assert.match(H.offerState({ enabled: true, errors: [], warnings: [], offeredTo: 'team', leaders: [] }).text, /nothing can call it/);
   const blocked = H.offerState({ enabled: true, errors: [], warnings: [{ field: 'team', blocks: true, message: 'No one in its team can run now, so it is not offered.' }] });
   assert.equal(blocked.offered, false);
@@ -222,6 +231,8 @@ test('teams in the panel: picker rows, a member cannot lead, offer lines, nested
     { id: 'r0', agent: 'Lost', parentRunId: 'gone' },
   ];
   assert.deepEqual(plain(H.nestRuns(runs).map(x => [x.run.id, x.depth])), [['r4', 0], ['r1', 0], ['r2', 1], ['r3', 1], ['r0', 0]]);
+  const chain = [{ id: 'l', agent: 'Logger', parentRunId: 't', stage: 'after' }, { id: 't', agent: 'Tester', parentRunId: 's', stage: 'after' }, { id: 's', agent: 'Solo' }];
+  assert.deepEqual(plain(H.nestRuns(chain).map(x => [x.run.id, x.depth, x.parent ?? null])), [['s', 0, null], ['t', 1, 'Solo'], ['l', 2, 'Tester']], 'an After\'s own After goes one level deeper');
 
   const at = (field, form) => Object.fromEntries(H.fieldRoutes(field, form).map(r => [r.to, r.on]));
   const base = { tools: [], team: [], offeredTo: 'chat', enabled: true, model: 'claude', prompt: 'p', promptMode: 'free' };

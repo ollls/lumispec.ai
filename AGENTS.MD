@@ -876,7 +876,7 @@ Test material kept: the five baseline questions (see "agents are workflow archit
 
 ## Design 2026-12-11: Before and After (draft — not built)
 
-Agreed in discussion on 2026-12-11; open points at the end. **Nothing here is built yet.**
+Agreed in discussion on 2026-12-11; open points at the end. **Built so far: steps 1–2 (fields, store, validation, editor; the runner).**
 
 ### Why
 
@@ -1168,8 +1168,23 @@ area, decides the stop mode of a run (open point 2):
 
 1. Fields, store, validation (cycles over before/after/team edges), REST, editor form (two agent
    pickers + the checkbox), `offeredTo` relabel. Tests: `test/agentStages.test.js`.
+   **Built 2026-12-11** (dev3): `STAGES`, `callEdges()`, `stageLoop()` (a loop needs at least one
+   Before / After edge; team-only loops stay with the team rules), `checkStages()` (`stagedBy`;
+   blocking warnings followed to the end of a chain) in `services/agents.js`; editor box "Before
+   and after" (two pickers, a Replace box each, Tell grayed while both are blank, chips); "Other
+   agents only". A Replace box without its agent is not kept. Nothing runs them yet (step 2).
 2. The runner: wrap the run in `runAgentTool()` (B → X → A, the stop table, per-part caps, the empty
    After rule in `runAgent()`), run records with `stage`. Tests with fake runs.
+   **Built 2026-12-11** (dev3), not yet run against a live model: `runAgentTool()` checks the call
+   (name, team, budget) and hands it to `runStaged()` → `runSingle()` per agent (`plugin-agents.js`).
+   The agent's run record is made before its Before runs, so B and A both sit under it
+   (`parentRunId`, `stage`); its workspace, if any, is made after B and added to the record as a
+   `workspace` event. B gets the agent's folder before any workspace; A gets the folder the agent
+   worked in (its workspace until step 4). Approvals read `Lead → Tester` (`agentLabel` on the
+   context), `Lead › Coder → Tester` inside a team. A Before or After is not a team call. A missing
+   one is skipped; one that cannot run at call time fails the call like a failed B. `emptyAnswerOk`
+   (an appending After) in `runAgent()`; the run record is "done" with `noAnswer`. Depth guard 6.
+   Runs tab and live block: nested to any depth, "(before)" / "(after)".
 3. The generated statement: one pure function for X's section and the caller's line; Preview prompt.
 4. Invisible workspaces: commit leftovers → merge → remove at the end of a normal run, discard on a
    failed one, undo and report on a conflict (one lock per project); retire the `workspace` tool,

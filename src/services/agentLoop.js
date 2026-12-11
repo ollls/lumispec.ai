@@ -226,13 +226,16 @@ export function agentToolResultText(name, result) {
  * @param opts.onEvent  ({ type: 'reasoning' | 'tool_use' | 'status', … }) — progress for the page
  * @param opts.slotId   default null: the server picks (see the header)
  * @param opts.execute  default executeTool
+ * @param opts.emptyAnswerOk  an After that may add nothing (AGENTS.MD, Before and After): a run that
+ *   ends normally with an empty answer is accepted as it is — no forced answer, no error. A run that
+ *   ran out of rounds or context still gets both.
  * → { text, truncated, toolUses, rounds, ended, usage, promptTokens, contextLimit, missing, error? }
  *   `ended`: answer | no-tools | rounds | ctx-budget | repeat-limit | repair-limit | error | aborted
  */
 export async function runAgent(agentDef, task, opts = {}) {
   const agent = normalizeAgent(agentDef);
   const {
-    context = {}, signal, onEvent = () => {}, slotId = null, execute = executeTool,
+    context = {}, signal, onEvent = () => {}, slotId = null, execute = executeTool, emptyAnswerOk = false,
     now = () => new Date(), log = logRouteDecision, describe = describeTools,
   } = opts;
   const model = opts.model || clientFor(agent.target);
@@ -425,7 +428,7 @@ export async function runAgent(agentDef, task, opts = {}) {
         break;
       }
 
-      if (!finalContent && ended !== 'repeat-limit') {
+      if (!finalContent && ended !== 'repeat-limit' && !(emptyAnswerOk && ended === 'answer')) {
         ended = ended || 'rounds';
         messages.push({ role: 'user', content: forcedPrompt });
         promptTokens = await model.countTokens(messages);
@@ -447,7 +450,7 @@ export async function runAgent(agentDef, task, opts = {}) {
       : `\n\n⚠ The agent's answer was cut off at the context limit (${promptTokens} of ${limit} tokens).`;
   }
   const result = { text, truncated, toolUses, rounds, ended, usage: lastUsage, promptTokens, contextLimit: limit, missing };
-  if (!text) {
+  if (!text && !(emptyAnswerOk && (ended === 'answer' || ended === 'no-tools'))) {
     result.error = lastFinish === 'length'
       ? `The agent ran out of room (${promptTokens} of ${limit} tokens) before writing an answer.`
       : 'The agent returned no answer.';

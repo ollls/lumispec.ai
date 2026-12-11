@@ -15,7 +15,12 @@
  *   think: false                 (the model's reasoning; switched only where the model canThink())
  *   enabled: true
  *   team: coder, tester          (only on a coordinator: the agents it may hand tasks to, by id)
- *   offeredTo: team              (only when the chat must not call it: its coordinators only)
+ *   offeredTo: team              (only when the chat must not call it: other agents only — coordinators, Before / After)
+ *   before: planner              (only when set: an agent run first, on the task as the caller wrote it)
+ *   beforeReplaces: true         (only when on: its answer replaces the task instead of following it)
+ *   after: tester                (only when set: an agent run last, on the same task)
+ *   afterReplaces: true          (only when on: it gets this agent's answer, and its answer replaces it)
+ *   tellBeforeAfter: false       (only when off: this agent and its caller are not told about Before / After)
  *   project: /home/me/lumi-coder (only when set: its source tools work there instead of SOURCE_DIR)
  *   testCommand: npm test        (only when set: what its source_test runs there)
  *   workspace: auto              (only when set: each run in a workspace of its own — auto or a provider id)
@@ -81,7 +86,15 @@ export const NEW_AGENT_DEFAULTS = Object.freeze({
   project: '',
   testCommand: '',
   workspace: 'off',
+  before: '',
+  beforeReplaces: false,
+  after: '',
+  afterReplaces: false,
+  tellBeforeAfter: true,
 });
+
+/** The Before / After fields (AGENTS.MD, "Design 2026-12-11: Before and After"): each an agent id or blank. */
+export const STAGES = Object.freeze(['before', 'after']);
 
 /** `~` and `~/…` expanded; anything else as typed. Pure apart from the home directory. */
 export function expandHome(p) {
@@ -90,7 +103,7 @@ export function expandHome(p) {
 }
 const isDir = (p) => { try { return statSync(p).isDirectory(); } catch { return false; } };
 
-/** Who may call an agent: the chat (and any coordinator that lists it), or its coordinators only. */
+/** Who may call an agent: the chat (and any agent that names it), or other agents only (stored `team`). */
 export const OFFERED_TO = Object.freeze(['chat', 'team']);
 
 export const LIMITS = Object.freeze({
@@ -109,6 +122,40 @@ const lower = (s) => String(s ?? '').toLowerCase();
 /** Does a team list name this agent? Entries are ids (what the panel stores) or names (by hand). Pure. */
 export function inTeam(team, a) {
   return (team || []).some(m => lower(m) === a.id || lower(m) === lower(a.name));
+}
+
+/**
+ * The agents a call of `a` can start: its team members, its Before and its After, each with the
+ * field that names it. Entries are ids or names, as in a team. → [{ via, agent }]. Pure.
+ */
+export function callEdges(a, all) {
+  const find = (ref) => all.find(x => x !== a && inTeam([ref], x));
+  const out = [];
+  for (const m of a.team || []) { const o = find(m); if (o) out.push({ via: 'team', agent: o }); }
+  for (const via of STAGES) { if (a[via]) { const o = find(a[via]); if (o) out.push({ via, agent: o }); } }
+  return out;
+}
+
+/**
+ * A loop through Before, After and Team that leads from `self` back to itself — a call that would
+ * never end. Team-only loops are left to the team rules (one level only). → [{ via, name }…] (the
+ * steps, starting at self) or null. Pure.
+ */
+export function stageLoop(self, others) {
+  const all = [self, ...others];
+  const seen = new Set();
+  const walk = (node, path) => {
+    for (const { via, agent } of callEdges(node, all)) {
+      const step = [...path, { via, name: agent.name }];
+      if (agent === self) return step.some(s => s.via !== 'team') ? step : null;
+      if (seen.has(agent)) continue;
+      seen.add(agent);
+      const found = walk(agent, step);
+      if (found) return found;
+    }
+    return null;
+  };
+  return walk(self, []);
 }
 
 // ── Pure helpers ─────────────────────────────────────────
@@ -153,7 +200,7 @@ export function needsToolsHint(text) {
  * @param input   the fields (from a request body, a file, or a merge of both)
  * @param env.tools   toolCatalog() entries: { name, available, plugin }
  * @param env.models  modelOptions() entries: { id, configured, label }
- * @param env.others  the other agents (unique names, team rules): [{ id, name, team?, app? }]
+ * @param env.others  the other agents (unique names, team and Before / After rules): [{ id, name, team?, before?, after?, app? }]
  * → { agent, errors: [{ field, message }], warnings: [{ field, message }] }
  */
 export function validateAgent(input = {}, { tools = [], models = [], others = [], dirExists = isDir, workspaceIds = PROVIDERS.map(p => p.id) } = {}) {
@@ -239,6 +286,30 @@ export function validateAgent(input = {}, { tools = [], models = [], others = []
   }
   const offeredTo = OFFERED_TO.includes(input.offeredTo) ? input.offeredTo : 'chat';
 
+  // Before and After: one agent each, run first and last around this one's every call.
+  const stage = {};
+  for (const field of STAGES) {
+    const label = field === 'before' ? 'Before' : 'After';
+    const ref = lower(oneLine(input[field]));
+    stage[field] = ref;
+    stage[`${field}Replaces`] = ref ? toBool(input[`${field}Replaces`], false) : false;
+    if (!ref) continue;
+    if (app) { err(field, `An app agent has no ${label}: it runs only for its own feature.`); continue; }
+    if (ref === lower(self.id) || ref === lower(name)) { err(field, `An agent cannot be its own ${label}.`); continue; }
+    const o = others.find(x => inTeam([ref], x));
+    if (!o) warn(field, `There is no agent "${ref}": nothing runs ${field} it.`);
+    else if (o.app) err(field, `"${o.name}" is an app agent: it runs only for its own feature.`);
+  }
+  const tellBeforeAfter = toBool(input.tellBeforeAfter, NEW_AGENT_DEFAULTS.tellBeforeAfter);
+  if (!errors.some(e => STAGES.includes(e.field) || e.field === 'team')) {
+    const loop = stageLoop({ ...self, team, before: stage.before, after: stage.after }, others);
+    if (loop) {
+      const label = { team: 'team', before: 'Before', after: 'After' };
+      const steps = loop.map(s => `→ (${label[s.via]}) ${s.name}`).join(' ');
+      err(loop[0].via, `This makes a loop: ${name} ${steps}. A call would never end.`);
+    }
+  }
+
   // Its own project folder: the source tools and run_python work there for this agent only. A
   // folder that is not there (a worktree not made yet, a drive not mounted) stops it from running.
   const project = expandHome(oneLine(input.project));
@@ -255,7 +326,7 @@ export function validateAgent(input = {}, { tools = [], models = [], others = []
   if (app && workspace !== 'off') err('workspace', 'An app agent works in no workspace.');
 
   return {
-    agent: { name, description, useWhen, notFor, model, tools: toolNames, maxRounds, resultChars, tellLimits, think, enabled, team, offeredTo, project, testCommand, workspace, prompt, ...(app ? { app } : {}), ...(builtin ? { builtin } : {}) },
+    agent: { name, description, useWhen, notFor, model, tools: toolNames, maxRounds, resultChars, tellLimits, think, enabled, team, offeredTo, project, testCommand, workspace, ...stage, tellBeforeAfter, prompt, ...(app ? { app } : {}), ...(builtin ? { builtin } : {}) },
     errors,
     warnings,
   };
@@ -275,7 +346,7 @@ resultChars: ${a.resultChars}
 tellLimits: ${a.tellLimits === false ? 'false' : 'true'}
 think: ${a.think ? 'true' : 'false'}
 enabled: ${a.enabled ? 'true' : 'false'}
-${a.team?.length ? `team: ${a.team.join(', ')}\n` : ''}${a.offeredTo === 'team' ? 'offeredTo: team\n' : ''}${a.project ? `project: ${oneLine(a.project)}\n` : ''}${a.testCommand ? `testCommand: ${oneLine(a.testCommand)}\n` : ''}${a.workspace && a.workspace !== 'off' ? `workspace: ${oneLine(a.workspace)}\n` : ''}${a.app ? `app: ${a.app}\n` : ''}${a.builtin ? `builtin: ${a.builtin}\n` : ''}created: ${a.created}
+${a.team?.length ? `team: ${a.team.join(', ')}\n` : ''}${a.offeredTo === 'team' ? 'offeredTo: team\n' : ''}${a.project ? `project: ${oneLine(a.project)}\n` : ''}${a.testCommand ? `testCommand: ${oneLine(a.testCommand)}\n` : ''}${a.workspace && a.workspace !== 'off' ? `workspace: ${oneLine(a.workspace)}\n` : ''}${a.before ? `before: ${oneLine(a.before)}\n` : ''}${a.before && a.beforeReplaces ? 'beforeReplaces: true\n' : ''}${a.after ? `after: ${oneLine(a.after)}\n` : ''}${a.after && a.afterReplaces ? 'afterReplaces: true\n' : ''}${a.tellBeforeAfter === false ? 'tellBeforeAfter: false\n' : ''}${a.app ? `app: ${a.app}\n` : ''}${a.builtin ? `builtin: ${a.builtin}\n` : ''}created: ${a.created}
 updated: ${a.updated}
 ---
 
@@ -309,6 +380,11 @@ export function parseAgentFile(text, id) {
     project: fm.project ?? '',
     testCommand: fm.testCommand ?? '',
     workspace: fm.workspace ?? 'off',
+    before: fm.before ?? '',
+    beforeReplaces: fm.beforeReplaces ?? 'false',
+    after: fm.after ?? '',
+    afterReplaces: fm.afterReplaces ?? 'false',
+    tellBeforeAfter: fm.tellBeforeAfter ?? 'true',
     app: fm.app ?? '',
     builtin: fm.builtin ?? fm.starter ?? '',   // "starter" was its name for a day (dev3)
     created: fm.created || null,
@@ -369,9 +445,41 @@ export function unavailableReason(a) {
   const why = cannotRunReason(a);
   if (why) return why;
   if (a.offeredTo === 'team') {
-    return a.leaders?.length ? `offered only to its coordinator${a.leaders.length === 1 ? '' : 's'} (${a.leaders.join(', ')})` : 'offered only to a coordinator, and no coordinator has it in its team';
+    const leaders = a.leaders || [], users = a.stagedBy || [];
+    if (!leaders.length && !users.length) return 'offered only to other agents, and no coordinator has it in its team and no agent runs it before or after itself';
+    const coord = leaders.length ? `its coordinator${leaders.length === 1 ? '' : 's'} (${leaders.join(', ')})` : '';
+    if (!users.length) return `offered only to ${coord}`;
+    const staged = `running before or after ${users.join(', ')}`;
+    return `offered only to other agents: ${coord ? `${coord}, and ` : ''}${staged}`;
   }
   return null;
+}
+
+/**
+ * The Before / After rules that need every agent at once, added in place: `stagedBy` on each agent
+ * (the agents that run it before or after themselves), and a blocking warning on an agent whose
+ * Before or After cannot run now — it is then not offered (AGENTS.MD, open point 5). Run until
+ * nothing changes, so a chain blocks from its end. → true when a warning was added.
+ */
+export function checkStages(agents) {
+  for (const a of agents) a.stagedBy = agents.filter(x => x !== a && STAGES.some(f => x[f] && inTeam([x[f]], a))).map(x => x.name);
+  let added = false;
+  for (let pass = 0; pass <= agents.length; pass++) {
+    let changed = false;
+    for (const a of agents) {
+      for (const field of STAGES) {
+        if (!a[field] || (a.warnings || []).some(w => w.field === field && w.blocks)) continue;
+        const o = agents.find(x => x !== a && inTeam([a[field]], x));
+        if (!o) continue;   // a missing one is a plain warning (validateAgent)
+        const why = o.app ? null : cannotRunReason(o);
+        if (!why) continue;
+        (a.warnings ||= []).push({ field, blocks: true, message: `${field === 'before' ? 'Before' : 'After'}: "${o.name}" cannot run now (${why}), so this agent is not offered.` });
+        changed = added = true;
+      }
+    }
+    if (!changed) break;
+  }
+  return added;
 }
 
 /**
@@ -380,6 +488,7 @@ export function unavailableReason(a) {
  * warning when none can (the coordinator is then not offered). `members` = the usable ones' ids.
  */
 export function checkTeams(agents) {
+  checkStages(agents);
   for (const a of agents) a.leaders = agents.filter(c => c.id !== a.id && inTeam(c.team, a)).map(c => c.name);
   for (const c of agents) {
     if (!c.team?.length) continue;
@@ -394,10 +503,11 @@ export function checkTeams(agents) {
     if (!usable.length) c.warnings.push({ field: 'team', blocks: true, message: 'No one in its team can run now, so it is not offered.' });
   }
   for (const a of agents) {
-    if (a.offeredTo === 'team' && !a.leaders.length && !a.app) {
-      a.warnings.push({ field: 'offeredTo', message: 'It is offered only to coordinators, and none has it in its team: nothing can call it.' });
+    if (a.offeredTo === 'team' && !a.leaders.length && !a.stagedBy?.length && !a.app) {
+      a.warnings.push({ field: 'offeredTo', message: 'It is offered only to other agents, and none has it in its team or as Before or After: nothing can call it.' });
     }
   }
+  checkStages(agents);   // a member left out of every team blocks an agent that runs it before or after
   return checkLookalikes(agents);
 }
 
@@ -442,7 +552,7 @@ export function duplicateAgent(id, env = {}, root = AGENTS_ROOT, now = new Date(
   const base = `${src.name.slice(0, MAX_NAME_CHARS - 8).trim()} copy`;
   let name = base, n = 2;
   while (taken.has(name.toLowerCase())) name = `${base} ${n++}`;
-  const fields = ['description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'team', 'offeredTo', 'project', 'testCommand', 'workspace', 'prompt'];
+  const fields = ['description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'team', 'offeredTo', 'project', 'testCommand', 'workspace', 'before', 'beforeReplaces', 'after', 'afterReplaces', 'tellBeforeAfter', 'prompt'];
   return createAgent({ ...Object.fromEntries(fields.map(f => [f, src[f]])), name, enabled: false }, env, root, now);
 }
 
@@ -465,7 +575,7 @@ export function listAgents(env = {}, root = AGENTS_ROOT) {
     try { return parseAgentFile(readFileSync(join(root, f), 'utf-8'), id); } catch { return null; }
   }).filter(Boolean);
   return checkTeams(raws.map(raw => {
-    const others = raws.filter(o => o.id !== raw.id).map(o => ({ id: o.id, name: oneLine(o.name), team: o.team, app: o.app }));
+    const others = raws.filter(o => o.id !== raw.id).map(o => ({ id: o.id, name: oneLine(o.name), team: o.team, before: o.before, after: o.after, app: o.app }));
     const { agent, errors, warnings } = validateAgent(raw, { ...env, others });
     const feature = agent.app ? { feature: APP_AGENT_KINDS[agent.app].feature } : {};
     return { id: raw.id, ...agent, ...feature, created: raw.created, updated: raw.updated, errors, warnings };
@@ -507,7 +617,7 @@ export function updateAgent(id, changes, env = {}, root = AGENTS_ROOT, now = new
   const all = listAgents(env, root);
   const current = all.find(a => a.id === id);
   if (!current) return { error: `No agent "${id}".`, status: 404 };
-  const fields = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'enabled', 'team', 'offeredTo', 'project', 'testCommand', 'workspace', 'prompt'];
+  const fields = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'enabled', 'team', 'offeredTo', 'project', 'testCommand', 'workspace', 'before', 'beforeReplaces', 'after', 'afterReplaces', 'tellBeforeAfter', 'prompt'];
   const merged = { id, ...Object.fromEntries(fields.map(f => [f, changes[f] !== undefined ? changes[f] : current[f]])) };
   if (current.app) merged.app = current.app;   // an app agent stays one, whatever the request says
   if (current.builtin) merged.builtin = current.builtin;   // so does a built-in agent

@@ -11,7 +11,7 @@
   'use strict';
 
   // ── Pure helpers ────────────────────────────────────
-  const FIELDS = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'enabled', 'team', 'offeredTo', 'project', 'testCommand', 'workspace', 'prompt'];
+  const FIELDS = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'enabled', 'team', 'offeredTo', 'project', 'testCommand', 'workspace', 'before', 'beforeReplaces', 'after', 'afterReplaces', 'tellBeforeAfter', 'prompt'];
   // Tools that can do anything the user's account can: marked in the picker.
   const OPEN_ACCESS = { run_python: 'runs any Python code', source_run: 'runs any shell command', source_write: 'writes files', source_edit: 'edits files', source_delete: 'deletes files', source_git: 'runs git' };
 
@@ -106,6 +106,9 @@
       project: a.project ?? '',
       testCommand: a.testCommand ?? '',
       workspace: a.workspace || 'off',                  // each run in a workspace of its own: off / auto / a provider id
+      before: a.before ?? '', beforeReplaces: !!a.before && a.beforeReplaces === true,   // an agent id run first, or blank
+      after: a.after ?? '', afterReplaces: !!a.after && a.afterReplaces === true,       // an agent id run last, or blank
+      tellBeforeAfter: a.tellBeforeAfter !== false,
       // The form when the prompt is made of its sections (or empty); free text otherwise.
       promptMode: parts ? 'form' : 'free',
       role: parts?.role ?? '', how: parts?.how ?? '', ret: parts?.ret ?? '',
@@ -139,7 +142,9 @@
       useWhen: String(f.useWhen ?? '').trim(), notFor: String(f.notFor ?? '').trim(), model: f.model,
       tools: [...f.tools], maxRounds: num(f.maxRounds), resultChars: num(f.resultChars), tellLimits: !!f.tellLimits, think: !!f.think,
       enabled: !!f.enabled, team: [...(f.team || [])], offeredTo: f.offeredTo === 'team' ? 'team' : 'chat',
-      project: String(f.project ?? '').trim(), testCommand: String(f.testCommand ?? '').trim(), workspace: f.workspace || 'off', prompt: promptOf(f),
+      project: String(f.project ?? '').trim(), testCommand: String(f.testCommand ?? '').trim(), workspace: f.workspace || 'off',
+      before: f.before || '', beforeReplaces: !!f.before && !!f.beforeReplaces, after: f.after || '', afterReplaces: !!f.after && !!f.afterReplaces,
+      tellBeforeAfter: f.tellBeforeAfter !== false, prompt: promptOf(f),
     };
   }
 
@@ -240,9 +245,10 @@
     if (w) return { offered: false, text: w.message };
     // Kept for its coordinators: not a problem, so not a warning — unless nothing can call it.
     if (a.offeredTo === 'team') {
-      return a.leaders?.length
-        ? { offered: false, team: true, text: `team only — called by ${a.leaders.join(', ')}` }
-        : { offered: false, text: 'team only, and in no coordinator\'s team: nothing can call it' };
+      const by = [...(a.leaders || []), ...(a.stagedBy || []).filter(n => !(a.leaders || []).includes(n))];
+      return by.length
+        ? { offered: false, team: true, text: `other agents only — called by ${by.join(', ')}` }
+        : { offered: false, text: 'other agents only, and no agent calls it: nothing can call it' };
     }
     const left = (a.warnings || []).filter(x => x.field === 'team');
     if (left.length) return { offered: true, warn: true, text: `offered — ${plural(left.length, 'team member')} cannot run now`, tip: left.map(x => x.message).join('\n') };
@@ -263,20 +269,40 @@
     const rows = mine.map(a => ({
       id: a.id, name: a.name, checked: team.includes(a.id),
       blocked: a.team?.length ? `${a.name} leads a team of its own` : null,
-      note: a.offeredTo === 'team' ? 'team only' : '',
+      note: a.offeredTo === 'team' ? 'other agents only' : '',
     }));
     return { rows, leadBy };
   }
 
-  /** Runs in display order: a coordinator's members right under it, indented. Pure. */
+  /**
+   * The Before / After pickers' choices for the agent being edited (`selfId`; null = new): blank,
+   * then every other agent of the user's (never an app agent), with a note when it is off or kept
+   * for other agents. A saved value naming no agent stays listed, marked missing. Pure.
+   */
+  function stageChoices(agents = [], selfId = null, value = '') {
+    const rows = [{ id: '', name: '— nothing —', note: '' }];
+    for (const a of agents.filter(x => !x.app && x.id !== selfId)) {
+      rows.push({ id: a.id, name: a.name, note: a.enabled === false ? 'off' : a.offeredTo === 'team' ? 'other agents only' : '' });
+    }
+    if (value && !rows.some(r => r.id === value)) rows.push({ id: value, name: value, note: 'missing' });
+    return rows;
+  }
+
+  /**
+   * Runs in display order: a coordinator's members, and an agent's Before and After, right under it,
+   * indented one step per level (an After's own After goes deeper). Pure.
+   */
   function nestRuns(runs = []) {
     const ids = new Set(runs.map(r => r.id));
     const out = [];
-    for (const r of runs) {
-      if (r.parentRunId && ids.has(r.parentRunId)) continue;
-      out.push({ run: r, depth: 0 });
-      for (const c of runs.filter(x => x.parentRunId === r.id).reverse()) out.push({ run: c, depth: 1, parent: r.agent });
-    }
+    const seen = new Set();
+    const add = (r, depth, parent) => {
+      if (seen.has(r.id)) return;
+      seen.add(r.id);
+      out.push(depth ? { run: r, depth, parent } : { run: r, depth: 0 });
+      for (const c of runs.filter(x => x.parentRunId === r.id).reverse()) add(c, depth + 1, r.agent);
+    };
+    for (const r of runs) if (!(r.parentRunId && ids.has(r.parentRunId))) add(r, 0);
     return out;
   }
 
@@ -401,6 +427,27 @@
           R('run', true, on ? 'Each run gets a workspace of its own made from the project folder, so several runs work at once. With none possible, runs take turns in the folder.' : 'Its runs work in the project folder itself.'),
         ];
       }
+      case 'before': case 'after': {
+        const has = !!f[field], before = field === 'before', told = has && f.tellBeforeAfter !== false;
+        return [
+          R('chat', told, told ? 'Named in its line: the caller is told what runs before and after it.' : has ? 'Not named: "Tell" is off.' : 'Nothing while blank.'),
+          R('agent', told, told ? 'Its prompt gets a "Before and after you" section.' : has ? 'Not told: "Tell" is off.' : 'Nothing while blank.'),
+          R('run', has, has ? (before ? 'Runs first, on the task as the caller wrote it; its answer goes to this agent.' : 'Runs last, on the same task; its answer comes back with this agent\'s.') : 'Nothing runs.'),
+        ];
+      }
+      case 'beforeReplaces': case 'afterReplaces': {
+        const which = field === 'beforeReplaces' ? 'before' : 'after', has = !!f[which], on = has && !!f[field];
+        return [R('run', has, !has ? 'Nothing while blank.' : which === 'before'
+          ? (on ? 'This agent gets Before\'s answer only; the request is not passed on.' : 'This agent gets the request, then Before\'s answer.')
+          : (on ? 'After gets this agent\'s answer; the caller gets After\'s answer instead.' : 'After gets the same task, not this agent\'s answer; its answer is added.'))];
+      }
+      case 'tellBeforeAfter': {
+        const has = !!(f.before || f.after), on = has && f.tellBeforeAfter !== false;
+        return [
+          R('chat', on, on ? 'The caller\'s line names them.' : 'Nothing added.'),
+          R('agent', on, on ? 'Adds a "Before and after you" section to its prompt.' : 'No section. They still run.'),
+        ];
+      }
       case 'enabled': return [
         R('chat', f.enabled !== false && f.offeredTo !== 'team', f.enabled === false ? 'Not listed for the chat.' : f.offeredTo === 'team' ? 'Kept for its coordinators (see Offered to).' : 'Listed for the chat, unless it has errors or a tool or model problem.'),
         R('run', true, 'When off, it cannot be called, even by name.'),
@@ -409,7 +456,7 @@
     }
   }
 
-  const helpers = { builtinFormChanges, revertBuiltinField, toolsIcon, BUILTIN_FIELDS, teamChoices, nestRuns, fieldRoutes, DESTS, NEEDS_TOOLS_RE, noToolsWarning, composePrompt, parsePrompt, PRESETS, formFromPreset, switchMode, promptOf, splitGroups, firstSentence, thinkState, formFromAgent, payloadFromForm, sameForm, toolGroups, errorsByField, offerState, runRows, runIcon, secs, FIELDS, OPEN_ACCESS };
+  const helpers = { builtinFormChanges, revertBuiltinField, toolsIcon, BUILTIN_FIELDS, teamChoices, stageChoices, nestRuns, fieldRoutes, DESTS, NEEDS_TOOLS_RE, noToolsWarning, composePrompt, parsePrompt, PRESETS, formFromPreset, switchMode, promptOf, splitGroups, firstSentence, thinkState, formFromAgent, payloadFromForm, sameForm, toolGroups, errorsByField, offerState, runRows, runIcon, secs, FIELDS, OPEN_ACCESS };
   if (typeof window !== 'undefined') window.AgentsPanel = helpers;
   if (typeof document === 'undefined' || (typeof window !== 'undefined' && window.__agentsPanelNoUI)) return;
 
@@ -808,6 +855,7 @@
       ${fold}
       ${st.app ? '' : projectBox(f)}
       ${st.app ? '' : teamBox(f)}
+      ${st.app ? '' : stageBox(f)}
       <label class="ap-l">Prompt ${dests('prompt')} <span class="ap-count" data-count="prompt" data-max="${L.prompt || 20000}"></span>
         <span class="ap-modes">Edit as<span class="ap-seg" role="group" aria-label="Edit the prompt as">${[['form', 'Form'], ['free', 'Free text']].map(([m, label]) => `<button type="button" class="ap-mode ${f.promptMode === m ? 'on' : ''}" data-act="mode" data-mode="${m}" aria-pressed="${f.promptMode === m}" title="${m === 'form' ? 'Three boxes: Role, How to work, What to return' : 'One box for the whole prompt'}">${label}</button>`).join('')}</span></span></label>
       ${st.modeNote ? `<div class="ap-fieldwarn">${esc(st.modeNote)}</div>` : ''}
@@ -888,9 +936,31 @@
       <div class="ap-hint">Agents it may hand tasks to. With a team it is a <b>coordinator</b>: it splits the work, briefs each member and checks their answers. Members cannot call anyone, and a member cannot lead a team.</div>
       ${fieldNotes('team')}${picker}
       <label class="ap-l">Offered to ${dests('offeredTo')}</label>
-      <div class="ap-checkrow"><label class="ap-check"><input type="radio" name="ap-offered" data-offered="chat" ${off ? '' : 'checked'}> The chat, and coordinators that have it in their team</label></div>
-      <div class="ap-checkrow"><label class="ap-check"><input type="radio" name="ap-offered" data-offered="team" ${off ? 'checked' : ''}> Its coordinators only — the chat never calls it directly</label></div>
+      <div class="ap-checkrow"><label class="ap-check"><input type="radio" name="ap-offered" data-offered="chat" ${off ? '' : 'checked'}> The chat, and any agent that names it</label></div>
+      <div class="ap-checkrow"><label class="ap-check"><input type="radio" name="ap-offered" data-offered="team" ${off ? 'checked' : ''}> Other agents only — coordinators that have it in their team, and agents that run it before or after them; the chat never calls it directly</label></div>
       ${fieldNotes('offeredTo')}`;
+  }
+
+  /** Before and After: an agent run first and one run last around every call, each with its Replace box. */
+  function stageBox(f) {
+    const selfId = st.selected && st.selected !== 'new' ? st.selected : null;
+    const picker = (field) => `<select data-field="${field}">${stageChoices(st.agents, selfId, f[field])
+      .map(r => `<option value="${esc(r.id)}" ${r.id === f[field] ? 'selected' : ''}>${esc(r.name)}${r.note ? ` (${esc(r.note)})` : ''}</option>`).join('')}</select>`;
+    const replace = (field, tip) => `<label class="ap-check" title="${esc(tip)}" style="${f[field] ? '' : 'opacity:.55;cursor:default'}"><input type="checkbox" data-field="${field}Replaces" ${f[field] && f[`${field}Replaces`] ? 'checked' : ''} ${f[field] ? '' : 'disabled'}> Replace</label>`;
+    const any = !!(f.before || f.after);
+    return `<label class="ap-l">Before and after</label>
+      <div class="ap-hint">Agents the app runs around every call of this one, whoever calls it. Blank = nothing runs.</div>
+      <div class="ap-row">
+        <div><label class="ap-l">Before ${dests('before')}</label>${picker('before')}
+          <div class="ap-checkrow">${replace('before', 'Off: this agent gets the request, then Before\'s answer. On: it gets Before\'s answer only.')}</div>
+          <div class="ap-hint">${f.before ? (f.beforeReplaces ? 'Its answer becomes this agent\'s task; the request is not passed on.' : 'This agent gets the request, then its answer.') : 'Runs first, on the task as the caller wrote it.'}</div>${fieldNotes('before')}</div>
+        <div><label class="ap-l">After ${dests('after')}</label>${picker('after')}
+          <div class="ap-checkrow">${replace('after', 'Off: it gets the same task, not this agent\'s answer, and its answer is added. On: it gets this agent\'s answer and the caller gets its answer instead.')}</div>
+          <div class="ap-hint">${f.after ? (f.afterReplaces ? 'It gets this agent\'s answer; the caller gets its answer instead.' : 'It gets the same task, not this agent\'s answer; its answer is added after this one\'s.') : 'Runs last, on the same task.'}</div>${fieldNotes('after')}</div>
+      </div>
+      <div class="ap-checkrow"><label class="ap-check" style="${any ? '' : 'opacity:.55;cursor:default'}"><input type="checkbox" data-field="tellBeforeAfter" ${any && f.tellBeforeAfter ? 'checked' : ''} ${any ? '' : 'disabled'}> Tell this agent and its caller what runs before and after it</label>${dests('tellBeforeAfter')}</div>
+      <div class="ap-hint">${any ? 'Off: they still run, unannounced (a silent logger, say).' : 'Nothing runs before or after this agent.'}</div>
+      ${fieldNotes('tellBeforeAfter')}`;
   }
 
   function renderActions() {
@@ -921,7 +991,7 @@
 
   function runsTab() {
     const rows = nestRuns(st.runs).map(({ run: r, depth, parent }) => `<tr class="ap-run ${r.id === st.runId ? 'on' : ''}" data-act="run" data-id="${esc(r.id)}">
-      <td>${runIcon(r)}</td><td${depth ? ` style="padding-left:20px" title="Called by ${esc(parent)}"` : ''}>${depth ? '↳ ' : ''}${esc(r.agent)}</td><td class="ap-dim">${esc(new Date(r.startedAt).toLocaleString())}</td>
+      <td>${runIcon(r)}</td><td${depth ? ` style="padding-left:${20 * depth}px" title="${r.stage ? `${r.stage === 'before' ? 'Before' : 'After'} ${esc(parent)}` : `Called by ${esc(parent)}`}"` : ''}>${depth ? '↳ ' : ''}${esc(r.agent)}${r.stage ? ` <span class="ap-dim">(${esc(r.stage)})</span>` : ''}</td><td class="ap-dim">${esc(new Date(r.startedAt).toLocaleString())}</td>
       <td>${secs(r.elapsedMs ?? r.durationMs)}</td><td>${r.rounds}</td><td>${r.toolCalls}${r.failedCalls ? ` <span class="ap-warn">(${r.failedCalls} failed)</span>` : ''}</td>
       <td class="ap-dim">${esc(r.model?.label || '')}</td><td class="ap-dim" style="max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.task)}</td></tr>`).join('');
     const list = st.runs.length
@@ -934,7 +1004,7 @@
   function runDetail(r) {
     const rows = runRows(r).map(row => `<tr><td>${esc(row.t)}</td><td class="ap-${row.tone}">${esc(row.text)}${row.result ? `<details><summary>result</summary><pre>${esc(row.result)}</pre></details>` : row.dropped ? ' <span class="ap-dim">(result dropped: the run had too many events)</span>' : ''}</td></tr>`).join('');
     return `<div style="display:flex;gap:12px;align-items:baseline;flex-wrap:wrap"><strong style="color:#e4e4e7">${runIcon(r)} ${esc(r.agent)}</strong>
-      <span class="ap-dim">${r.parentRunId ? `called by ${esc(st.runs.find(x => x.id === r.parentRunId)?.agent || 'its coordinator')} · ` : ''}${esc(r.id)} · ${r.workspace ? `workspace ${esc(r.workspace.name)} (${esc(r.workspace.label)}) · ` : ''}${esc(r.status)} · ${secs(r.elapsedMs ?? r.durationMs)} · ${plural(r.rounds, 'round')} · ${plural(r.toolCalls, 'tool call')}${r.conversationId ? ` · chat ${esc(r.conversationId.slice(0, 8))}` : ''}</span></div>
+      <span class="ap-dim">${r.parentRunId ? `${r.stage ? `${esc(r.stage)} ` : 'called by '}${esc(st.runs.find(x => x.id === r.parentRunId)?.agent || (r.stage ? 'its agent' : 'its coordinator'))} · ` : ''}${r.noAnswer ? 'nothing to add · ' : ''}${esc(r.id)} · ${r.workspace ? `workspace ${esc(r.workspace.name)} (${esc(r.workspace.label)}) · ` : ''}${esc(r.status)} · ${secs(r.elapsedMs ?? r.durationMs)} · ${plural(r.rounds, 'round')} · ${plural(r.toolCalls, 'tool call')}${r.conversationId ? ` · chat ${esc(r.conversationId.slice(0, 8))}` : ''}</span></div>
       <label class="ap-l">Task</label><pre>${esc(r.task)}</pre>
       ${r.answer != null ? `<label class="ap-l">Answer (${(r.answerChars ?? 0).toLocaleString('en-US')} chars${r.truncated ? ', cut to the agent\'s answer length' : ''})</label><pre>${esc(r.answer)}</pre>` : ''}
       ${r.error ? `<div class="ap-fielderr">${esc(r.error)}</div>` : ''}
@@ -1098,7 +1168,7 @@
     } else if (el.dataset.field) {
       const k = el.dataset.field;
       st.form[k] = el.type === 'checkbox' ? el.checked : el.value;
-      if (k === 'model') { render(); return; }   // the data note under the select changes
+      if (k === 'model' || k === 'before' || k === 'after' || k === 'beforeReplaces' || k === 'afterReplaces') { render(); return; }   // notes and boxes beside them change
       if (k === 'think') {
         const note = panel.querySelector('[data-think-note]');
         if (note) note.textContent = thinkState(st.options?.models.find(m => m.id === st.form.model), st.form.think).note;

@@ -55,16 +55,17 @@ export function publicRun(run) {
 }
 
 function publish(run, event) {
-  bus.emit('event', { runId: run.id, conversationId: run.conversationId, agent: run.agent, parentRunId: run.parentRunId ?? null, event });
+  bus.emit('event', { runId: run.id, conversationId: run.conversationId, agent: run.agent, parentRunId: run.parentRunId ?? null, stage: run.stage ?? null, event });
 }
 
 /** Start a run. `model`: the client that will answer ({ kind, backendLabel, model }). */
-export function startRun({ conversationId = null, agent, model = null, task = '', parentRunId = null, workspace = null }, now = Date.now()) {
+export function startRun({ conversationId = null, agent, model = null, task = '', parentRunId = null, workspace = null, stage = null }, now = Date.now()) {
   const run = {
     id: `run-${now.toString(36)}-${randomBytes(3).toString('hex')}`,
     conversationId,
     agent,
-    parentRunId,          // a team member's run: the run of the coordinator that called it
+    parentRunId,          // a team member's run: the run of the coordinator that called it; a Before / After: the main agent's run
+    stage,                // 'before' | 'after' when it ran as another agent's Before or After, else null
     workspace,            // { provider, name, path, label } when the run had a workspace of its own
     model: model ? { kind: model.kind ?? null, label: model.backendLabel ?? model.kind ?? null, name: model.model ?? null } : null,
     task: clip(String(task), TASK_CHARS),
@@ -110,7 +111,8 @@ export function recordEvent(run, e, now = Date.now()) {
 /** Finish a run with runAgent()'s result; write it to the day's log. */
 export async function finishRun(run, out = {}, { now = Date.now(), logDir = RUN_LOG_DIR } = {}) {
   if (!run || run.status !== 'running') return run;
-  run.status = out.ended === 'aborted' ? 'stopped' : (out.text ? 'done' : 'failed');
+  run.status = out.ended === 'aborted' ? 'stopped' : (out.text || !out.error ? 'done' : 'failed');   // an After may finish with nothing to add
+  if (!out.text && !out.error && out.ended !== 'aborted') run.noAnswer = true;
   run.ended = out.ended ?? null;
   run.durationMs = now - run._t0;
   run.answerChars = (out.text || '').length;
