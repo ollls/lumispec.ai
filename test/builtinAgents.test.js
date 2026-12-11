@@ -84,9 +84,14 @@ test('REST: listing writes them, they carry builtinChanges, options carry the de
 
     await fetch(`${url}/coder`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ maxRounds: 3 }) });
     assert.deepEqual((await (await fetch(`${url}/coder`)).json()).builtinChanges, ['maxRounds']);
+    await fetch(`${url}/coder`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ project: root, testCommand: 'npm test', enabled: false }) });
     const del = await (await fetch(`${url}/coder`, { method: 'DELETE' })).json();
     assert.equal(del.reset, true);
     assert.equal(del.agent.id, 'coder');
+    assert.deepEqual(del.agent.builtinChanges, []);
+    const kept = await (await fetch(`${url}/coder`)).json();
+    assert.deepEqual([kept.project, kept.testCommand, kept.enabled], [root, 'npm test', false], 'a reset keeps the user\'s own settings');
+    assert.ok(existsSync(join(root, 'coder.md')), 'never deleted');
     assert.equal(parseAgentFile(readFileSync(join(root, 'coder.md'), 'utf-8'), 'coder').maxRounds, String(BUILTINS.coder.defaults.maxRounds));
     assert.deepEqual((await (await fetch(`${url}/lead`)).json()).team, ['coder'], 'Lead still leads it');
   } finally { server.close(); }

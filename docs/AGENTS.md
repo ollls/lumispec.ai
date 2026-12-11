@@ -124,9 +124,12 @@ branches, make or remove worktrees, run `git init`, or point git at another fold
 The list always has two **built-in agents** that come with the app, ready to use: **Coder** (writes one piece
 of code with its tests, commits; each run in a workspace of its own) and **Lead** (splits a request,
 briefs copies of Coder in one round, checks, integrates with the `workspace` tool, runs the tests).
-Nothing needs changing beyond Lead's project folder. You may still edit them like any agent: the
-editor then says what you changed, shows the shipped version (**Show the shipped version**) and
-brings it back (**Reset to default**). They cannot be deleted for good: Reset writes them again.
+They are marked with a hammer-and-wrench icon and cannot be deleted. Nothing needs changing beyond
+Lead's project folder. You may still edit them like any agent; the editor then lists what you
+changed as small **↺** buttons — click one to put that field back as shipped, then Save — and
+**Reset to default** puts everything back at once. **Show the shipped version** shows the original.
+Your project folder, test command and On switch are yours: they never count as a change and a
+reset leaves them alone.
 
 To use them: turn on **Workspaces** (Lead needs its tool), set Lead's **Project folder** to the
 project you want built (a git repository with at least one commit), and ask the chat: "Ask Lead to

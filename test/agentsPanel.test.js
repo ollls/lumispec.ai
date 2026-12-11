@@ -231,3 +231,19 @@ test('teams in the panel: picker rows, a member cannot lead, offer lines, nested
   assert.deepEqual(at('offeredTo', { ...base, offeredTo: 'team' }), { chat: false });
   assert.deepEqual(at('enabled', { ...base, offeredTo: 'team' }), { chat: false, run: true });
 });
+
+test('built-in agents: live list of changed shipped fields, one-field revert, the icon', async () => {
+  const { BUILTINS } = await import('../src/services/builtinAgents.js');
+  const d = BUILTINS.lead.defaults;
+  const shipped = H.formFromAgent({ ...d, team: ['coder'], project: '/my/proj', testCommand: 'npm test', enabled: false });
+  assert.deepEqual(plain(H.builtinFormChanges(shipped, d, ['coder'])), [], 'project, test command and On are not changes');
+  assert.deepEqual(plain(H.builtinFormChanges({ ...shipped, name: 'Lead 2' }, d, ['coder'])), [], 'a numbered default name is its name');
+  const edited = { ...shipped, maxRounds: 3, tools: [...shipped.tools, 'web_fetch'], how: shipped.how + '\n- Be brief.' };
+  assert.deepEqual(plain(H.builtinFormChanges(edited, d, ['coder'])), ['tools', 'maxRounds', 'prompt']);
+  const back = H.revertBuiltinField(edited, 'prompt', d, ['coder']);
+  assert.deepEqual(plain(H.builtinFormChanges(back, d, ['coder'])), ['tools', 'maxRounds']);
+  assert.equal(back.project, '/my/proj', 'the user\'s folder stays');
+  assert.equal(back.maxRounds, 3, 'other edits stay');
+  assert.deepEqual(plain(H.builtinFormChanges(H.revertBuiltinField({ ...shipped, team: [] }, 'team', d, ['coder']), d, ['coder'])), []);
+  assert.match(H.toolsIcon(13), /^<svg [^>]*width="13"[\s\S]*Built-in agent/);
+});

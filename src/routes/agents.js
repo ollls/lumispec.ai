@@ -25,7 +25,7 @@ import { Router } from 'express';
 import {
   AGENTS_ROOT, NEW_AGENT_DEFAULTS, LIMITS, modelOptions,
   listAgents, getAgent, createAgent, updateAgent, deleteAgent, validateAgent, runnableAgent, ensureAppAgent,
-  ensureBuiltinAgents, changesFromBuiltin,
+  ensureBuiltinAgents, changesFromBuiltin, resetBuiltinAgent,
 } from '../services/agents.js';
 import { BUILTINS } from '../services/builtinAgents.js';
 import { DESIGNER_DEFAULTS, MAX_DESCRIPTION_INPUT, designerTask, parseDesignerAnswer, draftFromAnswer } from '../services/agentDesigner.js';
@@ -220,11 +220,19 @@ export function createAgentRouter(opts = {}) {
 
   router.delete('/:id', (req, res) => {
     const was = getAgent(req.params.id, env(), root);
+    // A built-in agent is never deleted: it is reset — shipped fields back, the user's folder, test command and On kept.
+    if (was?.builtin) {
+      const r = resetBuiltinAgent(was.id, env(), root);
+      if (r.error || r.errors) return fail(res, r.error ? r : { error: r.errors[0].message, status: 400 });
+      const all = listAgents(env(), root);
+      const back = all.find(a => a.id === was.id);
+      return res.json({ ok: true, reset: true, agent: back ? summary(withBuiltin(back, all)) : null });
+    }
     const out = deleteAgent(req.params.id, root);
     if (out.error) return fail(res, out);
-    if (was?.app || was?.builtin) {   // app and built-in agents are not removed: written again from their default ("Reset to default")
+    if (was?.app) {   // an app agent is not removed: written again from its default ("Reset to default")
       ensureAppAgents();
-      const back = listAgents(env(), root).find(a => (was.app ? a.app === was.app : a.builtin === was.builtin));
+      const back = listAgents(env(), root).find(a => a.app === was.app);
       return res.json({ ...out, reset: true, agent: back ? summary(back) : null });
     }
     res.json(out);

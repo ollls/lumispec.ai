@@ -143,6 +143,33 @@
     };
   }
 
+  /** The built-in agents' mark: a hammer and a wrench crossed, in the top bar icons' line style. */
+  function toolsIcon(size = 13) {
+    return `<svg class="ap-builtin-icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${size < 15 ? 2 : 1.8}" stroke-linecap="round" stroke-linejoin="round" aria-label="Built-in agent" role="img"><title>Built-in agent — comes with the app</title>`
+      + '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>'
+      + '<path d="M10.9 5.2 8.8 3.1 3.1 8.8 5.2 10.9z"/><path d="M8.1 8.1 12.5 12.5M14.5 14.5 20 20"/></svg>';
+  }
+
+  // The fields a built-in agent's shipped version sets (services/builtinAgents.js BUILTIN_FIELDS):
+  // project folder, test command and On are the user's and never count as a change.
+  const BUILTIN_FIELDS = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'offeredTo', 'workspace', 'team', 'prompt'];
+  const BUILTIN_LABELS = { name: 'name', description: 'what it does', useWhen: 'use when', notFor: 'not for', model: 'model', tools: 'tools', maxRounds: 'rounds', resultChars: 'answer size', tellLimits: 'tell limits', think: 'Think', offeredTo: 'offered to', workspace: 'each run', team: 'team', prompt: 'prompt' };
+
+  /** Which shipped fields the form now differs in (live, unsaved edits included). Pure. */
+  function builtinFormChanges(form, defaults, team = []) {
+    if (!form || !defaults) return [];
+    const p = payloadFromForm(form);
+    const want = { ...defaults, team };
+    const norm = (v) => (Array.isArray(v) ? [...v].map(String).sort().join(',') : String(v ?? '').replace(/\r\n/g, '\n').trim());
+    return BUILTIN_FIELDS.filter(f => f in want && norm(p[f]) !== norm(want[f]))
+      .filter(f => !(f === 'name' && new RegExp(`^${defaults.name}( \\d+)?$`).test(p.name)));   // "Coder 2" is its default name
+  }
+
+  /** The form with one field back at its shipped value (not saved). Pure. */
+  function revertBuiltinField(form, field, defaults, team = []) {
+    return formFromAgent({ ...payloadFromForm(form), [field]: field === 'team' ? team : defaults[field] });
+  }
+
   function sameForm(a, b) {
     if (!a || !b) return a === b;
     const norm = (f) => JSON.stringify({ ...payloadFromForm(f), tools: [...f.tools].sort(), team: [...(f.team || [])].sort() });
@@ -380,7 +407,7 @@
     }
   }
 
-  const helpers = { teamChoices, nestRuns, fieldRoutes, DESTS, NEEDS_TOOLS_RE, noToolsWarning, composePrompt, parsePrompt, PRESETS, formFromPreset, switchMode, promptOf, splitGroups, firstSentence, thinkState, formFromAgent, payloadFromForm, sameForm, toolGroups, errorsByField, offerState, runRows, runIcon, secs, FIELDS, OPEN_ACCESS };
+  const helpers = { builtinFormChanges, revertBuiltinField, toolsIcon, BUILTIN_FIELDS, teamChoices, nestRuns, fieldRoutes, DESTS, NEEDS_TOOLS_RE, noToolsWarning, composePrompt, parsePrompt, PRESETS, formFromPreset, switchMode, promptOf, splitGroups, firstSentence, thinkState, formFromAgent, payloadFromForm, sameForm, toolGroups, errorsByField, offerState, runRows, runIcon, secs, FIELDS, OPEN_ACCESS };
   if (typeof window !== 'undefined') window.AgentsPanel = helpers;
   if (typeof document === 'undefined' || (typeof window !== 'undefined' && window.__agentsPanelNoUI)) return;
 
@@ -418,6 +445,7 @@
   #agents-panel .ap-item:hover{background:#27272a}
   #agents-panel .ap-item.on{background:#1e1b4b;border-color:#3730a3}
   #agents-panel .ap-item .ap-name{color:#e4e4e7;font-weight:600}
+  #agents-panel .ap-builtin-icon{display:inline-block;vertical-align:-2px;color:#a5b4fc;flex:none}
   #agents-panel .ap-item .ap-meta{color:#71717a;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   #agents-panel .ap-ok{color:#4ade80} #agents-panel .ap-warn{color:#fbbf24} #agents-panel .ap-err{color:#f87171} #agents-panel .ap-dim{color:#71717a}
   #agents-panel label.ap-l{display:block;color:#a1a1aa;font-size:12px;margin:12px 0 4px}
@@ -675,12 +703,12 @@
       if (o.offered && st.pluginOn === false) o.text = 'ready — offered once the plugin is on';
       const model = st.options?.models.find(m => m.id === a.model)?.label || a.model;
       return `<div class="ap-item ${a.id === st.selected ? 'on' : ''}" data-act="select" data-id="${esc(a.id)}">
-        <div class="ap-name">${esc(a.name)}</div>
+        <div class="ap-name">${a.builtin ? `${toolsIcon(13)} ` : ''}${esc(a.name)}</div>
         <div class="ap-meta">${esc(model)} · ${a.tools.length ? `${a.tools.length} tool${a.tools.length === 1 ? '' : 's'}` : 'no tools'}${a.team?.length ? ` · leads ${esc(st.agents.filter(m => a.team.includes(m.id)).map(m => m.name).join(', ') || a.team.join(', '))}` : ''}</div>
-        <div class="ap-meta ${o.offered && !o.warn ? 'ap-ok' : o.team ? 'ap-dim' : a.enabled ? 'ap-warn' : 'ap-dim'}" title="${esc(o.tip || o.text)}">${o.offered ? '● ' : '○ '}${esc(o.text)}</div>${a.builtin ? `<div class="ap-meta ap-dim">${a.builtinChanges?.length ? `changed: ${esc(a.builtinChanges.join(', '))}` : 'as shipped'}</div>` : ''}</div>`;
+        <div class="ap-meta ${o.offered && !o.warn ? 'ap-ok' : o.team ? 'ap-dim' : a.enabled ? 'ap-warn' : 'ap-dim'}" title="${esc(o.tip || o.text)}">${o.offered ? '● ' : '○ '}${esc(o.text)}</div>${a.builtin ? `<div class="ap-meta ap-dim">${a.builtinChanges?.length ? `changed: ${esc(a.builtinChanges.map(f => BUILTIN_LABELS[f] || f).join(', '))}` : 'as shipped'}</div>` : ''}</div>`;
     };
     const list = mine.map(row).join('') || '<div class="ap-dim" style="padding:8px">None yet: + New agent.</div>';
-    const builtinSection = builtins.length ? `<div class="ap-sec" title="Lead and Coder come with the app and are ready to use. Edit them if you like; Reset to default brings the shipped version back.">Built-in agents<small>come with the app — ready to use</small></div>${builtins.map(row).join('')}` : '';
+    const builtinSection = builtins.length ? `<div class="ap-sec" title="Lead and Coder come with the app and are ready to use. Edit them if you like; Reset to default brings the shipped version back.">${toolsIcon(13)} Built-in agents<small>come with the app — ready to use</small></div>${builtins.map(row).join('')}` : '';
     const appSection = appRows ? `<div class="ap-sec" title="Agents the app's own features run. You can change how they work; the chat never calls them.">App agents<small>run by the app's features, never offered to the chat</small></div>${appRows}` : '';
     const left = `<div class="ap-card"><button class="ap-btn primary" data-act="select" data-id="new" style="width:100%;margin-bottom:10px">+ New agent</button>
       ${builtinSection}<div class="ap-sec">Your agents<small>the chat, or their coordinator, can hand them tasks</small></div>${list}${appSection}</div>`;
@@ -799,14 +827,23 @@
   /** A built-in agent: what it is, what differs from the shipped default, the default itself. */
   function builtinBanner() {
     const spec = st.options?.builtins?.[st.builtin];
-    const ch = st.builtinChanges || [];
     const d = spec?.defaults || {};
+    const team = builtinTeam();
+    const ch = builtinFormChanges(st.form, spec?.defaults, team);
+    const chips = ch.map(f => `<button class="ap-btn" data-act="revertField" data-name="${esc(f)}" title="Put ${esc(BUILTIN_LABELS[f] || f)} back as shipped (then Save)">↺ ${esc(BUILTIN_LABELS[f] || f)}</button>`).join(' ');
     const def = st.showDefault && spec ? `<div class="ap-hint" style="margin-top:6px">${esc(d.name)} as shipped — model ${esc(d.model)}, tools: ${esc((d.tools || []).join(', ') || 'none')}${st.builtin === 'lead' ? ', team: Coder' : ''}, each run: ${esc(d.workspace)}, ${esc(String(d.maxRounds))} rounds, offered to ${esc(d.offeredTo)}.</div>
         <div class="ap-hint">What it does: ${esc(d.description)} Use when: ${esc(d.useWhen)}. Not for: ${esc(d.notFor)}.</div><pre>${esc(d.prompt)}</pre>` : '';
-    return `<div class="ap-banner info"><b>Built-in agent</b> — comes with the app, ready to use. ${spec ? esc(spec.hint) : ''}
-      <div style="margin-top:4px">${ch.length ? `You changed: <b>${esc(ch.join(', '))}</b>. Reset to default (below) brings the shipped version back.` : 'As shipped.'}
-      <button class="ap-btn" data-act="showDefault">${st.showDefault ? 'Hide the shipped version' : 'Show the shipped version'}</button></div>${def}</div>`;
+    return `<div class="ap-banner info" style="display:block"><div style="display:flex;gap:8px;align-items:center">${toolsIcon(16)}<b>Built-in agent</b> — comes with the app, ready to use. It cannot be deleted.</div>
+      ${spec ? `<div style="margin-top:4px">${esc(spec.hint)}</div>` : ''}
+      <div style="margin-top:6px">${ch.length
+        ? `You changed: ${chips} — click one to put it back, then Save. <b>Reset to default</b> (below) puts all of them back at once.`
+        : 'As shipped.'}
+      <button class="ap-btn" data-act="showDefault">${st.showDefault ? 'Hide the shipped version' : 'Show the shipped version'}</button></div>
+      <div class="ap-hint" style="margin-top:4px">Your project folder, test command and On switch are yours: neither counts as a change nor is touched by a reset.</div>${def}</div>`;
   }
+
+  /** Lead's shipped team: the built-in Coder's id. */
+  const builtinTeam = () => (st.builtin === 'lead' ? [st.agents.find(a => a.builtin === 'coder')?.id].filter(Boolean) : []);
 
   /** The "Each run" choices: off, auto, then every workspace provider (switched off ones marked). */
   function workspaceOptions(value) {
@@ -864,7 +901,7 @@
       <span style="flex:1"></span>
       <button class="ap-btn" data-act="preview" title="The prompt exactly as the agent will get it, and the line the chat reads">Preview prompt</button>
       ${isNew ? '' : st.app || st.builtin
-        ? `<button class="ap-btn danger ${st.deleteArmed ? 'armed' : ''}" data-act="delete" title="Bring back the shipped version${st.builtin ? ' (its project folder and test command are cleared too)' : ', on Main'}">${st.deleteArmed ? 'Reset? Click again' : 'Reset to default'}</button>`
+        ? `<button class="ap-btn danger ${st.deleteArmed ? 'armed' : ''}" data-act="delete" title="${st.builtin ? 'Put every shipped field back (prompt, tools, model, team…); your project folder, test command and On switch stay' : 'Bring back the shipped version, on Main'}">${st.deleteArmed ? 'Reset? Click again' : 'Reset to default'}</button>`
         : `<button class="ap-btn danger ${st.deleteArmed ? 'armed' : ''}" data-act="delete">${st.deleteArmed ? 'Delete? Click again' : 'Delete'}</button>`}`;
   }
 
@@ -977,6 +1014,11 @@
     if (act === 'revert') { st.form = formFromAgent(st.saved); st.errors = {}; return render(); }
     if (act === 'delete') return remove();
     if (act === 'showDefault') { st.showDefault = !st.showDefault; render(); return; }
+    if (act === 'revertField' && st.form && st.builtin) {
+      const spec = st.options?.builtins?.[st.builtin];
+      if (spec) { st.form = revertBuiltinField(st.form, t.dataset.name, spec.defaults, builtinTeam()); render(); }
+      return;
+    }
     if (act === 'preset' && st.form) {
       const p = PRESETS.find(x => x.id === t.dataset.id);
       st.preset = p ? p.id : null; st.errors = {}; st.modeNote = null;

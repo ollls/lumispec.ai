@@ -535,3 +535,19 @@ export function changesFromBuiltin(agent, all = []) {
   const team = agent.builtin === 'lead' ? [all.find(a => a.builtin === 'coder')?.id].filter(Boolean) : [];
   return builtinChanges({ ...agent, name: agent.name }, spec.defaults, team).filter(f => !(f === 'name' && new RegExp(`^${spec.defaults.name}( \\d+)?$`).test(agent.name)));
 }
+
+/**
+ * "Reset to default" for a built-in agent: every shipped field back to its default (Lead's team
+ * back to Coder), the user's own settings kept — project folder, test command, On. The default
+ * name only when no other agent has taken it. The file stays where it is. → updateAgent()'s answer.
+ */
+export function resetBuiltinAgent(id, env = {}, root = AGENTS_ROOT, now = new Date()) {
+  const all = listAgents(env, root);
+  const current = all.find(a => a.id === id);
+  const spec = BUILTINS[current?.builtin];
+  if (!spec) return { error: `"${id}" is not a built-in agent.`, status: 400 };
+  const team = current.builtin === 'lead' ? [all.find(a => a.builtin === 'coder')?.id].filter(Boolean) : [];
+  const nameFree = !all.some(a => a.id !== id && a.name.toLowerCase() === spec.defaults.name.toLowerCase());
+  const { enabled: _on, ...shipped } = spec.defaults;
+  return updateAgent(id, { ...shipped, team, name: nameFree ? spec.defaults.name : current.name }, env, root, now);
+}
