@@ -128,6 +128,15 @@ export default {
   },
 };
 
+/** A correct `agent` call in the format the caller's model was taught (json or xml). Pure. */
+export function exampleCall(name, model) {
+  let fmt = 'json';
+  try { fmt = model?.toolFormat?.() === 'xml' ? 'xml' : 'json'; } catch {}
+  return fmt === 'xml'
+    ? `<tool_call><function=agent><parameter=name>${name}</parameter><parameter=task>the whole task</parameter></function></tool_call>`
+    : `<tool_call>{"name": "agent", "arguments": {"name": "${name}", "task": "the whole task"}}</tool_call>`;
+}
+
 /** The tool body, with its dependencies injectable for the tests. */
 export async function runAgentTool(args, context = {}, deps = {}) {
   const {
@@ -143,11 +152,17 @@ export async function runAgentTool(args, context = {}, deps = {}) {
   // Called from inside an agent: only a coordinator may, and only its own team.
   const team = context.team || null;
   if ((context.agent || context.allowedTools) && !team) return { error: 'An agent cannot call another agent.' };
-  const name = String(args.name ?? '').trim();
+  // The agent's name under another key: in the JSON call format the tool's own "name" sits right
+  // above it, and small models drop the inner one (seen 2026-12-10, Qwen4-35B-A3B IQ2_XXS as a
+  // coordinator: three calls with "task" only). Keys that can only mean the agent are accepted.
+  const name = String(args.name ?? args.agent ?? args.member ?? args.to ?? '').trim();
   const task = String(args.task ?? '').trim();
   const offeredNames = () => (team ? team.names : list().filter(a => !unavailableReason(a)).map(a => a.name));
   const who = team ? 'Your team' : 'Available';
-  if (!name) return { error: `Name the agent. ${who}: ${offeredNames().join(', ') || 'none'}.` };
+  if (!name) {
+    const first = offeredNames()[0] || 'Name';
+    return { error: `The call has no "name": say which agent. ${who}: ${offeredNames().join(', ') || 'none'}. Write it like this: ${exampleCall(first, context.model)}` };
+  }
   if (!task) return { error: 'Write the task for the agent: it sees nothing but "task".' };
 
   const agent = find(name);

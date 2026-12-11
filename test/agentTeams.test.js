@@ -233,3 +233,17 @@ test('"main" for a team member is the chat\'s model, not its coordinator\'s', as
   await runAgentTool({ name: 'Tester', task: 't' }, { agent: 'Lead', allowedTools: new Set(['agent']), team, model: claude, chatModel: chat }, deps);
   assert.equal(calls[1].model, chat);
 });
+
+test('a call that drops "name": another key for it is accepted, otherwise the error shows a correct call', async () => {
+  const calls = [];
+  const { deps } = toolDeps(coordAgents(), async (def) => { calls.push(def.name); return { text: 'ok', toolUses: [], rounds: 1, ended: 'answer', missing: [] }; });
+  const team = () => ({ ids: new Set(['coder', 'tester']), names: ['Coder', 'Tester'], maxCalls: 6, used: 0 });
+  const ctx = (model) => ({ agent: 'Lead', allowedTools: new Set(['agent']), team: team(), model });
+  await runAgentTool({ agent: 'Coder', task: 't' }, ctx(), deps);
+  await runAgentTool({ member: 'tester', task: 't' }, ctx(), deps);
+  assert.deepEqual(calls, ['Coder', 'Tester']);
+  const json = await runAgentTool({ task: 't' }, ctx({ toolFormat: () => 'json' }), deps);
+  assert.match(json.error, /has no "name".*Your team: Coder, Tester\. Write it like this: <tool_call>\{"name": "agent", "arguments": \{"name": "Coder", "task"/);
+  const xml = await runAgentTool({ task: 't' }, ctx({ toolFormat: () => 'xml' }), deps);
+  assert.match(xml.error, /<function=agent><parameter=name>Coder<\/parameter>/);
+});
