@@ -24,7 +24,7 @@
  *   logs/agent-runs_*.jsonl; the result carries its `runId`. The chat loop is not changed.
  */
 import {
-  listAgents, findAgent, runnableAgent, unavailableReason, cannotRunReason, inTeam, modelOptions, MAIN_MODEL,
+  listAgents, findAgent, runnableAgent, ensureStarterAgents, unavailableReason, cannotRunReason, inTeam, modelOptions, MAIN_MODEL,
 } from '../services/agents.js';
 import { runAgent, MAX_TEAM_CALLS } from '../services/agentLoop.js';
 import { startRun, recordEvent, finishRun } from '../services/agentRuns.js';
@@ -160,7 +160,10 @@ export default {
 
   promptTail: () => {
     const e = env();
-    return agentsSection(listAgents(e), e.models);
+    // The starter Lead and Coder are always in the registry (written when missing; sync, cheap).
+    let all;
+    try { all = ensureStarterAgents(e); } catch (err) { console.warn('[agents]', err.message); all = listAgents(e); }
+    return agentsSection(all, e.models);
   },
 
   tools: {

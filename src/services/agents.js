@@ -20,6 +20,7 @@
  *   testCommand: npm test        (only when set: what its source_test runs there)
  *   workspace: auto              (only when set: each run in a workspace of its own — auto or a provider id)
  *   app: designer                (only on an app agent: see APP_AGENT_KINDS)
+ *   starter: lead                (only on a starter agent: see services/starterAgents.js)
  *   created: 2026-12-09T19:00:00.000Z
  *   updated: 2026-12-09T19:00:00.000Z
  *   ---
@@ -41,6 +42,7 @@ import { parseFrontmatter } from './frontmatter.js';
 import { AGENT_DEFAULTS, MAX_AGENT_ROUNDS, MIN_RESULT_CHARS, MAX_RESULT_CHARS, AGENT_TOOL, MAX_TEAM } from './agentLoop.js';
 import { clientFor, backendOptions } from './models/index.js';
 import { PROVIDERS } from '../workspaces/index.js';
+import { STARTERS, STARTER_ORDER, starterChanges } from './starterAgents.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export const AGENTS_ROOT = resolve(__dirname, '../../data/agents');
@@ -216,6 +218,7 @@ export function validateAgent(input = {}, { tools = [], models = [], others = []
   const tellLimits = toBool(input.tellLimits, NEW_AGENT_DEFAULTS.tellLimits);
   const think = toBool(input.think, NEW_AGENT_DEFAULTS.think);
   const app = Object.hasOwn(APP_AGENT_KINDS, String(input.app ?? '')) ? String(input.app) : '';
+  const starter = !app && Object.hasOwn(STARTERS, String(input.starter ?? '')) ? String(input.starter) : '';
 
   // A team: the agents this one may hand tasks to (that makes it a coordinator). One level only —
   // a member never leads a team of its own — so a run is at most chat → coordinator → member.
@@ -252,7 +255,7 @@ export function validateAgent(input = {}, { tools = [], models = [], others = []
   if (app && workspace !== 'off') err('workspace', 'An app agent works in no workspace.');
 
   return {
-    agent: { name, description, useWhen, notFor, model, tools: toolNames, maxRounds, resultChars, tellLimits, think, enabled, team, offeredTo, project, testCommand, workspace, prompt, ...(app ? { app } : {}) },
+    agent: { name, description, useWhen, notFor, model, tools: toolNames, maxRounds, resultChars, tellLimits, think, enabled, team, offeredTo, project, testCommand, workspace, prompt, ...(app ? { app } : {}), ...(starter ? { starter } : {}) },
     errors,
     warnings,
   };
@@ -272,7 +275,7 @@ resultChars: ${a.resultChars}
 tellLimits: ${a.tellLimits === false ? 'false' : 'true'}
 think: ${a.think ? 'true' : 'false'}
 enabled: ${a.enabled ? 'true' : 'false'}
-${a.team?.length ? `team: ${a.team.join(', ')}\n` : ''}${a.offeredTo === 'team' ? 'offeredTo: team\n' : ''}${a.project ? `project: ${oneLine(a.project)}\n` : ''}${a.testCommand ? `testCommand: ${oneLine(a.testCommand)}\n` : ''}${a.workspace && a.workspace !== 'off' ? `workspace: ${oneLine(a.workspace)}\n` : ''}${a.app ? `app: ${a.app}\n` : ''}created: ${a.created}
+${a.team?.length ? `team: ${a.team.join(', ')}\n` : ''}${a.offeredTo === 'team' ? 'offeredTo: team\n' : ''}${a.project ? `project: ${oneLine(a.project)}\n` : ''}${a.testCommand ? `testCommand: ${oneLine(a.testCommand)}\n` : ''}${a.workspace && a.workspace !== 'off' ? `workspace: ${oneLine(a.workspace)}\n` : ''}${a.app ? `app: ${a.app}\n` : ''}${a.starter ? `starter: ${a.starter}\n` : ''}created: ${a.created}
 updated: ${a.updated}
 ---
 
@@ -307,6 +310,7 @@ export function parseAgentFile(text, id) {
     testCommand: fm.testCommand ?? '',
     workspace: fm.workspace ?? 'off',
     app: fm.app ?? '',
+    starter: fm.starter ?? '',
     created: fm.created || null,
     updated: fm.updated || null,
     prompt: body.replace(/^\n+/, ''),
@@ -438,7 +442,7 @@ export function findAgent(nameOrId, env = {}, root = AGENTS_ROOT) {
 /** → { agent, warnings } or { errors, status } (400 invalid). Missing fields take the form defaults. */
 export function createAgent(input, env = {}, root = AGENTS_ROOT, now = new Date()) {
   const existing = listAgents(env, root);
-  const { app: _app, ...fields } = input || {};   // app agents come only from createAppAgent()
+  const { app: _app, starter: _starter, ...fields } = input || {};   // app and starter agents come only from ensure…()
   const v = validateAgent({ ...NEW_AGENT_DEFAULTS, ...fields }, { ...env, others: existing });
   if (v.errors.length) return { errors: v.errors, status: 400 };
   mkdirSync(root, { recursive: true });
@@ -461,6 +465,7 @@ export function updateAgent(id, changes, env = {}, root = AGENTS_ROOT, now = new
   const fields = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'enabled', 'team', 'offeredTo', 'project', 'testCommand', 'workspace', 'prompt'];
   const merged = { id, ...Object.fromEntries(fields.map(f => [f, changes[f] !== undefined ? changes[f] : current[f]])) };
   if (current.app) merged.app = current.app;   // an app agent stays one, whatever the request says
+  if (current.starter) merged.starter = current.starter;   // so does a starter agent
   const v = validateAgent(merged, { ...env, others: all.filter(a => a.id !== id) });
   if (v.errors.length) return { errors: v.errors, status: 400 };
   const stored = { ...v.agent, created: current.created || now.toISOString(), updated: now.toISOString() };
@@ -496,4 +501,37 @@ export function ensureAppAgent(kind, defaults, env = {}, root = AGENTS_ROOT, now
   const ts = now.toISOString();
   writeAtomic(fileOf(root, id), renderAgentFile({ ...v.agent, created: ts, updated: ts }));
   return listAgents(env, root).find(a => a.id === id);
+}
+
+/**
+ * The starter agents (services/starterAgents.js): each kind written from its default when no
+ * agent of that kind exists — first use, or after "Reset to default". Lead's team names Coder by
+ * the id it has. A name already taken by another agent gets a number ("Coder 2"). → the list.
+ */
+export function ensureStarterAgents(env = {}, root = AGENTS_ROOT, now = new Date()) {
+  for (const kind of STARTER_ORDER) {
+    const all = listAgents(env, root);
+    if (all.some(a => a.starter === kind)) continue;
+    const spec = STARTERS[kind];
+    const team = kind === 'lead' ? [all.find(a => a.starter === 'coder')?.id].filter(Boolean) : [];
+    const taken = new Set(all.map(a => a.name.toLowerCase()));
+    let name = spec.defaults.name, n = 2;
+    while (taken.has(name.toLowerCase())) name = `${spec.defaults.name} ${n++}`;
+    const v = validateAgent({ ...NEW_AGENT_DEFAULTS, ...spec.defaults, team, name, starter: kind }, { ...env, others: all });
+    if (v.errors.length) throw new Error(`The starter ${kind} agent is invalid: ${v.errors.map(e => e.message).join(' ')}`);
+    mkdirSync(root, { recursive: true });
+    let id = spec.id; n = 2;
+    while (existsSync(fileOf(root, id))) id = `${spec.id}-${n++}`;
+    const ts = now.toISOString();
+    writeAtomic(fileOf(root, id), renderAgentFile({ ...v.agent, created: ts, updated: ts }));
+  }
+  return listAgents(env, root);
+}
+
+/** For a starter agent: which fields differ from its default (Lead's team against Coder's id). */
+export function changesFromStarter(agent, all = []) {
+  const spec = STARTERS[agent?.starter];
+  if (!spec) return [];
+  const team = agent.starter === 'lead' ? [all.find(a => a.starter === 'coder')?.id].filter(Boolean) : [];
+  return starterChanges({ ...agent, name: agent.name }, spec.defaults, team).filter(f => !(f === 'name' && new RegExp(`^${spec.defaults.name}( \\d+)?$`).test(agent.name)));
 }

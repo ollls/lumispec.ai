@@ -542,7 +542,7 @@
     if (!force && dirty() && id !== st.selected) { st.pending = { id }; render(); return; }
     st.pending = null; st.deleteArmed = false; st.errors = {}; st.notice = null; st.modeNote = null; st.preset = null; st.preview = null;
     st.selected = id;
-    st.app = ''; st.feature = '';
+    st.app = ''; st.feature = ''; st.starter = ''; st.starterChanges = []; st.showDefault = false;
     if (id === 'new') {
       st.form = formFromAgent({ name: '', description: '', prompt: '' }, st.options?.defaults);
       st.saved = formFromAgent({ name: '', description: '', prompt: '' }, st.options?.defaults);
@@ -553,6 +553,7 @@
       else {
         st.form = formFromAgent(r.body); st.saved = formFromAgent(r.body);
         st.app = r.body.app || ''; st.feature = r.body.feature || '';
+        st.starter = r.body.starter || ''; st.starterChanges = r.body.starterChanges || [];
         st.warnings = r.body.warnings || [];
         if (r.body.errors?.length) st.errors = errorsByField(r.body.errors);
       }
@@ -574,6 +575,7 @@
     }
     st.errors = {}; st.warnings = r.body.warnings || [];
     st.selected = r.body.id;
+    if (r.body.starter) { const g = await api(`/api/agents/${encodeURIComponent(r.body.id)}`); st.starterChanges = g.ok ? g.body.starterChanges || [] : st.starterChanges; }
     st.form = formFromAgent(r.body); st.saved = formFromAgent(r.body);
     st.notice = { tone: 'ok', text: isNew ? `Agent "${r.body.name}" created.` : 'Saved.' };
     await loadAll();
@@ -586,10 +588,10 @@
     const r = await api(`/api/agents/${encodeURIComponent(st.selected)}`, { method: 'DELETE' });
     st.deleteArmed = false;
     if (!r.ok) { st.notice = { tone: 'warn', text: r.body?.error || 'Delete failed.' }; render(); return; }
-    if (r.body.reset) {   // an app agent: written again from its default
+    if (r.body.reset) {   // an app or starter agent: written again from its default
       await loadAll();
       await select(r.body.agent?.id || null, { force: true });
-      st.notice = { tone: 'ok', text: `"${r.body.agent?.name || name}" is back to its default, on Main.` };
+      st.notice = { tone: 'ok', text: `"${r.body.agent?.name || name}" is back to its default.` };
       render();
       return;
     }
@@ -663,23 +665,25 @@
 
   function agentsTab() {
     const modelLabel = (id) => st.options?.models.find(m => m.id === id)?.label || id;
-    const mine = st.agents.filter(a => !a.app), apps = st.agents.filter(a => a.app);
+    const mine = st.agents.filter(a => !a.app && !a.starter), apps = st.agents.filter(a => a.app), starters = st.agents.filter(a => a.starter);
     const appRows = apps.map(a => `<div class="ap-item ${a.id === st.selected ? 'on' : ''}" data-act="select" data-id="${esc(a.id)}">
         <div class="ap-name">${esc(a.name)}</div>
         <div class="ap-meta">${esc(modelLabel(a.model))}${a.think ? ' · Think' : ''}</div>
         <div class="ap-meta ${a.errors?.length ? 'ap-err' : 'ap-dim'}" title="${esc(a.errors?.[0]?.message || '')}">used by ${esc(a.feature || 'the app')}</div></div>`).join('');
-    const list = mine.map(a => {
+    const row = (a) => {
       const o = offerState(a);
       if (o.offered && st.pluginOn === false) o.text = 'ready — offered once the plugin is on';
       const model = st.options?.models.find(m => m.id === a.model)?.label || a.model;
       return `<div class="ap-item ${a.id === st.selected ? 'on' : ''}" data-act="select" data-id="${esc(a.id)}">
         <div class="ap-name">${esc(a.name)}</div>
         <div class="ap-meta">${esc(model)} · ${a.tools.length ? `${a.tools.length} tool${a.tools.length === 1 ? '' : 's'}` : 'no tools'}${a.team?.length ? ` · leads ${esc(st.agents.filter(m => a.team.includes(m.id)).map(m => m.name).join(', ') || a.team.join(', '))}` : ''}</div>
-        <div class="ap-meta ${o.offered && !o.warn ? 'ap-ok' : o.team ? 'ap-dim' : a.enabled ? 'ap-warn' : 'ap-dim'}" title="${esc(o.tip || o.text)}">${o.offered ? '● ' : '○ '}${esc(o.text)}</div></div>`;
-    }).join('') || '<div class="ap-dim" style="padding:8px">No agents yet.</div>';
+        <div class="ap-meta ${o.offered && !o.warn ? 'ap-ok' : o.team ? 'ap-dim' : a.enabled ? 'ap-warn' : 'ap-dim'}" title="${esc(o.tip || o.text)}">${o.offered ? '● ' : '○ '}${esc(o.text)}</div>${a.starter ? `<div class="ap-meta ap-dim">${a.starterChanges?.length ? `changed: ${esc(a.starterChanges.join(', '))}` : 'as shipped'}</div>` : ''}</div>`;
+    };
+    const list = mine.map(row).join('') || '<div class="ap-dim" style="padding:8px">None yet. Start from a starter agent, or + New agent.</div>';
+    const starterSection = starters.length ? `<div class="ap-sec" title="The app's reference Lead and Coder: ordinary agents you can change, always here, back to their default with Reset.">Starter agents<small>the app's reference team — change them, reset them</small></div>${starters.map(row).join('')}` : '';
     const appSection = appRows ? `<div class="ap-sec" title="Agents the app's own features run. You can change how they work; the chat never calls them.">App agents<small>run by the app's features, never offered to the chat</small></div>${appRows}` : '';
     const left = `<div class="ap-card"><button class="ap-btn primary" data-act="select" data-id="new" style="width:100%;margin-bottom:10px">+ New agent</button>
-      <div class="ap-sec">Your agents<small>the chat, or their coordinator, can hand them tasks</small></div>${list}${appSection}</div>`;
+      ${starterSection}<div class="ap-sec">Your agents<small>the chat, or their coordinator, can hand them tasks</small></div>${list}${appSection}</div>`;
     return `<div class="ap-cols">${left}<div class="ap-card">${editor()}</div></div>`;
   }
 
@@ -732,6 +736,7 @@
       ${isNew ? `<div class="ap-presets"><span class="ap-dim">Start from:</span>${PRESETS.map(p => `<button class="ap-btn ${st.preset === p.id ? 'primary' : ''}" data-act="preset" data-id="${p.id}">${esc(p.label)}</button>`).join('')}<button class="ap-btn ${!st.preset ? 'primary' : ''}" data-act="preset" data-id="">Blank</button></div>
       <div class="ap-hint" style="margin-bottom:4px">A preset fills every field below — name, routing lines, model settings, tools and prompt — as a starting point.</div>
       ${draftBox()}` : ''}
+      ${st.starter ? starterBanner() : ''}
       ${st.app ? `<div class="ap-banner info"><b>App agent</b> — run by ${esc(st.feature || 'the app')}, never offered to the chat. Change its model, Think, tools or prompt here. <b>Reset to default</b> (or deleting its file) brings back the shipped version on Main.</div>` : ''}
       <div class="ap-legend">Where each field goes:
         <span class="ap-dest chat">Chat</span> the line the chat reads to choose an agent ·
@@ -791,6 +796,18 @@
       ${isNew ? '' : '<div class="ap-hint">Saved as data/agents/' + esc(st.selected) + '.md — you can also edit that file by hand.</div>'}`;
   }
 
+  /** A starter agent: what it is, what differs from the shipped default, the default itself. */
+  function starterBanner() {
+    const spec = st.options?.starters?.[st.starter];
+    const ch = st.starterChanges || [];
+    const d = spec?.defaults || {};
+    const def = st.showDefault && spec ? `<div class="ap-hint" style="margin-top:6px">${esc(d.name)} as shipped — model ${esc(d.model)}, tools: ${esc((d.tools || []).join(', ') || 'none')}${st.starter === 'lead' ? ', team: Coder' : ''}, each run: ${esc(d.workspace)}, ${esc(String(d.maxRounds))} rounds, offered to ${esc(d.offeredTo)}.</div>
+        <div class="ap-hint">What it does: ${esc(d.description)} Use when: ${esc(d.useWhen)}. Not for: ${esc(d.notFor)}.</div><pre>${esc(d.prompt)}</pre>` : '';
+    return `<div class="ap-banner info"><b>Starter agent</b> — the app's reference ${esc(d.name || st.starter)}, always in this list. ${spec ? esc(spec.hint) : ''}
+      <div style="margin-top:4px">${ch.length ? `Changed from the default: <b>${esc(ch.join(', '))}</b>.` : 'As shipped.'}
+      <button class="ap-btn" data-act="showDefault">${st.showDefault ? 'Hide the default' : 'Show the default'}</button> Reset to default (below) brings the shipped version back.</div>${def}</div>`;
+  }
+
   /** The "Each run" choices: off, auto, then every workspace provider (switched off ones marked). */
   function workspaceOptions(value) {
     const ws = st.options?.workspaces || [];
@@ -846,8 +863,8 @@
       ${dirty() ? '<span class="ap-dirty">Unsaved changes</span>' : ''}
       <span style="flex:1"></span>
       <button class="ap-btn" data-act="preview" title="The prompt exactly as the agent will get it, and the line the chat reads">Preview prompt</button>
-      ${isNew ? '' : st.app
-        ? `<button class="ap-btn danger ${st.deleteArmed ? 'armed' : ''}" data-act="delete" title="Bring back the shipped version, on Main">${st.deleteArmed ? 'Reset? Click again' : 'Reset to default'}</button>`
+      ${isNew ? '' : st.app || st.starter
+        ? `<button class="ap-btn danger ${st.deleteArmed ? 'armed' : ''}" data-act="delete" title="Bring back the shipped version${st.starter ? ' (its project folder and test command are cleared too)' : ', on Main'}">${st.deleteArmed ? 'Reset? Click again' : 'Reset to default'}</button>`
         : `<button class="ap-btn danger ${st.deleteArmed ? 'armed' : ''}" data-act="delete">${st.deleteArmed ? 'Delete? Click again' : 'Delete'}</button>`}`;
   }
 
@@ -959,6 +976,7 @@
     if (act === 'save') return save();
     if (act === 'revert') { st.form = formFromAgent(st.saved); st.errors = {}; return render(); }
     if (act === 'delete') return remove();
+    if (act === 'showDefault') { st.showDefault = !st.showDefault; render(); return; }
     if (act === 'preset' && st.form) {
       const p = PRESETS.find(x => x.id === t.dataset.id);
       st.preset = p ? p.id : null; st.errors = {}; st.modeNote = null;

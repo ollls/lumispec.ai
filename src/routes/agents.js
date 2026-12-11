@@ -25,7 +25,9 @@ import { Router } from 'express';
 import {
   AGENTS_ROOT, NEW_AGENT_DEFAULTS, LIMITS, modelOptions,
   listAgents, getAgent, createAgent, updateAgent, deleteAgent, validateAgent, runnableAgent, ensureAppAgent,
+  ensureStarterAgents, changesFromStarter,
 } from '../services/agents.js';
+import { STARTERS } from '../services/starterAgents.js';
 import { DESIGNER_DEFAULTS, MAX_DESCRIPTION_INPUT, designerTask, parseDesignerAnswer, draftFromAnswer } from '../services/agentDesigner.js';
 import { runAgent } from '../services/agentLoop.js';
 import { startRun, recordEvent, finishRun } from '../services/agentRuns.js';
@@ -78,11 +80,17 @@ export function createAgentRouter(opts = {}) {
     out.errors ? { error: out.errors.map(e => e.message).join(' '), errors: out.errors } : { error: out.error });
 
   // The app agents exist whenever the list is read: one deleted by the user comes back on default.
-  const ensureAppAgents = () => { try { ensureAppAgent('designer', DESIGNER_DEFAULTS, env(), root); } catch (err) { console.warn('[agents]', err.message); } };
+  const ensureAppAgents = () => {
+    try { ensureAppAgent('designer', DESIGNER_DEFAULTS, env(), root); } catch (err) { console.warn('[agents]', err.message); }
+    try { ensureStarterAgents(env(), root); } catch (err) { console.warn('[agents]', err.message); }
+  };
+  // A starter agent carries which fields differ from its default (the panel shows them).
+  const withStarter = (a, all) => (a.starter ? { ...a, starterChanges: changesFromStarter(a, all) } : a);
 
   router.get('/', (_req, res) => {
     ensureAppAgents();
-    res.json(listAgents(env(), root).map(summary));
+    const all = listAgents(env(), root);
+    res.json(all.map(a => summary(withStarter(a, all))));
   });
 
   router.get('/options', async (_req, res) => {
@@ -93,6 +101,8 @@ export function createAgentRouter(opts = {}) {
       defaults: NEW_AGENT_DEFAULTS,
       limits: LIMITS,
       workspaces: await workspaceOptions(),
+      // The starter agents' defaults: the reference the panel shows and compares with.
+      starters: Object.fromEntries(Object.entries(STARTERS).map(([kind, s]) => [kind, { hint: s.hint, defaults: s.defaults }])),
     });
   });
 
@@ -179,9 +189,10 @@ export function createAgentRouter(opts = {}) {
   });
 
   router.get('/:id', (req, res) => {
-    const agent = getAgent(req.params.id, env(), root);
+    const all = listAgents(env(), root);
+    const agent = all.find(a => a.id === req.params.id);
     if (!agent) return res.status(404).json({ error: `No agent "${req.params.id}".` });
-    res.json(agent);
+    res.json(withStarter(agent, all));
   });
 
   router.post('/', (req, res) => {
@@ -211,9 +222,9 @@ export function createAgentRouter(opts = {}) {
     const was = getAgent(req.params.id, env(), root);
     const out = deleteAgent(req.params.id, root);
     if (out.error) return fail(res, out);
-    if (was?.app) {   // an app agent is not removed: it is written again from its default ("Reset to default")
+    if (was?.app || was?.starter) {   // app and starter agents are not removed: written again from their default ("Reset to default")
       ensureAppAgents();
-      const back = listAgents(env(), root).find(a => a.app === was.app);
+      const back = listAgents(env(), root).find(a => (was.app ? a.app === was.app : a.starter === was.starter));
       return res.json({ ...out, reset: true, agent: back ? summary(back) : null });
     }
     res.json(out);
