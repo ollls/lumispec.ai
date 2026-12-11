@@ -56,6 +56,8 @@ export default {
     // The context budget on Claude (the tool loops wind down at 80% of it). The models take far
     // more (1M on current ones); this bounds what one long tool run sends — and pays — per round.
     maxContext: parseInt(process.env.CLAUDE_MAX_CONTEXT || '200000', 10),
+    // Prompt caching (services/models/claude.js withPromptCache): on unless CLAUDE_PROMPT_CACHE=0.
+    promptCache: process.env.CLAUDE_PROMPT_CACHE !== '0',
   },
   llm: {
     backend: process.env.LLM_BACKEND || 'llama', // 'llama' or 'claude'

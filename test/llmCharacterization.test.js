@@ -190,9 +190,9 @@ test('Claude stream: system split, roles merged, reasoning dropped, data images 
   assert.equal(calls[0].method, 'POST');
   assert.deepEqual(calls[0].headers, claudeHeaders());
   assert.equal(calls[0].signal, signal);
-  // No slot, no llama cap; system last.
-  assert.deepEqual(calls[0].body, { model: 'claude-sonnet-5-5', max_tokens: 8192, stream: true, messages: CLAUDE_PREPARED, system: 'SYS' });
-  assert.deepEqual(Object.keys(calls[0].body), ['model', 'max_tokens', 'stream', 'messages', 'system']);
+  // No slot, no llama cap; system last, then the prompt-cache breakpoint (system has its own).
+  assert.deepEqual(calls[0].body, { model: 'claude-sonnet-5-5', max_tokens: 8192, stream: true, messages: CLAUDE_PREPARED, system: [{ type: 'text', text: 'SYS', cache_control: { type: 'ephemeral' } }], cache_control: { type: 'ephemeral' } });
+  assert.deepEqual(Object.keys(calls[0].body), ['model', 'max_tokens', 'stream', 'messages', 'system', 'cache_control']);
   // The caller's messages are not mutated.
   assert.equal(RICH[3].reasoning_content, 'thinking');
   assert.equal(RICH[1].content, 'one');
@@ -230,7 +230,7 @@ test('Claude collect: maxTokens overrides CLAUDE_MAX_TOKENS; slot and temperatur
   await collectChatCompletion(RICH);
   assert.equal(calls[0].url, CLAUDE_URL);
   assert.deepEqual(calls[0].headers, claudeHeaders());
-  assert.deepEqual(calls[0].body, { model: 'claude-sonnet-5-5', max_tokens: 300, stream: false, messages: CLAUDE_PREPARED, system: 'SYS' });
+  assert.deepEqual(calls[0].body, { model: 'claude-sonnet-5-5', max_tokens: 300, stream: false, messages: CLAUDE_PREPARED, system: [{ type: 'text', text: 'SYS', cache_control: { type: 'ephemeral' } }], cache_control: { type: 'ephemeral' } });
   assert.equal(calls[1].body.max_tokens, 8192);
 });
 

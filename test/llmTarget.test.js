@@ -49,7 +49,7 @@ test('stream: a Claude target goes to Anthropic with its model while the chat is
   assert.equal(r.backend, 'claude');
   assert.equal(calls[0].url, 'https://api.anthropic.com/v1/messages');
   assert.equal(calls[0].body.model, 'claude-haiku-5-5');
-  assert.equal(calls[0].body.system, 'sys');
+  assert.deepEqual(calls[0].body.system, [{ type: 'text', text: 'sys', cache_control: { type: 'ephemeral' } }]);
 });
 
 test('stream: a llama target goes local while the chat is on Claude', async () => {
