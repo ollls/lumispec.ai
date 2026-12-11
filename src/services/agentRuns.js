@@ -55,15 +55,16 @@ export function publicRun(run) {
 }
 
 function publish(run, event) {
-  bus.emit('event', { runId: run.id, conversationId: run.conversationId, agent: run.agent, event });
+  bus.emit('event', { runId: run.id, conversationId: run.conversationId, agent: run.agent, parentRunId: run.parentRunId ?? null, event });
 }
 
 /** Start a run. `model`: the client that will answer ({ kind, backendLabel, model }). */
-export function startRun({ conversationId = null, agent, model = null, task = '' }, now = Date.now()) {
+export function startRun({ conversationId = null, agent, model = null, task = '', parentRunId = null }, now = Date.now()) {
   const run = {
     id: `run-${now.toString(36)}-${randomBytes(3).toString('hex')}`,
     conversationId,
     agent,
+    parentRunId,          // a team member's run: the run of the coordinator that called it
     model: model ? { kind: model.kind ?? null, label: model.backendLabel ?? model.kind ?? null, name: model.model ?? null } : null,
     task: clip(String(task), TASK_CHARS),
     startedAt: new Date(now).toISOString(),

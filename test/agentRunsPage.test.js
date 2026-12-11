@@ -59,3 +59,13 @@ test('a wind-down note is shown', () => {
   reduce(map, msg({ type: 'status', text: '⚠ Agent "Researcher": context nearly full' }), 0);
   assert.ok(lines(map.get('run-1')).some(l => l.tone === 'note' && /context nearly full/.test(l.text)));
 });
+
+test('a team member\'s run is headed with its coordinator: "Agent Lead › Coder"', () => {
+  const { reduce, lines } = load();
+  const map = new Map();
+  reduce(map, { runId: 'run-lead', conversationId: 'c1', agent: 'Lead', event: { type: 'start', t: 0 } }, 1000);
+  const v = reduce(map, { runId: 'run-c', conversationId: 'c1', agent: 'Coder', parentRunId: 'run-lead', event: { type: 'start', t: 0, model: { label: 'Claude' } } }, 2000);
+  assert.equal(v.parentRunId, 'run-lead');
+  assert.equal(lines(v, 5000)[0].text, '⏳ Agent Lead › Coder · Claude · round 1 · 3s');
+  assert.match(lines(map.get('run-lead'), 5000)[0].text, /^⏳ Agent Lead ·/);
+});

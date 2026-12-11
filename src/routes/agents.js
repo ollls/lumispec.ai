@@ -29,7 +29,7 @@ import { runAgent } from '../services/agentLoop.js';
 import { startRun, recordEvent, finishRun } from '../services/agentRuns.js';
 import { toolCatalog, describeTools } from '../tools/index.js';
 import { normalizeAgent, buildAgentPrompt } from '../services/agentLoop.js';
-import { agentsSection } from '../tools/plugin-agents.js';
+import { agentLine, resolveTeam } from '../tools/plugin-agents.js';
 import { clientFor, backendOptions } from '../services/models/index.js';
 import { subscribe as subscribeRuns, listRuns, getRun } from '../services/agentRuns.js';
 
@@ -93,12 +93,19 @@ export function createAgentRouter(opts = {}) {
   // builds it (same function, the model's current tool-call format, tools whose plugin is off left
   // out) and the line the chat reads to pick it. Nothing is stored.
   router.post('/preview', async (req, res) => {
-    const v = validateAgent({ ...NEW_AGENT_DEFAULTS, ...(req.body || {}) }, { ...env(), others: [] });
-    const agent = normalizeAgent(runnableAgent(v.agent));
+    const body = req.body || {};
+    const all = listAgents(env(), root);
+    const others = all.filter(a => a.id !== body.id);
+    const v = validateAgent({ ...NEW_AGENT_DEFAULTS, ...body }, { ...env(), others });
+    // A coordinator's team as a run would see it: the saved agents it names that can run now.
+    const team = resolveTeam({ ...v.agent, id: body.id }, others, models());
+    const agent = normalizeAgent({ ...runnableAgent(v.agent), team });
     const model = client(agent.target);
-    const fmt = agent.tools.length ? await model.refreshToolFormat().catch(() => 'json') : 'json';
+    const fmt = agent.tools.length || team ? await model.refreshToolFormat().catch(() => 'json') : 'json';
     const { prompt, missing } = buildAgentPrompt(agent, { fmt, model, describe });
-    const chatLine = agentsSection([{ ...v.agent, errors: [], warnings: [] }], models()).split('\n').at(-1);
+    const members = team ? others.filter(a => team.ids.has(a.id)) : [];
+    const chatLine = v.agent.offeredTo === 'team' ? null
+      : agentLine({ ...v.agent, members: members.map(m => m.id) }, models(), members);
     res.json({ prompt, chars: prompt.length, chatLine, missing, errors: v.errors });
   });
 

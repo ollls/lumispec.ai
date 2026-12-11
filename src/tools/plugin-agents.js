@@ -13,7 +13,10 @@
  * - Approvals: the agent's tools ask through the caller's confirmFn, the text prefixed with the
  *   agent's name. Autorun is passed on unchanged, so a tool that always asks still asks.
  * - Stop: watchTurnCancel() — the turn's connection closing ends the agent's run too.
- * - No nesting: refused when called from inside an agent (the allow-list also never holds it).
+ * - Teams (dev3): an agent with a `team` is a coordinator. Its run gets this tool, limited to its
+ *   team, with a call budget (MAX_TEAM_CALLS); a member's run has no team, so nesting stops at
+ *   chat → coordinator → member. Any other agent calling this tool is refused. A member's run
+ *   records its coordinator's run as `parentRunId`; approvals read `Agent "Coordinator › Coder"`.
  * - What the chat's model reads: the answer and a short list of the agent's steps (`_markdown`,
  *   also shown under "Used agent"); the agent's full tool results stay out of the chat's context.
  * - Observable (step 5b): every call is a run in services/agentRuns.js — live on
@@ -21,9 +24,9 @@
  *   logs/agent-runs_*.jsonl; the result carries its `runId`. The chat loop is not changed.
  */
 import {
-  listAgents, findAgent, runnableAgent, unavailableReason, modelOptions, MAIN_MODEL,
+  listAgents, findAgent, runnableAgent, unavailableReason, cannotRunReason, inTeam, modelOptions, MAIN_MODEL,
 } from '../services/agents.js';
-import { runAgent } from '../services/agentLoop.js';
+import { runAgent, MAX_TEAM_CALLS } from '../services/agentLoop.js';
 import { startRun, recordEvent, finishRun } from '../services/agentRuns.js';
 import { clientFor } from '../services/models/index.js';
 import { toolCatalog, watchTurnCancel } from './index.js';
@@ -51,19 +54,41 @@ export function stepLines(toolUses) {
   return lines;
 }
 
+/** One agent's line, as the chat (## Agents) and a coordinator (## Your team) read it. Pure. */
+export function agentLine(a, models = [], all = []) {
+  const label = (id) => models.find(m => m.id === id)?.label || id;
+  const bits = [];
+  if (a.members?.length) bits.push(`team: ${all.filter(m => a.members.includes(m.id)).map(m => m.name).join(', ')}`);
+  bits.push(a.tools.length ? `tools: ${a.tools.join(', ')}` : (a.members?.length ? 'no tools of its own' : 'no tools'));
+  if (a.model !== MAIN_MODEL) bits.push(`runs on ${label(a.model)}`);
+  const desc = a.description.replace(/[.\s]+$/, '');
+  const when = a.useWhen ? ` Use when: ${a.useWhen}.` : '';
+  const not = a.notFor ? ` Not for: ${a.notFor}.` : '';
+  return `- ${a.name} — ${desc}.${when}${not} (${bits.join('; ')})`;
+}
+
+/**
+ * A coordinator's team for one run: the members that can run now (ids from checkTeams(), or the
+ * team list resolved against `all` when the agent is unsaved), their lines, and the call budget.
+ * → null for an agent with no team. Pure.
+ */
+export function resolveTeam(agent, all = [], models = [], maxCalls = MAX_TEAM_CALLS) {
+  const ids = agent.members || all.filter(m => m.id !== agent.id && inTeam(agent.team, m) && !cannotRunReason(m)).map(m => m.id);
+  if (!agent.team?.length || !ids.length) return null;
+  const members = all.filter(m => ids.includes(m.id));
+  return {
+    lines: members.map(m => agentLine(m, models, all)).join('\n'),
+    ids: new Set(members.map(m => m.id)),
+    names: members.map(m => m.name),
+    maxCalls,
+  };
+}
+
 /** The `## Agents` block: one line per agent the chat may call now. Pure over the list. */
 export function agentsSection(agents, models = []) {
   const offered = agents.filter(a => !unavailableReason(a));
   if (!offered.length) return '';
-  const label = (id) => models.find(m => m.id === id)?.label || id;
-  const lines = offered.map(a => {
-    const bits = [a.tools.length ? `tools: ${a.tools.join(', ')}` : 'no tools'];
-    if (a.model !== MAIN_MODEL) bits.push(`runs on ${label(a.model)}`);
-    const desc = a.description.replace(/[.\s]+$/, '');
-    const when = a.useWhen ? ` Use when: ${a.useWhen}.` : '';
-    const not = a.notFor ? ` Not for: ${a.notFor}.` : '';
-    return `- ${a.name} — ${desc}.${when}${not} (${bits.join('; ')})`;
-  });
+  const lines = offered.map(a => agentLine(a, models, agents));
   return `## Agents
 Agents are assistants you can hand one task to with the "agent" tool: {"name": "<agent>", "task": "<the task>"}.
 - Call one only when the task fits its description; answer simple questions yourself.
@@ -111,35 +136,54 @@ export async function runAgentTool(args, context = {}, deps = {}) {
     run = runAgent,
     watch = watchTurnCancel,
     track = { startRun, recordEvent, finishRun },
-    resolveModel = (def, ctx) => (def.target ? clientFor(def.target) : ctx.model || clientFor()),
+    // main = the chat's model this turn — for a team member too, not its coordinator's model.
+    resolveModel = (def, ctx) => (def.target ? clientFor(def.target) : ctx.chatModel || ctx.model || clientFor()),
+    models = () => env().models,
   } = deps;
-  if (context.agent || context.allowedTools) return { error: 'An agent cannot call another agent.' };
+  // Called from inside an agent: only a coordinator may, and only its own team.
+  const team = context.team || null;
+  if ((context.agent || context.allowedTools) && !team) return { error: 'An agent cannot call another agent.' };
   const name = String(args.name ?? '').trim();
   const task = String(args.task ?? '').trim();
-  const offeredNames = () => list().filter(a => !unavailableReason(a)).map(a => a.name);
-  if (!name) return { error: `Name the agent. Available: ${offeredNames().join(', ') || 'none'}.` };
+  const offeredNames = () => (team ? team.names : list().filter(a => !unavailableReason(a)).map(a => a.name));
+  const who = team ? 'Your team' : 'Available';
+  if (!name) return { error: `Name the agent. ${who}: ${offeredNames().join(', ') || 'none'}.` };
   if (!task) return { error: 'Write the task for the agent: it sees nothing but "task".' };
 
   const agent = find(name);
-  if (!agent) return { error: `There is no agent called "${name}". Available: ${offeredNames().join(', ') || 'none'}.` };
-  const why = unavailableReason(agent);
+  if (team && (!agent || !team.ids.has(agent.id))) return { error: `"${name}" is not in your team. ${who}: ${offeredNames().join(', ') || 'none'}.` };
+  if (!agent) return { error: `There is no agent called "${name}". ${who}: ${offeredNames().join(', ') || 'none'}.` };
+  const why = team ? cannotRunReason(agent) : unavailableReason(agent);
   if (why) return { error: `Agent "${agent.name}" cannot run now: ${why}` };
+  if (team && team.used >= team.maxCalls) {
+    return { error: `You have used all ${team.maxCalls} team calls of this run. Write your answer now from what the team has reported.` };
+  }
+  if (team) team.used++;   // counted before the run, so calls made in one round count too
 
   const def = runnableAgent(agent);
-  const tag = `Agent "${agent.name}"`;
-  const confirmFn = typeof context.confirmFn === 'function'
+  // A coordinator's run: its team resolved now (only members that can run), and the budget.
+  const resolved = agent.members?.length ? resolveTeam(agent, list(), models()) : null;
+  def.team = resolved ? { lines: resolved.lines, maxCalls: resolved.maxCalls } : null;
+  const ownTeam = resolved ? { ids: resolved.ids, names: resolved.names, maxCalls: resolved.maxCalls, used: 0 } : undefined;
+  // Approvals go to the user's own confirmFn, labelled with the whole path: Agent "Lead › Coder".
+  const path = [...(context.agentPath || []), agent.name];
+  const tag = `Agent "${path.join(' › ')}"`;
+  const ask = context.rootConfirmFn || context.confirmFn;
+  const confirmFn = typeof ask === 'function'
     ? (command, options) => {
         const opts = options?.edit?.intro ? { ...options, edit: { ...options.edit, intro: `${tag}: ${options.edit.intro}` } } : options;
-        return context.confirmFn(`${tag} asks: ${command}`, opts);
+        return ask(`${tag} asks: ${command}`, opts);
       }
     : undefined;
   const model = resolveModel(def, context);   // main = the model answering this turn
-  const record = track.startRun({ conversationId: context.conversationId ?? null, agent: agent.name, model, task });
+  const record = track.startRun({ conversationId: context.conversationId ?? null, agent: agent.name, model, task, parentRunId: team ? context.runId ?? null : null });
   const turn = watch(context.conversationId);
   let out;
   try {
     out = await run(def, task, {
-      context: { ...context, confirmFn },
+      // The caller's context, minus whatever belongs to the caller as an agent: the member gets
+      // its own path and run id, and a team only if it leads one (never, for a member).
+      context: { ...context, confirmFn, rootConfirmFn: ask, agentPath: path, runId: record?.id ?? null, team: ownTeam, agent: undefined, allowedTools: undefined, chatModel: context.chatModel || context.model },
       model,
       signal: turn.signal,
       onEvent: (e) => track.recordEvent(record, e),

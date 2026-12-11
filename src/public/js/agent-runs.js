@@ -14,6 +14,9 @@
  * and the block gives way to the stored "Used agent" details. Plain script after app.js; the
  * event-folding part (`AgentRuns.reduce`, `AgentRuns.lines`) is pure and tested in
  * test/agentRunsPage.test.js. Agents in pipeline steps show the same way.
+ *
+ * A team member's run (dev3: `parentRunId` = its coordinator's run) is drawn as its own block right
+ * under the coordinator's, indented, headed "Agent Lead › Coder".
  */
 (function () {
   const runs = new Map();   // runId → view
@@ -32,7 +35,9 @@
     const e = msg.event || {};
     let v = map.get(msg.runId);
     if (!v) {
+      const parent = msg.parentRunId ? map.get(msg.parentRunId) : null;
       v = { runId: msg.runId, conversationId: msg.conversationId, agent: msg.agent, model: null, status: 'running',
+        parentRunId: msg.parentRunId || null, parentAgent: parent?.agent || null,
         startedAt: now - (e.t || 0), rounds: 0, phase: null, steps: [], note: null, end: null };
       map.set(msg.runId, v);
     }
@@ -58,9 +63,10 @@
   function lines(v, now = Date.now()) {
     const out = [];
     const model = v.model?.label ? ` · ${v.model.label}` : '';
+    const who = v.parentAgent ? `${v.parentAgent} › ${v.agent}` : v.agent;
     if (v.status === 'running') {
       const round = v.phase ? v.phase.round + 1 : v.rounds;
-      out.push({ tone: 'head', text: `⏳ Agent ${v.agent}${model} · round ${Math.max(1, round)} · ${fmt(now - v.startedAt)}` });
+      out.push({ tone: 'head', text: `⏳ Agent ${who}${model} · round ${Math.max(1, round)} · ${fmt(now - v.startedAt)}` });
       if (v.phase?.kind === 'waiting') {
         // The slot reading comes from a 3 s poll and may count this run itself (its previous round, or
         // the prompt it is reading now), so it is shown as a reading, not as the reason for the wait.
@@ -74,7 +80,7 @@
       const failed = v.end?.failedCalls ? ` (${v.end.failedCalls} failed)` : '';
       const word = v.status === 'done' ? 'finished' : v.status === 'stopped' ? 'stopped' : 'failed';
       const n = v.end?.rounds ?? v.rounds, c = v.end?.toolCalls ?? v.steps.length;
-      out.push({ tone: v.status === 'done' ? 'head' : 'warn', text: `${icon} Agent ${v.agent} ${word} · ${n} round${n === 1 ? '' : 's'} · ${c} tool call${c === 1 ? '' : 's'}${failed} · ${fmt(v.durationMs)}` });
+      out.push({ tone: v.status === 'done' ? 'head' : 'warn', text: `${icon} Agent ${who} ${word} · ${n} round${n === 1 ? '' : 's'} · ${c} tool call${c === 1 ? '' : 's'}${failed} · ${fmt(v.durationMs)}` });
       if (v.end?.error && v.status !== 'done') out.push({ tone: 'warn', text: v.end.error });
     }
     if (v.note) out.push({ tone: 'note', text: v.note });
@@ -106,7 +112,18 @@
       el.className = 'agent-run-live';
       el.dataset.runId = v.runId;
       el.style.cssText = 'margin:6px 0;padding:6px 10px;border-left:2px solid #6366f1;background:rgba(99,102,241,0.06);border-radius:4px;font-size:12px;line-height:1.5;font-family:ui-monospace,monospace;';
-      host.appendChild(el);
+      // A team member's block goes under its coordinator's (after the members already there).
+      const parent = v.parentRunId ? runs.get(v.parentRunId) : null;
+      if (parent?.el?.isConnected && parent.el.parentNode === host) {
+        el.style.marginLeft = '18px';
+        el.style.borderLeftColor = '#a78bfa';
+        let after = parent.el;
+        while (after.nextSibling?.dataset?.parentRunId === parent.runId) after = after.nextSibling;
+        el.dataset.parentRunId = parent.runId;
+        host.insertBefore(el, after.nextSibling);
+      } else {
+        host.appendChild(el);
+      }
       v.el = el;
     }
     el.textContent = '';
@@ -127,8 +144,8 @@
 
   function handle(msg) {
     if (msg.type === 'snapshot') {
-      for (const r of msg.runs || []) {
-        for (const event of r.events || []) reduce(runs, { runId: r.id, conversationId: r.conversationId, agent: r.agent, event }, Date.now() - (r.elapsedMs - (event.t || 0)));
+      for (const r of [...(msg.runs || [])].reverse()) {   // oldest first: a coordinator before its members
+        for (const event of r.events || []) reduce(runs, { runId: r.id, conversationId: r.conversationId, agent: r.agent, parentRunId: r.parentRunId, event }, Date.now() - (r.elapsedMs - (event.t || 0)));
         const v = runs.get(r.id);
         if (v) draw(v);
       }

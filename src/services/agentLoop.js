@@ -50,8 +50,12 @@ const MAX_REPAIR_ROUNDS = 3;
 const MAX_SAME_TOOL_REPEATS = 3;
 const MAX_PARALLEL_TOOLS = 4;
 const CTX_WIND_DOWN = 0.8;
-// An agent never calls an agent (no nesting in v1): this name is dropped from any allow-list.
+// An agent's own tool list never holds this name. Only a coordinator — an agent with a team —
+// gets the tool, from its team (not its tool list), and only one level deep: a team member's
+// context carries no team, so it cannot call anyone.
 export const AGENT_TOOL = 'agent';
+export const MAX_TEAM = 8;              // agents in one team
+export const MAX_TEAM_CALLS = 6;        // calls to its team in one coordinator run
 
 const clampInt = (v, lo, hi, dflt) => {
   const n = Number.parseInt(v, 10);
@@ -71,6 +75,38 @@ export function normalizeAgent(agent = {}) {
     resultChars: clampInt(agent.resultChars, MIN_RESULT_CHARS, MAX_RESULT_CHARS, AGENT_DEFAULTS.resultChars),
     tellLimits: agent.tellLimits === true,
     think: agent.think === true,
+    // A coordinator's team as resolved for this run: the members' lines (who it may call) and its
+    // call budget. null = not a coordinator.
+    team: agent.team?.lines ? { lines: String(agent.team.lines), maxCalls: clampInt(agent.team.maxCalls, 1, 50, MAX_TEAM_CALLS) } : null,
+  };
+}
+
+/** What the coordinator reads about its team: how to call it, the rules, one line per member. Pure. */
+export function teamSection(team) {
+  if (!team?.lines) return '';
+  return `\n\n## Your team
+You lead a team of agents. Hand one of them a task with the "agent" tool: {"name": "<member>", "task": "<the task>"}.
+- A member sees ONLY the task you write — not your task, not the other members' answers. Put everything it needs into "task": file names, decisions already made, what to return.
+- Its answer comes back as the tool result. Check it before you rely on it; send it back with corrections when it falls short.
+- Members cannot call each other or you: you pass results between them.
+- Members that change the same files work one at a time, never in the same round. Members that only read may run alongside them.
+- You have ${team.maxCalls} team call${team.maxCalls === 1 ? '' : 's'} in this run. Do the simple parts yourself.
+- Your final answer reports what the team did: who did what, what was checked, what is still open.
+${team.lines}`;
+}
+
+/** The tool line a coordinator sees for its team, and the parameters its examples are built from. */
+const TEAM_TOOL_LINE = '- agent: Hand one task to a member of your team (listed under "## Your team") and get its answer back. The member sees only "task" — write everything it needs into it.';
+const TEAM_TOOL_DEF = { name: AGENT_TOOL, parameters: { name: 'string', task: 'string' } };
+
+/** describe() for an agent's tools, plus the team tool for a coordinator. */
+export function describeWithTeam(agent, describe) {
+  const own = agent.tools.length ? describe(agent.tools) : { lines: '', missing: [], tools: [] };
+  if (!agent.team) return own;
+  return {
+    lines: [own.lines, TEAM_TOOL_LINE].filter(Boolean).join('\n'),
+    missing: own.missing || [],
+    tools: [...(own.tools || []), TEAM_TOOL_DEF],
   };
 }
 
@@ -102,11 +138,12 @@ export function buildAgentPrompt(agent, { fmt = 'json', model, describe = descri
   const role = `\n\n## Where your answer goes
 You were called by another assistant to do one task. Your final answer goes back to it, not to the user, and it is all that assistant will see of your work: make it complete and self-contained — facts, figures, names, sources — with no questions back and no offers of further help.`;
   const limits = (tools) => (agent.tellLimits ? limitsSection(agent, { tools }) : '');
-  if (!agent.tools.length) return { prompt: own + role + limits(false) + NO_TOOLS_LINE, missing: [] };
-  const { lines, missing, tools: defs } = describe(agent.tools);
+  const team = teamSection(agent.team);
+  if (!agent.tools.length && !agent.team) return { prompt: own + role + limits(false) + NO_TOOLS_LINE, missing: [] };
+  const { lines, missing, tools: defs } = agent.team ? describeWithTeam(agent, describe) : describe(agent.tools);
   if (!lines) return { prompt: own + role + limits(false) + `\n\nYou have no tools available right now; answer from what you know and say so.`, missing };
   const modelRules = (model?.promptRules?.() || []).map(r => `\n- ${r}`).join('');
-  const prompt = `${own}${role}${limits(true)}
+  const prompt = `${own}${role}${limits(true)}${team}
 
 ${defs?.length ? agentToolProtocolSection(fmt, defs) : toolProtocolSection(fmt)}
 
@@ -185,10 +222,11 @@ export async function runAgent(agentDef, task, opts = {}) {
   const emit = (e) => { try { onEvent(e); } catch {} };
 
   // Tools whose plugin is off now are left out; with none left the agent runs as a no-tools one.
-  const listed = agent.tools.length ? describe(agent.tools) : { lines: '', missing: [] };
+  const own = agent.tools.length ? describe(agent.tools) : { lines: '', missing: [], tools: [] };
+  const listed = describeWithTeam(agent, () => own);
   const hasTools = !!listed.lines;
   const fmt = hasTools ? await model.refreshToolFormat() : 'json';
-  const { prompt, missing } = buildAgentPrompt(agent, { fmt, model, describe: () => listed });
+  const { prompt, missing } = buildAgentPrompt(agent, { fmt, model, describe: () => own });
   const messages = [
     { role: 'system', content: prompt },
     { role: 'user', content: `${String(task || '').trim()}\n\n${getDatetimeStamp(now())}` },
@@ -203,8 +241,16 @@ export async function runAgent(agentDef, task, opts = {}) {
     cite: !!context.cite,
     confirmFn: context.confirmFn,
     model,
-    allowedTools: new Set(agent.tools),
+    allowedTools: new Set(agent.team ? [...agent.tools, AGENT_TOOL] : agent.tools),
     agent: agent.name,
+    // Read by the `agent` tool when a coordinator calls its team (plugin-agents.js): the run that
+    // calls (parent of the member's run), who is asking (approval labels), the user's own approval
+    // function, and the team itself. A member's context gets no team, so it cannot call further.
+    runId: context.runId ?? null,
+    agentPath: context.agentPath || [agent.name],
+    rootConfirmFn: context.rootConfirmFn || context.confirmFn,
+    team: agent.team ? context.team : undefined,
+    chatModel: context.chatModel,   // what "main" means for a team member: the chat's model
   };
 
   const toolUses = [];

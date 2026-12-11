@@ -14,6 +14,8 @@
  *   tellLimits: true             (the app tells the agent its answer length and tool rounds)
  *   think: false                 (the model's reasoning; switched only where the model canThink())
  *   enabled: true
+ *   team: coder, tester          (only on a coordinator: the agents it may hand tasks to, by id)
+ *   offeredTo: team              (only when the chat must not call it: its coordinators only)
  *   app: designer                (only on an app agent: see APP_AGENT_KINDS)
  *   created: 2026-12-09T19:00:00.000Z
  *   updated: 2026-12-09T19:00:00.000Z
@@ -32,7 +34,7 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync, renameSync, rmSync
 import { resolve, dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { parseFrontmatter } from './frontmatter.js';
-import { AGENT_DEFAULTS, MAX_AGENT_ROUNDS, MIN_RESULT_CHARS, MAX_RESULT_CHARS, AGENT_TOOL } from './agentLoop.js';
+import { AGENT_DEFAULTS, MAX_AGENT_ROUNDS, MIN_RESULT_CHARS, MAX_RESULT_CHARS, AGENT_TOOL, MAX_TEAM } from './agentLoop.js';
 import { clientFor, backendOptions } from './models/index.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -67,7 +69,12 @@ export const NEW_AGENT_DEFAULTS = Object.freeze({
   tellLimits: true,
   think: false,
   enabled: true,
+  team: [],
+  offeredTo: 'chat',
 });
+
+/** Who may call an agent: the chat (and any coordinator that lists it), or its coordinators only. */
+export const OFFERED_TO = Object.freeze(['chat', 'team']);
 
 export const LIMITS = Object.freeze({
   maxRounds: { min: 1, max: MAX_AGENT_ROUNDS },
@@ -78,7 +85,14 @@ export const LIMITS = Object.freeze({
   notFor: MAX_ROUTING_CHARS,
   prompt: MAX_PROMPT_CHARS,
   tools: MAX_TOOLS,
+  team: MAX_TEAM,
 });
+
+const lower = (s) => String(s ?? '').toLowerCase();
+/** Does a team list name this agent? Entries are ids (what the panel stores) or names (by hand). Pure. */
+export function inTeam(team, a) {
+  return (team || []).some(m => lower(m) === a.id || lower(m) === lower(a.name));
+}
 
 // ── Pure helpers ─────────────────────────────────────────
 
@@ -122,7 +136,7 @@ export function needsToolsHint(text) {
  * @param input   the fields (from a request body, a file, or a merge of both)
  * @param env.tools   toolCatalog() entries: { name, available, plugin }
  * @param env.models  modelOptions() entries: { id, configured, label }
- * @param env.others  the other agents (for the unique-name rule): [{ id, name }]
+ * @param env.others  the other agents (unique names, team rules): [{ id, name, team?, app? }]
  * → { agent, errors: [{ field, message }], warnings: [{ field, message }] }
  */
 export function validateAgent(input = {}, { tools = [], models = [], others = [] } = {}) {
@@ -188,8 +202,28 @@ export function validateAgent(input = {}, { tools = [], models = [], others = []
   const think = toBool(input.think, NEW_AGENT_DEFAULTS.think);
   const app = Object.hasOwn(APP_AGENT_KINDS, String(input.app ?? '')) ? String(input.app) : '';
 
+  // A team: the agents this one may hand tasks to (that makes it a coordinator). One level only —
+  // a member never leads a team of its own — so a run is at most chat → coordinator → member.
+  const team = parseToolList(input.team ?? []).map(lower);
+  const self = { id: input.id, name };
+  if (team.length > MAX_TEAM) err('team', `A team has at most ${MAX_TEAM} agents.`);
+  if (app && team.length) err('team', 'An app agent has no team.');
+  for (const m of team) {
+    if (m === lower(self.id) || m === lower(name)) { err('team', 'An agent cannot be in its own team.'); continue; }
+    const o = others.find(x => inTeam([m], x));
+    if (!o) { warn('team', `There is no agent "${m}": it is left out of the team.`); continue; }
+    if (o.app) err('team', `"${o.name}" is an app agent: it runs only for its own feature.`);
+    else if (o.team?.length) err('team', `"${o.name}" leads a team of its own: a team member cannot (one level only).`);
+  }
+  if (team.length) {
+    const leaders = others.filter(o => inTeam(o.team, self));
+    if (leaders.length) err('team', `It is in the team of ${leaders.map(l => `"${l.name}"`).join(', ')}: a team member cannot lead a team of its own (one level only).`);
+  }
+  const offeredTo = OFFERED_TO.includes(input.offeredTo) ? input.offeredTo : 'chat';
+  if (app && offeredTo !== 'chat') err('offeredTo', 'An app agent is never offered to anyone.');
+
   return {
-    agent: { name, description, useWhen, notFor, model, tools: toolNames, maxRounds, resultChars, tellLimits, think, enabled, prompt, ...(app ? { app } : {}) },
+    agent: { name, description, useWhen, notFor, model, tools: toolNames, maxRounds, resultChars, tellLimits, think, enabled, team, offeredTo, prompt, ...(app ? { app } : {}) },
     errors,
     warnings,
   };
@@ -209,7 +243,7 @@ resultChars: ${a.resultChars}
 tellLimits: ${a.tellLimits === false ? 'false' : 'true'}
 think: ${a.think ? 'true' : 'false'}
 enabled: ${a.enabled ? 'true' : 'false'}
-${a.app ? `app: ${a.app}\n` : ''}created: ${a.created}
+${a.team?.length ? `team: ${a.team.join(', ')}\n` : ''}${a.offeredTo === 'team' ? 'offeredTo: team\n' : ''}${a.app ? `app: ${a.app}\n` : ''}created: ${a.created}
 updated: ${a.updated}
 ---
 
@@ -238,6 +272,8 @@ export function parseAgentFile(text, id) {
     tellLimits: fm.tellLimits ?? 'true',
     think: fm.think ?? 'false',
     enabled: fm.enabled ?? 'true',
+    team: parseToolList(fm.team ?? ''),
+    offeredTo: fm.offeredTo ?? 'chat',
     app: fm.app ?? '',
     created: fm.created || null,
     updated: fm.updated || null,
@@ -256,6 +292,7 @@ export function runnableAgent(a) {
     tellLimits: a.tellLimits !== false,
     think: a.think === true,
     target: a.model && a.model !== MAIN_MODEL ? { kind: a.model } : undefined,
+    team: a.team || [],     // ids / names; the `agent` tool resolves them into team.lines per run
   };
 }
 
@@ -276,15 +313,53 @@ export function modelOptions({ main = clientFor(), backends = backendOptions() }
 }
 
 /**
- * Can the chat be offered this agent now? Enabled, no errors, every tool available, its model
- * configured. → null, or the reason in words (for the card).
+ * Can this agent run now, called by the chat or by its coordinator? Enabled, no errors, every tool
+ * available, its model configured, and — for a coordinator — someone in its team who can run.
+ * → null, or the reason in words. An app agent is run only by its feature, never through here.
  */
-export function unavailableReason(a) {
+export function cannotRunReason(a) {
   if (a.app) return `an app agent (run by ${APP_AGENT_KINDS[a.app]?.feature || 'the app'}), never offered to the chat`;
   if (!a.enabled) return 'switched off';
   if (a.errors?.length) return a.errors[0].message;
-  const w = (a.warnings || []).find(x => x.field === 'tools' || x.field === 'model');
+  const w = (a.warnings || []).find(x => x.field === 'tools' || x.field === 'model' || x.blocks);
   return w ? w.message : null;
+}
+
+/** Can the chat be offered this agent now? cannotRunReason(), or kept for its coordinators. */
+export function unavailableReason(a) {
+  const why = cannotRunReason(a);
+  if (why) return why;
+  if (a.offeredTo === 'team') {
+    return a.leaders?.length ? `offered only to its coordinator${a.leaders.length === 1 ? '' : 's'} (${a.leaders.join(', ')})` : 'offered only to a coordinator, and no coordinator has it in its team';
+  }
+  return null;
+}
+
+/**
+ * The team rules that need every agent at once, added in place by listAgents(): `leaders` on each
+ * member (the coordinators that list it), a warning per member that cannot run, and a blocking
+ * warning when none can (the coordinator is then not offered). `members` = the usable ones' ids.
+ */
+export function checkTeams(agents) {
+  for (const a of agents) a.leaders = agents.filter(c => c.id !== a.id && inTeam(c.team, a)).map(c => c.name);
+  for (const c of agents) {
+    if (!c.team?.length) continue;
+    const found = agents.filter(m => m.id !== c.id && inTeam(c.team, m));
+    const usable = [];
+    for (const m of found) {
+      const why = cannotRunReason(m);
+      if (why) c.warnings.push({ field: 'team', message: `"${m.name}" cannot run now (${why}): it is left out of the team.` });
+      else usable.push(m.id);
+    }
+    c.members = usable;
+    if (!usable.length) c.warnings.push({ field: 'team', blocks: true, message: 'No one in its team can run now, so it is not offered.' });
+  }
+  for (const a of agents) {
+    if (a.offeredTo === 'team' && !a.leaders.length && !a.app) {
+      a.warnings.push({ field: 'offeredTo', message: 'It is offered only to coordinators, and none has it in its team: nothing can call it.' });
+    }
+  }
+  return agents;
 }
 
 // ── Files ────────────────────────────────────────────────
@@ -305,12 +380,12 @@ export function listAgents(env = {}, root = AGENTS_ROOT) {
     const id = f.slice(0, -3);
     try { return parseAgentFile(readFileSync(join(root, f), 'utf-8'), id); } catch { return null; }
   }).filter(Boolean);
-  return raws.map(raw => {
-    const others = raws.filter(o => o.id !== raw.id).map(o => ({ id: o.id, name: oneLine(o.name) }));
+  return checkTeams(raws.map(raw => {
+    const others = raws.filter(o => o.id !== raw.id).map(o => ({ id: o.id, name: oneLine(o.name), team: o.team, app: o.app }));
     const { agent, errors, warnings } = validateAgent(raw, { ...env, others });
     const feature = agent.app ? { feature: APP_AGENT_KINDS[agent.app].feature } : {};
     return { id: raw.id, ...agent, ...feature, created: raw.created, updated: raw.updated, errors, warnings };
-  });
+  }));
 }
 
 export function getAgent(id, env = {}, root = AGENTS_ROOT) {
@@ -348,8 +423,8 @@ export function updateAgent(id, changes, env = {}, root = AGENTS_ROOT, now = new
   const all = listAgents(env, root);
   const current = all.find(a => a.id === id);
   if (!current) return { error: `No agent "${id}".`, status: 404 };
-  const fields = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'enabled', 'prompt'];
-  const merged = Object.fromEntries(fields.map(f => [f, changes[f] !== undefined ? changes[f] : current[f]]));
+  const fields = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'enabled', 'team', 'offeredTo', 'prompt'];
+  const merged = { id, ...Object.fromEntries(fields.map(f => [f, changes[f] !== undefined ? changes[f] : current[f]])) };
   if (current.app) merged.app = current.app;   // an app agent stays one, whatever the request says
   const v = validateAgent(merged, { ...env, others: all.filter(a => a.id !== id) });
   if (v.errors.length) return { errors: v.errors, status: 400 };

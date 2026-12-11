@@ -82,6 +82,25 @@ You do not have to name it: the chat calls an agent when your request fits its d
 it ("use the CNN HEADLINES agent") always works. Several agents can be called in one round when
 their jobs are independent ("get me the CNN and the BBC headlines").
 
+### Teams: an agent that leads other agents
+
+Tick agents under **Team** and the agent becomes a **coordinator**: it gets your request from the
+chat, splits it, hands each part to a member with its own brief, checks what comes back and answers
+the chat with what the team did. For example *Lead* (on Claude) with *Coder* and *Tester*.
+
+- **One level only.** Members cannot call anyone — not each other, not the coordinator — and an
+  agent in someone's team cannot have a team of its own. The coordinator passes results between them.
+- **At most 6 calls to its team per run**, and up to 8 members.
+- **Offered to: Its coordinators only** keeps a member out of the chat's list, so the chat cannot
+  skip the coordinator and brief the Coder itself. The list shows it as "team only — called by Lead".
+- A member that cannot run (switched off, a tool off) is left out of the team; with none left the
+  coordinator is not offered.
+- Approvals read *Agent "Lead › Coder" asks…*. In the live block and the Runs tab a member's run sits
+  under its coordinator's. Stop ends them all.
+- **Main** for a member still means the chat's model, not the coordinator's.
+- Members work in the same project folder. Have the coordinator send members that change the same
+  files one at a time (its prompt already says so).
+
 ## Watching and stopping a run
 
 - **While it runs**, the reply shows a live block: the agent, its model, the round, how long it has

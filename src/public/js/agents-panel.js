@@ -11,7 +11,7 @@
   'use strict';
 
   // ── Pure helpers ────────────────────────────────────
-  const FIELDS = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'enabled', 'prompt'];
+  const FIELDS = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'enabled', 'team', 'offeredTo', 'prompt'];
   // Tools that can do anything the user's account can: marked in the picker.
   const OPEN_ACCESS = { run_python: 'runs any Python code', source_run: 'runs any shell command', source_write: 'writes files', source_edit: 'edits files', source_delete: 'deletes files', source_git: 'runs git' };
 
@@ -101,6 +101,8 @@
       tellLimits: a.tellLimits ?? defaults.tellLimits ?? true,
       think: a.think ?? defaults.think ?? false,
       enabled: a.enabled ?? defaults.enabled ?? true,
+      team: [...(a.team ?? [])],                       // ids of the agents it may hand tasks to
+      offeredTo: a.offeredTo === 'team' ? 'team' : 'chat',
       // The form when the prompt is made of its sections (or empty); free text otherwise.
       promptMode: parts ? 'form' : 'free',
       role: parts?.role ?? '', how: parts?.how ?? '', ret: parts?.ret ?? '',
@@ -133,13 +135,13 @@
       name: String(f.name).trim(), description: String(f.description).trim(),
       useWhen: String(f.useWhen ?? '').trim(), notFor: String(f.notFor ?? '').trim(), model: f.model,
       tools: [...f.tools], maxRounds: num(f.maxRounds), resultChars: num(f.resultChars), tellLimits: !!f.tellLimits, think: !!f.think,
-      enabled: !!f.enabled, prompt: promptOf(f),
+      enabled: !!f.enabled, team: [...(f.team || [])], offeredTo: f.offeredTo === 'team' ? 'team' : 'chat', prompt: promptOf(f),
     };
   }
 
   function sameForm(a, b) {
     if (!a || !b) return a === b;
-    const norm = (f) => JSON.stringify({ ...payloadFromForm(f), tools: [...f.tools].sort() });
+    const norm = (f) => JSON.stringify({ ...payloadFromForm(f), tools: [...f.tools].sort(), team: [...(f.team || [])].sort() });
     return norm(a) === norm(b);
   }
 
@@ -195,6 +197,8 @@
   function offerState(a) {
     if (!a.enabled) return { offered: false, text: 'switched off' };
     if (a.errors?.length) return { offered: false, text: a.errors[0].message };
+    const blocked = (a.warnings || []).find(x => x.blocks);
+    if (blocked) return { offered: false, text: blocked.message, tip: (a.warnings || []).filter(x => x.field === 'team').map(x => x.message).join('\n') };
     // Tools that are off: a short row ("not offered — web_fetch is off"), every message as the tooltip.
     const off = (a.warnings || []).filter(x => x.field === 'tools');
     if (off.length) {
@@ -203,8 +207,44 @@
     }
     const w = (a.warnings || []).find(x => x.field === 'model');
     if (w) return { offered: false, text: w.message };
+    // Kept for its coordinators: not a problem, so not a warning — unless nothing can call it.
+    if (a.offeredTo === 'team') {
+      return a.leaders?.length
+        ? { offered: false, team: true, text: `team only — called by ${a.leaders.join(', ')}` }
+        : { offered: false, text: 'team only, and in no coordinator\'s team: nothing can call it' };
+    }
+    const left = (a.warnings || []).filter(x => x.field === 'team');
+    if (left.length) return { offered: true, warn: true, text: `offered — ${plural(left.length, 'team member')} cannot run now`, tip: left.map(x => x.message).join('\n') };
     if ((a.warnings || []).some(x => x.field === 'prompt')) return { offered: true, warn: true, text: 'offered — but it has no tools for what its prompt asks' };
     return { offered: true, text: 'offered to the chat' };
+  }
+
+  /**
+   * The Team picker's rows for the agent being edited (`selfId`; null = new): every other agent of
+   * the user's, with why it cannot be picked — it leads a team itself (one level only). → rows, and
+   * `leadBy`: the coordinators this agent is a member of (then it cannot have a team). Pure.
+   */
+  function teamChoices(agents = [], selfId = null, team = []) {
+    const mine = agents.filter(a => !a.app && a.id !== selfId);
+    const leadBy = mine.filter(c => (c.team || []).includes(selfId)).map(c => c.name);
+    const rows = mine.map(a => ({
+      id: a.id, name: a.name, checked: team.includes(a.id),
+      blocked: a.team?.length ? `${a.name} leads a team of its own` : null,
+      note: a.offeredTo === 'team' ? 'team only' : '',
+    }));
+    return { rows, leadBy };
+  }
+
+  /** Runs in display order: a coordinator's members right under it, indented. Pure. */
+  function nestRuns(runs = []) {
+    const ids = new Set(runs.map(r => r.id));
+    const out = [];
+    for (const r of runs) {
+      if (r.parentRunId && ids.has(r.parentRunId)) continue;
+      out.push({ run: r, depth: 0 });
+      for (const c of runs.filter(x => x.parentRunId === r.id).reverse()) out.push({ run: c, depth: 1, parent: r.agent });
+    }
+    return out;
   }
 
   // Same expression as NEEDS_TOOLS_RE in services/agents.js (the server stores the warning).
@@ -260,7 +300,7 @@
   function fieldRoutes(field, form = {}) {
     const f = form || {};
     const told = f.tellLimits === true;
-    const hasTools = (f.tools || []).length > 0;
+    const hasTools = (f.tools || []).length > 0 || (f.team || []).length > 0;   // a team brings the agent tool
     const promptEmpty = !String(promptOf(f) || '').trim();
     const main = !f.model || f.model === 'main';
     const R = (to, on, tip) => ({ to, label: DESTS[to], on, tip });
@@ -287,21 +327,37 @@
       ];
       case 'tellLimits': return [R('agent', told, told ? 'Adds a "Your limits" section to its prompt.' : 'No "Your limits" section. The limits are enforced anyway.')];
       case 'think': return [R('run', true, 'A model setting, not prompt text. Works only on models that can switch thinking.')];
-      case 'tools': return [
-        R('chat', true, hasTools ? 'Shown to the chat as "(tools: …)".' : 'Shown to the chat as "(no tools)".'),
-        R('agent', true, hasTools ? 'Its prompt lists these tools and how to call them.' : 'Its prompt says it has no tools.'),
-        R('run', true, 'It can call only these tools, and never another agent.'),
-      ];
+      case 'tools': {
+        const own = (f.tools || []).length > 0;
+        return [
+        R('chat', true, own ? 'Shown to the chat as "(tools: …)".' : 'Shown to the chat as "(no tools)".'),
+        R('agent', true, own ? 'Its prompt lists these tools and how to call them.' : (f.team || []).length ? 'Its prompt lists only the "agent" tool, for its team.' : 'Its prompt says it has no tools.'),
+        R('run', true, 'It can call only these tools. Other agents only through its Team.'),
+      ]; }
       case 'prompt': return [R('agent', true, 'Your instructions to the agent. The chat never sees them. The Preview prompt button at the bottom shows everything the agent gets.')];
+      case 'team': {
+        const has = (f.team || []).length > 0;
+        return [
+          R('chat', has, has ? 'Shown to the chat as "(team: …)".' : 'Nothing shown while no one is ticked.'),
+          R('agent', has, has ? 'Its prompt gets a "Your team" section: one line per member, and the "agent" tool to call them.' : 'No team section in its prompt.'),
+          R('run', true, 'It can call only these agents, at most 6 times per run. They cannot call anyone.'),
+        ];
+      }
+      case 'offeredTo': {
+        const team = f.offeredTo === 'team';
+        return [
+          R('chat', !team, team ? 'Not listed for the chat: only coordinators that have it in their team call it.' : 'Listed for the chat, and for any coordinator that has it in its team.'),
+        ];
+      }
       case 'enabled': return [
-        R('chat', f.enabled !== false, f.enabled !== false ? 'Listed for the chat, unless it has errors or a tool or model problem.' : 'Not listed for the chat.'),
+        R('chat', f.enabled !== false && f.offeredTo !== 'team', f.enabled === false ? 'Not listed for the chat.' : f.offeredTo === 'team' ? 'Kept for its coordinators (see Offered to).' : 'Listed for the chat, unless it has errors or a tool or model problem.'),
         R('run', true, 'When off, it cannot be called, even by name.'),
       ];
       default: return [];
     }
   }
 
-  const helpers = { fieldRoutes, DESTS, NEEDS_TOOLS_RE, noToolsWarning, composePrompt, parsePrompt, PRESETS, formFromPreset, switchMode, promptOf, splitGroups, firstSentence, thinkState, formFromAgent, payloadFromForm, sameForm, toolGroups, errorsByField, offerState, runRows, runIcon, secs, FIELDS, OPEN_ACCESS };
+  const helpers = { teamChoices, nestRuns, fieldRoutes, DESTS, NEEDS_TOOLS_RE, noToolsWarning, composePrompt, parsePrompt, PRESETS, formFromPreset, switchMode, promptOf, splitGroups, firstSentence, thinkState, formFromAgent, payloadFromForm, sameForm, toolGroups, errorsByField, offerState, runRows, runIcon, secs, FIELDS, OPEN_ACCESS };
   if (typeof window !== 'undefined') window.AgentsPanel = helpers;
   if (typeof document === 'undefined' || (typeof window !== 'undefined' && window.__agentsPanelNoUI)) return;
 
@@ -575,7 +631,7 @@
     const modal = pv ? `<div class="ap-modal" data-act="preview-close"><div data-stop>
       <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px"><strong style="color:#e4e4e7">What "${esc(st.form?.name || 'this agent')}" will see</strong><span class="ap-dim">${pv.chars.toLocaleString('en-US')} characters · unsaved changes included</span><button class="ap-close" data-act="preview-close" style="margin-left:auto">×</button></div>
       ${pv.errors?.length ? `<div class="ap-fieldwarn">Not saveable yet: ${esc(pv.errors.map(e => e.message).join(' '))}</div>` : ''}
-      ${st.app ? '' : `<label class="ap-l">The line the chat reads to pick it</label><pre>${esc(pv.chatLine)}</pre>`}
+      ${st.app ? '' : pv.chatLine == null ? '<div class="ap-hint">Not offered to the chat: only its coordinators call it. They read the same kind of line under "Your team".</div>' : `<label class="ap-l">The line the chat reads to pick it</label><pre>${esc(pv.chatLine)}</pre>`}
       <label class="ap-l">Its system prompt</label><pre>${esc(pv.prompt)}</pre>
       <div class="ap-hint">${st.app ? `The task ${esc(st.feature || 'the app')} writes arrives as the user message, with the date and time.` : 'The task the chat writes arrives as the user message, with the date and time.'}${pv.missing?.length ? ` Left out because their plugin is off: ${esc(pv.missing.join(', '))}.` : ''}</div></div></div>` : '';
     panel.innerHTML = `<div class="ap-wrap">${head}${plug}${note}${st.tab === 'agents' ? agentsTab() : runsTab()}</div>${modal}`;
@@ -595,12 +651,12 @@
       const model = st.options?.models.find(m => m.id === a.model)?.label || a.model;
       return `<div class="ap-item ${a.id === st.selected ? 'on' : ''}" data-act="select" data-id="${esc(a.id)}">
         <div class="ap-name">${esc(a.name)}</div>
-        <div class="ap-meta">${esc(model)} · ${a.tools.length ? `${a.tools.length} tool${a.tools.length === 1 ? '' : 's'}` : 'no tools'}</div>
-        <div class="ap-meta ${o.offered && !o.warn ? 'ap-ok' : a.enabled ? 'ap-warn' : 'ap-dim'}" title="${esc(o.tip || o.text)}">${o.offered ? '● ' : '○ '}${esc(o.text)}</div></div>`;
+        <div class="ap-meta">${esc(model)} · ${a.tools.length ? `${a.tools.length} tool${a.tools.length === 1 ? '' : 's'}` : 'no tools'}${a.team?.length ? ` · leads ${esc(st.agents.filter(m => a.team.includes(m.id)).map(m => m.name).join(', ') || a.team.join(', '))}` : ''}</div>
+        <div class="ap-meta ${o.offered && !o.warn ? 'ap-ok' : o.team ? 'ap-dim' : a.enabled ? 'ap-warn' : 'ap-dim'}" title="${esc(o.tip || o.text)}">${o.offered ? '● ' : '○ '}${esc(o.text)}</div></div>`;
     }).join('') || '<div class="ap-dim" style="padding:8px">No agents yet.</div>';
     const appSection = appRows ? `<div class="ap-sec" title="Agents the app's own features run. You can change how they work; the chat never calls them.">App agents<small>run by the app's features, never offered to the chat</small></div>${appRows}` : '';
     const left = `<div class="ap-card"><button class="ap-btn primary" data-act="select" data-id="new" style="width:100%;margin-bottom:10px">+ New agent</button>
-      <div class="ap-sec">Your agents<small>the chat can hand them tasks</small></div>${list}${appSection}</div>`;
+      <div class="ap-sec">Your agents<small>the chat, or their coordinator, can hand them tasks</small></div>${list}${appSection}</div>`;
     return `<div class="ap-cols">${left}<div class="ap-card">${editor()}</div></div>`;
   }
 
@@ -692,6 +748,7 @@
       <div class="ap-fieldwarn" data-notools>${esc(noToolsWarning(f) || '')}</div>
       <div class="ap-tools">${groups}${unknown.map(t => `<label class="ap-tool"><input type="checkbox" data-tool="${esc(t)}" checked><span>${esc(t)}<span class="ap-tag offp">unknown</span></span></label>`).join('')}</div>
       ${fold}
+      ${st.app ? '' : teamBox(f)}
       <label class="ap-l">Prompt ${dests('prompt')} <span class="ap-count" data-count="prompt" data-max="${L.prompt || 20000}"></span>
         <span class="ap-modes">Edit as<span class="ap-seg" role="group" aria-label="Edit the prompt as">${[['form', 'Form'], ['free', 'Free text']].map(([m, label]) => `<button type="button" class="ap-mode ${f.promptMode === m ? 'on' : ''}" data-act="mode" data-mode="${m}" aria-pressed="${f.promptMode === m}" title="${m === 'form' ? 'Three boxes: Role, How to work, What to return' : 'One box for the whole prompt'}">${label}</button>`).join('')}</span></span></label>
       ${st.modeNote ? `<div class="ap-fieldwarn">${esc(st.modeNote)}</div>` : ''}
@@ -705,9 +762,30 @@
       : `<textarea class="ap-prompt" data-field="prompt" placeholder="Its instructions: its role, how to work, what to return.">${esc(f.prompt)}</textarea>`}
       <div class="ap-hint">${f.promptMode === 'form' ? 'Stored as "## Role / ## How to work / ## What to return" sections of the prompt. Switching to Free text keeps everything typed here. ' : ''}The app adds the rest itself: that the answer goes back to the chat, the limits when that switch is on, and — with tools — the tool-call format and the tools.</div>
       ${fieldNotes('prompt')}
-      ${st.app ? '' : `<div class="ap-checkrow"><label class="ap-check"><input type="checkbox" data-field="enabled" ${f.enabled ? 'checked' : ''}> On — the chat may call it</label>${dests('enabled')}</div>`}
+      ${st.app ? '' : `<div class="ap-checkrow"><label class="ap-check"><input type="checkbox" data-field="enabled" ${f.enabled ? 'checked' : ''}> On — it may be called</label>${dests('enabled')}</div>`}
       <div class="ap-actions" id="ap-actions"></div>
       ${isNew ? '' : '<div class="ap-hint">Saved as data/agents/' + esc(st.selected) + '.md — you can also edit that file by hand.</div>'}`;
+  }
+
+  /** Team (makes it a coordinator) and Offered to (keep it for coordinators only). */
+  function teamBox(f) {
+    const selfId = st.selected === 'new' ? null : st.selected;
+    const { rows, leadBy } = teamChoices(st.agents, selfId, f.team);
+    const picker = leadBy.length
+      ? `<div class="ap-hint">It is in the team of ${esc(leadBy.join(', '))}, so it cannot have a team of its own (one level only).</div>`
+      : rows.length
+        ? `<div class="ap-tools">${rows.map(r => `<label class="ap-tool ${r.blocked && !r.checked ? 'off' : ''}" title="${esc(r.blocked || '')}">
+            <input type="checkbox" data-team="${esc(r.id)}" ${r.checked ? 'checked' : ''} ${r.blocked && !r.checked ? 'disabled' : ''}>
+            <span class="ap-tline"><span class="ap-tname">${esc(r.name)}${r.note ? `<span class="ap-tag">${esc(r.note)}</span>` : ''}</span>${r.blocked ? `<small>${esc(r.blocked)}</small>` : ''}</span></label>`).join('')}</div>`
+        : '<div class="ap-hint">No other agents yet. Create the agents it should lead first.</div>';
+    const off = f.offeredTo === 'team';
+    return `<label class="ap-l">Team ${dests('team')} <span class="ap-count">${f.team.length ? `${f.team.length} selected` : 'none'}</span></label>
+      <div class="ap-hint">Agents it may hand tasks to. With a team it is a <b>coordinator</b>: it splits the work, briefs each member and checks their answers. Members cannot call anyone, and a member cannot lead a team.</div>
+      ${fieldNotes('team')}${picker}
+      <label class="ap-l">Offered to ${dests('offeredTo')}</label>
+      <div class="ap-checkrow"><label class="ap-check"><input type="radio" name="ap-offered" data-offered="chat" ${off ? '' : 'checked'}> The chat, and coordinators that have it in their team</label></div>
+      <div class="ap-checkrow"><label class="ap-check"><input type="radio" name="ap-offered" data-offered="team" ${off ? 'checked' : ''}> Its coordinators only — the chat never calls it directly</label></div>
+      ${fieldNotes('offeredTo')}`;
   }
 
   function renderActions() {
@@ -736,8 +814,8 @@
   }
 
   function runsTab() {
-    const rows = st.runs.map(r => `<tr class="ap-run ${r.id === st.runId ? 'on' : ''}" data-act="run" data-id="${esc(r.id)}">
-      <td>${runIcon(r)}</td><td>${esc(r.agent)}</td><td class="ap-dim">${esc(new Date(r.startedAt).toLocaleString())}</td>
+    const rows = nestRuns(st.runs).map(({ run: r, depth, parent }) => `<tr class="ap-run ${r.id === st.runId ? 'on' : ''}" data-act="run" data-id="${esc(r.id)}">
+      <td>${runIcon(r)}</td><td${depth ? ` style="padding-left:20px" title="Called by ${esc(parent)}"` : ''}>${depth ? '↳ ' : ''}${esc(r.agent)}</td><td class="ap-dim">${esc(new Date(r.startedAt).toLocaleString())}</td>
       <td>${secs(r.elapsedMs ?? r.durationMs)}</td><td>${r.rounds}</td><td>${r.toolCalls}${r.failedCalls ? ` <span class="ap-warn">(${r.failedCalls} failed)</span>` : ''}</td>
       <td class="ap-dim">${esc(r.model?.label || '')}</td><td class="ap-dim" style="max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.task)}</td></tr>`).join('');
     const list = st.runs.length
@@ -750,7 +828,7 @@
   function runDetail(r) {
     const rows = runRows(r).map(row => `<tr><td>${esc(row.t)}</td><td class="ap-${row.tone}">${esc(row.text)}${row.result ? `<details><summary>result</summary><pre>${esc(row.result)}</pre></details>` : row.dropped ? ' <span class="ap-dim">(result dropped: the run had too many events)</span>' : ''}</td></tr>`).join('');
     return `<div style="display:flex;gap:12px;align-items:baseline;flex-wrap:wrap"><strong style="color:#e4e4e7">${runIcon(r)} ${esc(r.agent)}</strong>
-      <span class="ap-dim">${esc(r.id)} · ${esc(r.status)} · ${secs(r.elapsedMs ?? r.durationMs)} · ${plural(r.rounds, 'round')} · ${plural(r.toolCalls, 'tool call')}${r.conversationId ? ` · chat ${esc(r.conversationId.slice(0, 8))}` : ''}</span></div>
+      <span class="ap-dim">${r.parentRunId ? `called by ${esc(st.runs.find(x => x.id === r.parentRunId)?.agent || 'its coordinator')} · ` : ''}${esc(r.id)} · ${esc(r.status)} · ${secs(r.elapsedMs ?? r.durationMs)} · ${plural(r.rounds, 'round')} · ${plural(r.toolCalls, 'tool call')}${r.conversationId ? ` · chat ${esc(r.conversationId.slice(0, 8))}` : ''}</span></div>
       <label class="ap-l">Task</label><pre>${esc(r.task)}</pre>
       ${r.answer != null ? `<label class="ap-l">Answer (${(r.answerChars ?? 0).toLocaleString('en-US')} chars${r.truncated ? ', cut to the agent\'s answer length' : ''})</label><pre>${esc(r.answer)}</pre>` : ''}
       ${r.error ? `<div class="ap-fielderr">${esc(r.error)}</div>` : ''}
@@ -844,7 +922,8 @@
       return render();
     }
     if (act === 'preview' && st.form) {
-      const r = await api('/api/agents/preview', { method: 'POST', body: JSON.stringify(payloadFromForm(st.form)) });
+      const body = { ...payloadFromForm(st.form), ...(st.selected && st.selected !== 'new' ? { id: st.selected } : {}) };
+      const r = await api('/api/agents/preview', { method: 'POST', body: JSON.stringify(body) });
       st.preview = r.ok ? r.body : { prompt: r.body?.error || 'Preview failed.', chars: 0, chatLine: '' };
       return render();
     }
@@ -869,7 +948,14 @@
       if (b) b.disabled = st.drafting || !st.draftText.trim();
       return;
     }
-    if (el.dataset.tool) {
+    if (el.dataset.team) {
+      const id = el.dataset.team;
+      st.form.team = el.checked ? [...new Set([...st.form.team, id])] : st.form.team.filter(x => x !== id);
+      render(); return;
+    } else if (el.dataset.offered) {
+      st.form.offeredTo = el.dataset.offered;
+      render(); return;
+    } else if (el.dataset.tool) {
       const name = el.dataset.tool;
       st.form.tools = el.checked ? [...new Set([...st.form.tools, name])] : st.form.tools.filter(x => x !== name);
     } else if (el.dataset.field) {

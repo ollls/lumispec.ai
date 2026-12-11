@@ -17,8 +17,8 @@ const plain = (x) => JSON.parse(JSON.stringify(x));
 
 test('a new agent\'s form starts from the defaults in Form mode; a saved one keeps its values and its prompt mode', () => {
   const defaults = { model: 'main', tools: [], maxRounds: 8, resultChars: 8000, tellLimits: true, think: false, enabled: true };
-  assert.deepEqual(plain(H.formFromAgent({}, defaults)), { name: '', description: '', useWhen: '', notFor: '', model: 'main', tools: [], maxRounds: 8, resultChars: 8000, tellLimits: true, think: false, enabled: true, promptMode: 'form', role: '', how: '', ret: '', prompt: '' });
-  const saved = { name: 'R', description: 'd', useWhen: 'u', notFor: 'n', model: 'claude', tools: ['web_fetch'], maxRounds: 3, resultChars: 2000, tellLimits: false, think: true, enabled: false, prompt: 'p' };
+  assert.deepEqual(plain(H.formFromAgent({}, defaults)), { name: '', description: '', useWhen: '', notFor: '', model: 'main', tools: [], maxRounds: 8, resultChars: 8000, tellLimits: true, think: false, enabled: true, team: [], offeredTo: 'chat', promptMode: 'form', role: '', how: '', ret: '', prompt: '' });
+  const saved = { name: 'R', description: 'd', useWhen: 'u', notFor: 'n', model: 'claude', tools: ['web_fetch'], maxRounds: 3, resultChars: 2000, tellLimits: false, think: true, enabled: false, team: [], offeredTo: 'chat', prompt: 'p' };
   const f = H.formFromAgent(saved, defaults);
   assert.equal(f.promptMode, 'free', 'text that is not made of the sections opens as free text');
   assert.equal(f.prompt, 'p');
@@ -30,7 +30,7 @@ test('a new agent\'s form starts from the defaults in Form mode; a saved one kee
 
 test('the REST body: trimmed text, numbers as numbers, a non-number left for the server to refuse', () => {
   const body = H.payloadFromForm({ name: ' R ', description: ' d ', useWhen: ' u ', notFor: '', model: 'main', tools: ['a'], maxRounds: '12', resultChars: 'lots', tellLimits: 0, think: 'yes', enabled: 1, promptMode: 'free', prompt: '  keep  ' });
-  assert.deepEqual(plain(body), { name: 'R', description: 'd', useWhen: 'u', notFor: '', model: 'main', tools: ['a'], maxRounds: 12, resultChars: 'lots', tellLimits: false, think: true, enabled: true, prompt: '  keep  ' });
+  assert.deepEqual(plain(body), { name: 'R', description: 'd', useWhen: 'u', notFor: '', model: 'main', tools: ['a'], maxRounds: 12, resultChars: 'lots', tellLimits: false, think: true, enabled: true, team: [], offeredTo: 'chat', prompt: '  keep  ' });
 });
 
 test('Form ↔ free text: the parts round-trip; form → free keeps everything typed; free → form splits or keeps it under How to work', () => {
@@ -191,4 +191,43 @@ test('field chips: where each field goes, and the limits are enforced whether or
   assert.deepEqual(at('model', { ...base, model: 'claude', tools: ['web_fetch'] }), { chat: true, agent: true, run: true });
   assert.deepEqual(at('enabled', { ...base, enabled: false }), { chat: false, run: true });
   assert.ok(H.fieldRoutes('maxRounds', base)[0].tip.includes('Rounds left'));
+});
+
+test('teams in the panel: picker rows, a member cannot lead, offer lines, nested runs, the team chips', () => {
+  const agents = [
+    { id: 'lead', name: 'Lead', team: ['coder'] },
+    { id: 'coder', name: 'Coder', team: [], offeredTo: 'team' },
+    { id: 'tester', name: 'Tester', team: [] },
+    { id: 'agent-designer', name: 'Agent designer', app: 'designer', team: [] },
+  ];
+  const forNew = H.teamChoices(agents, null, ['coder']);
+  assert.deepEqual(plain(forNew.rows.map(r => [r.id, r.checked, !!r.blocked, r.note])), [
+    ['lead', false, true, ''], ['coder', true, false, 'team only'], ['tester', false, false, ''],
+  ], 'app agents never appear; a coordinator cannot be picked');
+  assert.deepEqual(plain(H.teamChoices(agents, 'coder', []).leadBy), ['Lead']);
+
+  assert.deepEqual(plain(H.offerState({ enabled: true, errors: [], warnings: [], offeredTo: 'team', leaders: ['Lead'] })),
+    { offered: false, team: true, text: 'team only — called by Lead' });
+  assert.match(H.offerState({ enabled: true, errors: [], warnings: [], offeredTo: 'team', leaders: [] }).text, /nothing can call it/);
+  const blocked = H.offerState({ enabled: true, errors: [], warnings: [{ field: 'team', blocks: true, message: 'No one in its team can run now, so it is not offered.' }] });
+  assert.equal(blocked.offered, false);
+  const partial = H.offerState({ enabled: true, errors: [], warnings: [{ field: 'team', message: '"Coder" cannot run now (switched off): it is left out of the team.' }] });
+  assert.deepEqual([partial.offered, partial.warn, partial.text], [true, true, 'offered — 1 team member cannot run now']);
+
+  const runs = [
+    { id: 'r4', agent: 'Other' },
+    { id: 'r3', agent: 'Tester', parentRunId: 'r1' },
+    { id: 'r2', agent: 'Coder', parentRunId: 'r1' },
+    { id: 'r1', agent: 'Lead' },
+    { id: 'r0', agent: 'Lost', parentRunId: 'gone' },
+  ];
+  assert.deepEqual(plain(H.nestRuns(runs).map(x => [x.run.id, x.depth])), [['r4', 0], ['r1', 0], ['r2', 1], ['r3', 1], ['r0', 0]]);
+
+  const at = (field, form) => Object.fromEntries(H.fieldRoutes(field, form).map(r => [r.to, r.on]));
+  const base = { tools: [], team: [], offeredTo: 'chat', enabled: true, model: 'claude', prompt: 'p', promptMode: 'free' };
+  assert.deepEqual(at('team', base), { chat: false, agent: false, run: true });
+  assert.deepEqual(at('team', { ...base, team: ['coder'] }), { chat: true, agent: true, run: true });
+  assert.deepEqual(at('model', { ...base, team: ['coder'] }), { chat: true, agent: true, run: true }, 'a team brings the tool-call syntax');
+  assert.deepEqual(at('offeredTo', { ...base, offeredTo: 'team' }), { chat: false });
+  assert.deepEqual(at('enabled', { ...base, offeredTo: 'team' }), { chat: false, run: true });
 });
