@@ -246,6 +246,8 @@
     }
     const left = (a.warnings || []).filter(x => x.field === 'team');
     if (left.length) return { offered: true, warn: true, text: `offered — ${plural(left.length, 'team member')} cannot run now`, tip: left.map(x => x.message).join('\n') };
+    const twin = (a.warnings || []).find(x => x.lookalike?.length);
+    if (twin) return { offered: true, warn: true, text: `offered — the chat cannot tell it from ${twin.lookalike.join(', ')}`, tip: twin.message };
     if ((a.warnings || []).some(x => x.field === 'prompt')) return { offered: true, warn: true, text: 'offered — but it has no tools for what its prompt asks' };
     return { offered: true, text: 'offered to the chat' };
   }
@@ -899,6 +901,7 @@
       ${dirty() && !isNew ? '<button class="ap-btn" data-act="revert">Revert</button>' : ''}
       ${dirty() ? '<span class="ap-dirty">Unsaved changes</span>' : ''}
       <span style="flex:1"></span>
+      ${isNew || st.app ? '' : `<button class="ap-btn" data-act="duplicate" title="A copy of the saved version — same settings and prompt, switched off — to change without touching this one">Duplicate</button>`}
       <button class="ap-btn" data-act="preview" title="The prompt exactly as the agent will get it, and the line the chat reads">Preview prompt</button>
       ${isNew ? '' : st.app || st.builtin
         ? `<button class="ap-btn danger ${st.deleteArmed ? 'armed' : ''}" data-act="delete" title="${st.builtin ? 'Put every shipped field back (prompt, tools, model, team…); your project folder, test command and On switch stay' : 'Bring back the shipped version, on Main'}">${st.deleteArmed ? 'Reset? Click again' : 'Reset to default'}</button>`
@@ -1013,6 +1016,16 @@
     if (act === 'save') return save();
     if (act === 'revert') { st.form = formFromAgent(st.saved); st.errors = {}; return render(); }
     if (act === 'delete') return remove();
+    if (act === 'duplicate' && st.selected && st.selected !== 'new') {
+      const from = st.saved?.name || st.selected;
+      const r = await api(`/api/agents/${encodeURIComponent(st.selected)}/duplicate`, { method: 'POST' });
+      if (!r.ok) { st.notice = { tone: 'warn', text: r.body?.error || 'Could not duplicate it.' }; render(); return; }
+      await loadAll();
+      await select(r.body.id, { force: true });
+      st.notice = { tone: 'ok', text: `"${r.body.name}" made from "${from}", switched off. The chat picks agents by name, What it does and Use when only — change those so it can tell the two apart, then switch it on.` };
+      render();
+      return;
+    }
     if (act === 'showDefault') { st.showDefault = !st.showDefault; render(); return; }
     if (act === 'revertField' && st.form && st.builtin) {
       const spec = st.options?.builtins?.[st.builtin];

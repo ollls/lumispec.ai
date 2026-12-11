@@ -25,7 +25,7 @@ import { Router } from 'express';
 import {
   AGENTS_ROOT, NEW_AGENT_DEFAULTS, LIMITS, modelOptions,
   listAgents, getAgent, createAgent, updateAgent, deleteAgent, validateAgent, runnableAgent, ensureAppAgent,
-  ensureBuiltinAgents, changesFromBuiltin, resetBuiltinAgent,
+  ensureBuiltinAgents, changesFromBuiltin, resetBuiltinAgent, duplicateAgent,
 } from '../services/agents.js';
 import { BUILTINS } from '../services/builtinAgents.js';
 import { DESIGNER_DEFAULTS, MAX_DESCRIPTION_INPUT, designerTask, parseDesignerAnswer, draftFromAnswer } from '../services/agentDesigner.js';
@@ -197,6 +197,13 @@ export function createAgentRouter(opts = {}) {
 
   router.post('/', (req, res) => {
     const out = createAgent(req.body || {}, env(), root);
+    if (!out.agent) return fail(res, out);
+    res.status(201).json(out.agent);
+  });
+
+  // A copy to change without touching the original: same settings and prompt, "<name> copy", Off.
+  router.post('/:id/duplicate', (req, res) => {
+    const out = duplicateAgent(req.params.id, env(), root);
     if (!out.agent) return fail(res, out);
     res.status(201).json(out.agent);
   });

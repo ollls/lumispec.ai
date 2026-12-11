@@ -100,3 +100,33 @@ test('REST: listing writes them, they carry builtinChanges, options carry the de
 test('a file written while the marker was called "starter" is still a built-in agent', () => {
   assert.equal(parseAgentFile('---\nname: Lead\nstarter: lead\n---\np', 'lead').builtin, 'lead');
 });
+
+test('Duplicate: every setting and the prompt, "<name> copy", off, never a built-in; a twin left on is flagged', async () => {
+  const { duplicateAgent } = await import('../src/services/agents.js');
+  const root = temp();
+  ensureBuiltinAgents(ENV, root);
+  updateAgent('lead', { project: root }, ENV, root);
+  const out = duplicateAgent('lead', ENV, root);
+  const copy = out.agent;
+  assert.equal(copy.name, 'Lead copy');
+  assert.equal(copy.enabled, false, 'off until it has a line of its own');
+  assert.equal(copy.builtin, undefined, 'the copy is the user\'s own');
+  assert.deepEqual(copy.team, ['coder']);
+  assert.equal(copy.project, root);
+  assert.equal(copy.prompt, STARTERS_LEAD_PROMPT());
+  assert.equal(duplicateAgent('lead', ENV, root).agent.name, 'Lead copy 2');
+  assert.equal(duplicateAgent('ghost', ENV, root).status, 404);
+
+  let all = listAgents(ENV, root);
+  assert.ok(all.every(a => !a.warnings.some(w => w.lookalike)), 'copies that are off are no twins');
+  updateAgent(copy.id, { enabled: true }, ENV, root);
+  all = listAgents(ENV, root);
+  const twin = all.find(a => a.id === copy.id).warnings.find(w => w.lookalike);
+  assert.deepEqual(twin.lookalike, ['Lead']);
+  assert.match(twin.message, /cannot tell them apart/);
+  assert.ok(all.find(a => a.id === 'lead').warnings.some(w => w.lookalike?.includes('Lead copy')));
+  assert.equal(unavailableReason(all.find(a => a.id === copy.id)), null, 'still offered: a warning, not a block');
+  updateAgent(copy.id, { description: 'Builds things my way.', useWhen: 'I say "my way"' }, ENV, root);
+  assert.ok(listAgents(ENV, root).every(a => !a.warnings.some(w => w.lookalike)), 'its own line: no longer a twin');
+});
+const STARTERS_LEAD_PROMPT = () => BUILTINS.lead.defaults.prompt;

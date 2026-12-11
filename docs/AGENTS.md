@@ -119,6 +119,19 @@ Inside its folder an agent commits on the branch the folder is on. It cannot cre
 branches, make or remove worktrees, run `git init`, or point git at another folder (`-C`) — through
 `source_git` or through a shell command — so its work is always on `agent/<agent id>` for you to merge.
 
+### Duplicate
+
+**Duplicate** (at the bottom of the editor) makes a copy of the saved agent — same settings and
+prompt — called "<name> copy", **switched off**. Change it, then switch it on.
+
+How the chat chooses: it never reads an agent's prompt. It picks from one line per agent — the
+**name, What it does, Use when, Not for**. A copy with the same line as its original gives the chat
+two agents it cannot tell apart, which is why a copy starts off, and why the list warns ("the chat
+cannot tell it from …") when two agents that are on share the same What it does or Use when. Give
+the copy a line of its own — e.g. Use when "I ask for a quick prototype" — or switch the original
+off if the copy replaces it. Duplicating a built-in agent is the way to make your own variant while
+keeping the shipped one as it is.
+
 ### Built-in agents: Lead and Coder
 
 The list always has two **built-in agents** that come with the app, ready to use: **Coder** (writes one piece

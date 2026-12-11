@@ -398,7 +398,52 @@ export function checkTeams(agents) {
       a.warnings.push({ field: 'offeredTo', message: 'It is offered only to coordinators, and none has it in its team: nothing can call it.' });
     }
   }
+  return checkLookalikes(agents);
+}
+
+/**
+ * Agents the chat cannot tell apart. The chat picks an agent only from its line in "## Agents" —
+ * name, What it does, Use when, Not for — never from its prompt. Two agents it may call with the
+ * same "What it does" or the same "Use when" (a duplicate not yet changed) each get a warning
+ * naming the other. Not blocking: both stay offered. Mutates and returns `agents`.
+ */
+export function checkLookalikes(agents) {
+  const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const callable = agents.filter(a => a.enabled && !a.app && a.offeredTo !== 'team' && !a.errors?.length);
+  for (const [field, label] of [['description', 'What it does'], ['useWhen', 'Use when']]) {
+    const groups = new Map();
+    for (const a of callable) {
+      const k = norm(a[field]);
+      if (k) groups.set(k, [...(groups.get(k) || []), a]);
+    }
+    for (const same of groups.values()) {
+      if (same.length < 2) continue;
+      for (const a of same) {
+        const others = same.filter(o => o !== a).map(o => o.name);
+        a.warnings.push({ field, lookalike: others, message: `"${label}" is the same as ${others.map(n => `"${n}"`).join(', ')}'s: the chat picks an agent by these lines only, so it cannot tell them apart. Change it on one of them, or switch one off.` });
+      }
+    }
+  }
   return agents;
+}
+
+/**
+ * A copy of an agent, to change without touching the original: every setting and the prompt,
+ * named "<name> copy" (a number when taken), switched Off — so the chat is not offered two agents
+ * it cannot tell apart until the copy has a line of its own. Never a built-in or app agent: the
+ * copy is the user's own. → createAgent()'s answer, or { error, status }.
+ */
+export function duplicateAgent(id, env = {}, root = AGENTS_ROOT, now = new Date()) {
+  const all = listAgents(env, root);
+  const src = all.find(a => a.id === id);
+  if (!src) return { error: `No agent "${id}".`, status: 404 };
+  if (src.app) return { error: 'An app agent runs only for its own feature: it cannot be duplicated.', status: 400 };
+  const taken = new Set(all.map(a => a.name.toLowerCase()));
+  const base = `${src.name.slice(0, MAX_NAME_CHARS - 8).trim()} copy`;
+  let name = base, n = 2;
+  while (taken.has(name.toLowerCase())) name = `${base} ${n++}`;
+  const fields = ['description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'team', 'offeredTo', 'project', 'testCommand', 'workspace', 'prompt'];
+  return createAgent({ ...Object.fromEntries(fields.map(f => [f, src[f]])), name, enabled: false }, env, root, now);
 }
 
 // ── Files ────────────────────────────────────────────────
