@@ -245,3 +245,22 @@ test('an agent with no tools is told so in its prompt; one with tools is not', (
   const withTools = buildAgentPrompt(normalizeAgent({ name: 'a', prompt: 'P', tools: ['web_fetch'] }), { describe }).prompt;
   assert.doesNotMatch(withTools, /You have no tools/);
 });
+
+test('Claude prompt-cache figures reach round_end and the route log', async () => {
+  const model = fakeClient(['Done.']);
+  const plain = model.stream;
+  model.stream = async function* (m, o) {
+    for await (const ch of plain.call(this, m, o)) {
+      if (ch.usage) ch.usage = { prompt_tokens: 9000, completion_tokens: 10, cache: { read: 8000, written: 990 } };
+      yield ch;
+    }
+  };
+  const events = [];
+  const logged = [];
+  await runAgent({ name: 'a' }, 'Do it.', { model, describe, log: r => logged.push(r), onEvent: e => events.push(e), context: {} });
+  const end = events.find(e => e.type === 'round_end');
+  assert.equal(end.apiPromptTokens, 9000);
+  assert.equal(end.cacheRead, 8000);
+  assert.equal(end.cacheWritten, 990);
+  assert.deepEqual(logged.at(-1).ctx.billed, { prompt: 9000, cache: { read: 8000, written: 990 } });
+});

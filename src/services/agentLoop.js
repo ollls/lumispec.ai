@@ -304,6 +304,7 @@ export async function runAgent(agentDef, task, opts = {}) {
         const p = t.prompt_n ?? t.prompt_tokens ?? 0;
         const c = t.predicted_n ?? t.completion_tokens ?? 0;
         usage = { prompt_tokens: p, completion_tokens: c, total_tokens: p + c };
+        if (t.cache) usage.cache = t.cache;   // Claude prompt caching: { read, written }
         const speed = chunk.timings ? recordTimings(chunk.timings) : null;
         if (speed) usage.speed = speed;
       }
@@ -315,6 +316,7 @@ export async function runAgent(agentDef, task, opts = {}) {
       type: 'round_end', round, ms: Date.now() - t0,
       completionTokens: usage?.completion_tokens ?? null,
       tokPerSec: usage?.speed?.gen ?? null, promptProcessed: usage?.speed?.promptN ?? null, promptCached: usage?.speed?.cacheN ?? null,
+      ...(usage?.cache ? { apiPromptTokens: usage.prompt_tokens, cacheRead: usage.cache.read, cacheWritten: usage.cache.written } : {}),
       reasoningChars: reasoning.length, contentChars: content.length, finish,
     });
     return { content, reasoning, usage, finish };
@@ -323,7 +325,8 @@ export async function runAgent(agentDef, task, opts = {}) {
   const route = (round, result, edge, reason = null, fixes = [], calls = []) => void log({
     run: context.conversationId ?? null, loop: 'agent', step: agent.name, round, edge, reason,
     model, format: fmt, content: result.content, fixes,
-    ctx: { prompt: promptTokens, limit, completion: result.usage?.completion_tokens ?? null, finish: result.finish ?? null, speed: result.usage?.speed ?? null },
+    ctx: { prompt: promptTokens, limit, completion: result.usage?.completion_tokens ?? null, finish: result.finish ?? null, speed: result.usage?.speed ?? null,
+      ...(result.usage?.cache ? { billed: { prompt: result.usage.prompt_tokens, cache: result.usage.cache } } : {}) },
     pred: evalPredicates({
       content: result.content, toolCallCount: calls.length,
       callSigs: calls.map(sigOf), sigCounts, maxRepeats: MAX_SAME_TOOL_REPEATS,
