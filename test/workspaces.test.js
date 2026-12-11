@@ -290,3 +290,16 @@ test('workspace tool in the chat finds an agent project\'s workspaces; inside an
   assert.equal(readFileSync(join(proj, 'd.txt'), 'utf-8'), 'd\n', 'merged into the agent\'s project');
   assert.equal((await runWorkspaceTool({ action: 'release', name: 'coder-1' }, { autorun: true }, one)).released, true);
 });
+
+test('workspace tool in the chat: a project folder named by its full path is searched even when no agent lists it', async () => {
+  const proj = repo();
+  const w = await gitProvider.prepare({ folder: proj, agentId: 'coder' });
+  commitIn(w.path, 'f.txt', 'f\n');
+  const opts = { enabled: async () => ['git'], folders: () => [] };
+  const named = await runWorkspaceTool({ action: 'integrate', name: 'coder-1', project: proj }, { autorun: true }, opts);
+  assert.equal(named.merged, true);
+  assert.equal(named.project, proj);
+  assert.match((await runWorkspaceTool({ action: 'list', project: 'nowhere-xyz' }, { autorun: true }, opts)).error, /No project "nowhere-xyz"/);
+  // inside an agent run, no: its own project only
+  assert.match((await runWorkspaceTool({ action: 'list', project: proj }, { projectDir: repo(), autorun: true }, opts)).error, /No project/);
+});

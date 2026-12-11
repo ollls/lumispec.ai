@@ -13,11 +13,13 @@
  *   a row releases it (same refusals).
  */
 import { createHash } from 'crypto';
+import { existsSync, statSync } from 'fs';
+import { isAbsolute, resolve as resolvePath } from 'path';
 import config from '../config.js';
 import { readPluginConfig, toolCatalog } from './index.js';
 import { listAgents, modelOptions, expandHome } from '../services/agents.js';
 import { projectRoot } from './plugin-source.js';
-import { PROVIDERS, listWorkspaces, findWorkspace, providerOf, WORKSPACE_OFF } from '../workspaces/index.js';
+import { PROVIDERS, listWorkspaces, findWorkspace, providerOf } from '../workspaces/index.js';
 
 const GROUP = 'workspaces';
 export const DEFAULTS = { enabled: false, ...Object.fromEntries(PROVIDERS.map(p => [p.id, true])) };
@@ -35,12 +37,18 @@ export async function enabledProviderIds() {
   return cfg.enabled ? PROVIDERS.filter(p => cfg[p.id] !== false).map(p => p.id) : [];
 }
 
-/** The project folders whose workspaces the card shows: those of agents with workspaces on, and SOURCE_DIR. */
+/**
+ * The project folders whose workspaces the card shows and the chat's tool searches: every agent's
+ * project folder, and SOURCE_DIR. Not only those of agents whose own workspace setting is on: the
+ * workspaces of a team are made in the coordinator's project by members that have no project of
+ * their own (2026-12-11: Lead Claude in ~/mdcheck, Coder with "auto" and no folder — ~/mdcheck was
+ * on no list, so neither the card nor the chat saw coder-1 and coder-2).
+ */
 function projectFolders() {
   const set = new Set();
   let agents = [];
   try { agents = listAgents({ tools: toolCatalog(), models: modelOptions() }); } catch { /* no agents folder */ }
-  for (const a of agents) if (a.workspace && a.workspace !== WORKSPACE_OFF && a.project) set.add(expandHome(a.project));
+  for (const a of agents) if (a.project) set.add(expandHome(a.project));
   if (config.sourceDir) set.add(config.sourceDir);
   return [...set];
 }
@@ -96,7 +104,12 @@ export async function runWorkspaceTool(args, context = {}, { enabled = enabledPr
   // project: narrow to one project folder (full path, or a fragment such as "mdcheck").
   const proj = String(args.project || '').trim();
   if (proj) {
-    const full = expandHome(proj);
+    const full = resolvePath(expandHome(proj));
+    // A folder named by its full path is searched even when no agent lists it (the user named it).
+    if (!context.projectDir && isAbsolute(expandHome(proj)) && !searched.includes(full) && existsSync(full) && statSync(full).isDirectory()) {
+      searched.push(full);
+      for (const w of await listWorkspaces(full, { providers, enabled: on }).catch(() => [])) all.push({ ...w, folder: full });
+    }
     const hit = searched.filter(f => f === full || f.toLowerCase().includes(proj.toLowerCase()));
     if (hit.length !== 1) return { error: hit.length ? `"${proj}" fits several projects: ${hit.join(', ')}.` : `No project "${proj}" among ${searched.join(', ')}.` };
     all = all.filter(w => w.folder === hit[0]);
