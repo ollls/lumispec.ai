@@ -71,3 +71,32 @@ test('describeLlamaFetchError: "fetch failed" becomes a sentence, the rest passe
   const other = new Error('llama-server 400: too long');
   assert.equal(describeLlamaFetchError(other, 'x'), other);
 });
+
+test('executedFiles: only files a command runs, not files it reads', async () => {
+  const { executedFiles } = await import('../src/services/llamaGuard.js');
+  const eq = (cmd, want) => assert.deepEqual(executedFiles(cmd), want, cmd);
+  eq('ls -la; git log --oneline -5; git branch -a; node --version; cat package.json', []);
+  eq('cat README.md && grep pkill notes.md', []);
+  eq('node getatt.mjs', ['getatt.mjs']);
+  eq('python3 -u tools/x.py --flag', ['tools/x.py']);
+  eq('bash bench_all.sh; echo "EXIT=$?"', ['bench_all.sh']);
+  eq('./run.sh && source env/activate.sh', ['./run.sh', 'env/activate.sh']);
+  eq('sudo -E timeout 60 nice -n 5 python3.12 job.py', ['job.py']);
+  eq('FOO=1 env BAR=2 /usr/bin/node scripts/a.js', ['scripts/a.js']);
+  eq('node -e "require(\'x\')"', []);
+  eq('cd tools && node --test test/mail.test.js', ['test/mail.test.js']);
+  assert.ok(executedFiles('cat fetch.sh | bash').includes('fetch.sh'), 'piped into an interpreter: what it reads runs');
+  eq('npm test', []);
+});
+
+test('scriptsNamedIn reads a file only when the command runs it (package.json in a cat is not a script)', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'guard-'));
+  try {
+    await writeFile(join(dir, 'package.json'), '{"dependencies": {"imapflow": "^1.0.0"}}');
+    await writeFile(join(dir, 'kill.sh'), 'pkill llama-server\n');
+    assert.deepEqual(await scriptsNamedIn('ls; cat package.json kill.sh', dir), []);
+    assert.deepEqual((await scriptsNamedIn('bash kill.sh', dir)).map(s => s.path), [join(dir, 'kill.sh')]);
+    const { findMailboxAccess } = await import('../src/services/mailGuard.js');
+    assert.equal(await findMailboxAccess('ls -la; cat package.json', { cwd: dir }), null);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

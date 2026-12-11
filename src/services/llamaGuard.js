@@ -46,11 +46,52 @@ export function stopsLlamaServer(text, { pids = [], port = null } = {}) {
 
 const MAX_SCRIPT_BYTES = 256 * 1024;
 
-/** Files a command line names (`bash bench.sh`, `./run.sh`, `python3 tools/x.py`): up to 5, text only. */
+// Words that run the file after them (flags in between allowed): interpreters, and the wrappers that
+// start one (`sudo`, `time`, `env X=1`…). Package managers are left out: `npm test` runs what
+// package.json names, not package.json.
+const RUNNERS = new Set(['node', 'nodejs', 'deno', 'bun', 'tsx', 'ts-node', 'python', 'python3', 'python2', 'pypy', 'pypy3',
+  'bash', 'sh', 'zsh', 'dash', 'ksh', 'fish', 'source', '.', 'perl', 'ruby', 'php', 'Rscript', 'osascript', 'pwsh']);
+const WRAPPERS = new Set(['sudo', 'time', 'nohup', 'nice', 'env', 'exec', 'timeout', 'xargs', 'watch', 'stdbuf', 'command']);
+const isRunner = (w) => RUNNERS.has(w) || /^python\d(\.\d+)?$/.test(w) || /\/(node|python\d?(\.\d+)?|bash|sh)$/.test(w);
+
+/**
+ * The words of a command line that name a file it RUNS: after an interpreter (`node x.js`,
+ * `python3 -u tools/x.py`, `bash run.sh`, `source env.sh`), as the command itself (`./run.sh`,
+ * `bin/tool`), or — when something is piped into an interpreter (`cat x.sh | bash`) — every file
+ * it names. A file only read (`cat package.json`, `grep pkill notes.md`) is not one. Pure.
+ *
+ * 2026-12-10: two agents' first command `ls -la; git log …; cat package.json` asked for mailbox
+ * approval — package.json lists `imapflow` — and with no one at the page each waited 2 minutes.
+ */
+export function executedFiles(command) {
+  const text = String(command || '');
+  const words = (seg) => seg.split(/[\s"'`()<>]+/).filter(Boolean);
+  if (/\|\s*(?:sudo\s+)?([\w./-]+)/.test(text) && [...text.matchAll(/\|\s*(?:sudo\s+)?([\w./-]+)/g)].some(m => isRunner(m[1]))) {
+    return words(text.replace(/[;|&=]+/g, ' ')).filter(w => !w.startsWith('-'));   // piped into an interpreter: anything may run
+  }
+  const out = [];
+  for (const seg of text.split(/;|&&|\|\||\||&|\n|\$\(|`/)) {
+    const ws = words(seg);
+    let i = 0;
+    while (i < ws.length && (WRAPPERS.has(ws[i]) || /^\w+=/.test(ws[i]) || (i > 0 && /^(-\S*|\d+(\.\d+)?[smhd]?)$/.test(ws[i])))) i++;   // flags and numbers of a wrapper: timeout 60, nice -n 5
+    if (i >= ws.length) continue;
+    if (isRunner(ws[i])) {
+      // The first word after the interpreter's own flags; `-c` / `-e` code is in the command itself.
+      let j = i + 1;
+      while (j < ws.length && ws[j].startsWith('-')) { if (/^-(c|e|m)$/.test(ws[j])) { j = ws.length; break; } j++; }
+      if (j < ws.length) out.push(ws[j]);
+    } else if (ws[i].includes('/')) {
+      out.push(ws[i]);                                                                  // ./run.sh, bin/tool
+    }
+  }
+  return out;
+}
+
+/** Files a command line runs (`bash bench.sh`, `./run.sh`, `python3 tools/x.py`): up to 5, text only. */
 export async function scriptsNamedIn(command, cwd) {
   const out = [];
   const seen = new Set();
-  for (const raw of String(command || '').split(/[\s;|&()<>"'`=]+/)) {
+  for (const raw of executedFiles(command)) {
     if (!raw || raw.startsWith('-') || raw.length > 400 || out.length >= 5) continue;
     const token = raw.startsWith('~/') ? raw.replace('~', process.env.HOME || '~') : raw;
     const full = resolve(cwd || '.', token);
