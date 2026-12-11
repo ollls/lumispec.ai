@@ -65,7 +65,7 @@ test('a built-in agent stays one through edits; a create cannot make one; change
 
 test('the defaults are the panel\'s section form (Role / How to work / What to return) and name the workspace call', () => {
   for (const s of Object.values(BUILTINS)) assert.match(s.defaults.prompt, /^## Role\n[\s\S]*\n## How to work\n[\s\S]*\n## What to return\n/);
-  assert.match(BUILTINS.lead.defaults.prompt, /"workspace": "coder-1"/);
+  assert.match(BUILTINS.lead.defaults.prompt, /"workspace": "coder-\d"/);
   assert.ok(BUILTINS.lead.defaults.tools.includes('workspace'));
 });
 
@@ -147,4 +147,15 @@ test('built-in agents written with an earlier default move to the new one; field
   assert.equal(coder.prompt, BUILTINS.coder.defaults.prompt, 'an untouched old prompt moves on');
   assert.equal(coder.maxRounds, 9, 'a value the user set stays');
   assert.deepEqual(changesFromBuiltin(lead, all), []);
+});
+
+test('a Lead with the round-2 prompt moves to the current one', async () => {
+  const { BUILTIN_PREVIOUS } = await import('../src/services/builtinAgents.js');
+  const root = temp();
+  ensureBuiltinAgents(ENV, root);
+  updateAgent('lead', { prompt: BUILTIN_PREVIOUS.lead[1].prompt }, ENV, root);
+  ensureBuiltinAgents(ENV, root);
+  const lead = listAgents(ENV, root).find(a => a.id === 'lead');
+  assert.equal(lead.prompt, BUILTINS.lead.defaults.prompt);
+  assert.match(lead.prompt, /never to "main"/);
 });

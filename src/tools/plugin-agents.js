@@ -53,7 +53,7 @@ export async function continueWorkspace(agent, folder, spec, { enabled = enabled
   if (!agent.workspace || agent.workspace === WORKSPACE_OFF) return { error: `"${agent.name}" does not work in workspaces (its "Each run" setting is off): call it without "workspace".` };
   const own = (await list(folder, { enabled: await enabled() })).filter(w => new RegExp(`^${agent.id}-\\d+$`).test(w.name));
   const pick = findWorkspace(own, spec);
-  if (pick.error) return { error: `${pick.error} ${agent.name}'s workspaces: ${own.map(w => w.name).join(', ') || 'none'}.` };
+  if (pick.error) return { error: `${pick.error} ${agent.name}'s workspaces: ${own.map(w => w.name).join(', ') || 'none'}. The project itself is not a workspace: name the one that part was built in, or leave "workspace" out for a fresh one.` };
   const w = pick.workspace;
   if (w.missing) return { error: `The folder of workspace "${w.name}" (${w.path}) is gone.` };
   if (busy(w.path)) return { error: `Workspace "${w.name}" is being worked in by another run right now: wait for its answer, then call again.` };
