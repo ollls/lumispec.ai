@@ -55,6 +55,42 @@ function mergeConsecutiveRoles(messages) {
   return merged;
 }
 
+// ── Claude prompt caching ──
+// Anthropic keeps the processed start of a prompt for 5 minutes (renewed on each use) when the
+// request carries a top-level cache_control: the next request that begins with the same bytes reads
+// that part at a tenth of the input price, and only the new tail is processed. A tool loop re-sends
+// its whole history every round, so nearly all of each round's prompt is a cache read. Writing the
+// cache costs 1.25x on the new part. The prefix rules are the ones llama's KV cache already needs
+// here (stable system prompt, date on the user message, history that only grows at the end).
+//
+// Two breakpoints. The top-level one caches the whole prompt, which the next round of a tool loop
+// begins with. An entry is found again only at a block boundary the next request shares exactly, and
+// a new chat turn never shares the last one (tool rounds are not replayed in history), so the system
+// prompt — the same for every turn of a chat and every run of an agent — gets a breakpoint of its own.
+// Measured 2026-12-11, Sonnet 5.5: with the top-level one only, three questions over the same 6.8K
+// system prompt each wrote the cache and none read it.
+export function withPromptCache(body, enabled = config.claude.promptCache) {
+  if (!enabled) return body;
+  const out = { ...body, cache_control: { type: 'ephemeral' } };
+  if (typeof body.system === 'string' && body.system) {
+    out.system = [{ type: 'text', text: body.system, cache_control: { type: 'ephemeral' } }];
+  }
+  return out;
+}
+
+// With caching, input_tokens counts only the uncached part; the cached part is reported in
+// cache_read_input_tokens / cache_creation_input_tokens. prompt_tokens stays the whole prompt (what
+// the route log, the usage figures and the context bar mean by it); the split travels alongside.
+export function claudeUsage(u, outputTokens = u?.output_tokens || 0) {
+  if (!u) return null;
+  const read = u.cache_read_input_tokens || 0;
+  const written = u.cache_creation_input_tokens || 0;
+  const prompt = (u.input_tokens || 0) + read + written;
+  const usage = { prompt_tokens: prompt, completion_tokens: outputTokens, total_tokens: prompt + outputTokens };
+  if (read || written) usage.cache = { read, written };
+  return usage;
+}
+
 function convertVisionForClaude(messages) {
   return messages.map(msg => {
     if (!Array.isArray(msg.content)) return msg;
@@ -199,7 +235,7 @@ async function streamClaudeCompletion(messages, { signal } = {}) {
       'x-api-key': config.claude.apiKey,
       'anthropic-version': '2023-06-01',
     },
-    body: JSON.stringify(body),
+    body: JSON.stringify(withPromptCache(body)),
     signal,
   });
 
@@ -275,7 +311,7 @@ async function collectClaudeCompletion(messages, { signal, maxTokens } = {}) {
       'x-api-key': config.claude.apiKey,
       'anthropic-version': '2023-06-01',
     },
-    body: JSON.stringify(body),
+    body: JSON.stringify(withPromptCache(body)),
     signal,
   });
 
@@ -287,12 +323,7 @@ async function collectClaudeCompletion(messages, { signal, maxTokens } = {}) {
   const json = await res.json();
   const textBlock = json.content?.find(b => b.type === 'text');
   const content = textBlock?.text || '';
-  const u = json.usage;
-  const usage = u ? {
-    prompt_tokens: u.input_tokens || 0,
-    completion_tokens: u.output_tokens || 0,
-    total_tokens: (u.input_tokens || 0) + (u.output_tokens || 0),
-  } : null;
+  const usage = claudeUsage(json.usage);
   return { content, usage };
 }
 
@@ -352,7 +383,7 @@ async function* parseClaudeSSEChunks(response) {
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
-  let inputTokens = 0;
+  let startUsage = null;
 
   try {
     while (true) {
@@ -376,7 +407,7 @@ async function* parseClaudeSSEChunks(response) {
         try { parsed = JSON.parse(data); } catch { continue; }
 
         if (eventType === 'message_start') {
-          inputTokens = parsed.message?.usage?.input_tokens || 0;
+          startUsage = parsed.message?.usage || null;
         } else if (eventType === 'content_block_delta') {
           const delta = parsed.delta;
           if (delta?.type === 'text_delta' && delta.text) {
@@ -384,13 +415,7 @@ async function* parseClaudeSSEChunks(response) {
           }
         } else if (eventType === 'message_delta') {
           const outputTokens = parsed.usage?.output_tokens || 0;
-          yield {
-            usage: {
-              prompt_tokens: inputTokens,
-              completion_tokens: outputTokens,
-              total_tokens: inputTokens + outputTokens,
-            },
-          };
+          yield { usage: claudeUsage(startUsage || {}, outputTokens) };
         } else if (eventType === 'message_stop') {
           return;
         }

@@ -53,6 +53,8 @@ export default {
     apiKey: process.env.CLAUDE_API_KEY || '',
     model: process.env.CLAUDE_MODEL || 'claude-sonnet-5-5',
     maxTokens: parseInt(process.env.CLAUDE_MAX_TOKENS || '8192', 10),
+    // Prompt caching (services/llm.js withPromptCache): on unless CLAUDE_PROMPT_CACHE=0.
+    promptCache: process.env.CLAUDE_PROMPT_CACHE !== '0',
   },
   llm: {
     backend: process.env.LLM_BACKEND || 'llama', // 'llama' or 'claude'
