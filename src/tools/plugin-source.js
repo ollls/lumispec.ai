@@ -108,6 +108,23 @@ const originalSourceDir = config.sourceDir;
  * app's SOURCE_DIR. Per call, nothing global changes — two agents in two folders run side by side
  * and the chat keeps its own. Same for the test command (`context.testCommand` / SOURCE_TEST).
  */
+/**
+ * The `git worktree` subcommand in a source_git command (add, remove, list…), or null. Reads past
+ * git's own leading options (`-c x=y`, `-C dir`…), so `-C . worktree add` is still seen. Pure.
+ */
+export function worktreeCommand(cmd) {
+  const parts = String(cmd || '').trim().split(/\s+/);
+  let i = 0;
+  while (i < parts.length && parts[i].startsWith('-')) i += /^(-C|-c|--git-dir|--work-tree|--namespace)$/.test(parts[i]) ? 2 : 1;
+  if (parts[i] !== 'worktree') return null;
+  return parts[i + 1] && !parts[i + 1].startsWith('-') ? parts[i + 1] : 'list';
+}
+
+/** Git options that point a command at another folder or repository. Pure. */
+export function escapesFolder(cmd) {
+  return /(^|\s)(-C(\s|$)|--git-dir(=|\s|$)|--work-tree(=|\s|$))/.test(String(cmd || ''));
+}
+
 export const projectRoot = (context) => context?.projectDir || config.sourceDir;
 export const testCommandOf = (context) => context?.testCommand || config.sourceTest;
 
@@ -709,12 +726,20 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         for (const b of blocked) {
           if (b.match()) return { error: `Blocked: ${b.reason}` };
         }
+        const wt = worktreeCommand(fullCmd);
+        if (context.agent) {
+          // An agent's folder and branch are set up by the app (Agents panel); it works inside them.
+          if (wt && wt !== 'list') return { error: `Blocked: agent "${context.agent}" cannot ${wt} worktrees. Worktrees are set up in the Agents panel ("Make a git worktree for it"); you work inside yours.` };
+          if (escapesFolder(fullCmd)) return { error: `Blocked: agent "${context.agent}" runs git only in its own folder (${sourceRoot}); -C, --git-dir and --work-tree are not allowed.` };
+        }
 
         const safe = ['status', 'diff', 'log', 'show', 'blame', 'shortlog', 'describe', 'remote', 'ls-files', 'rev-parse'];
         const isBranchList = sub === 'branch' && (parts.includes('-l') || parts.includes('--list') || parts.includes('-a') || parts.includes('-r') || parts.length === 1);
         const isReadOnly = safe.includes(sub) || isBranchList;
         const remote = ['push', 'pull', 'fetch'];
-        const isRemote = remote.includes(sub);
+        // Changing worktrees (add, remove, move, prune…) changes the folder layout agents work in:
+        // always asked, like a push — Autorun does not skip it.
+        const isRemote = remote.includes(sub) || (!!wt && wt !== 'list');
 
         let approved;
         if (isReadOnly) {

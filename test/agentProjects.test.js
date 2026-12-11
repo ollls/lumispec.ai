@@ -10,7 +10,7 @@ import { execFileSync } from 'child_process';
 import { validateAgent, createAgent, listAgents, cannotRunReason, expandHome, renderAgentFile, parseAgentFile } from '../src/services/agents.js';
 import { normalizeAgent, buildAgentPrompt, runAgent } from '../src/services/agentLoop.js';
 import { worktreePlan, parseWorktreeList, ensureWorktree } from '../src/services/worktrees.js';
-import source from '../src/tools/plugin-source.js';
+import source, { worktreeCommand, escapesFolder } from '../src/tools/plugin-source.js';
 import express from 'express';
 import { createAgentRouter } from '../src/routes/agents.js';
 
@@ -129,4 +129,40 @@ test('POST /api/agents/:id/worktree makes it and saves the folder on the agent; 
     assert.equal(listAgents(ENV, root)[0].project, wtDir);
     assert.equal((await fetch(`${url}/ghost/worktree`, { method: 'POST' })).status, 404);
   } finally { server.close(); }
+});
+
+test('source_git and worktrees: an agent cannot change them or leave its folder; in the chat a change always asks', async () => {
+  assert.equal(worktreeCommand('worktree add ../x -b y'), 'add');
+  assert.equal(worktreeCommand('-C . -c a=b worktree remove --force ../x'), 'remove');
+  assert.equal(worktreeCommand('worktree'), 'list');
+  assert.equal(worktreeCommand('log -- worktree'), null);
+  assert.ok(escapesFolder('-C /home/u/proj commit -m x'));
+  assert.ok(escapesFolder('--git-dir=/x/.git status'));
+  assert.ok(!escapesFolder('commit -m "use -Clever names"'), '-C must stand alone');
+
+  const parent = temp('agent-git-');
+  const repo = join(parent, 'proj');
+  mkdirSync(repo);
+  const g = (...a) => execFileSync('git', a, { cwd: repo, stdio: 'pipe' }).toString();
+  g('init', '-q'); writeFileSync(join(repo, 'a.txt'), '1\n'); g('add', '-A'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'base');
+  const git = source.tools.source_git.execute;
+  const asked = [];
+  const agentCtx = { agent: 'Coder', projectDir: repo, autorun: true, confirmFn: async (t) => { asked.push(t); return true; } };
+
+  assert.match((await git({ command: 'worktree add ../sneaky' }, agentCtx)).error, /cannot add worktrees/);
+  assert.match((await git({ command: '-C . worktree remove ../x' }, agentCtx)).error, /cannot remove worktrees/);
+  assert.match((await git({ command: '-C /tmp status' }, agentCtx)).error, /only in its own folder/);
+  const list = await git({ command: 'worktree list' }, agentCtx);
+  assert.ok(!list.error, JSON.stringify(list));
+  assert.equal(asked.length, 0);
+  assert.ok(!existsSync(join(parent, 'sneaky')));
+
+  const chatAsked = [];
+  const chat = { projectDir: repo, autorun: true, confirmFn: async (t) => { chatAsked.push(t); return false; } };
+  const denied = await git({ command: 'worktree add ../wt2' }, chat);
+  assert.deepEqual(chatAsked, ['git worktree add ../wt2'], 'Autorun does not skip a worktree change');
+  assert.equal(denied.denied, true);
+  assert.ok(!existsSync(join(parent, 'wt2')));
+  await git({ command: 'add a.txt' }, chat);
+  assert.equal(chatAsked.length, 1, 'other local writes still run under Autorun');
 });
