@@ -25,9 +25,9 @@ import { Router } from 'express';
 import {
   AGENTS_ROOT, NEW_AGENT_DEFAULTS, LIMITS, modelOptions,
   listAgents, getAgent, createAgent, updateAgent, deleteAgent, validateAgent, runnableAgent, ensureAppAgent,
-  ensureStarterAgents, changesFromStarter,
+  ensureBuiltinAgents, changesFromBuiltin,
 } from '../services/agents.js';
-import { STARTERS } from '../services/starterAgents.js';
+import { BUILTINS } from '../services/builtinAgents.js';
 import { DESIGNER_DEFAULTS, MAX_DESCRIPTION_INPUT, designerTask, parseDesignerAnswer, draftFromAnswer } from '../services/agentDesigner.js';
 import { runAgent } from '../services/agentLoop.js';
 import { startRun, recordEvent, finishRun } from '../services/agentRuns.js';
@@ -82,15 +82,15 @@ export function createAgentRouter(opts = {}) {
   // The app agents exist whenever the list is read: one deleted by the user comes back on default.
   const ensureAppAgents = () => {
     try { ensureAppAgent('designer', DESIGNER_DEFAULTS, env(), root); } catch (err) { console.warn('[agents]', err.message); }
-    try { ensureStarterAgents(env(), root); } catch (err) { console.warn('[agents]', err.message); }
+    try { ensureBuiltinAgents(env(), root); } catch (err) { console.warn('[agents]', err.message); }
   };
-  // A starter agent carries which fields differ from its default (the panel shows them).
-  const withStarter = (a, all) => (a.starter ? { ...a, starterChanges: changesFromStarter(a, all) } : a);
+  // A built-in agent carries which fields differ from its default (the panel shows them).
+  const withBuiltin = (a, all) => (a.builtin ? { ...a, builtinChanges: changesFromBuiltin(a, all) } : a);
 
   router.get('/', (_req, res) => {
     ensureAppAgents();
     const all = listAgents(env(), root);
-    res.json(all.map(a => summary(withStarter(a, all))));
+    res.json(all.map(a => summary(withBuiltin(a, all))));
   });
 
   router.get('/options', async (_req, res) => {
@@ -101,8 +101,8 @@ export function createAgentRouter(opts = {}) {
       defaults: NEW_AGENT_DEFAULTS,
       limits: LIMITS,
       workspaces: await workspaceOptions(),
-      // The starter agents' defaults: the reference the panel shows and compares with.
-      starters: Object.fromEntries(Object.entries(STARTERS).map(([kind, s]) => [kind, { hint: s.hint, defaults: s.defaults }])),
+      // The built-in agents' defaults: the reference the panel shows and compares with.
+      builtins: Object.fromEntries(Object.entries(BUILTINS).map(([kind, s]) => [kind, { hint: s.hint, defaults: s.defaults }])),
     });
   });
 
@@ -192,7 +192,7 @@ export function createAgentRouter(opts = {}) {
     const all = listAgents(env(), root);
     const agent = all.find(a => a.id === req.params.id);
     if (!agent) return res.status(404).json({ error: `No agent "${req.params.id}".` });
-    res.json(withStarter(agent, all));
+    res.json(withBuiltin(agent, all));
   });
 
   router.post('/', (req, res) => {
@@ -222,9 +222,9 @@ export function createAgentRouter(opts = {}) {
     const was = getAgent(req.params.id, env(), root);
     const out = deleteAgent(req.params.id, root);
     if (out.error) return fail(res, out);
-    if (was?.app || was?.starter) {   // app and starter agents are not removed: written again from their default ("Reset to default")
+    if (was?.app || was?.builtin) {   // app and built-in agents are not removed: written again from their default ("Reset to default")
       ensureAppAgents();
-      const back = listAgents(env(), root).find(a => (was.app ? a.app === was.app : a.starter === was.starter));
+      const back = listAgents(env(), root).find(a => (was.app ? a.app === was.app : a.builtin === was.builtin));
       return res.json({ ...out, reset: true, agent: back ? summary(back) : null });
     }
     res.json(out);

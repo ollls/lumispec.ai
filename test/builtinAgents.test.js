@@ -1,0 +1,97 @@
+// Built-in agents (dev3): the reference Lead and Coder — always in the registry, ordinary agents
+// otherwise, reset from their default; the panel is told what differs from it.
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import express from 'express';
+import { ensureBuiltinAgents, changesFromBuiltin, createAgent, updateAgent, listAgents, unavailableReason, parseAgentFile } from '../src/services/agents.js';
+import { BUILTINS, builtinChanges } from '../src/services/builtinAgents.js';
+import { createAgentRouter } from '../src/routes/agents.js';
+import { agentsSection } from '../src/tools/plugin-agents.js';
+
+const dirs = [];
+const temp = () => { const d = mkdtempSync(join(tmpdir(), 'builtin-')); dirs.push(d); return d; };
+after(() => dirs.forEach(d => rmSync(d, { recursive: true, force: true })));
+const TOOLS = ['source_read', 'source_write', 'source_edit', 'source_run', 'source_git', 'source_test', 'workspace'].map(name => ({ name, available: true, plugin: 'P' }));
+const ENV = { tools: TOOLS, models: [{ id: 'main', label: 'Main', configured: true }] };
+
+test('ensureBuiltinAgents writes Coder, then Lead with Coder as its team; valid, offered, written once', () => {
+  const root = temp();
+  const all = ensureBuiltinAgents(ENV, root);
+  const coder = all.find(a => a.builtin === 'coder');
+  const lead = all.find(a => a.builtin === 'lead');
+  assert.equal(coder.id, 'coder');
+  assert.equal(coder.workspace, 'auto');
+  assert.deepEqual(lead.team, ['coder']);
+  assert.deepEqual(lead.members, ['coder']);
+  for (const a of [coder, lead]) {
+    assert.deepEqual(a.errors, [], a.name);
+    assert.deepEqual(a.warnings, [], a.name);
+    assert.equal(unavailableReason(a), null, `${a.name} is offered`);
+  }
+  assert.match(agentsSection(all, ENV.models), /- Lead — .*team: Coder/);
+  assert.match(agentsSection(all, ENV.models), /- Coder — .*each run in a workspace of its own/);
+  assert.match(readFileSync(join(root, 'lead.md'), 'utf-8'), /^builtin: lead$/m);
+  ensureBuiltinAgents(ENV, root);
+  assert.equal(listAgents(ENV, root).length, 2, 'not written twice');
+  assert.deepEqual(changesFromBuiltin(lead, all), []);
+  assert.deepEqual(changesFromBuiltin(coder, all), []);
+});
+
+test('a name or id already taken by the user\'s own agent: the built-in gets a number, Lead\'s team follows it', () => {
+  const root = temp();
+  createAgent({ name: 'Coder', description: 'Mine.', prompt: 'p' }, ENV, root);
+  const all = ensureBuiltinAgents(ENV, root);
+  const coder = all.find(a => a.builtin === 'coder');
+  assert.equal(coder.name, 'Coder 2');
+  assert.equal(coder.id, 'coder-2');
+  assert.deepEqual(all.find(a => a.builtin === 'lead').team, ['coder-2']);
+  assert.deepEqual(changesFromBuiltin(coder, all), [], '"Coder 2" is still its default name');
+});
+
+test('a built-in agent stays one through edits; a create cannot make one; changes are listed', () => {
+  const root = temp();
+  ensureBuiltinAgents(ENV, root);
+  const out = updateAgent('lead', { maxRounds: 20, project: root, prompt: 'Lead differently.' }, ENV, root);
+  assert.equal(out.agent.builtin, 'lead');
+  const all = listAgents(ENV, root);
+  assert.deepEqual(changesFromBuiltin(all.find(a => a.id === 'lead'), all), ['maxRounds', 'prompt'], 'project is the user\'s to set');
+  const made = createAgent({ name: 'Fake', description: 'd', prompt: 'p', builtin: 'coder' }, ENV, root);
+  assert.equal(made.agent.builtin, undefined);
+  assert.deepEqual(builtinChanges({ ...BUILTINS.coder.defaults, tools: [...BUILTINS.coder.defaults.tools].reverse() }, BUILTINS.coder.defaults), [], 'tool order does not count');
+});
+
+test('the defaults are the panel\'s section form (Role / How to work / What to return) and name the workspace call', () => {
+  for (const s of Object.values(BUILTINS)) assert.match(s.defaults.prompt, /^## Role\n[\s\S]*\n## How to work\n[\s\S]*\n## What to return\n/);
+  assert.match(BUILTINS.lead.defaults.prompt, /"workspace": "coder-1"/);
+  assert.ok(BUILTINS.lead.defaults.tools.includes('workspace'));
+});
+
+test('REST: listing writes them, they carry builtinChanges, options carry the defaults, DELETE resets', async () => {
+  const root = temp();
+  const app = express(); app.use(express.json());
+  app.use('/api/agents', createAgentRouter({ root, tools: () => TOOLS, models: () => ENV.models, refresh: async () => {} }));
+  const server = app.listen(0);
+  const url = `http://127.0.0.1:${server.address().port}/api/agents`;
+  try {
+    const list = await (await fetch(url)).json();
+    assert.deepEqual(list.filter(a => a.builtin).map(a => [a.id, a.builtinChanges]), [['coder', []], ['lead', []]]);
+    const opts = await (await fetch(`${url}/options`)).json();
+    assert.equal(opts.builtins.lead.defaults.name, 'Lead');
+    assert.match(opts.builtins.coder.hint, /workspace/);
+
+    await fetch(`${url}/coder`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ maxRounds: 3 }) });
+    assert.deepEqual((await (await fetch(`${url}/coder`)).json()).builtinChanges, ['maxRounds']);
+    const del = await (await fetch(`${url}/coder`, { method: 'DELETE' })).json();
+    assert.equal(del.reset, true);
+    assert.equal(del.agent.id, 'coder');
+    assert.equal(parseAgentFile(readFileSync(join(root, 'coder.md'), 'utf-8'), 'coder').maxRounds, String(BUILTINS.coder.defaults.maxRounds));
+    assert.deepEqual((await (await fetch(`${url}/lead`)).json()).team, ['coder'], 'Lead still leads it');
+  } finally { server.close(); }
+});
+
+test('a file written while the marker was called "starter" is still a built-in agent', () => {
+  assert.equal(parseAgentFile('---\nname: Lead\nstarter: lead\n---\np', 'lead').builtin, 'lead');
+});

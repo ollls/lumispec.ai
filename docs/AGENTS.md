@@ -119,14 +119,14 @@ Inside its folder an agent commits on the branch the folder is on. It cannot cre
 branches, make or remove worktrees, run `git init`, or point git at another folder (`-C`) — through
 `source_git` or through a shell command — so its work is always on `agent/<agent id>` for you to merge.
 
-### Starter agents: Lead and Coder
+### Built-in agents: Lead and Coder
 
-The list always has two **starter agents**, the app's reference team: **Coder** (writes one piece
+The list always has two **built-in agents** that come with the app, ready to use: **Coder** (writes one piece
 of code with its tests, commits; each run in a workspace of its own) and **Lead** (splits a request,
 briefs copies of Coder in one round, checks, integrates with the `workspace` tool, runs the tests).
-They are ordinary agents — change anything, call them from the chat — and the editor says what you
-changed from the shipped version, shows that version (**Show the default**) and brings it back
-(**Reset to default**). They cannot be deleted for good: Reset writes them again.
+Nothing needs changing beyond Lead's project folder. You may still edit them like any agent: the
+editor then says what you changed, shows the shipped version (**Show the shipped version**) and
+brings it back (**Reset to default**). They cannot be deleted for good: Reset writes them again.
 
 To use them: turn on **Workspaces** (Lead needs its tool), set Lead's **Project folder** to the
 project you want built (a git repository with at least one commit), and ask the chat: "Ask Lead to

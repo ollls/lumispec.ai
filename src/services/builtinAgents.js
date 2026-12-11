@@ -1,9 +1,9 @@
 /**
- * Starter agents: the app's reference Lead and Coder. Ordinary agents — offered to the chat,
+ * Built-in agents: the app's reference Lead and Coder. Ordinary agents — offered to the chat,
  * editable, runnable — that are always in the registry: written from these defaults when none of
  * their kind exists, and written again on "Reset to default" (DELETE). The file carries
- * `starter: <kind>`; the panel lists them under "Starter agents" and says which fields differ from
- * the default, which it can show (GET /api/agents/options → starters).
+ * `builtin: <kind>`; the panel lists them under "Built-in agents" and says which fields differ from
+ * the default, which it can show (GET /api/agents/options → builtins).
  *
  * Together they are the shape the Agents machinery is built for: Lead (a coordinator with the
  * `workspace` tool) hands parts to copies of Coder, each run of Coder gets a workspace of its own
@@ -11,9 +11,9 @@
  * is sent — Lead's folder, or the chat's. Pure data.
  */
 
-export const STARTER_ORDER = ['coder', 'lead'];   // Coder first: Lead's team names it
+export const BUILTIN_ORDER = ['coder', 'lead'];   // Coder first: Lead's team names it
 
-export const STARTERS = Object.freeze({
+export const BUILTINS = Object.freeze({
   coder: Object.freeze({
     id: 'coder',
     hint: 'Each run gets a workspace of its own made from the folder it is sent to, so several copies can work at once. It has no project folder of its own: it works where Lead (or the chat) sends it.',
@@ -86,14 +86,14 @@ A tech lead who gets code built by a team and answers for the result.
   }),
 });
 
-/** Fields a starter's default sets — what "changed from the default" compares. Project, test command and On are the user's. */
-export const STARTER_FIELDS = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'offeredTo', 'workspace', 'team', 'prompt'];
+/** Fields a built-in agent's default sets — what "changed from the default" compares. Project, test command and On are the user's. */
+export const BUILTIN_FIELDS = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'offeredTo', 'workspace', 'team', 'prompt'];
 
 const norm = (v) => (Array.isArray(v) ? [...v].map(String).sort().join(',') : String(v ?? '').replace(/\r\n/g, '\n').trim());
 
-/** The fields of a starter agent that differ from its default (team compared by ids). Pure. */
-export function starterChanges(agent, defaults, team = []) {
+/** The fields of a built-in agent that differ from its default (team compared by ids). Pure. */
+export function builtinChanges(agent, defaults, team = []) {
   if (!defaults) return [];
   const want = { ...defaults, team };
-  return STARTER_FIELDS.filter(f => f in want && norm(agent[f]) !== norm(want[f]));
+  return BUILTIN_FIELDS.filter(f => f in want && norm(agent[f]) !== norm(want[f]));
 }
