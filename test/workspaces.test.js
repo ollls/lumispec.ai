@@ -8,7 +8,7 @@ import { join, basename, dirname } from 'path';
 import { execFileSync } from 'child_process';
 import { PROVIDERS, resolveProvider, listWorkspaces, findWorkspace, workspaceChoices } from '../src/workspaces/index.js';
 import gitProvider, { workspacePlan } from '../src/workspaces/provider-git.js';
-import { runWorkspaceTool } from '../src/tools/plugin-workspaces.js';
+import { runWorkspaceTool, toolFolders } from '../src/tools/plugin-workspaces.js';
 import { runAgentTool, prepareWorkspace, continueWorkspace } from '../src/tools/plugin-agents.js';
 import { validateAgent, renderAgentFile, parseAgentFile } from '../src/services/agents.js';
 import { normalizeAgent, projectSection } from '../src/services/agentLoop.js';
@@ -259,4 +259,34 @@ test('a team with a workspace member is told how to send it back to its workspac
   const { teamSection } = await import('../src/services/agentLoop.js');
   assert.match(teamSection({ lines: '- Coder — x.', maxCalls: 6, workspaces: true }), /"workspace": "coder-1"/);
   assert.doesNotMatch(teamSection({ lines: '- Coder — x.', maxCalls: 6 }), /workspace/);
+});
+
+test('workspace tool in the chat finds an agent project\'s workspaces; inside an agent only its own project', async () => {
+  const chat = repo();           // stands in for the chat's SOURCE_DIR
+  const proj = repo();           // an agent's project folder
+  const other = repo();
+  const w = await gitProvider.prepare({ folder: proj, agentId: 'coder' });
+  commitIn(w.path, 'd.txt', 'd\n');
+  const o = await gitProvider.prepare({ folder: other, agentId: 'coder' });
+  commitIn(o.path, 'e.txt', 'e\n');
+  const on = { enabled: async () => ['git'] };
+
+  assert.deepEqual(toolFolders({ projectDir: proj }, () => [other]), [proj], 'an agent run sees its own project only');
+
+  // Two projects with a coder-1: the chat must say which.
+  const two = { ...on, folders: () => [proj, other] };
+  const amb = await runWorkspaceTool({ action: 'diff', name: 'coder-1' }, { autorun: true }, two);
+  assert.match(amb.error, /Several projects have a workspace "coder-1"/);
+  const picked = await runWorkspaceTool({ action: 'diff', name: 'coder-1', project: basename(dirname(other)) }, { autorun: true }, two);
+  assert.match(picked.files, /e\.txt/);
+
+  // The chat's own project has none; the agent's project has coder-1 → found, merged there, released.
+  const one = { ...on, folders: () => [chat, proj] };
+  const l = await runWorkspaceTool({}, { autorun: true }, one);
+  assert.ok(l.workspaces.some(x => x.name === 'coder-1' && x.project === proj));
+  const m = await runWorkspaceTool({ action: 'integrate', name: 'coder-1' }, { autorun: true }, one);
+  assert.equal(m.merged, true);
+  assert.equal(m.project, proj);
+  assert.equal(readFileSync(join(proj, 'd.txt'), 'utf-8'), 'd\n', 'merged into the agent\'s project');
+  assert.equal((await runWorkspaceTool({ action: 'release', name: 'coder-1' }, { autorun: true }, one)).released, true);
 });

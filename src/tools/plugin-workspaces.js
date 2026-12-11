@@ -71,46 +71,80 @@ const describeRow = (w) => [
   w.missing ? 'folder missing' : null,
 ].filter(Boolean).join(', ');
 
-export async function runWorkspaceTool(args, context = {}, { enabled = enabledProviderIds, providers = PROVIDERS } = {}) {
-  const folder = projectRoot(context);
-  if (!folder) return { error: 'No project folder: SOURCE_DIR is not set and this context has none.' };
+/**
+ * Where the tool looks. Inside an agent run: that run's project only (a coordinator works on its own
+ * project). In the chat: its own project first, then every project folder the card lists — a
+ * workspace belongs to the agent's project, not to the chat's, and on 2026-12-11 the chat (having
+ * told Lead it would integrate) got "There is no workspace coder-1" from /home/ols/lumispec.ai while
+ * the work sat in ~/mdcheck-coder-1, then asked to switch projects and was refused.
+ */
+export function toolFolders(context = {}, known = projectFolders) {
+  const own = projectRoot(context);
+  if (context.projectDir) return own ? [own] : [];
+  return [...new Set([own, ...known()].filter(Boolean))];
+}
+
+export async function runWorkspaceTool(args, context = {}, { enabled = enabledProviderIds, providers = PROVIDERS, folders = projectFolders } = {}) {
+  const searched = toolFolders(context, folders);
+  if (!searched.length) return { error: 'No project folder: SOURCE_DIR is not set and this context has none.' };
   const on = await enabled();
   if (!on.length) return { error: 'No workspace provider is switched on (Plugins → Workspaces).' };
-  const all = await listWorkspaces(folder, { providers, enabled: on });
+  let all = [];
+  for (const f of searched) {
+    for (const w of await listWorkspaces(f, { providers, enabled: on }).catch(() => [])) all.push({ ...w, folder: f });
+  }
+  // project: narrow to one project folder (full path, or a fragment such as "mdcheck").
+  const proj = String(args.project || '').trim();
+  if (proj) {
+    const full = expandHome(proj);
+    const hit = searched.filter(f => f === full || f.toLowerCase().includes(proj.toLowerCase()));
+    if (hit.length !== 1) return { error: hit.length ? `"${proj}" fits several projects: ${hit.join(', ')}.` : `No project "${proj}" among ${searched.join(', ')}.` };
+    all = all.filter(w => w.folder === hit[0]);
+  }
+  const folder = searched[0];
   const action = String(args.action || 'list').trim();
+  const many = new Set(all.map(w => w.folder)).size > 1;
+  const nameOf = (w) => many ? `${w.name} (${w.folder})` : w.name;
 
   if (action === 'list') {
+    const shown = proj ? [...new Set(all.map(w => w.folder))] : searched;
     return {
-      project: folder,
-      workspaces: all.map(w => ({ name: w.name, provider: w.provider, label: w.label, path: w.path, unmergedCommits: w.unmerged, uncommittedFiles: w.uncommitted, ...(w.missing ? { missing: true } : {}) })),
+      project: shown.length === 1 ? shown[0] : shown,
+      workspaces: all.map(w => ({ name: w.name, project: w.folder, provider: w.provider, label: w.label, path: w.path, unmergedCommits: w.unmerged, uncommittedFiles: w.uncommitted, ...(w.missing ? { missing: true } : {}) })),
       _markdown: all.length
-        ? `**Workspaces of ${folder}**\n\n| Name | Where | State |\n|---|---|---|\n${all.map(w => `| ${w.name} | ${w.label} · \`${w.path}\` | ${describeRow(w)} |`).join('\n')}`
-        : `No workspaces in ${folder}.`,
+        ? `**Workspaces**\n\n| Name | Project | Where | State |\n|---|---|---|---|\n${all.map(w => `| ${w.name} | \`${w.folder}\` | ${w.label} · \`${w.path}\` | ${describeRow(w)} |`).join('\n')}`
+        : `No workspaces in ${shown.join(', ')}.`,
     };
   }
   if (!['diff', 'integrate', 'release'].includes(action)) return { error: `Unknown action "${action}": use list, diff, integrate or release.` };
-  const pick = findWorkspace(all, args.name ?? args.workspace);
-  if (pick.error) return { error: pick.error, workspaces: pick.candidates };
+  const spec = String(args.name ?? args.workspace ?? '').trim();
+  const same = all.filter(w => w.name === spec || w.label === spec);
+  if (same.length > 1) {
+    return { error: `Several projects have a workspace "${spec}": add "project" (one of ${[...new Set(same.map(w => w.folder))].join(', ')}).`, workspaces: same.map(nameOf) };
+  }
+  const pick = findWorkspace(all, spec);
+  if (pick.error) return { error: pick.error, workspaces: all.length ? all.map(nameOf) : [], searched };
   const w = pick.workspace;
   const provider = providerOf(w, providers);
+  const wFolder = w.folder || folder;
 
   if (action === 'diff') {
-    const d = await provider.diff({ folder, workspace: w });
+    const d = await provider.diff({ folder: wFolder, workspace: w });
     return { workspace: w.name, label: w.label, ...d, _markdown: `**${w.name}** (${w.label}) — ${d.commits.length} commit(s)\n\n\`\`\`\n${d.files || 'no changes'}\n\`\`\`` };
   }
   if (action === 'integrate') {
     if (!w.unmerged) return { merged: false, workspace: w.name, note: `Nothing to merge: ${w.label} has no commits that are not already in the project.` };
-    const no = await approve(context, `Integrate workspace "${w.name}" into ${folder}: merge ${w.label} (${w.unmerged} commit(s)).`);
+    const no = await approve(context, `Integrate workspace "${w.name}" into ${wFolder}: merge ${w.label} (${w.unmerged} commit(s)).`);
     if (no) return no;
-    const r = await provider.integrate({ folder, workspace: w });
-    return { workspace: w.name, label: w.label, ...r };
+    const r = await provider.integrate({ folder: wFolder, workspace: w });
+    return { workspace: w.name, project: wFolder, label: w.label, ...r };
   }
   // release
   if (w.unmerged || w.uncommitted) return { error: `Workspace "${w.name}" still holds work (${describeRow(w)}): integrate it first. Nothing was removed.` };
   const no = await approve(context, `Remove workspace "${w.name}": ${w.path} and its branch ${w.label} (its work is merged).`);
   if (no) return no;
-  const r = await provider.release({ folder, workspace: w });
-  return { workspace: w.name, ...r };
+  const r = await provider.release({ folder: wFolder, workspace: w });
+  return { workspace: w.name, project: wFolder, ...r };
 }
 
 export default {
@@ -167,8 +201,8 @@ export default {
 
   tools: {
     workspace: {
-      description: 'The workspaces your team\'s runs worked in (each run of an agent whose workspace setting is on gets one, made from the project folder). action: "list" (default; each with its unmerged commits and uncommitted files), "diff" (what one changed: commits, files, diff), "integrate" (bring its work into the project: a merge; a conflict is undone and reported), "release" (remove one whose work is integrated). name = the workspace\'s name from list, e.g. "coder-1".',
-      parameters: { action: 'string', name: 'string' },
+      description: 'The workspaces your team\'s runs worked in (each run of an agent whose workspace setting is on gets one, made from the project folder). action: "list" (default; each with its unmerged commits and uncommitted files), "diff" (what one changed: commits, files, diff), "integrate" (bring its work into the project: a merge; a conflict is undone and reported), "release" (remove one whose work is integrated). name = the workspace\'s name from list, e.g. "coder-1". In the chat it also finds the workspaces of the agents\' project folders; project = one folder (path or a fragment such as its name) when two projects have a workspace of that name.',
+      parameters: { action: 'string', name: 'string', project: 'string' },
       execute: (args, context) => runWorkspaceTool(args, context),
     },
   },

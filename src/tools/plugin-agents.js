@@ -133,12 +133,19 @@ export function agentsSection(agents, models = []) {
   const offered = agents.filter(a => !unavailableReason(a));
   if (!offered.length) return '';
   const lines = offered.map(a => agentLine(a, models, agents));
+  // Only while a coordinator is offered, so the block is unchanged otherwise. 2026-12-11: the chat
+  // briefed Lead Claude "Do not merge to the main project yourself — I will integrate", Lead obeyed,
+  // and the chat could not reach the workspaces (they were in the agent's project), so the built
+  // and tested work was left unmerged.
+  const coordinatorRule = offered.some(a => a.members?.length)
+    ? '\n- An agent with a team (a coordinator) finishes the whole job itself, including bringing its team\'s work into the project and releasing the workspaces when the user asks for that. Pass the user\'s request on as asked; never tell it to leave integrating, merging or releasing to you.'
+    : '';
   return `## Agents
 Agents are assistants you can hand one task to with the "agent" tool: {"name": "<agent>", "task": "<the task>"}.
 - Call one only when the task fits its description; answer simple questions yourself.
 - The agent sees ONLY the task you write — not this conversation, not the user's files or earlier results. Put everything it needs into "task": the question, names, figures, constraints, and what to return.
 - Its answer comes back as the tool result. Check it like any tool result before you rely on it, and say that the agent did the work.
-- Several agents may run in one round when their tasks are independent.
+- Several agents may run in one round when their tasks are independent.${coordinatorRule}
 ${lines.join('\n')}`;
 }
 
