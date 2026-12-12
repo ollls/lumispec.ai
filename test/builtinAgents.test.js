@@ -14,7 +14,7 @@ import { agentsSection } from '../src/tools/plugin-agents.js';
 const dirs = [];
 const temp = () => { const d = mkdtempSync(join(tmpdir(), 'builtin-')); dirs.push(d); return d; };
 after(() => dirs.forEach(d => rmSync(d, { recursive: true, force: true })));
-const TOOLS = ['source_read', 'source_write', 'source_edit', 'source_run', 'source_git', 'source_test', 'workspace'].map(name => ({ name, available: true, plugin: 'P' }));
+const TOOLS = ['source_read', 'source_write', 'source_edit', 'source_run', 'agent_source_run', 'source_git', 'source_test', 'workspace'].map(name => ({ name, available: true, plugin: 'P' }));
 const ENV = { tools: TOOLS, models: [{ id: 'main', label: 'Main', configured: true }] };
 
 test('ensureBuiltinAgents writes Coder, then Lead with Coder as its team; valid, offered, written once', () => {
@@ -148,7 +148,7 @@ test('built-in agents written with an earlier default move to the new one; field
   const all = listAgents(ENV, root);
   const lead = all.find(a => a.id === 'lead'), coder = all.find(a => a.id === 'coder');
   assert.equal(lead.maxRounds, BUILTINS.lead.defaults.maxRounds);
-  assert.ok(lead.tools.includes('source_run'));
+  assert.deepEqual(lead.tools, BUILTINS.lead.defaults.tools, 'no run tool: Lead changes nothing itself');
   assert.equal(lead.prompt, BUILTINS.lead.defaults.prompt);
   assert.equal(coder.prompt, BUILTINS.coder.defaults.prompt, 'an untouched old prompt moves on');
   assert.equal(coder.maxRounds, 9, 'a value the user set stays');
@@ -176,7 +176,7 @@ test('a Lead and Coder as shipped before workspaces became invisible move on; th
   const f = join(root, 'lead.md');
   writeFileSync(f, readFileSync(f, 'utf-8').replace(/^tools: .*$/m, `tools: ${l2.tools.join(', ')}`));
   const before = listAgents(ENV, root).find(a => a.id === 'lead');
-  assert.deepEqual(before.tools, ['source_read', 'source_run', 'source_test'], 'dropped on read');
+  assert.deepEqual(before.tools, ['source_read', 'agent_source_run', 'source_test'], 'workspace dropped and source_run renamed on read');
   assert.equal(unavailableReason(before), null, 'still offered');
   ensureBuiltinAgents(ENV, root);
   const all = listAgents(ENV, root);
@@ -201,6 +201,19 @@ test('the presets: Planner and Tester for other agents only, Coder Solo for the 
   assert.doesNotMatch(by('planner').prompt, /8,000/, 'the file is not cut, and neither is it capped');
   assert.match(by('lead').prompt, /Never point it at the spec file/);
   assert.match(by('lead').prompt, /a "Read:" line and a "Facts:" list/);
+  // run tools (2026-12-12): Lead and Coder have none; Tester and Coder Solo run commands with agent_source_run, never source_run
+  assert.deepEqual(by('lead').tools, ['source_read', 'source_test']);
+  assert.deepEqual(by('coder').tools, ['source_read', 'source_write', 'source_edit', 'source_git', 'source_test']);
+  for (const k of ['tester', 'coder-solo']) assert.ok(by(k).tools.includes('agent_source_run') && !by(k).tools.includes('source_run'), k);
+  assert.match(by('lead').prompt, /You change nothing yourself/);
+  assert.match(by('lead').prompt, /find it in the code with source_read grep/);
+  assert.match(by('planner').prompt, /only as copied from code you read/);
+  for (const k of ['coder', 'coder-solo']) {
+    assert.match(by(k).prompt, /source_test \{"path": "test\/x\.test\.js"\}/, k);
+    assert.match(by(k).prompt, /Do not try the program by hand/, k);
+  }
+  assert.match(by('tester').prompt, /agent_source_run on small samples you make in a temporary folder under \/tmp/);
+  assert.doesNotMatch(Object.values(BUILTINS).map(b => b.defaults.prompt).join('\n'), /\bsource_run\b(?<!agent_source_run)/, 'no shipped prompt names the chat\'s source_run');
   assert.match(by('lead').prompt, /code and a new test file of more than a few tests are two parts/);
   assert.match(by('coder').prompt, /read another file only when a fact you need is missing/);
   assert.equal(by('planner').workspace, 'auto', 'its spec is committed into the project, so every Coder and Tester copy has it');
@@ -222,6 +235,32 @@ test('the presets: Planner and Tester for other agents only, Coder Solo for the 
   assert.ok(all.filter(a => a.builtin).every(a => a.model === 'main'));
   for (const a of all.filter(x => x.builtin)) assert.deepEqual(changesFromBuiltin(a, all), [], a.name);
   assert.ok(listAgents(ENV, root).every(a => !a.warnings.some(w => w.lookalike)), 'Coder and Coder Solo never sit side by side in the chat');
+});
+
+test('installed agents as shipped before agent_source_run move on: Lead and Coder lose the run tool, Tester and Coder Solo get agent_source_run; a changed tool list stays', async () => {
+  const { BUILTIN_PREVIOUS } = await import('../src/services/builtinAgents.js');
+  const root = temp();
+  ensureBuiltinAgents(ENV, root);
+  const prev = (k) => BUILTIN_PREVIOUS[k].at(-1);
+  for (const k of ['lead', 'coder', 'tester', 'coder-solo']) {
+    const f = join(root, `${k}.md`);
+    // the file as written before: source_run in its tools, the earlier prompt
+    updateAgent(k, { prompt: prev(k).prompt }, ENV, root);
+    writeFileSync(f, readFileSync(f, 'utf-8').replace(/^tools: .*$/m, `tools: ${prev(k).tools.join(', ')}`));
+  }
+  updateAgent('planner', { prompt: prev('planner').prompt }, ENV, root);
+  // one the user changed: Coder Solo with source_git removed keeps its own list
+  const solo = join(root, 'coder-solo.md');
+  writeFileSync(solo, readFileSync(solo, 'utf-8').replace(/^tools: .*$/m, 'tools: source_read, source_write, source_edit, source_run, source_test'));
+  ensureBuiltinAgents(ENV, root);
+  const all = listAgents(ENV, root);
+  const by = (k) => all.find(a => a.id === k);
+  for (const k of ['lead', 'coder', 'tester', 'planner']) assert.deepEqual(changesFromBuiltin(by(k), all), [], k);
+  assert.deepEqual(by('lead').tools, ['source_read', 'source_test']);
+  assert.ok(!by('coder').tools.some(t => /source_run/.test(t)));
+  assert.deepEqual(by('coder-solo').tools, ['source_read', 'source_write', 'source_edit', 'agent_source_run', 'source_test'], 'the user\'s list, source_run renamed');
+  assert.equal(by('coder-solo').prompt, BUILTINS['coder-solo'].defaults.prompt);
+  assert.doesNotMatch(readFileSync(join(root, 'tester.md'), 'utf-8'), /^tools: .*\bsource_run\b(?<!agent_source_run)/m);
 });
 
 test('the user\'s own "Tester": the built-in is numbered and Lead and Coder Solo point at the built-in\'s id; Reset puts the links back', () => {

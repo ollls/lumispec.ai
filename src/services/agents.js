@@ -176,7 +176,11 @@ export function isAgentId(id) { return ID_RE.test(String(id || '')); }
  * so an agent that listed one stays offered; its file loses it at the next save.
  */
 export const RETIRED_TOOLS = new Set(['workspace']);
-const liveTools = (list) => list.filter(t => !RETIRED_TOOLS.has(t));
+// Tools an agent never gets, and the one it gets in their place: source_run is the chat's; an agent
+// runs commands with agent_source_run (its folder only, its git rules). An agent file or a create /
+// update that lists source_run is read with agent_source_run (2026-12-12).
+export const AGENT_TOOL_FOR = Object.freeze({ source_run: 'agent_source_run' });
+const liveTools = (list) => [...new Set(list.filter(t => !RETIRED_TOOLS.has(t)).map(t => AGENT_TOOL_FOR[t] || t))];
 
 export function parseToolList(v) {
   const items = Array.isArray(v) ? v : String(v ?? '').split(/[,\n]/);

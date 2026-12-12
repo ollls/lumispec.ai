@@ -1059,7 +1059,7 @@ export function getSystemPrompt({ applets = false, precision = false, cite = fal
     .filter(([name, g]) => groupOffered(name, exclusive) && isGroupEnabled(g))
     .map(([, g]) => g);
   const toolList = Object.entries(tools)
-    .filter(([name]) => !disabledTools.has(name) && toolOffered(name, exclusive))
+    .filter(([name, t]) => !t.agentOnly && !disabledTools.has(name) && toolOffered(name, exclusive))
     .map(([name, t]) => toolLine(name, t))
     .join('\n');
 
@@ -1681,9 +1681,15 @@ export async function executeTool(name, args, context) {
   if (disabledTools.has(name)) {
     return JSON.stringify({ error: `Tool "${name}" is currently disabled.` });
   }
+  // A tool marked agentOnly (agent_source_run) exists for agents alone: not in the chat's list,
+  // and not runnable from the chat, by name or by auto-correct.
+  const forCaller = (n) => !tools[n]?.agentOnly || !!context?.allowedTools;
+  if (tools[name] && !forCaller(name)) {
+    return JSON.stringify({ error: `Tool "${name}" is for agents only.` });
+  }
   let tool = tools[name];
   if (!tool) {
-    const available = Object.keys(tools);
+    const available = Object.keys(tools).filter(forCaller);
     const close = available.find(t => t.includes(name) || name.includes(t));
     if (close) {
       console.log(`[tools] Auto-corrected "${name}" → "${close}"`);

@@ -52,6 +52,14 @@ function locked(key, fn) {
   return next;
 }
 
+/** The names of a workspace's branches: agent/<agent>-<n>. */
+export const WORKSPACE_BRANCH_RE = /^agent\/.+-\d+$/;
+
+/** `git status --porcelain` → the files it lists (a rename gives its new name). Pure. */
+export function dirtyFiles(porcelain) {
+  return String(porcelain || '').split('\n').filter(l => l.trim()).map(l => l.slice(3).replace(/^.* -> /, '').replace(/^"(.*)"$/, '$1'));
+}
+
 export function createGitProvider({ run = sh } = {}) {
   const top = async (folder) => {
     const r = await run(folder, ['rev-parse', '--show-toplevel']);
@@ -59,6 +67,22 @@ export function createGitProvider({ run = sh } = {}) {
   };
 
   /** Workspaces of this repo: worktrees on an agent/ branch. */
+  // A workspace branch whose worktree is gone and whose work is already in the project's branch is
+  // left over (a branch kept because the project was dirty, then merged by hand: run 26's
+  // agent/coder-1). Deleted with `branch -d`, which git refuses for anything not merged, and only
+  // for names the workspaces use (agent/<agent>-<n>). Run before a new workspace is made, so the
+  // numbering starts again at 1. → the branches deleted.
+  async function sweepMerged(root) {
+    const refs = await run(root, ['for-each-ref', '--format=%(refname:short)', 'refs/heads/agent/']);
+    const inUse = new Set(parseWorktreeList((await run(root, ['worktree', 'list', '--porcelain'])).stdout).map(w => w.branch).filter(Boolean));
+    const deleted = [];
+    for (const b of refs.stdout.split('\n').map(x => x.trim()).filter(Boolean)) {
+      if (!WORKSPACE_BRANCH_RE.test(b) || inUse.has(b)) continue;
+      if ((await run(root, ['branch', '-d', b])).ok) deleted.push(b);
+    }
+    return deleted;
+  }
+
   async function list({ folder }) {
     const root = await top(folder);
     if (!root) return [];
@@ -105,6 +129,7 @@ export function createGitProvider({ run = sh } = {}) {
       const root = await top(folder);
       if (!root) return { error: `${folder} is not a git repository.` };
       return locked(root, async () => {
+        await sweepMerged(root);
         let n = 1;
         let plan;
         for (; n < 1000; n++) {
@@ -151,9 +176,22 @@ export function createGitProvider({ run = sh } = {}) {
     /** Merge the workspace's branch into the project's branch; a conflict is aborted and reported. */
     async integrate({ folder, workspace: w }) {
       const root = await top(folder);
-      const dirty = await run(root, ['status', '--porcelain', '--untracked-files=no']);
-      if (dirty.stdout.trim()) return { dirty: true, files: dirty.stdout.split('\n').filter(l => l.trim()).map(l => l.slice(3)), error: `The project at ${root} has changes not committed: commit or stash them first, so a merge cannot mix with them.` };
       if (!w.unmerged) return { merged: false, note: `Nothing to merge: ${w.label} has no commits that are not already in the project.` };
+      // Uncommitted changes in the project block the merge only when they could mix with it: a file
+      // the branch also changes, or a merge that would not be clean (checked without touching the
+      // working tree — `merge --abort` cannot always restore uncommitted changes). Otherwise the
+      // merge goes ahead and the changes stay as they were. Until 2026-12-12 any change blocked it
+      // and the branch was kept (run 26: Lead's own edit kept agent/coder-1).
+      const dirty = dirtyFiles((await run(root, ['status', '--porcelain', '--untracked-files=no'])).stdout);
+      if (dirty.length) {
+        const touched = new Set((await run(root, ['diff', '--name-only', `HEAD...${w.label}`])).stdout.split('\n').filter(Boolean));
+        const overlap = dirty.filter(f => touched.has(f));
+        const clean = overlap.length ? null : await run(root, ['merge-tree', '--write-tree', 'HEAD', w.label]);
+        if (overlap.length || !clean.ok) {
+          const files = overlap.length ? overlap : dirty;
+          return { dirty: true, files, error: `The project at ${root} has changes not committed in ${files.slice(0, 5).join(', ')}: commit or stash them first, so a merge cannot mix with them.` };
+        }
+      }
       const branch = (await run(root, ['branch', '--show-current'])).stdout.trim() || '(detached HEAD)';
       const m = await run(root, ['merge', '--no-edit', w.label]);
       if (!m.ok) {

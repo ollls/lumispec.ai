@@ -8,7 +8,7 @@ import { tmpdir } from 'os';
 import { join, basename, dirname } from 'path';
 import { execFileSync } from 'child_process';
 import { PROVIDERS, resolveProvider, listWorkspaces, findWorkspace, workspaceChoices, closeWorkspace, registerWorkspacePlugin, registeredProviders, enabledProviderIds } from '../src/workspaces/index.js';
-import gitProvider, { workspacePlan } from '../src/workspaces/provider-git.js';
+import gitProvider, { workspacePlan, dirtyFiles } from '../src/workspaces/provider-git.js';
 import plugin from '../src/tools/plugin-workspaces.js';
 import { runAgentTool, prepareWorkspace } from '../src/tools/plugin-agents.js';
 import { validateAgent, renderAgentFile, parseAgentFile } from '../src/services/agents.js';
@@ -259,16 +259,76 @@ test('a conflict: the merge undone, the project as it was, the caller gets an er
   assert.deepEqual(branches(r), ['main']);
 });
 
-test('the project has uncommitted changes: nothing merged into them, the work kept on its branch and the caller told how to bring it in', async () => {
+test('the project has uncommitted changes in a file the agent changed too: nothing merged into them, the work kept on its branch and the caller told how to bring it in', async () => {
   const r = repo();
   writeFileSync(join(r, 'a.txt'), 'the user is editing this\n');
-  const out = await runAgentTool({ name: 'Coder', task: 't' }, { projectDir: r }, realDeps(async (def) => { writeFileSync(join(def.project, 'n.txt'), 'n\n'); }));
+  const out = await runAgentTool({ name: 'Coder', task: 't' }, { projectDir: r }, realDeps(async (def) => { writeFileSync(join(def.project, 'n.txt'), 'n\n'); writeFileSync(join(def.project, 'a.txt'), 'the agent changed it\n'); }));
   assert.match(out.error, /The project has changes not committed \(a\.txt\), so Coder's work was not brought in\. It is kept on branch agent\/coder-1/);
   assert.equal(readFileSync(join(r, 'a.txt'), 'utf-8'), 'the user is editing this\n', 'the user\'s edit untouched');
   assert.ok(!existsSync(join(r, 'n.txt')));
   assert.equal(worktrees(r), 1, 'the folder is removed');
   assert.ok(branches(r).includes('agent/coder-1'), 'the work is not lost');
   assert.match(git(r, 'show', 'agent/coder-1:n.txt'), /^n$/m);
+});
+
+test('the project has uncommitted changes in other files: the work is merged, the user\'s edits stay as they were, uncommitted', async () => {
+  const r = repo();
+  commitIn(r, 'b.txt', 'b\n', 'b');
+  writeFileSync(join(r, 'a.txt'), 'the user is editing this\n');
+  const out = await runAgentTool({ name: 'Coder', task: 't' }, { projectDir: r }, realDeps(async (def) => { writeFileSync(join(def.project, 'n.txt'), 'n\n'); writeFileSync(join(def.project, 'b.txt'), 'b by the agent\n'); }));
+  assert.ok(!out.error, out.error);
+  assert.deepEqual(out.project.changed.sort(), ['b.txt', 'n.txt']);
+  assert.equal(readFileSync(join(r, 'n.txt'), 'utf-8'), 'n\n');
+  assert.equal(readFileSync(join(r, 'b.txt'), 'utf-8'), 'b by the agent\n');
+  assert.equal(readFileSync(join(r, 'a.txt'), 'utf-8'), 'the user is editing this\n');
+  assert.equal(git(r, 'status', '--porcelain').trim(), 'M a.txt', 'still the user\'s, still uncommitted');
+  assert.equal(worktrees(r), 1);
+  assert.ok(!branches(r).includes('agent/coder-1'));
+});
+
+test('git provider: uncommitted changes elsewhere and a merge that would conflict: refused before anything is touched', async () => {
+  const r = repo();
+  const w = await gitProvider.prepare({ folder: r, agentId: 'coder' });
+  commitIn(w.path, 'a.txt', 'theirs\n');
+  commitIn(r, 'a.txt', 'ours\n');
+  writeFileSync(join(r, 'z.txt'), 'z\n'); git(r, 'add', 'z.txt'); git(r, 'commit', '-qm', 'z');
+  writeFileSync(join(r, 'z.txt'), 'z edited\n');
+  const [ws] = await gitProvider.list({ folder: r });
+  const m = await gitProvider.integrate({ folder: r, workspace: ws });
+  assert.equal(m.dirty, true);
+  assert.deepEqual(m.files, ['z.txt']);
+  assert.equal(readFileSync(join(r, 'z.txt'), 'utf-8'), 'z edited\n');
+  assert.equal(readFileSync(join(r, 'a.txt'), 'utf-8'), 'ours\n');
+});
+
+test('a branch kept for a dirty project and merged by hand later is deleted when the next workspace is made; one not merged stays', async () => {
+  const r = repo();
+  // kept: the agent and the user both changed a.txt
+  writeFileSync(join(r, 'a.txt'), 'user\n');
+  await runAgentTool({ name: 'Coder', task: 't' }, { projectDir: r }, realDeps(async (def) => { writeFileSync(join(def.project, 'a.txt'), 'agent\n'); }));
+  assert.ok(branches(r).includes('agent/coder-1'));
+  // the user puts their edit away and merges the kept branch by hand (run 26)
+  git(r, 'checkout', '--', 'a.txt');
+  git(r, 'merge', '-q', '--no-edit', 'agent/coder-1');
+  // the next run's workspace: the merged leftover is swept first, so it is coder-1 again — and this
+  // one is kept too (the user and the agent both changed a.txt again), never merged
+  writeFileSync(join(r, 'a.txt'), 'user again\n');
+  const kept = await runAgentTool({ name: 'Coder', task: 't' }, { projectDir: r }, realDeps(async (def) => { writeFileSync(join(def.project, 'a.txt'), 'agent again\n'); }));
+  assert.match(kept.error, /kept on branch agent\/coder-1/);
+  git(r, 'checkout', '--', 'a.txt');
+  const w = await gitProvider.prepare({ folder: r, agentId: 'coder' });
+  assert.equal(w.name, 'coder-2', 'unmerged work is never deleted, so its number stays taken');
+  assert.ok(branches(r).includes('agent/coder-1'));
+  // a branch of another kind under agent/ is left alone
+  git(r, 'branch', 'agent/notes');
+  await gitProvider.discard({ folder: r, workspace: w });
+  await gitProvider.prepare({ folder: r, agentId: 'coder' });
+  assert.ok(branches(r).includes('agent/notes'));
+});
+
+test('dirtyFiles: porcelain lines → file names, renames by their new name', () => {
+  assert.deepEqual(dirtyFiles(' M a.txt\nM  src/b.js\nR  old.js -> new.js\n'), ['a.txt', 'src/b.js', 'new.js']);
+  assert.deepEqual(dirtyFiles(''), []);
 });
 
 test('After runs on the project with the agent\'s work already in it', async () => {

@@ -141,8 +141,10 @@ function inTurn(key, fn) {
  *   project, remove the workspace.
  * - not ok (failed, stopped, out of rounds or context with no answer): remove it, apply nothing.
  * - a conflict: the merge is undone, the workspace removed, nothing applied.
- * - the project has uncommitted changes: nothing applied, the workspace removed, its branch kept so
- *   the work is not lost (the caller is told how to bring it in).
+ * - the project has uncommitted changes the merge could mix with (a file the workspace changed too,
+ *   or a merge that would not be clean): nothing applied, the workspace removed, its branch kept so
+ *   the work is not lost (the caller is told how to bring it in). Changes elsewhere do not block it.
+ *   A kept branch merged later is deleted when the next workspace of that project is made.
  * Reported in project terms: files, commits, never the workspace's name.
  * → { applied, files?, commits?, into?, nothing?, discarded?, error?, conflicts?, keptBranch? }
  */

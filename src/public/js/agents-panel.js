@@ -13,7 +13,7 @@
   // ── Pure helpers ────────────────────────────────────
   const FIELDS = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'enabled', 'team', 'offeredTo', 'project', 'testCommand', 'workspace', 'before', 'beforeReplaces', 'after', 'afterReplaces', 'tellBeforeAfter', 'prompt'];
   // Tools that can do anything the user's account can: marked in the picker.
-  const OPEN_ACCESS = { run_python: 'runs any Python code', source_run: 'runs any shell command', source_write: 'writes files', source_edit: 'edits files', source_delete: 'deletes files', source_git: 'runs git' };
+  const OPEN_ACCESS = { run_python: 'runs any Python code', source_run: 'runs any shell command', agent_source_run: 'runs any shell command in its folder', source_write: 'writes files', source_edit: 'edits files', source_delete: 'deletes files', source_git: 'runs git' };
 
   // The fixed form: three parts stored as `## <title>` sections of the prompt, in this order.
   const SECTIONS = [['role', 'Role'], ['how', 'How to work'], ['ret', 'What to return']];

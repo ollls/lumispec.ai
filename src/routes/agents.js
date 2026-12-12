@@ -24,7 +24,7 @@ import { Router } from 'express';
 import {
   AGENTS_ROOT, NEW_AGENT_DEFAULTS, LIMITS, modelOptions,
   listAgents, getAgent, createAgent, updateAgent, deleteAgent, validateAgent, runnableAgent, ensureAppAgent,
-  ensureBuiltinAgents, changesFromBuiltin, resetBuiltinAgent, duplicateAgent,
+  ensureBuiltinAgents, changesFromBuiltin, resetBuiltinAgent, duplicateAgent, AGENT_TOOL_FOR,
 } from '../services/agents.js';
 import { BUILTINS } from '../services/builtinAgents.js';
 import { DESIGNER_DEFAULTS, MAX_DESCRIPTION_INPUT, designerTask, parseDesignerAnswer, draftFromAnswer } from '../services/agentDesigner.js';
@@ -115,7 +115,7 @@ export function createAgentRouter(opts = {}) {
     await refresh();   // the model's chat template → canThink(), current even before the first chat turn
     res.json({
       models: models(),
-      tools: tools().filter(t => t.name !== 'agent'),
+      tools: tools().filter(t => t.name !== 'agent' && !AGENT_TOOL_FOR[t.name]),   // source_run is the chat's: agents get agent_source_run
       defaults: NEW_AGENT_DEFAULTS,
       limits: LIMITS,
       workspaces: await workspaceOptions(),
@@ -166,7 +166,7 @@ export function createAgentRouter(opts = {}) {
     const modelWarn = (designer.warnings || []).find(w => w.field === 'model');
     if (modelWarn) return res.status(409).json({ error: `Agent designer cannot run: ${modelWarn.message} Pick another model for it under App agents.` });
 
-    const catalog = tools().filter(t => t.name !== 'agent');
+    const catalog = tools().filter(t => t.name !== 'agent' && !AGENT_TOOL_FOR[t.name]);
     const names = listAgents(env(), root).map(a => a.name);
     const def = runnableAgent(designer);
     const model = client(def.target);

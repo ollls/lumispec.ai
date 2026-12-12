@@ -22,7 +22,7 @@ import { LIMITS, NEW_AGENT_DEFAULTS, MAX_TOOLS, parseToolList } from './agents.j
 import { AGENT_TOOL } from './agentLoop.js';
 
 /** Tools that can do anything the user's account can. Same list as OPEN_ACCESS in agents-panel.js (tested). */
-export const OPEN_ACCESS_TOOLS = Object.freeze(['run_python', 'source_run', 'source_write', 'source_edit', 'source_delete', 'source_git']);
+export const OPEN_ACCESS_TOOLS = Object.freeze(['run_python', 'source_run', 'agent_source_run', 'source_write', 'source_edit', 'source_delete', 'source_git']);
 
 export const MAX_DESCRIPTION_INPUT = 2000;
 

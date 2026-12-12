@@ -244,7 +244,32 @@ function simpleDiff(oldContent, newContent, filePath) {
   return out.join('\n');
 }
 
-export default {
+/**
+ * The test command for one file: the suite's command with the file added — after "--" for an
+ * npm / pnpm / yarn script, so the script's own runner gets it (`npm test -- test/x.test.js` →
+ * `node --test test/x.test.js`). make, cargo and go take no file there, so a path is refused for
+ * them. The file must be inside the folder. → { command } or { error }. Why (2026-12-12): Coders
+ * lost source_run, which they used to run their own test file while fixing instead of the whole
+ * suite (~8K chars of output a run).
+ */
+export async function testFileCommand(suite, file, root) {
+  if (/^\s*(make|cargo|go)\b/.test(suite)) return { error: `This project's test command (${suite}) cannot run one file: call source_test without "path".` };
+  const full = resolve(root, file);
+  if (full !== root && !full.startsWith(root + '/')) return { error: `"${file}" is outside the project folder.` };
+  const st = await stat(full).catch(() => null);
+  if (!st?.isFile()) return { error: `No test file "${file}" in the project folder.` };
+  const rel = full.slice(root.length + 1);
+  const quoted = `'${rel.replace(/'/g, `'\\''`)}'`;
+  if (/^\s*(npm|pnpm|yarn)\s+(run\s+)?test\s*$/.test(suite)) {
+    // A test script that names its own files (node --test "test/**/*.test.js") would run them all
+    // plus this one: run node's runner on the file alone.
+    const pkg = JSON.parse(await readFile(join(root, 'package.json'), 'utf-8').catch(() => '{}'));
+    if (/^\s*node\s+--test\b/.test(pkg?.scripts?.test || '')) return { command: `node --test ${quoted}` };
+  }
+  return { command: /^\s*(npm|pnpm|yarn)\b/.test(suite) ? `${suite} -- ${quoted}` : `${suite} ${quoted}` };
+}
+
+const plugin = {
   group: 'source',
   label: 'Source Code',
   description: 'Read, write, edit, and manage source code files. Git operations, project switching, and test runner.',
@@ -934,16 +959,25 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
     source_test: {
       description: 'Run the project\'s test/check command to verify code changes work. No parameters needed — the command is worked out from the project (npm test, pytest or unittest, cargo test, go test, make test) unless one is configured.\n\n'
         + 'Call this after making code changes with source_edit or source_write to catch errors early. '
-        + 'If tests fail, review the output, fix the issue with source_edit, and run source_test again.',
-      parameters: {},
-      execute: async (_args, context) => {
+        + 'If tests fail, review the output, fix the issue with source_edit, and run source_test again.\n\n'
+        + 'Optional "path": one test file to run instead of the whole suite (e.g. "test/x.test.js").',
+      parameters: {
+        path: 'string (optional: one test file to run instead of the whole suite)',
+      },
+      execute: async ({ path: testFile } = {}, context) => {
         if (!projectRoot(context)) return { error: 'SOURCE_DIR not configured in .env' };
-        const command = testCommandOf(context);
+        const suite = testCommandOf(context);
         // Not an error: the call worked, there is just nothing to run. The run record notes it
         // (agentRuns: noTestCommand) so the turn's summary can tell the user where to set one.
-        if (!command) return { noTestCommand: true, folder: projectRoot(context), note: noTestCommandMessage(projectRoot(context)) };
+        if (!suite) return { noTestCommand: true, folder: projectRoot(context), note: noTestCommandMessage(projectRoot(context)) };
 
         const sourceRoot = resolve(projectRoot(context));
+        let command = suite;
+        if (testFile?.trim()) {
+          const one = await testFileCommand(suite, testFile.trim(), sourceRoot);
+          if (one.error) return { error: one.error };
+          command = one.command;
+        }
         const { exitCode, stdout, stderr, timedOut } = await runShell(command, {
           cwd: sourceRoot, env: toolEnv(getPythonEnv(config.python.venvPath)), timeoutMs: config.toolTimeoutSec * 1000,
         });
@@ -956,5 +990,25 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         };
       },
     },
+    // The run tool for agents (an agent never gets source_run: services/agents.js turns that into
+    // this one). Same runner, approvals and guards as source_run, which runs them for any call with
+    // context.agent — this front door adds only that it exists for agents alone: never in the
+    // chat's tool list (agentOnly, tools/index.js) and refused from the chat.
+    agent_source_run: {
+      agentOnly: true,
+      description: 'Run a shell command in your own folder (e.g. "npm install", "npm run build", "node bin/tool.js --help"). '
+        + 'It runs where your work is; a "cd" may go to a subfolder or to a temporary folder under /tmp, never to another project. '
+        + 'git here follows your git rules: no branches, no worktrees, no -C. Run tests with source_test, not with this.\n\n'
+        + 'Requires user approval unless autorun is enabled.',
+      parameters: {
+        command: 'string (shell command to run in your folder)',
+      },
+      execute: async (args, context) => {
+        if (!context?.agent) return { error: 'agent_source_run is for agents only; in the chat use source_run.' };
+        return plugin.tools.source_run.execute(args, context);
+      },
+    },
   },
 };
+
+export default plugin;
