@@ -55,17 +55,24 @@ export function publicRun(run) {
 }
 
 function publish(run, event) {
-  bus.emit('event', { runId: run.id, conversationId: run.conversationId, agent: run.agent, parentRunId: run.parentRunId ?? null, stage: run.stage ?? null, event });
+  bus.emit('event', { runId: run.id, conversationId: run.conversationId, agent: run.agent, parentRunId: run.parentRunId ?? null, stage: run.stage ?? null, stageOf: run.stageOf ?? null, event });
 }
 
 /** Start a run. `model`: the client that will answer ({ kind, backendLabel, model }). */
-export function startRun({ conversationId = null, agent, model = null, task = '', parentRunId = null, workspace = null, stage = null }, now = Date.now()) {
+/** A run id, for a run whose Before must point at it before it starts. */
+export function newRunId(now = Date.now()) {
+  return `run-${now.toString(36)}-${randomBytes(3).toString('hex')}`;
+}
+
+/** Start a run. `id`: one reserved with newRunId(), else a new one. */
+export function startRun({ id = null, conversationId = null, agent, model = null, task = '', parentRunId = null, workspace = null, stage = null, stageOf = null }, now = Date.now()) {
   const run = {
-    id: `run-${now.toString(36)}-${randomBytes(3).toString('hex')}`,
+    id: id || newRunId(now),
     conversationId,
     agent,
     parentRunId,          // a team member's run: the run of the coordinator that called it; a Before / After: the main agent's run
     stage,                // 'before' | 'after' when it ran as another agent's Before or After, else null
+    stageOf,              // that agent's name (a Before starts before that agent's own run exists)
     workspace,            // { provider, name, path, label } when the run had a workspace of its own
     model: model ? { kind: model.kind ?? null, label: model.backendLabel ?? model.kind ?? null, name: model.model ?? null } : null,
     task: clip(String(task), TASK_CHARS),

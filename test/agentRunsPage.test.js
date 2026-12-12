@@ -70,12 +70,12 @@ test('a team member\'s run is headed with its coordinator: "Agent Lead › Coder
   assert.match(lines(map.get('run-lead'), 5000)[0].text, /^⏳ Agent Lead ·/);
 });
 
-test('a Before or After run is headed "Lead → Tester (after)", and a workspace made later shows', () => {
+test('a Before or After run is headed "Lead → Tester (after)", a Before even before its agent\'s run exists', () => {
   const { reduce, lines } = load();
   const map = new Map();
+  const b = reduce(map, { runId: 'run-p', conversationId: 'c1', agent: 'Planner', parentRunId: 'run-lead', stage: 'before', stageOf: 'Lead', event: { type: 'start', t: 0 } }, 500);
+  assert.match(lines(b, 1500)[0].text, /^⏳ Agent Lead → Planner \(before\) ·/);
   reduce(map, { runId: 'run-lead', conversationId: 'c1', agent: 'Lead', event: { type: 'start', t: 0 } }, 1000);
-  reduce(map, { runId: 'run-lead', conversationId: 'c1', agent: 'Lead', event: { type: 'workspace', workspace: { name: 'lead-1' } } }, 1500);
-  const v = reduce(map, { runId: 'run-t', conversationId: 'c1', agent: 'Tester', parentRunId: 'run-lead', stage: 'after', event: { type: 'start', t: 0, model: { label: 'Claude' } } }, 2000);
+  const v = reduce(map, { runId: 'run-t', conversationId: 'c1', agent: 'Tester', parentRunId: 'run-lead', stage: 'after', stageOf: 'Lead', event: { type: 'start', t: 0, model: { label: 'Claude' } } }, 2000);
   assert.equal(lines(v, 5000)[0].text, '⏳ Agent Lead → Tester (after) · Claude · round 1 · 3s');
-  assert.match(lines(map.get('run-lead'), 5000)[0].text, /workspace lead-1/);
 });

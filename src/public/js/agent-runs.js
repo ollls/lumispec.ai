@@ -37,7 +37,7 @@
     if (!v) {
       const parent = msg.parentRunId ? map.get(msg.parentRunId) : null;
       v = { runId: msg.runId, conversationId: msg.conversationId, agent: msg.agent, model: null, status: 'running',
-        parentRunId: msg.parentRunId || null, parentAgent: parent?.agent || null, stage: msg.stage || null,
+        parentRunId: msg.parentRunId || null, parentAgent: parent?.agent || null, stage: msg.stage || null, stageOf: msg.stageOf || null,
         startedAt: now - (e.t || 0), rounds: 0, phase: null, steps: [], note: null, end: null };
       map.set(msg.runId, v);
     }
@@ -53,7 +53,6 @@
         break;
       }
       case 'status': v.note = e.text; break;
-      case 'workspace': v.workspace = e.workspace || null; break;   // made after its Before ran
       case 'end': v.status = e.status; v.end = e; v.phase = null; v.durationMs = e.t; break;
       default: break;
     }
@@ -65,7 +64,8 @@
     const out = [];
     const model = (v.model?.label ? ` · ${v.model.label}` : '') + (v.workspace?.name ? ` · workspace ${v.workspace.name}` : '');
     // A team member: "Lead › Coder"; a Before or After: "Lead → Tester (after)".
-    const who = v.stage ? `${v.parentAgent ? `${v.parentAgent} → ` : ''}${v.agent} (${v.stage})` : v.parentAgent ? `${v.parentAgent} › ${v.agent}` : v.agent;
+    const parentName = v.parentAgent || v.stageOf;   // a Before runs before its agent's own run exists
+    const who = v.stage ? `${parentName ? `${parentName} → ` : ''}${v.agent} (${v.stage})` : v.parentAgent ? `${v.parentAgent} › ${v.agent}` : v.agent;
     if (v.status === 'running') {
       const round = v.phase ? v.phase.round + 1 : v.rounds;
       out.push({ tone: 'head', text: `⏳ Agent ${who}${model} · round ${Math.max(1, round)} · ${fmt(now - v.startedAt)}` });
@@ -147,7 +147,7 @@
   function handle(msg) {
     if (msg.type === 'snapshot') {
       for (const r of [...(msg.runs || [])].reverse()) {   // oldest first: a coordinator before its members
-        for (const event of r.events || []) reduce(runs, { runId: r.id, conversationId: r.conversationId, agent: r.agent, parentRunId: r.parentRunId, stage: r.stage, event }, Date.now() - (r.elapsedMs - (event.t || 0)));
+        for (const event of r.events || []) reduce(runs, { runId: r.id, conversationId: r.conversationId, agent: r.agent, parentRunId: r.parentRunId, stage: r.stage, stageOf: r.stageOf, event }, Date.now() - (r.elapsedMs - (event.t || 0)));
         const v = runs.get(r.id);
         if (v) draw(v);
       }

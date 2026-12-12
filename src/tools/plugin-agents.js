@@ -27,7 +27,7 @@ import {
   listAgents, findAgent, runnableAgent, ensureBuiltinAgents, unavailableReason, cannotRunReason, inTeam, modelOptions, MAIN_MODEL,
 } from '../services/agents.js';
 import { runAgent, MAX_TEAM_CALLS } from '../services/agentLoop.js';
-import { startRun, recordEvent, finishRun } from '../services/agentRuns.js';
+import { startRun, recordEvent, finishRun, newRunId } from '../services/agentRuns.js';
 import { clientFor } from '../services/models/index.js';
 import { toolCatalog, watchTurnCancel } from './index.js';
 import config from '../config.js';
@@ -237,7 +237,7 @@ function toolDeps(deps) {
     list: () => listAgents(env()),
     run: runAgent,
     watch: watchTurnCancel,
-    track: { startRun, recordEvent, finishRun },
+    track: { startRun, recordEvent, finishRun, newRunId },
     // main = the chat's model this turn — for a team member too, not its coordinator's model.
     resolveModel: (def, ctx) => (def.target ? clientFor(def.target) : ctx.chatModel || ctx.model || clientFor()),
     models: () => env().models,
@@ -274,25 +274,27 @@ async function runStaged(agent, task, context, d, opts) {
   const A = depth < MAX_STAGE_DEPTH ? stageAgent('after') : null;
   const tag = `Agent "${label}"`;
 
-  // The agent's run record is made first, so Before's run sits under it.
+  // The agent's run id is reserved first, so Before's run points at it; its record starts only
+  // when the agent does, with the task it really got.
   const def = runnableAgent(agent);
-  const record = B ? d.track.startRun({ conversationId: context.conversationId ?? null, agent: agent.name, model: d.resolveModel(def, context), task, parentRunId: opts.parentRunId, stage: opts.stage ?? null }) : null;
+  const runId = B ? (d.track.newRunId?.() ?? null) : null;
   const stageCtx = (folder, testCommand) => ({ ...context, projectDir: folder || context.projectDir, testCommand: testCommand || context.testCommand, stageDepth: depth + 1 });
   const parts = [];
 
   let xTask = task;
   if (B) {
-    const rB = await runStagePart(B, task, stageCtx(def.project || context.projectDir, def.testCommand), d, { stage: 'before', parentRunId: record?.id ?? null, path, label });
+    const rB = await runStagePart(B, task, stageCtx(def.project || context.projectDir, def.testCommand), d, { stage: 'before', stageOf: agent.name, parentRunId: runId, path, label });
     parts.push(rB._markdown);
     const failure = rB.error ? `${B.name} did not finish: ${rB.error.replace(/^Agent "[^"]*": /, '')}` : !String(rB.answer || '').trim() ? `${B.name} did not finish: it returned nothing.` : null;
     if (failure) {
+      const record = d.track.startRun({ id: runId, conversationId: context.conversationId ?? null, agent: agent.name, model: d.resolveModel(def, context), task, parentRunId: opts.parentRunId ?? null, stage: opts.stage ?? null, stageOf: opts.stageOf ?? null });
       await d.track.finishRun(record, { text: '', toolUses: [], rounds: 0, ended: 'error', error: `Did not run: ${failure}` });
       return { error: `${tag}: ${failure} ${agent.name} did not run.`, agent: agent.name, runId: record?.id ?? null, before: { agent: B.name, runId: rB.runId ?? null }, _markdown: parts.join('\n\n') };
     }
     xTask = agent.beforeReplaces ? rB.answer : `${task}\n\nFrom ${B.name}:\n${rB.answer}`;
   }
 
-  const x = await runSingle(agent, xTask, context, d, { ...opts, def, record });
+  const x = await runSingle(agent, xTask, context, d, { ...opts, def, runId });
   if (x.refused) return x;
   const result = x.result;
   if (B) result._markdown = [...parts, result._markdown].join('\n\n');
@@ -300,7 +302,7 @@ async function runStaged(agent, task, context, d, opts) {
 
   // After: where the agent worked (its workspace, if it had one), unless it has a folder of its own.
   const aTask = agent.afterReplaces ? `${xTask}\n\n${agent.name}'s answer:\n${result.answer}` : xTask;
-  const rA = await runStagePart(A, aTask, stageCtx(x.folder, x.testCommand), d, { stage: 'after', parentRunId: result.runId, path, label, emptyAnswerOk: !agent.afterReplaces });
+  const rA = await runStagePart(A, aTask, stageCtx(x.folder, x.testCommand), d, { stage: 'after', stageOf: agent.name, parentRunId: result.runId, path, label, emptyAnswerOk: !agent.afterReplaces });
   result._markdown = `${result._markdown}\n\n${rA._markdown}`;
   const aFailed = rA.error ? `${A.name} did not finish: ${rA.error.replace(/^Agent "[^"]*": /, '')}` : null;
   if (agent.afterReplaces) {
@@ -318,19 +320,19 @@ async function runStaged(agent, task, context, d, opts) {
 }
 
 /** A Before or After run: an ordinary call of that agent (with its own Before and After), checked first. */
-async function runStagePart(S, task, context, d, { stage, parentRunId, path, label, emptyAnswerOk = false }) {
+async function runStagePart(S, task, context, d, { stage, stageOf, parentRunId, path, label, emptyAnswerOk = false }) {
   const sLabel = `${label} → ${S.name}`;
   const why = cannotRunReason(S);
   if (why) return { error: `Agent "${sLabel}" cannot run now: ${why}`, _markdown: `**Agent "${sLabel}"** · ${stage} · cannot run now: ${why}` };
-  return runStaged(S, task, context, d, { stage, parentRunId, path: [...path, S.name], label: sLabel, again: '', emptyAnswerOk });
+  return runStaged(S, task, context, d, { stage, stageOf, parentRunId, path: [...path, S.name], label: sLabel, again: '', emptyAnswerOk });
 }
 
 /**
- * One run of one agent: its workspace, its run record, the loop, the result. `opts.record` = a run
- * record made earlier (the agent has a Before). → { result, folder, testCommand } or { refused, error }.
+ * One run of one agent: its workspace, its run record, the loop, the result. `opts.runId` = an id
+ * reserved earlier (its Before points at it). → { result, folder, testCommand } or { refused, error }.
  */
 async function runSingle(agent, task, context, d, opts) {
-  const { path, label, again = '', stage = null, emptyAnswerOk = false } = opts;
+  const { path, label, again = '', stage = null, stageOf = null, emptyAnswerOk = false } = opts;
   const team = context.team || null;
   const def = opts.def || runnableAgent(agent);
   // A coordinator's run: its team resolved now (only members that can run), and the budget.
@@ -356,10 +358,7 @@ async function runSingle(agent, task, context, d, opts) {
   if (again || (agent.workspace && agent.workspace !== WORKSPACE_OFF)) {
     const from = def.project || context.projectDir || config.sourceDir || '';
     const got = again ? await d.workspaces.resume(agent, from, again) : await d.workspaces.prepare(agent, from);
-    if (got.error) {
-      if (opts.record) await d.track.finishRun(opts.record, { text: '', toolUses: [], rounds: 0, ended: 'error', error: got.error });
-      return { refused: true, error: got.error };
-    }
+    if (got.error) return { refused: true, error: got.error };
     if (got.workspace) {
       workspace = got.workspace;
       if (!def.project) def.testCommand = def.testCommand || context.testCommand || '';
@@ -372,12 +371,7 @@ async function runSingle(agent, task, context, d, opts) {
   }
   const model = d.resolveModel(def, context);   // main = the model answering this turn
   const ws = workspace ? { provider: workspace.provider, name: workspace.name, path: workspace.path, label: workspace.label } : null;
-  let record = opts.record;
-  if (record) {
-    if (ws) { record.workspace = ws; d.track.recordEvent(record, { type: 'workspace', workspace: ws }); }
-  } else {
-    record = d.track.startRun({ conversationId: context.conversationId ?? null, agent: agent.name, model, task, parentRunId: opts.parentRunId ?? null, workspace: ws, stage });
-  }
+  const record = d.track.startRun({ id: opts.runId ?? null, conversationId: context.conversationId ?? null, agent: agent.name, model, task, parentRunId: opts.parentRunId ?? null, workspace: ws, stage, stageOf });
   const turn = d.watch(context.conversationId);
   let out;
   try {

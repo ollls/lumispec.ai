@@ -234,7 +234,8 @@ function stageDeps(agents, answers = {}) {
     },
     watch: () => ({ signal: new AbortController().signal, done() {} }),
     track: {
-      startRun: (r) => { const rec = { id: `run-${++n}`, ...r }; started.push(rec); return rec; },
+      newRunId: () => `run-${++n}`,
+      startRun: (r) => { const rec = { ...r, id: r.id || `run-${++n}` }; started.push(rec); return rec; },
       recordEvent() {},
       async finishRun(rec, out) { finished.push({ id: rec?.id, out }); },
     },
@@ -255,10 +256,12 @@ test('Before, then the agent on the request followed by Before\'s answer, then A
   assert.equal(r.answer, 'built', 'the agent\'s answer first, untouched');
   assert.deepEqual({ agent: r.after.agent, answer: r.after.answer }, { agent: 'Tester', answer: 'R1 passes' });
   assert.equal(r.before, undefined, 'Before\'s answer is not in the result');
-  // records: Lead first (made before Planner), Planner and Tester under it with their stage
-  const lead = started.find(s => s.agent === 'Lead');
-  assert.equal(started[0], lead);
-  assert.deepEqual(started.filter(s => s.stage).map(s => [s.agent, s.stage, s.parentRunId]), [['Planner', 'before', lead.id], ['Tester', 'after', lead.id]]);
+  // records in the order they ran: Planner (pointing at Lead's reserved id), Lead with the task it
+  // really got, Tester under Lead
+  assert.deepEqual(started.map(s => s.agent), ['Planner', 'Lead', 'Tester']);
+  const lead = started[1];
+  assert.equal(lead.task, calls[1].task, 'the record holds the task with Planner\'s answer');
+  assert.deepEqual(started.filter(s => s.stage).map(s => [s.agent, s.stage, s.stageOf, s.parentRunId]), [['Planner', 'before', 'Lead', lead.id], ['Tester', 'after', 'Lead', lead.id]]);
   assert.match(r._markdown, /Agent "Lead → Planner"\*\* · before[\s\S]*Agent "Lead"[\s\S]*Agent "Lead → Tester"\*\* · after/);
   assert.equal(r.runId, lead.id);
 });
