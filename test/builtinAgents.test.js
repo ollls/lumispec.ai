@@ -90,13 +90,13 @@ test('REST: listing writes them, they carry builtinChanges, options carry the de
 
     await fetch(`${url}/coder`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ maxRounds: 3 }) });
     assert.deepEqual((await (await fetch(`${url}/coder`)).json()).builtinChanges, ['maxRounds']);
-    await fetch(`${url}/coder`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ project: root, testCommand: 'npm test', enabled: false }) });
+    await fetch(`${url}/coder`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ testCommand: 'npm test', enabled: false }) });
     const del = await (await fetch(`${url}/coder`, { method: 'DELETE' })).json();
     assert.equal(del.reset, true);
     assert.equal(del.agent.id, 'coder');
     assert.deepEqual(del.agent.builtinChanges, []);
     const kept = await (await fetch(`${url}/coder`)).json();
-    assert.deepEqual([kept.project, kept.testCommand, kept.enabled], [root, 'npm test', false], 'a reset keeps the user\'s own settings');
+    assert.deepEqual([kept.testCommand, kept.enabled], ['npm test', false], 'a reset keeps the user\'s own settings');
     assert.ok(existsSync(join(root, 'coder.md')), 'never deleted');
     assert.equal(parseAgentFile(readFileSync(join(root, 'coder.md'), 'utf-8'), 'coder').maxRounds, String(BUILTINS.coder.defaults.maxRounds));
     assert.deepEqual((await (await fetch(`${url}/lead`)).json()).team, ['coder'], 'Lead still leads it');
@@ -111,14 +111,14 @@ test('Duplicate: every setting and the prompt, "<name> copy", off, never a built
   const { duplicateAgent } = await import('../src/services/agents.js');
   const root = temp();
   ensureBuiltinAgents(ENV, root);
-  updateAgent('lead', { project: root }, ENV, root);
+  updateAgent('lead', { testCommand: 'make test' }, ENV, root);
   const out = duplicateAgent('lead', ENV, root);
   const copy = out.agent;
   assert.equal(copy.name, 'Lead copy');
   assert.equal(copy.enabled, false, 'off until it has a line of its own');
   assert.equal(copy.builtin, undefined, 'the copy is the user\'s own');
   assert.deepEqual(copy.team, ['coder']);
-  assert.equal(copy.project, root);
+  assert.equal(copy.testCommand, 'make test');
   assert.equal(copy.prompt, STARTERS_LEAD_PROMPT());
   assert.equal(duplicateAgent('lead', ENV, root).agent.name, 'Lead copy 2');
   assert.equal(duplicateAgent('ghost', ENV, root).status, 404);

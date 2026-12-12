@@ -1,0 +1,65 @@
+// 2026-12-12: agents work in the chat's project folder whatever its language — the test command is
+// worked out from the folder, the chat is told the folder, Tester names test files the project's way.
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import { detectTestCommand, looksLikePythonTests, noTestCommandMessage } from '../src/services/testCommand.js';
+import { folderLine, agentsSection, inGitRepo } from '../src/tools/plugin-agents.js';
+import { BUILTINS } from '../src/services/builtinAgents.js';
+
+const dirs = [];
+const temp = (files = {}) => {
+  const d = mkdtempSync(join(tmpdir(), 'folders-'));
+  dirs.push(d);
+  for (const [f, text] of Object.entries(files)) { mkdirSync(join(d, f, '..'), { recursive: true }); writeFileSync(join(d, f), text); }
+  return d;
+};
+after(() => dirs.forEach(d => rmSync(d, { recursive: true, force: true })));
+
+test('the test command comes from the folder: npm, pytest or unittest, cargo, go, make — or none', () => {
+  const yes = { hasPytest: () => true }, no = { hasPytest: () => false };
+  assert.equal(detectTestCommand(temp({ 'package.json': '{"scripts":{"test":"node --test"}}' })), 'npm test');
+  assert.equal(detectTestCommand(temp({ 'package.json': '{"scripts":{"test":"echo \\"Error: no test specified\\" && exit 1"}}' })), null, 'npm init\'s placeholder is no test command');
+  const py = temp({ 'mandelbrot.py': 'x = 1\n', 'test_mandelbrot.py': 'import unittest\n' });
+  assert.equal(detectTestCommand(py, yes), 'python3 -m pytest -q');
+  assert.equal(detectTestCommand(py, no), 'python3 -m unittest discover -v');
+  assert.equal(detectTestCommand(temp({ 'tests/test_x.py': '' }), no), 'python3 -m unittest discover -s tests -v');
+  assert.equal(looksLikePythonTests(temp({ 'pyproject.toml': '[tool.pytest.ini_options]\n' })), true);
+  assert.equal(detectTestCommand(temp({ 'Cargo.toml': '' })), 'cargo test');
+  assert.equal(detectTestCommand(temp({ 'go.mod': 'module x' })), 'go test ./...');
+  assert.equal(detectTestCommand(temp({ Makefile: 'build:\n\tcc x.c\ntest: build\n\t./x\n' })), 'make test');
+  const empty = temp();
+  assert.equal(detectTestCommand(empty), null);
+  assert.match(noTestCommandMessage(empty), /No test command for .*source_run.*python3 -m unittest/);
+  assert.equal(detectTestCommand('/no/such/folder'), null);
+});
+
+test('source_test: the agent\'s own command first, else the folder\'s', async () => {
+  const { testCommandOf } = await import('../src/tools/plugin-source.js');
+  const py = temp({ 'test_a.py': '' });
+  assert.equal(testCommandOf({ projectDir: py, testCommand: 'make check' }), 'make check');
+  assert.match(testCommandOf({ projectDir: py }), /^python3 -m (pytest|unittest)/);
+  assert.equal(testCommandOf({ projectDir: temp({ 'package.json': '{"scripts":{"test":"node --test"}}' }) }), 'npm test');
+});
+
+test('the chat is told its folder, and when it is no git repository', () => {
+  const repo = temp({ '.git/HEAD': 'ref: refs/heads/main\n', 'src/a.js': '' });
+  assert.equal(inGitRepo(join(repo, 'src')), true, 'a folder inside a repository counts');
+  assert.equal(inGitRepo(temp()), false);
+  assert.match(folderLine('/home/me/ttt', false), /^- Every agent works in your project folder, \/home\/me\/ttt\. It is not a git repository yet: agents work in it directly, one at a time.*Never write a folder path, a "cd" or a "working directory" into a task/);
+  assert.doesNotMatch(folderLine('/home/me/mdcheck', true), /not a git repository/);
+  assert.equal(folderLine('', true), '');
+  const coder = { id: 'coder-solo', name: 'Coder Solo', description: 'Builds things.', enabled: true, tools: ['source_write'], model: 'main', errors: [], warnings: [], workspace: 'off', project: '/home/me/mdcheck' };
+  const block = agentsSection([coder], [], { folder: '/home/me/ttt', isRepo: true });
+  assert.match(block, /Every agent works in your project folder, \/home\/me\/ttt\./);
+  assert.doesNotMatch(block, /mdcheck/, 'no agent line names a folder of its own');
+});
+
+test('Tester names its test file the project\'s way, not always .test.js', () => {
+  const p = BUILTINS.tester.defaults.prompt;
+  assert.match(p, /named the way this project names its tests/);
+  assert.match(p, /test_<feature>_acceptance\.py for Python/);
+  assert.doesNotMatch(p, /in a new file: test\/acceptance-<feature>\.test\.js \(/);
+});

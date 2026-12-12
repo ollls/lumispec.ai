@@ -428,8 +428,7 @@
         ];
       }
       case 'testCommand': return [
-        R('agent', !!String(f.testCommand || '').trim() && !!String(f.project || '').trim(), 'Named in the "Your project folder" section.'),
-        R('run', true, 'What source_test runs for this agent. Blank = the app\'s SOURCE_TEST.'),
+        R('run', true, 'What source_test runs for this agent, in any project. Blank = worked out from the project folder: npm test, pytest or unittest, cargo test, go test, make test.'),
       ];
       case 'workspace': {
         const on = (f.workspace || 'off') !== 'off';
@@ -902,7 +901,7 @@
         ? `You changed: ${chips} — click one to put it back, then Save. <b>Reset to default</b> (below) puts all of them back at once.`
         : 'As shipped.'}
       <button class="ap-btn" data-act="showDefault">${st.showDefault ? 'Hide the shipped version' : 'Show the shipped version'}</button></div>
-      <div class="ap-hint" style="margin-top:4px">Your project folder, test command and On switch are yours: neither counts as a change nor is touched by a reset.</div>${def}</div>`;
+      <div class="ap-hint" style="margin-top:4px">Your test command and On switch are yours: neither counts as a change nor is touched by a reset.</div>${def}</div>`;
   }
 
   /** The selected built-in's shipped team, Before and After, as ids in this install. */
@@ -918,19 +917,16 @@
       + ws.map(w => opt(w.id, `gets a workspace of its own — ${w.label}${w.enabled ? '' : ` (switched off: Plugins → ${w.plugin || 'Workspaces'})`}`)).join('');
   }
 
-  /** Project folder (its own copy of the code) and test command, with the worktree helper. */
+  /** Test command (an override) and Each run. An agent has no folder of its own: it works in the
+   *  chat's project folder (the Project button), or in a copy of it for each run. */
   function projectBox(f) {
-    const saved = st.selected && st.selected !== 'new';
     return `<div class="ap-row">
-        <div><label class="ap-l">Project folder ${dests('project')}</label>
-          <input type="text" data-field="project" value="${esc(f.project)}" placeholder="blank = the app's project folder">${fieldNotes('project')}</div>
         <div><label class="ap-l">Test command ${dests('testCommand')}</label>
-          <input type="text" data-field="testCommand" value="${esc(f.testCommand)}" placeholder="blank = SOURCE_TEST, e.g. npm test">${fieldNotes('testCommand')}</div>
+          <input type="text" data-field="testCommand" value="${esc(f.testCommand)}" placeholder="blank = worked out from the project (npm test, pytest…)">${fieldNotes('testCommand')}</div>
+        <div><label class="ap-l">Each run ${dests('workspace')}</label>
+          <select data-field="workspace">${workspaceOptions(f.workspace)}</select>${fieldNotes('workspace')}</div>
       </div>
-      <div><label class="ap-l">Each run ${dests('workspace')}</label>
-        <select data-field="workspace">${workspaceOptions(f.workspace)}</select>${fieldNotes('workspace')}</div>
-      <div class="ap-hint">Its source tools and run_python work in this folder only, so agents that change files can work side by side.
-        ${saved ? `<button class="ap-btn" data-act="worktree" ${st.worktreeBusy ? 'disabled' : ''} title="git worktree add: the project's own folder and branch for this agent, next to the project">${st.worktreeBusy ? 'Making it…' : 'Make a git worktree for it'}</button>` : 'Save the agent first to make a git worktree for it.'}</div>`;
+      <div class="ap-hint">It works in your project folder — the one the chat's Project button sets — or, with a workspace, in a copy of it made for each run.</div>`;
   }
 
   /** Team (makes it a coordinator) and Offered to (keep it for coordinators only). */
@@ -1145,21 +1141,6 @@
     }
     if (act === 'plugin-on') return pluginOn();
     if (act === 'draft') return draft();
-    if (act === 'worktree' && st.selected && st.selected !== 'new') {
-      st.worktreeBusy = true; render();
-      const r = await api(`/api/agents/${encodeURIComponent(st.selected)}/worktree`, { method: 'POST' });
-      st.worktreeBusy = false;
-      if (r.ok) {
-        // The agent was saved with the folder; keep any other unsaved edits in the form.
-        st.saved = formFromAgent(r.body.agent);
-        st.form = { ...st.form, project: r.body.path };
-        st.notice = { tone: 'ok', text: r.body.note };
-        await loadAll();
-      } else {
-        st.notice = { tone: 'warn', text: r.body?.error || 'Could not make the worktree.' };
-      }
-      return render();
-    }
     if (act === 'run') { st.runId = t.dataset.id; await loadRuns(); render(); }
   });
 

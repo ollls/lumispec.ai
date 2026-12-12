@@ -96,6 +96,10 @@ export function normalizeAgent(agent = {}) {
  * gave an honest "I was unable to run the tests". In a workspace, a run cut short brings in only
  * what it committed — hence the last clause.
  */
+/** An answer with no letter or digit in it ("...", "…", "-") says nothing: it is no answer. Pure. */
+export const saysNothing = (text) => !/[\p{L}\p{N}]/u.test(String(text || ''));
+/** Sent once when a run's answer says nothing (2026-12-12: Coder Solo answered "..." in round 1, did no work, and its After ran on nothing). */
+export const EMPTY_ANSWER_NUDGE = 'Your answer was empty. Do the task now: use your tools as it needs, then write your answer — what you did, what you found, and what you could not do.';
 export const CUT_SHORT_HONESTY = 'Your run is being cut short: report only what you actually did and saw. List what you did not finish, run or check — never report an unchecked requirement or a test you did not run as passing — and name any changes you did not commit.';
 
 /** What the coordinator reads about its team: how to call it, the rules, one line per member. Pure. */
@@ -297,6 +301,7 @@ export async function runAgent(agentDef, task, opts = {}) {
   let windDown = false;
   let ended = null;
   let finalContent = '';
+  let emptyNudged = false;
   let forcedPrompt = `You have used all your tool rounds. Write your answer now from what you have. Do NOT call any tools. ${CUT_SHORT_HONESTY}`;
 
   async function streamRound() {
@@ -432,13 +437,27 @@ export async function runAgent(agentDef, task, opts = {}) {
           messages.push({ role: 'user', content: repairMessage(fmt, bareJson ? 'bare-json' : 'malformed-tag', result.content) });
           continue;
         }
+        // An answer with nothing in it: one nudge to do the task, then it counts as no answer
+        // (an After agent that may add nothing is left alone).
+        if (saysNothing(result.content) && !emptyAnswerOk) {
+          if (!emptyNudged && round + 1 < agent.maxRounds) {
+            emptyNudged = true;
+            route(round, result, 'repair', 'empty-answer', fixes, calls);
+            messages.push({ role: 'assistant', content: result.content || '...' });
+            messages.push({ role: 'user', content: EMPTY_ANSWER_NUDGE });
+            continue;
+          }
+          route(round, result, 'end', null, fixes, calls);
+          ended = 'answer';
+          break;   // finalContent stays empty: "The agent returned no answer."
+        }
         route(round, result, 'end', null, fixes, calls);
         finalContent = result.content;
         ended = 'answer';
         break;
       }
 
-      if (!finalContent && ended !== 'repeat-limit' && !(emptyAnswerOk && ended === 'answer')) {
+      if (!finalContent && ended !== 'repeat-limit' && ended !== 'answer') {
         ended = ended || 'rounds';
         messages.push({ role: 'user', content: forcedPrompt });
         promptTokens = await model.countTokens(messages);
@@ -453,7 +472,7 @@ export async function runAgent(agentDef, task, opts = {}) {
     return { text: '', truncated: false, toolUses, rounds, ended: 'error', usage: lastUsage, promptTokens, contextLimit: limit, missing, error: err?.message || String(err) };
   }
 
-  let { text, truncated } = finishAgentText(finalContent, agent.resultChars);
+  let { text, truncated } = finishAgentText(saysNothing(finalContent) ? '' : finalContent, agent.resultChars);
   if (text && lastFinish === 'length') {
     text += model.hitCompletionCap(lastUsage)
       ? `\n\n⚠ The agent's answer was cut off at its per-answer limit (${model.maxCompletionTokensSetting}).`

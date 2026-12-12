@@ -20,23 +20,22 @@ after(() => dirs.forEach(d => rmSync(d, { recursive: true, force: true })));
 const ENV = { tools: [{ name: 'source_read', available: true, plugin: 'Source' }], models: [{ id: 'main', label: 'Main', configured: true }] };
 const base = { name: 'Coder', description: 'Codes.', prompt: 'p', tools: ['source_read'] };
 
-test('project folder: full path only, ~ expanded, a missing folder stops it from running, stored only when set', () => {
+test('an agent has no folder of its own: a project setting is ignored, never stored, never blocks; a test command is kept', () => {
   assert.equal(expandHome('~/x'), join(homedir(), 'x'));
-  assert.match(validateAgent({ ...base, project: 'rel/dir' }, ENV).errors[0].message, /full path/);
-  const missing = validateAgent({ ...base, project: '/no/such/folder' }, { ...ENV, dirExists: () => false });
-  assert.equal(missing.errors.length, 0);
-  assert.deepEqual(missing.warnings.map(w => [w.field, !!w.blocks]), [['project', true]]);
-  assert.match(cannotRunReason({ ...missing.agent, enabled: true, errors: [], warnings: missing.warnings }), /does not exist/);
+  const v = validateAgent({ ...base, project: '/no/such/folder' }, { ...ENV, dirExists: () => false });
+  assert.deepEqual([v.errors.length, v.warnings.length, v.agent.project], [0, 0, '']);
+  assert.equal(validateAgent({ ...base, project: 'rel/dir' }, ENV).errors.length, 0);
 
   const dir = temp();
   const root = temp();
   createAgent({ ...base, project: dir, testCommand: 'node --test' }, ENV, root);
   const a = listAgents(ENV, root)[0];
-  assert.equal(a.project, dir);
+  assert.equal(a.project, '');
   assert.equal(cannotRunReason(a), null);
-  assert.match(renderAgentFile(a), new RegExp(`^project: ${dir}$`, 'm'));
+  assert.doesNotMatch(renderAgentFile(a), /^project:/m);
   assert.equal(parseAgentFile(renderAgentFile(a), 'coder').testCommand, 'node --test');
-  assert.doesNotMatch(renderAgentFile({ ...a, project: '', testCommand: '' }), /^project:|^testCommand:/m);
+  // An older file with a folder line: read as no folder.
+  assert.equal(parseAgentFile(`---\nname: Old\nproject: ${dir}\n---\nDo it.`, 'old').project, '');
 });
 
 test('the prompt names its folder and test command; no folder, no section', () => {
@@ -109,26 +108,6 @@ test('worktrees: the plan, the porcelain list, and a real one made, found again,
   mkdirSync(join(parent, 'proj-other'));
   assert.match((await ensureWorktree(repo, 'other')).error, /already exists and is not a worktree/);
   assert.match((await ensureWorktree(temp(), 'x')).error, /not a git repository/);
-});
-
-test('POST /api/agents/:id/worktree makes it and saves the folder on the agent; errors come back as 400', async () => {
-  const root = temp(), wtDir = temp();
-  createAgent({ ...base }, ENV, root);
-  const asked = [];
-  const worktree = async (repo, id) => { asked.push([repo, id]); return id === 'coder' ? { path: wtDir, branch: 'agent/coder', created: true, note: 'Made it.' } : { error: 'nope' }; };
-  const app = express(); app.use(express.json());
-  app.use('/api/agents', createAgentRouter({ root, tools: () => ENV.tools, models: () => ENV.models, repo: () => '/the/repo', worktree }));
-  const server = app.listen(0);
-  try {
-    const url = `http://127.0.0.1:${server.address().port}/api/agents`;
-    const r = await fetch(`${url}/coder/worktree`, { method: 'POST' });
-    const body = await r.json();
-    assert.equal(r.status, 200);
-    assert.deepEqual(asked[0], ['/the/repo', 'coder']);
-    assert.equal(body.agent.project, wtDir);
-    assert.equal(listAgents(ENV, root)[0].project, wtDir);
-    assert.equal((await fetch(`${url}/ghost/worktree`, { method: 'POST' })).status, 404);
-  } finally { server.close(); }
 });
 
 test('source_git and worktrees: an agent cannot change them or leave its folder; in the chat a change always asks', async () => {

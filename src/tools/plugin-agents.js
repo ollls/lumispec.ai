@@ -32,6 +32,8 @@ import { startRun, recordEvent, finishRun, newRunId } from '../services/agentRun
 import { clientFor } from '../services/models/index.js';
 import { toolCatalog, watchTurnCancel } from './index.js';
 import config from '../config.js';
+import { existsSync } from 'fs';
+import { join, dirname, resolve as resolvePath } from 'path';
 // Workspaces come from whichever workspace plugins registered providers (src/workspaces/index.js):
 // the agent's "Each run" setting names one (or auto), the registry finds it.
 import { resolveProvider, closeWorkspace, enabledProviderIds, WORKSPACE_OFF } from '../workspaces/index.js';
@@ -87,7 +89,6 @@ export function agentLine(a, models = [], all = []) {
   if (a.members?.length) bits.push(`team: ${all.filter(m => a.members.includes(m.id)).map(m => m.name).join(', ')}`);
   bits.push(a.tools.length ? `tools: ${a.tools.join(', ')}` : (a.members?.length ? 'no tools of its own' : 'no tools'));
   if (a.model !== MAIN_MODEL) bits.push(`runs on ${label(a.model)}`);
-  if (a.project) bits.push(`works in ${a.project}`);
   if (a.workspace && a.workspace !== 'off') bits.push('several calls can run at once');
   const note = stagesCallerNote(resolveStages(a, all));   // what runs before and after it, when it is told
   if (note) bits.push(note);
@@ -115,8 +116,32 @@ export function resolveTeam(agent, all = [], models = [], maxCalls = MAX_TEAM_CA
   };
 }
 
+/** True when `dir` is inside a git repository (a `.git` folder or file in it or a folder above). */
+export function inGitRepo(dir) {
+  let d = dir ? resolvePath(dir) : '';
+  while (d) {
+    if (existsSync(join(d, '.git'))) return true;
+    const up = dirname(d);
+    if (up === d) return false;
+    d = up;
+  }
+  return false;
+}
+
+/**
+ * Where the chat's agents work: its project folder (the Project button), and whether that is a git
+ * repository (workspaces, parallel runs and commits need one). Pure. 2026-12-12: the chat was never
+ * told its folder and wrote "working directory /home/ols/mdcheck" — the only path it had seen, on
+ * two agents' lines — into a task meant for ~/ttt.
+ */
+export function folderLine(folder, isRepo) {
+  if (!folder) return '';
+  const repo = isRepo ? '' : ' It is not a git repository yet: agents work in it directly, one at a time, and nothing they do is kept as a commit.';
+  return `- Every agent works in your project folder, ${folder}.${repo} Never write a folder path, a "cd" or a "working directory" into a task: the app puts the agent there.`;
+}
+
 /** The `## Agents` block: one line per agent the chat may call now. Pure over the list. */
-export function agentsSection(agents, models = []) {
+export function agentsSection(agents, models = [], { folder = '', isRepo = true } = {}) {
   const offered = agents.filter(a => !unavailableReason(a));
   if (!offered.length) return '';
   const lines = offered.map(a => agentLine(a, models, agents));
@@ -126,7 +151,7 @@ Agents are assistants you can hand one task to with the "agent" tool: {"name": "
 - The agent sees ONLY the task you write — not this conversation, not the user's files or earlier results. Put everything it needs into "task": the question, names, figures, constraints, and what to return.
 - Its answer comes back as the tool result. Check it like any tool result before you rely on it, and say that the agent did the work.
 - Several agents may run in one round when their tasks are independent.
-${lines.join('\n')}`;
+${folder ? folderLine(folder, isRepo) + '\n' : ''}${lines.join('\n')}`;
 }
 
 export default {
@@ -150,7 +175,8 @@ export default {
     // The built-in Lead and Coder are always in the registry (written when missing; sync, cheap).
     let all;
     try { all = ensureBuiltinAgents(e); } catch (err) { console.warn('[agents]', err.message); all = listAgents(e); }
-    return agentsSection(all, e.models);
+    const folder = config.sourceDir || '';
+    return agentsSection(all, e.models, { folder, isRepo: inGitRepo(folder) });
   },
 
   tools: {

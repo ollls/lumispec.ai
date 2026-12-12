@@ -267,3 +267,24 @@ test('Claude prompt-cache figures reach round_end and the route log', async () =
   assert.equal(end.cacheWritten, 990);
   assert.deepEqual(logged.at(-1).ctx.billed, { prompt: 9000, cache: { read: 8000, written: 990 } });
 });
+
+test('an answer that says nothing ("...") gets one nudge to do the task; a second one is no answer', async () => {
+  const { saysNothing, EMPTY_ANSWER_NUDGE } = await import('../src/services/agentLoop.js');
+  assert.deepEqual(['...', '…', ' - ', '', 'ok', '42'].map(saysNothing), [true, true, true, true, false, false]);
+
+  let model = fakeClient(['...', 'Built mandelbrot.py and its tests; 3 pass.']);
+  let r = await runAgent({ name: 'Coder Solo', prompt: 'Code.', tools: ['source_write'] }, 'Make a fractal.', { model, execute: async () => '{}', ...base });
+  assert.equal(r.text, 'Built mandelbrot.py and its tests; 3 pass.');
+  assert.equal(r.error, undefined);
+  assert.equal(model.sent[1].at(-1).content, EMPTY_ANSWER_NUDGE, 'the nudge follows the empty answer');
+
+  model = fakeClient(['...', '…']);
+  r = await runAgent({ name: 'Coder Solo', prompt: 'Code.', tools: ['source_write'] }, 'Make a fractal.', { model, execute: async () => '{}', ...base });
+  assert.equal(r.text, '');
+  assert.equal(r.error, 'The agent returned no answer.');
+  assert.equal(model.sent.length, 2, 'one nudge, then no forced round');
+
+  model = fakeClient(['...']);
+  r = await runAgent({ name: 'Tester', prompt: 'Check.', tools: ['source_write'] }, 'Check it.', { model, execute: async () => '{}', ...base, emptyAnswerOk: true });
+  assert.deepEqual([r.text, r.error, model.sent.length], ['', undefined, 1], 'an After that may add nothing is left alone');
+});

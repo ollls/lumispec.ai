@@ -6,6 +6,7 @@ import { renderTemplateFile } from '../services/templateExpansion.js';
 import { getPythonEnv, toolEnv, pipRedirect } from '../services/pythonEnv.js';
 import { summarizeTree, readSlice } from '../services/toolResultLimits.js';
 import { runShell } from '../services/shellRun.js';
+import { detectTestCommand, pytestAvailable, noTestCommandMessage } from '../services/testCommand.js';
 import { findLlamaStop, llamaStopWarning, LLAMA_STOP_DENIED } from '../services/llamaGuard.js';
 import { findMailboxAccess, mailboxWarning, MAILBOX_DENIED } from '../services/mailGuard.js';
 import { isSecretFile, redactEnv, grepRedacted, REDACTION_NOTE } from '../services/secretFiles.js';
@@ -149,7 +150,17 @@ export function agentGitProblem(command) {
 }
 
 export const projectRoot = (context) => context?.projectDir || config.sourceDir;
-export const testCommandOf = (context) => context?.testCommand || config.sourceTest;
+/**
+ * The test command for this call: the agent's own (an override), else SOURCE_TEST when the folder is
+ * the one .env names (it was written for that project), else worked out from the folder
+ * (services/testCommand.js) — so the same agent runs npm test in one project and pytest in another.
+ */
+export const testCommandOf = (context) => {
+  if (context?.testCommand) return context.testCommand;
+  const root = projectRoot(context);
+  if (config.sourceTest && root && resolve(root) === resolve(originalSourceDir || '')) return config.sourceTest;
+  return detectTestCommand(root, { hasPytest: () => pytestAvailable(toolEnv(getPythonEnv(config.python.venvPath))) });
+};
 
 // ── source_edit helpers ────────────────────────────────
 const fileEditLocks = new Map();
@@ -868,20 +879,21 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
       },
     },
     source_test: {
-      description: 'Run the project\'s test/check command to verify code changes work. No parameters needed — runs the command configured in SOURCE_TEST env var.\n\n'
+      description: 'Run the project\'s test/check command to verify code changes work. No parameters needed — the command is worked out from the project (npm test, pytest or unittest, cargo test, go test, make test) unless one is configured.\n\n'
         + 'Call this after making code changes with source_edit or source_write to catch errors early. '
         + 'If tests fail, review the output, fix the issue with source_edit, and run source_test again.',
       parameters: {},
       execute: async (_args, context) => {
         if (!projectRoot(context)) return { error: 'SOURCE_DIR not configured in .env' };
-        if (!testCommandOf(context)) return { error: 'SOURCE_TEST not configured in .env — set it to your project\'s test command (e.g. "npm test", "pytest -x", "cargo test", "go test ./...")' };
+        const command = testCommandOf(context);
+        if (!command) return { error: noTestCommandMessage(projectRoot(context)) };
 
         const sourceRoot = resolve(projectRoot(context));
-        const { exitCode, stdout, stderr, timedOut } = await runShell(testCommandOf(context), {
+        const { exitCode, stdout, stderr, timedOut } = await runShell(command, {
           cwd: sourceRoot, env: toolEnv(getPythonEnv(config.python.venvPath)), timeoutMs: config.toolTimeoutSec * 1000,
         });
         return {
-          command: testCommandOf(context),
+          command,
           exitCode,
           passed: exitCode === 0,
           stdout: tagLineCount(stdout, 8000),

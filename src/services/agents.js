@@ -318,12 +318,11 @@ export function validateAgent(input = {}, { tools = [], models = [], others = []
     }
   }
 
-  // Its own project folder: the source tools and run_python work there for this agent only. A
-  // folder that is not there (a worktree not made yet, a drive not mounted) stops it from running.
-  const project = expandHome(oneLine(input.project));
-  if (project && !isAbsolute(project)) err('project', 'Give the full path of the folder (starting with / or ~).');
-  else if (project && !dirExists(project)) warn('project', `The folder ${project} does not exist, so this agent cannot run until it does.`, true);
-  if (project && app) err('project', 'An app agent works in no project folder.');
+  // No folder of its own (decided 2026-12-12): an agent works in its caller's project folder — the
+  // chat's Project button — or in a copy of it per run. A `project:` line in an older file is
+  // ignored and dropped on the next save. Why: the only paths the chat ever saw were two agents'
+  // "works in ~/mdcheck", so asked for work in another folder it wrote that path into the task.
+  const project = '';
   const testCommand = oneLine(input.testCommand);
   if (testCommand.length > 300) err('testCommand', 'A test command has at most 300 characters.');
   if (app && offeredTo !== 'chat') err('offeredTo', 'An app agent is never offered to anyone.');
@@ -385,7 +384,7 @@ export function parseAgentFile(text, id) {
     enabled: fm.enabled ?? 'true',
     team: parseToolList(fm.team ?? ''),
     offeredTo: fm.offeredTo ?? 'chat',
-    project: fm.project ?? '',
+    project: '',            // retired: a stored folder is ignored (see validateAgent)
     testCommand: fm.testCommand ?? '',
     workspace: fm.workspace ?? 'off',
     before: fm.before ?? '',
