@@ -202,35 +202,51 @@
           <div id="prompt-list" class="py-1"></div>
         </div>
       </div>
-    </div>
-      <!-- Menus start 32px after the status row (header gap 16 + margin 16); the free space sits between the menus and the right-aligned Context group -->
-      <div class="flex items-center gap-6" style="margin-left:16px">
-        <div class="relative flex items-center">
-          <button id="sessions-toggle" class="text-indigo-400 hover:text-indigo-300 transition-colors text-xs" title="Init prompts per session color — auto-sent on new chat">Sessions</button>
-          <div id="sessions-dropdown" class="hidden absolute top-full left-0 mt-2 bg-zinc-800 border border-zinc-700 rounded-lg shadow-lg z-50 max-h-[80vh] overflow-y-auto slim-scrollbar" style="width:max-content;min-width:12rem;max-width:32rem">
-            <div id="session-list" class="py-1"></div>
-          </div>
+      <!-- Sessions menu (app.js) -->
+      <div class="relative flex items-center">
+        <button id="sessions-toggle" class="text-zinc-600 hover:text-zinc-400 transition-colors flex items-center" title="Sessions — a start prompt per session colour, sent when you open a new chat of that colour" aria-label="Sessions">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3a9 9 0 0 0 0 18c1.1 0 1.8-.8 1.8-1.8 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-1 .8-1.8 1.8-1.8H17a4 4 0 0 0 4-4c0-4.4-4-8-9-8z"/><circle cx="7.5" cy="11" r="1.1"/><circle cx="10.5" cy="7" r="1.1"/><circle cx="15" cy="7.5" r="1.1"/>
+          </svg>
+        </button>
+        <div id="sessions-dropdown" class="hidden absolute top-full left-0 mt-2 bg-zinc-800 border border-zinc-700 rounded-lg shadow-lg z-50 max-h-[80vh] overflow-y-auto slim-scrollbar" style="width:max-content;min-width:12rem;max-width:32rem">
+          <div id="session-list" class="py-1"></div>
         </div>
-        <div class="relative flex items-center">
-          <button id="compacts-toggle" class="text-indigo-400 hover:text-indigo-300 transition-colors text-xs" title="Summary prompts per session color — used when compacting conversations">Compacts</button>
-          <div id="compacts-dropdown" class="hidden absolute top-full left-0 mt-2 bg-zinc-800 border border-zinc-700 rounded-lg shadow-lg z-50 max-h-[80vh] overflow-y-auto slim-scrollbar" style="width:max-content;min-width:12rem;max-width:32rem">
-            <div id="compact-list" class="py-1"></div>
-          </div>
-        </div>
-        <div class="relative flex items-center">
-          <button id="tasks-toggle" class="text-indigo-400 hover:text-indigo-300 transition-colors text-xs" title="Saved task lists — click to load into input">Tasks</button>
-          <div id="tasks-dropdown" class="hidden absolute top-full left-0 mt-2 bg-zinc-800 border border-zinc-700 rounded-lg shadow-lg z-50 max-h-[80vh] overflow-y-auto slim-scrollbar" style="width:max-content;min-width:12rem;max-width:32rem">
-            <div id="task-list" class="py-1"></div>
-          </div>
-        </div>
-        <div class="relative flex items-center">
-          <button id="templates-toggle" class="text-indigo-400 hover:text-indigo-300 transition-colors text-xs" title="Saved applet templates — click to insert [template: name] tag">Templates</button>
-          <div id="templates-dropdown" class="hidden absolute top-full right-0 mt-2 bg-zinc-800 border border-zinc-700 rounded-lg shadow-lg z-50 max-h-[80vh] overflow-y-auto slim-scrollbar" style="width:max-content;min-width:12rem;max-width:32rem">
-            <div id="template-list" class="py-1"></div>
-          </div>
-        </div>
-
       </div>
+      <!-- Compacts menu (app.js) -->
+      <div class="relative flex items-center">
+        <button id="compacts-toggle" class="text-zinc-600 hover:text-zinc-400 transition-colors flex items-center" title="Compacts — a summary prompt per session colour, used when compacting a conversation" aria-label="Compacts">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M7 3h10M12 3v8M8 11h8M5.5 14h13l-1.5 6.5H7z"/>
+          </svg>
+        </button>
+        <div id="compacts-dropdown" class="hidden absolute top-full left-0 mt-2 bg-zinc-800 border border-zinc-700 rounded-lg shadow-lg z-50 max-h-[80vh] overflow-y-auto slim-scrollbar" style="width:max-content;min-width:12rem;max-width:32rem">
+          <div id="compact-list" class="py-1"></div>
+        </div>
+      </div>
+      <!-- Tasks menu (app.js) -->
+      <div class="relative flex items-center">
+        <button id="tasks-toggle" class="text-zinc-600 hover:text-zinc-400 transition-colors flex items-center" title="Tasks — saved task lists, click one to load it into the input" aria-label="Tasks">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 6.5l1.5 1.5L8 5.5M4 12.5l1.5 1.5L8 11.5M4 18.5l1.5 1.5L8 17.5M11.5 7h8.5M11.5 13h8.5M11.5 19h8.5"/>
+          </svg>
+        </button>
+        <div id="tasks-dropdown" class="hidden absolute top-full left-0 mt-2 bg-zinc-800 border border-zinc-700 rounded-lg shadow-lg z-50 max-h-[80vh] overflow-y-auto slim-scrollbar" style="width:max-content;min-width:12rem;max-width:32rem">
+          <div id="task-list" class="py-1"></div>
+        </div>
+      </div>
+      <!-- Templates menu (app.js) -->
+      <div class="relative flex items-center">
+        <button id="templates-toggle" class="text-zinc-600 hover:text-zinc-400 transition-colors flex items-center" title="Templates — saved applet templates, click one to insert its [template: name] tag" aria-label="Templates">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3.5" y="3.5" width="17" height="17" rx="2"/><path d="M3.5 9h17M10 9v11.5"/>
+          </svg>
+        </button>
+        <div id="templates-dropdown" class="hidden absolute top-full right-0 mt-2 bg-zinc-800 border border-zinc-700 rounded-lg shadow-lg z-50 max-h-[80vh] overflow-y-auto slim-scrollbar" style="width:max-content;min-width:12rem;max-width:32rem">
+          <div id="template-list" class="py-1"></div>
+        </div>
+      </div>
+    </div>
       <!-- Right-aligned group (ml-auto): Slots hugs the right edge, the changing figures grow to the left -->
       <div class="ml-auto flex items-center" style="gap:8px">
         <div class="flex items-center gap-2">
