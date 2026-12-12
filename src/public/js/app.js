@@ -131,6 +131,7 @@ function syncStreamUi() {
   stopBtn.classList.toggle('hidden', !live);
   if (live) startElapsedTimer(live.startedAt);
   else { stopElapsedTimer(); showTurnStats(); }
+  syncApprovalMarker();
 }
 
 // After a turn ends, replace its live bubbles with the stored messages. A stopped turn is stored
@@ -228,6 +229,31 @@ function autosizeInput() {
 }
 const sendBtn = document.getElementById('send-btn');
 const stopBtn = document.getElementById('stop-btn');
+const approvalBtn = document.getElementById('approval-btn');
+
+// Approval prompts still waiting for an answer, per conversation (the prompt elements). An approval
+// can arrive at any point of a long turn — during an agent run, the chat's own call — and the user
+// may be scrolled away or on another chat: the marker next to Stop says one is waiting and takes
+// them to it. (2026-12-12: a project-switch prompt waited 80 s above 15 minutes of agent blocks.)
+const pendingApprovals = new Map();
+function notePendingApproval(convId, el, waiting) {
+  const set = pendingApprovals.get(convId) || new Set();
+  if (waiting) set.add(el); else set.delete(el);
+  if (set.size) pendingApprovals.set(convId, set); else pendingApprovals.delete(convId);
+  syncApprovalMarker();
+}
+function syncApprovalMarker() {
+  const set = pendingApprovals.get(state.currentConversationId);
+  const waiting = [...(set || [])].filter((el) => el.isConnected);
+  approvalBtn.classList.toggle('hidden', !waiting.length);
+  approvalBtn.title = waiting.length > 1 ? `${waiting.length} approvals waiting — click to show the first` : 'Waiting for your approval — click to show it';
+}
+approvalBtn.addEventListener('click', () => {
+  const el = [...(pendingApprovals.get(state.currentConversationId) || [])].find((e) => e.isConnected);
+  if (!el) return syncApprovalMarker();
+  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  el.querySelector('button')?.focus({ preventScroll: true });
+});
 const llmDot = document.getElementById('llm-dot');
 const llmLabel = document.getElementById('llm-label');
 const llmToggle = document.getElementById('llm-toggle');
@@ -2264,7 +2290,10 @@ async function sendMessage(content, images, { sessionInit = false } = {}) {
                 confirmDiv.querySelector('.cmd-approve').textContent = '✓ ' + editForm.approveLabel;
                 confirmDiv.querySelector('.cmd-deny').textContent = '✕ ' + editForm.denyLabel;
               }
-              toolUseContainer.appendChild(confirmDiv);
+              // At the end of the bubble, below any agent blocks: the tool area sits near the top, and
+              // during an agent run everything the user is watching is far below it.
+              bubble.appendChild(confirmDiv);
+              notePendingApproval(convId, confirmDiv, true);
               scrollDown();
 
               const approveBtn = confirmDiv.querySelector('.cmd-approve');
@@ -2274,6 +2303,7 @@ async function sendMessage(content, images, { sessionInit = false } = {}) {
                 if (answered) return;
                 answered = true;
                 document.removeEventListener('keydown', onEnter);
+                notePendingApproval(convId, confirmDiv, false);
                 approveBtn.disabled = true;
                 denyBtn.disabled = true;
                 const values = editForm ? editForm.values() : undefined;
@@ -2335,6 +2365,7 @@ async function sendMessage(content, images, { sessionInit = false } = {}) {
   } finally {
     endTurnStats(convId);
     liveStreams.delete(convId);
+    pendingApprovals.delete(convId);
     syncStreamUi();
     renderSidebar(); // drop the "working" dot now; the stored turn may take a moment to settle
     if (visible()) {
@@ -2684,7 +2715,9 @@ async function sendTasks(tasks, displayText) {
               btnRow.appendChild(denyBtn);
               confirmDiv.appendChild(btnRow);
               currentSection.section.insertBefore(confirmDiv, currentSection.contentSpan);
+              notePendingApproval(convId, confirmDiv, true);
               const respond = async (approved, revise) => {
+                notePendingApproval(convId, confirmDiv, false);
                 await fetch(`/api/conversations/${convId}/confirm`, {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
@@ -2752,6 +2785,7 @@ async function sendTasks(tasks, displayText) {
     if (lastOutputFold) lastOutputFold.open = true;
     endTurnStats(convId);
     liveStreams.delete(convId);
+    pendingApprovals.delete(convId);
     syncStreamUi();
     renderSidebar(); // drop the "working" dot now; the stored turn may take a moment to settle
     if (visible()) {
