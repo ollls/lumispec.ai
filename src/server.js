@@ -22,6 +22,7 @@ import taskProcessorRoutes from './routes/taskProcessor.js';
 import pluginRoutes from './routes/plugins.js';
 import llamaRoutes from './routes/llama.js';
 import agentRoutes, { closeEventStreams } from './routes/agents.js';
+import { retireAppWideAgents } from './services/agents.js';
 import slots from './services/slots.js';
 import browserBridge from './services/browserBridge.js';
 import { getImage } from './services/toolImages.js';
@@ -212,6 +213,11 @@ app.get('/', (_req, res) => {
 
 // Load tool plugins before starting the server
 await loadPlugins();
+// Agents live in each project now (.lumispec/agents): the old app-wide ones go to data/agents.old, once.
+try {
+  const moved = retireAppWideAgents();
+  if (moved.length) console.log(`[agents] ${moved.length} app-wide agent(s) moved to data/agents.old (agents live in each project's .lumispec/agents now): ${moved.join(', ')}`);
+} catch (err) { console.warn(`[agents] could not move the old agents: ${err.message}`); }
 // Read the selected model's tool-call format before the first prompt is built (services/models/).
 const modelAtStart = clientFor();
 const toolFormatAtStart = await modelAtStart.refreshToolFormat({ force: true });

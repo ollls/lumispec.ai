@@ -207,6 +207,26 @@ export const projectTest = (dir) => testFor(dir, {
  */
 export const testCommandOf = (context) => context?.testCommand || projectTest(projectRoot(context)).command;
 
+/**
+ * An agent run may not change its project's .lumispec folder: its own agents live there, and a
+ * Coder's workspace holds a copy that would merge back (2026-12-12). The chat may, when asked. → message | null.
+ */
+export function agentLumispecProblem(full, root, context) {
+  if (!context?.agent) return null;
+  const rel = full.slice(resolve(root).length + 1);
+  return rel === '.lumispec' || rel.startsWith('.lumispec/')
+    ? `Blocked: agent "${context.agent}" cannot change ${rel} — .lumispec holds the project's agents, and only the user changes them.`
+    : null;
+}
+
+/** The same rule for a command an agent runs: a .lumispec path next to something that writes. Text recognition, not a sandbox. → message | null. */
+export function agentLumispecCommandProblem(command, context) {
+  if (!context?.agent || !/\.lumispec\b/.test(command)) return null;
+  return /(^|[\s;&|(])(rm|mv|cp|tee|touch|mkdir|rmdir|ln|truncate|install)\b|sed\s+(-\w*\s+)*-i|>|\bgit\s+(rm|mv|checkout|restore|apply)\b/.test(command)
+    ? `Blocked: agent "${context.agent}" cannot change .lumispec — it holds the project's agents, and only the user changes them.`
+    : null;
+}
+
 /** With the Agents plugin on: `{ agentsNote }` when project `dir` has no agents (.lumispec/agents), else nothing. */
 export function agentsNote(dir) {
   let on = false;
@@ -614,6 +634,7 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         const sourceRoot = resolvePath(projectRoot(context));
         const full = resolvePath(sourceRoot, filePath);
         if (!full.startsWith(sourceRoot)) return { error: 'Path escapes source directory' };
+        { const lp = agentLumispecProblem(full, sourceRoot, context); if (lp) return { error: lp }; }
 
         if (filePath.endsWith('.py')) content = fixPythonBooleans(content);
 
@@ -670,6 +691,7 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         const sourceRoot = resolve(projectRoot(context));
         const full = resolve(sourceRoot, filePath);
         if (!full.startsWith(sourceRoot)) return { error: 'Path escapes source directory' };
+        { const lp = agentLumispecProblem(full, sourceRoot, context); if (lp) return { error: lp }; }
 
         // CREATE mode
         if (!oldStr) {
@@ -805,6 +827,7 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         const sourceRoot = resolve(projectRoot(context));
         const full = resolve(sourceRoot, filePath);
         if (!full.startsWith(sourceRoot)) return { error: 'Path escapes source directory' };
+        { const lp = agentLumispecProblem(full, sourceRoot, context); if (lp) return { error: lp }; }
 
         let fileStats;
         try {
@@ -1021,6 +1044,7 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
       },
       execute: async (args, context) => {
         if (!context?.agent) return { error: 'agent_source_run is for agents only; in the chat use source_run.' };
+        { const lp = agentLumispecCommandProblem(String(args?.command || ''), context); if (lp) return { error: lp }; }
         return plugin.tools.source_run.execute(args, context);
       },
     },

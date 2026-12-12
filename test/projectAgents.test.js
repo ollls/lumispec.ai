@@ -152,3 +152,42 @@ test('a project with no agents: the chat is told so, and "ask Lead" gets that, n
     assert.equal(pluginAgents.promptTail({}), '', 'no project: nothing');
   } finally { config.sourceDir = was; }
 });
+
+test('an agent run cannot change .lumispec (the project\'s agents); the chat can', async () => {
+  const { default: src, agentLumispecCommandProblem } = await import('../src/tools/plugin-source.js');
+  const p = temp();
+  setupProjectAgents({ kinds: ['coder'], env: ENV, project: p });
+  const agent = { agent: 'Coder', projectDir: p, autorun: true, confirmFn: async () => true, allowedTools: new Set(['source_write']) };
+  const file = '.lumispec/agents/coder.md';
+  const before = readFileSync(join(p, file), 'utf-8');
+  assert.match((await src.tools.source_write.execute({ path: file, content: 'x' }, agent)).error, /cannot change \.lumispec\/agents\/coder\.md/);
+  assert.match((await src.tools.source_edit.execute({ path: file, old_string: 'name: Coder', new_string: 'name: X' }, agent)).error, /cannot change/);
+  assert.match((await src.tools.source_delete.execute({ path: file }, agent)).error, /cannot change/);
+  assert.match((await src.tools.source_write.execute({ path: '.lumispec/new.md', content: 'x' }, agent)).error, /cannot change/);
+  assert.equal(readFileSync(join(p, file), 'utf-8'), before);
+  assert.ok(!(await src.tools.source_write.execute({ path: 'src/ok.js', content: 'x' }, agent)).error, 'elsewhere is fine');
+  // the chat, asked by the user
+  const chat = { projectDir: p, autorun: true, confirmFn: async () => true };
+  assert.ok(!(await src.tools.source_edit.execute({ path: file, old_string: 'name: Coder', new_string: 'name: Builder' }, chat)).error);
+  // commands
+  const ctx = { agent: 'Tester' };
+  for (const c of ['rm .lumispec/agents/coder.md', 'echo x > .lumispec/agents/a.md', "sed -i 's/a/b/' .lumispec/agents/coder.md", 'git checkout -- .lumispec']) assert.ok(agentLumispecCommandProblem(c, ctx), c);
+  for (const c of ['cat .lumispec/agents/coder.md', 'ls .lumispec', 'rm src/old.js']) assert.equal(agentLumispecCommandProblem(c, ctx), null, c);
+  assert.equal(agentLumispecCommandProblem('rm .lumispec/agents/coder.md', {}), null, 'the chat');
+});
+
+test('the old app-wide agents move to data/agents.old once; the app agents stay; nothing is deleted', async () => {
+  const { retireAppWideAgents } = await import('../src/services/agents.js');
+  const root = join(temp(), 'agents');
+  mkdirSync(root);
+  writeFileSync(join(root, 'agent-designer.md'), '---\nname: Agent designer\napp: designer\n---\nDesign.\n');
+  writeFileSync(join(root, 'lead-copy.md'), '---\nname: Lead Claude\n---\nLead.\n');
+  writeFileSync(join(root, 'coder.md'), '---\nname: Coder\nbuiltin: coder\n---\nCode.\n');
+  mkdirSync(`${root}.old`);
+  writeFileSync(join(`${root}.old`, 'coder.md'), 'an earlier one');
+  assert.deepEqual(retireAppWideAgents(root).sort(), ['coder.md', 'lead-copy.md']);
+  assert.deepEqual(readdirSync(root), ['agent-designer.md']);
+  assert.deepEqual(readdirSync(`${root}.old`).sort(), ['coder-2.md', 'coder.md', 'lead-copy.md']);
+  assert.equal(readFileSync(join(`${root}.old`, 'coder.md'), 'utf-8'), 'an earlier one', 'never overwritten');
+  assert.deepEqual(retireAppWideAgents(root), [], 'once');
+});

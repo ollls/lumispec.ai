@@ -765,6 +765,28 @@ export function setupProjectAgents({ kinds = BUILTIN_ORDER, gitignore = false, e
   return { root, written, skipped, added: want.filter(k => !kinds.includes(k)), gitignored, agents: listAgents(env, root) };
 }
 
+/**
+ * Agents are a project's since 2026-12-12: the app-wide ones in data/agents (all but the app agents)
+ * are moved, once, to data/agents.old — never deleted, so one can be copied into a project by hand.
+ * A name already in agents.old gets a number. → the files moved.
+ */
+export function retireAppWideAgents(root = APP_AGENTS_ROOT, oldRoot = `${root}.old`) {
+  let files = [];
+  try { files = readdirSync(root).filter(f => f.endsWith('.md')); } catch { return []; }
+  const moved = [];
+  for (const f of files) {
+    let raw = null;
+    try { raw = parseAgentFile(readFileSync(join(root, f), 'utf-8'), f.slice(0, -3)); } catch { /* unreadable: move it too */ }
+    if (raw?.app) continue;   // the app's own agents stay
+    mkdirSync(oldRoot, { recursive: true });
+    let to = join(oldRoot, f), n = 2;
+    while (existsSync(to)) to = join(oldRoot, f.replace(/\.md$/, `-${n++}.md`));
+    renameSync(join(root, f), to);
+    moved.push(f);
+  }
+  return moved;
+}
+
 /** What the Agents panel shows about the current project. → { project, folder, exists, count, isRepo, templates } */
 export function projectAgentsStatus(env = {}, project = config.sourceDir, root = projectAgentsRoot(project)) {
   if (!root || !project) return { project: null, folder: null, exists: false, count: 0, isRepo: false, templates: [] };
