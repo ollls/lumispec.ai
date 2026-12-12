@@ -1296,3 +1296,11 @@ area, decides the stop mode of a run (open point 2):
    legitimate and stated — its own line count (5 → 4 for two problems, "… and 2 more", summary) —
    and the chat relayed it as such. What run 6 does not show: whether the stricter Tester keeps a
    failing expectation against buggy code; that needs Tester alone on `max-report-run5`.
+   **Tester alone on run 5's code** (same evening, branch `max-report-tester-check` from `c3b75b1`
+   — run 5 before Tester's commits, the bug present; the task Tester got in run 5, word for word;
+   called as a team member from a script, Autorun and Unattended): 23 rounds, 32 tests committed
+   first, **31 pass, 1 fails — the `--baseline` JSON case — and it was kept and reported**: failures
+   first, the command, the output (5 problems for `--max-report 1`), the exit code, R3 marked failed,
+   "the program applies `omitted` correctly but fails to slice the `problems` array". No test was
+   changed after it failed. Its answer opened with a few lines of its own working before the report.
+   So the stricter prompt held where the run-5 one did not, on the same model and code.
