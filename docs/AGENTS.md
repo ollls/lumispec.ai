@@ -141,7 +141,7 @@ The list always has five **built-in agents** that come with the app, ready to us
 | **Lead** | splits a request into parts, briefs copies of Coder in one round, runs the tests, sends fixes. **Planner** runs before it, **Tester** after it | yes |
 | **Coder Solo** | a one-part coding job straight from the request: code and tests, run and committed. **Tester** runs after it | yes |
 | **Coder** | builds one part Lead briefs it on; each run in a workspace of its own | no — Lead calls it |
-| **Planner** | turns the request into numbered, testable requirements and writes them to `plans/<name>.md` in the project (committed when it finishes, so every Coder and Tester copy has it); answers with that path and one line per requirement. Writes no code. With Unattended off it may stop and ask you first | no — runs before Lead |
+| **Planner** | turns the request into numbered, testable requirements and writes them to `plans/<name>.md` in the project and commits it at once (so every Coder and Tester copy has it), ending with facts about the code the request touches; answers with that path and one line per requirement. Writes no code. Lead and Tester read the spec; Coders get only Lead's briefs. With Unattended off it may stop and ask you first | no — runs before Lead |
 | **Tester** | checks the finished change against the request alone: acceptance tests, the program tried from outside; its tests stay in the project, failing ones too | no — runs after Lead and Coder Solo |
 
 They are marked with a hammer-and-wrench icon and cannot be deleted. Nothing needs changing beyond
