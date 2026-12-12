@@ -10,7 +10,7 @@ import {
   startRun, recordEvent, finishRun, getRun, listRuns, subscribe, outcomeOf,
   _resetRunsForTests, KEEP_FINISHED, RESULT_CHARS, findRuns, findRun, dateOfRunId, newRunId,
 } from '../src/services/agentRuns.js';
-import { createAgentRouter } from '../src/routes/agents.js';
+import { closeEventStreams, createAgentRouter } from '../src/routes/agents.js';
 import { createAgent } from '../src/services/agents.js';
 
 const logDir = mkdtempSync(join(tmpdir(), 'agent-runs-'));
@@ -161,4 +161,19 @@ test('a conversation\'s runs survive a restart: read back from the run log of th
   const one = await findRun(lead.id, { logDir });
   assert.equal(one.answer, 'all done', 'one run from the log comes whole');
   assert.equal(await findRun('run-zzzz-000000', { logDir }), null);
+});
+
+test('shutdown: closeEventStreams ends every open /events stream, so server.close() can finish at once', async () => {
+  const app = express();
+  app.use('/api/agents', createAgentRouter({ root: logDir, tools: () => [], models: () => [] }));
+  const server = app.listen(0);
+  const base = `http://127.0.0.1:${server.address().port}/api/agents`;
+  const res = await fetch(`${base}/events`);
+  const reader = res.body.getReader();
+  await reader.read();   // the snapshot: the stream is open
+  const closed = new Promise(r => server.close(r));
+  assert.equal(closeEventStreams(), 1);
+  while (!(await reader.read()).done) {}   // the client sees the stream end
+  await Promise.race([closed, new Promise((_, no) => setTimeout(() => no(new Error('server.close() still waiting')), 3000))]);
+  assert.equal(closeEventStreams(), 0, 'nothing left open');
 });

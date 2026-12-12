@@ -57,6 +57,25 @@ async function refreshModels() {
   await Promise.all(clients.map(c => c.refreshToolFormat().catch(() => {})));
 }
 
+/**
+ * The open /events streams. They never end by themselves (a page keeps one open as long as it is
+ * loaded), so a shutdown ends them: server.close() waits for every open connection, and `node
+ * --watch` starts the new process only once the old one has exited — with a page open, every
+ * source edit left the app unreachable for up to the 90 s cap (65 s measured, 2026-12-12).
+ * EventSource reconnects by itself, to the new process, and the snapshot redraws running runs.
+ */
+const eventStreams = new Set();
+
+/** End every open /events stream (server shutdown). → how many were open. */
+export function closeEventStreams() {
+  const n = eventStreams.size;
+  // The connection itself, not only the response: an ended stream leaves the browser's keep-alive
+  // socket open, and server.close() waits for that too.
+  for (const res of eventStreams) { try { res.end(); res.socket?.destroy(); } catch {} }
+  eventStreams.clear();
+  return n;
+}
+
 export function createAgentRouter(opts = {}) {
   const {
     root = AGENTS_ROOT,
@@ -110,7 +129,8 @@ export function createAgentRouter(opts = {}) {
     res.write(`data: ${JSON.stringify({ type: 'snapshot', runs: runs.listRuns({ running: true }) })}\n\n`);
     const off = runs.subscribe((msg) => res.write(`data: ${JSON.stringify(msg)}\n\n`));
     const beat = setInterval(() => res.write(': ping\n\n'), heartbeatMs);
-    req.on('close', () => { off(); clearInterval(beat); });
+    eventStreams.add(res);
+    req.on('close', () => { off(); clearInterval(beat); eventStreams.delete(res); });
   });
 
   // What an agent will see, from the editor's unsaved fields: the system prompt exactly as a run

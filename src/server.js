@@ -21,7 +21,7 @@ import { noteRunFlags } from './services/runFlags.js';
 import taskProcessorRoutes from './routes/taskProcessor.js';
 import pluginRoutes from './routes/plugins.js';
 import llamaRoutes from './routes/llama.js';
-import agentRoutes from './routes/agents.js';
+import agentRoutes, { closeEventStreams } from './routes/agents.js';
 import slots from './services/slots.js';
 import browserBridge from './services/browserBridge.js';
 import { getImage } from './services/toolImages.js';
@@ -39,6 +39,16 @@ app.use(express.static(join(__dirname, 'public')));
 
 // Flags of a turn that tools read but the loops do not carry (Unattended): noted before either turn route runs.
 app.post(['/api/conversations/:id/messages', '/api/conversations/:id/tasks'], noteRunFlags);
+
+// The turns in flight (their SSE responses), so a shutdown knows when the browser bridge may close:
+// it stays up for a running turn's searches, and no longer than that.
+const turnsInFlight = new Set();
+let onTurnsDone = null;
+app.post(['/api/conversations/:id/messages', '/api/conversations/:id/tasks'], (req, res, next) => {
+  turnsInFlight.add(res);
+  res.on('close', () => { turnsInFlight.delete(res); onTurnsDone?.(); });
+  next();
+});
 app.use('/api/conversations', conversationRoutes);
 app.use('/api/slots', slotRoutes);
 app.use('/api/health', healthRoutes);
@@ -228,6 +238,17 @@ process.on('SIGTERM', () => {
   killActive();   // tool subprocesses run in their own process groups: end them with the app
   const forceExit = setTimeout(() => { browserBridge.close(); process.exit(0); }, 90_000);
   forceExit.unref();
+  // server.close() waits for every open connection, and `node --watch` starts the new process only
+  // once this one has exited: with a page and the extension connected, every source edit left the
+  // app unreachable for 50–90 s (2026-12-12). So: end the streams that never end by themselves (the
+  // agents' live progress; the page reconnects to the new process), close the extension's bridge
+  // as soon as no turn is running (it used to wait the whole 90 s even with none), and keep closing
+  // keep-alive connections that go idle (a page's polls, a finished turn's socket).
+  closeEventStreams();
+  const closeBridgeWhenIdle = () => { if (!turnsInFlight.size) { onTurnsDone = null; browserBridge.close(); } };
+  onTurnsDone = closeBridgeWhenIdle;
+  closeBridgeWhenIdle();
+  setInterval(() => server.closeIdleConnections(), 500).unref();
   server.close(() => {
     clearTimeout(forceExit);
     browserBridge.close();
