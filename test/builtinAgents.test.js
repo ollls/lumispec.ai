@@ -197,6 +197,8 @@ test('the presets: Planner and Tester for other agents only, Coder Solo for the 
   assert.deepEqual(by('planner').tools, ['source_read', 'source_write'], 'Planner reads, and writes its spec file');
   assert.equal(by('planner').workspace, 'auto', 'its spec is committed into the project, so every Coder and Tester copy has it');
   assert.match(by('planner').prompt, /plans\/<name>\.md/);
+  assert.match(by('planner').prompt, /under 8,000 characters/);
+  assert.match(by('planner').prompt, /decisions, never how you reached them/);
   assert.match(by('planner').description, /plans\/<name>\.md/, 'Lead is told of the file in its Before section');
   assert.match(by('lead').prompt, /names a spec file/);
   assert.match(by('tester').prompt, /names a spec file/);
@@ -258,5 +260,8 @@ test('an installed Planner as shipped before spec files moves on: tools, workspa
   ensureBuiltinAgents(ENV, root);
   p = listAgents(ENV, root).find(a => a.id === 'planner');
   assert.equal(p.prompt, 'My own Planner.');
+  updateAgent('planner', { prompt: BUILTIN_PREVIOUS.planner[1].prompt }, ENV, root);
+  ensureBuiltinAgents(ENV, root);
+  assert.equal(listAgents(ENV, root).find(a => a.id === 'planner').prompt, BUILTINS.planner.defaults.prompt, 'the spec-file prompt without the length rule moves on too');
   assert.deepEqual(p.tools, BUILTINS.planner.defaults.tools, 'each field on its own');
 });
