@@ -1385,3 +1385,26 @@ area, decides the stop mode of a run (open point 2):
    7 builds (runs 5, 7, 10, 11), three ways. Change the same day: Tester asserts the exact value of
    every number a requirement defines (presence or type is not a check), and builds cases where the
    right number differs from a plausible mistake (known and new in different numbers).
+   **Run 12, local on one slot, all of the day's changes** (~12 min): Planner 7 rounds → Lead read,
+   sent Part A (the code in `src/`) alone → reviewing it, **found a real bug by reading the code**
+   (with `--baseline` the JSON took the first n of the whole list, so known links filled the slots —
+   counts right, entries wrong; a hand check of the counts alone passed it) → sent two Coder calls in
+   one answer: the fix plus tests, and the README; the README came in, the fix hit the repeat limit
+   with nothing committed (nothing applied) → sent the fix again with the exact replacement in the
+   brief (in, 15 tests, 432 pass) → Lead itself ended on the repeat limit (its work was in) → Tester
+   18 rounds, 152 s: its own 28 tests, the baseline case built with 2 known and 4 new and asserting
+   `omitted` 2, `broken` 4, `known` 2, `problems.length` 2 and every entry `known: false`; one typo in
+   its own tests fixed and stated; 465 pass. The chat's answer was accurate (it did not mention that
+   Lead had found and fixed a bug). Checked by hand: `problems` = the first two new links,
+   `"omitted": 1`.
+
+   | | 5 | 6 | 7 (C) | 8 (C) | 9 (4×32K) | 10 (4×32K) | 11 | 12 |
+   |---|---|---|---|---|---|---|---|---|
+   | `--baseline` JSON right at the end | no | yes | no | yes | yes | no | no | yes |
+   | Parallel Coder calls | – | – | yes | – | – | – | yes | yes |
+   | Bug caught by Lead's review | – | – | flagged | yes | – | – | – | yes (local) |
+   | Tester asserted exact values | – | – | no | yes | – | no | no | yes |
+   | The user told the truth | no | yes | yes | yes | yes | no | no | yes |
+
+   (C) = Lead Claude, the rest local. Run 12 is the first local run in which every part did what it
+   was built for; one run on a 2-bit model at temperature 1.0 does not show that it repeats.
