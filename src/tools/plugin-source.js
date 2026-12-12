@@ -13,7 +13,8 @@ import { saveCurrent, testFor } from '../services/projects.js';
 import { findLlamaStop, llamaStopWarning, LLAMA_STOP_DENIED } from '../services/llamaGuard.js';
 import { findMailboxAccess, mailboxWarning, MAILBOX_DENIED } from '../services/mailGuard.js';
 import { isSecretFile, redactEnv, grepRedacted, REDACTION_NOTE } from '../services/secretFiles.js';
-import { fixPythonBooleans, tagLineCount, extractAddedLines, detectUncitedClaims, validateCitations } from './index.js';
+import { fixPythonBooleans, tagLineCount, extractAddedLines, detectUncitedClaims, validateCitations, isToolGroupEnabled } from './index.js';
+import { agentsNoteFor } from '../services/projectAgents.js';
 
 // Single source of truth for "what counts as source": used by the tree action
 // and as the candidate set for grep, so grep can never wander into
@@ -206,6 +207,14 @@ export const projectTest = (dir) => testFor(dir, {
  */
 export const testCommandOf = (context) => context?.testCommand || projectTest(projectRoot(context)).command;
 
+/** With the Agents plugin on: `{ agentsNote }` when project `dir` has no agents (.lumispec/agents), else nothing. */
+export function agentsNote(dir) {
+  let on = false;
+  try { on = isToolGroupEnabled('agents'); } catch { /* plugins not loaded */ }
+  const note = on ? agentsNoteFor(dir) : null;
+  return note ? { agentsNote: note } : {};
+}
+
 /** Switch the chat's project folder and remember it across restarts (Project button and source_project). */
 export function switchProject(dir) {
   config.sourceDir = dir;
@@ -322,7 +331,7 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
             const approved = await context.confirmFn(`Reset source directory:\n  from: ${prev}\n  to:   ${originalSourceDir}`);
             if (!approved) return { denied: true, message: 'User denied project reset.' };
             switchProject(originalSourceDir);
-            return { switched: true, previous: prev, current: config.sourceDir };
+            return { switched: true, previous: prev, current: config.sourceDir, ...agentsNote(config.sourceDir) };
           }
 
           case 'switch': {
@@ -341,7 +350,7 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
             const approved = await context.confirmFn(`Switch source directory:\n  from: ${prev || '(not set)'}\n  to:   ${full}`);
             if (!approved) return { denied: true, message: 'User denied project switch.' };
             switchProject(full);
-            return { switched: true, previous: prev || '(not set)', current: full };
+            return { switched: true, previous: prev || '(not set)', current: full, ...agentsNote(full) };
           }
 
           case 'tree': {

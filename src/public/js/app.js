@@ -5673,7 +5673,7 @@ saveCompactBtn.addEventListener('click', async () => {
         $('switch').addEventListener('click', async () => {
           const dir = $('dir').value.trim();
           if (!dir) return fail('Enter a folder.');
-          try { const d = await post('/api/config/source-dir', { path: dir }); showProject(d.current, d.project); flash(); openPop(); }
+          try { const d = await post('/api/config/source-dir', { path: dir }); showProject(d.current, d.project); flash(); openPop(); if (d.agentsNote) showToast(d.agentsNote, false, 9000); }
           catch (e) { fail(e.message); }
         });
         $('save').addEventListener('click', async () => {

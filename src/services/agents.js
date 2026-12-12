@@ -45,6 +45,7 @@ import { homedir } from 'os';
 import { fileURLToPath } from 'url';
 import { parseFrontmatter } from './frontmatter.js';
 import config from '../config.js';
+import { PROJECT_AGENTS_DIR, agentsFolderOf } from './projectAgents.js';
 import { AGENT_DEFAULTS, MAX_AGENT_ROUNDS, MIN_RESULT_CHARS, MAX_RESULT_CHARS, AGENT_TOOL, MAX_TEAM } from './agentLoop.js';
 import { clientFor, backendOptions } from './models/index.js';
 import { registeredProviders } from '../workspaces/index.js';
@@ -57,11 +58,10 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 // app-wide in data/agents/ and never the chat's. Built-in agents are templates a project is set up from.
 export const APP_AGENTS_ROOT = resolve(__dirname, '../../data/agents');
 export const AGENTS_ROOT = APP_AGENTS_ROOT;   // the earlier name
-export const PROJECT_AGENTS_DIR = join('.lumispec', 'agents');
+export { PROJECT_AGENTS_DIR };
 /** The agents folder of project `dir` (default: the current project), or null with no project. */
 export function projectAgentsRoot(dir = config.sourceDir) {
-  const d = String(dir ?? '').trim();
-  return d ? join(resolve(expandHome(d)), PROJECT_AGENTS_DIR) : null;
+  return agentsFolderOf(dir);
 }
 const NO_PROJECT = { error: 'No project is open: agents live in a project\'s .lumispec/agents folder. Set SOURCE_DIR, or switch to a project first.', status: 409 };
 

@@ -32,6 +32,7 @@ import { startRun, recordEvent, finishRun, newRunId } from '../services/agentRun
 import { clientFor } from '../services/models/index.js';
 import { toolCatalog, watchTurnCancel } from './index.js';
 import config from '../config.js';
+import { agentsNoteFor } from '../services/projectAgents.js';
 import { projectTest } from './plugin-source.js';
 import { existsSync } from 'fs';
 import { join, dirname, resolve as resolvePath } from 'path';
@@ -168,7 +169,7 @@ export default {
 
   cardStatus() {
     const agents = listAgents(env()).filter(a => !a.app);   // app agents are never the chat's
-    if (!agents.length) return { ok: false, text: 'No agents yet. Create one in the Agents panel (the agents icon after the Llama Dashboard icon in the top bar).' };
+    if (!agents.length) return { ok: false, text: config.sourceDir ? `No agents yet in ${config.sourceDir}: set them up in the Agents panel (the agents icon after the Llama Dashboard icon in the top bar).` : 'No project is open: agents live in a project (Project button).' };
     const off = agents.filter(a => unavailableReason(a));
     const n = agents.length - off.length;
     const text = `${n} of ${agents.length} agent${agents.length === 1 ? '' : 's'} offered to the chat`
@@ -179,8 +180,10 @@ export default {
   promptTail: () => {
     const e = env();
     // The current project's agents (.lumispec/agents); built-ins are templates, never written here.
-    const all = listAgents(e);
+    const all = listAgents(e).filter(a => !a.app);
     const folder = config.sourceDir || '';
+    // A project with no agents: say so, so "ask Lead" gets a plain answer instead of a guess.
+    if (!all.length) return folder ? `## Agents\n${agentsNoteFor(folder) || ''} If the user asks for an agent, tell them that — do not do the agent's work in its name.` : '';
     return agentsSection(all, e.models, { folder, isRepo: inGitRepo(folder) });
   },
 
@@ -223,7 +226,10 @@ export async function runAgentTool(args, context = {}, deps = {}) {
 
   const agent = d.find(name);
   if (team && (!agent || !team.ids.has(agent.id))) return { error: `"${name}" is not in your team. ${who}: ${offeredNames().join(', ') || 'none'}.` };
-  if (!agent) return { error: `There is no agent called "${name}". ${who}: ${offeredNames().join(', ') || 'none'}.` };
+  if (!agent) {
+    const none = !team && !d.list().some(a => !a.app) && config.sourceDir ? agentsNoteFor(config.sourceDir) : null;
+    return { error: none || `There is no agent called "${name}". ${who}: ${offeredNames().join(', ') || 'none'}.` };
+  }
   const why = team ? cannotRunReason(agent) : unavailableReason(agent);
   if (why) return { error: `Agent "${agent.name}" cannot run now: ${why}` };
   if (team && team.used >= team.maxCalls) {

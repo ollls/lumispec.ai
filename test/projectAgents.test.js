@@ -129,3 +129,26 @@ test('the chat sees the current project\'s agents only — never the designer, n
     assert.match(pluginAgents.cardStatus().text, /of 2 agents/, 'the project\'s two, no designer');
   } finally { config.sourceDir = was; }
 });
+
+test('a project with no agents: the chat is told so, and "ask Lead" gets that, not a guess', async () => {
+  const { agentsNoteFor, countProjectAgents } = await import('../src/services/projectAgents.js');
+  const { runAgentTool } = await import('../src/tools/plugin-agents.js');
+  const was = config.sourceDir;
+  const p = temp();
+  try {
+    config.sourceDir = p;
+    assert.equal(countProjectAgents(p), 0);
+    assert.match(agentsNoteFor(p), /has no agents yet.*Set up agents for this project/);
+    const tail = pluginAgents.promptTail({});
+    assert.match(tail, /^## Agents\nThis project \(.+\) has no agents yet/);
+    assert.match(tail, /do not do the agent's work in its name/);
+    const out = await runAgentTool({ name: 'Lead', task: 'build it' }, {}, { list: () => [], find: () => null });
+    assert.match(out.error, /has no agents yet/);
+    setupProjectAgents({ kinds: ['coder'], env: ENV, project: p });
+    assert.equal(countProjectAgents(p), 1);
+    assert.equal(agentsNoteFor(p), null);
+    assert.doesNotMatch(pluginAgents.promptTail({}) || '', /has no agents yet/);
+    config.sourceDir = '';
+    assert.equal(pluginAgents.promptTail({}), '', 'no project: nothing');
+  } finally { config.sourceDir = was; }
+});

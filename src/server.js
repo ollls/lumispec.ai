@@ -6,7 +6,7 @@ import { exec } from 'child_process';
 import { stat, readdir } from 'fs/promises';
 import { createReadStream } from 'fs';
 import config from './config.js';
-import { projectTest, switchProject } from './tools/plugin-source.js';
+import { projectTest, switchProject, agentsNote } from './tools/plugin-source.js';
 import { saveTest } from './services/projects.js';
 import conversationRoutes from './routes/conversations.js';
 import slotRoutes from './routes/slots.js';
@@ -150,7 +150,7 @@ app.post('/api/config/source-dir', async (req, res) => {
   }
   const prev = config.sourceDir;
   switchProject(full);
-  res.json({ switched: true, previous: prev || '', current: full, project: projectInfo() });
+  res.json({ switched: true, previous: prev || '', current: full, project: projectInfo(), ...agentsNote(full) });
 });
 
 app.post('/api/terminal', (_req, res) => {
