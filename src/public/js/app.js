@@ -7,6 +7,7 @@ const state = {
   pendingImages: [], // { dataUrl, mimeType, name }
   appletsEnabled: true, // always on
   autorunEnabled: localStorage.getItem('autorunEnabled') === 'true', // default false
+  unattendedEnabled: localStorage.getItem('unattendedEnabled') === 'true', // default false — agents may stop to ask
   thinkEnabled: localStorage.getItem('thinkEnabled') !== 'false', // default true
   sessionType: null, // current session color: 'blue'|'cyan'|'amber'|'coral'|'sgreen'|'navy'|'lavender'
   sessionColors: JSON.parse(localStorage.getItem('sessionColors') || '{}'), // convId → sessionType
@@ -272,6 +273,7 @@ const imageInput = document.getElementById('image-input');
 const attachBtn = document.getElementById('attach-btn');
 const imagePreviewStrip = document.getElementById('image-preview-strip');
 const autorunToggle = document.getElementById('autorun-toggle');
+const unattendedToggle = document.getElementById('unattended-toggle');
 const thinkToggle = document.getElementById('think-toggle');
 const reviewToggle = document.getElementById('review-toggle');
 const reviewToggleLabel = document.getElementById('review-toggle-label');
@@ -2031,6 +2033,7 @@ async function sendMessage(content, images, { sessionInit = false } = {}) {
         images: images ? images.map(i => ({ mimeType: i.mimeType, base64: i.base64 })) : undefined,
         applets: state.appletsEnabled,
         autorun: state.autorunEnabled,
+        unattended: state.unattendedEnabled,
         precision: state.precisionEnabled,
         cite: state.citeEnabled,
         retain: state.retainEnabled,
@@ -2393,6 +2396,7 @@ async function sendTasks(tasks, displayText) {
         tasks,
         applets: state.appletsEnabled,
         autorun: state.autorunEnabled,
+        unattended: state.unattendedEnabled,
         precision: state.precisionEnabled,
         cite: state.citeEnabled,
         retain: state.retainEnabled,
@@ -3452,6 +3456,14 @@ autorunToggle.checked = state.autorunEnabled;
 autorunToggle.addEventListener('change', () => {
   state.autorunEnabled = autorunToggle.checked;
   localStorage.setItem('autorunEnabled', state.autorunEnabled);
+});
+
+// Unattended toggle: nobody answers questions during the turn, so agents never stop to ask.
+// Independent of Autorun (approvals still wait for someone unless Autorun is on too).
+unattendedToggle.checked = state.unattendedEnabled;
+unattendedToggle.addEventListener('change', () => {
+  state.unattendedEnabled = unattendedToggle.checked;
+  localStorage.setItem('unattendedEnabled', state.unattendedEnabled);
 });
 
 // Think toggle

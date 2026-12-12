@@ -876,7 +876,7 @@ Test material kept: the five baseline questions (see "agents are workflow archit
 
 ## Design 2026-12-11: Before and After (draft — not built)
 
-Agreed in discussion on 2026-12-11; open points at the end. **Built so far: steps 1–4 (fields, store, validation, editor; the runner; what the agent and its caller are told; invisible workspaces).**
+Agreed in discussion on 2026-12-11; open points at the end. **Built so far: steps 1–5 (fields, store, validation, editor; the runner; what the agent and its caller are told; invisible workspaces; the Unattended switch and STOP).**
 
 ### Why
 
@@ -1232,6 +1232,22 @@ area, decides the stop mode of a run (open point 2):
    time with no change to the agents code (tested with a fake "Copies" plugin).
 5. The **Unattended** switch: input checkbox, POST body flag, tool context, the Before agent's
    stop-mode sentence and the `STOP` rule.
+   **Built 2026-12-11** (dev3): switch under Autorun (`state.unattendedEnabled`, localStorage,
+   `unattended` in the message and task-pipeline POST bodies). Neither loop carries it:
+   `noteRunFlags` (`services/runFlags.js`), a middleware on the two turn routes in `server.js`,
+   notes it per conversation, and `runAgentTool()` reads it once at the chat's call
+   (`isUnattended(conversationId)`) and passes `context.unattended` down to members, Before and
+   After — so pipeline runs get it too without touching `taskProcessor.js`. A Before agent's run gets
+   `stopMode` → `## Questions before the work starts` after "Where your answer goes"
+   (`stopModeSection()`, `services/agentStages.js`). Attended, an answer whose first line is `STOP`
+   (`asksToStop()`, marks tolerated) ends the call: the agent and its After do not run, its record
+   reads "Did not run: ‹B› asked questions first", and the caller gets `{ stopped: { by }, answer:
+   the questions, note }` — not an error; the note says "ask the user" to the chat and "answer from
+   what you know, or end and report" to a coordinator. Unattended, a STOP goes on as an ordinary
+   answer. Live on Qwen4-35B, Writer (Before Planner, After Checker), task "Write the function for
+   our report dates.": attended — Planner wrote STOP and 9 questions, 36 s, nothing else ran;
+   unattended — Planner opened with an "insufficient input notice" and wrote requirements on stated
+   defaults, Writer listed its assumptions, Checker ran (446 s, 381 of them Writer).
 6. Presets: Planner, Tester, Coder Solo; Coder and Lead updated with `BUILTIN_PREVIOUS` entries
    (Lead's prompt without workspace steps).
 7. Live: the `--max-report` task on mdcheck with the local Lead (1 slot) — the JSON `omitted` bug

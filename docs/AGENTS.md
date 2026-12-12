@@ -183,6 +183,20 @@ switched on that fits the folder (git needs a repository with at least one commi
 the runs of that agent take turns in the project folder. The Workspaces
 plugin needs Agents (turning it on turns Agents on).
 
+## Unattended: runs nobody will answer
+
+The **Unattended** switch under Autorun says nobody will answer questions during this turn. An agent
+with a **Before** agent is affected:
+
+- **Off** (you are there): the Before agent may stop the call when something must be answered first
+  — it begins its answer with `STOP` and its questions. The agent and its After then do not run, and
+  the chat asks you the questions; send the request again with your answers.
+- **On**: no run stops to ask. The Before agent is told to decide and list what it assumed, and the
+  work goes all the way through.
+
+Unattended does not approve anything: an approval still waits for you unless Autorun is on too, and
+the mailbox and llama-server checks ask even then. A run nobody watches wants both switches on.
+
 ## Watching and stopping a run
 
 - **While it runs**, the reply shows a live block: the agent, its model, the round, how long it has

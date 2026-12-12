@@ -515,3 +515,74 @@ test('REST preview shows the section and the caller\'s note from unsaved fields'
     assert.doesNotMatch(b.prompt + b.chatLine, /Before and after you|runs after it/);
   } finally { server.close(); }
 });
+
+// ── Step 5: the Unattended switch and the STOP rule ──
+
+import { stopModeSection, asksToStop, stopQuestions } from '../src/services/agentStages.js';
+import { noteRunFlags, isUnattended, forgetRunFlags } from '../src/services/runFlags.js';
+
+test('the Before agent\'s sentence for each mode; nothing otherwise', () => {
+  assert.match(stopModeSection('attended'), /^\n\n## Questions before the work starts\nIf something must be answered before the work can start, begin your answer with the line STOP/);
+  assert.equal(stopModeSection('unattended'), '\n\n## Questions before the work starts\nNobody can answer questions during this run: decide, and list what you assumed.');
+  assert.equal(stopModeSection(null), '');
+  const describe = (n) => ({ lines: n.map(x => `- ${x}`).join('\n'), missing: [] });
+  const { prompt } = buildAgentPrompt(normalizeAgent({ name: 'Planner', prompt: 'Plan.', tools: [], tellLimits: true, stopMode: 'attended' }), { describe });
+  assert.match(prompt, /## Where your answer goes\n[^\n]+\n\n## Questions before the work starts\n[^\n]+\n\n## Your limits/);
+  assert.doesNotMatch(buildAgentPrompt(normalizeAgent({ name: 'P', prompt: 'p', tools: [], stopMode: 'sometimes' }), { describe }).prompt, /Questions before/);
+});
+
+test('STOP: the first line only, marks tolerated; the questions are what follows', () => {
+  for (const a of ['STOP\nWhich?', '  **STOP**\nWhich?', 'STOP:\nWhich?', '# STOP\nWhich?', '\n\nSTOP.\nWhich?']) assert.equal(asksToStop(a), true, a);
+  for (const a of ['Stop\nx', 'STOP the press', 'I would STOP\nx', 'Requirements:\nSTOP', '', null]) assert.equal(asksToStop(a), false, String(a));
+  assert.equal(stopQuestions('STOP\n1. Which format?\n2. Which locale?\n'), '1. Which format?\n2. Which locale?');
+});
+
+test('the switch travels with the turn: noted from the POST body per conversation', () => {
+  const next = () => {};
+  noteRunFlags({ params: { id: 'c1' }, body: { unattended: true } }, {}, next);
+  noteRunFlags({ params: { id: 'c2' }, body: {} }, {}, next);
+  assert.equal(isUnattended('c1'), true);
+  assert.equal(isUnattended('c2'), false);
+  assert.equal(isUnattended(null), false);
+  noteRunFlags({ params: { id: 'c1' }, body: { unattended: 'yes' } }, {}, next);
+  assert.equal(isUnattended('c1'), false, 'only a real true');
+  forgetRunFlags('c1'); forgetRunFlags('c2');
+});
+
+const STOPPING = { Planner: 'STOP\n1. Which locale?\n2. Keep accents?' };
+
+test('attended: Before stops the call — the agent and its After do not run, the caller gets the questions', async () => {
+  const agents = agentsOf([['Planner'], ['Tester'], ['Lead', { before: 'planner', after: 'tester' }]]);
+  const { deps, calls, finished, started } = stageDeps(agents, STOPPING);
+  const out = await runAgentTool({ name: 'Lead', task: 'slugify' }, { conversationId: 'att' }, { ...deps, unattended: () => false });
+  assert.deepEqual(calls.map(c => c.name), ['Planner'], 'Lead and Tester did not run');
+  assert.equal(calls[0].def.stopMode, 'attended', 'Planner was told someone can answer');
+  assert.equal(out.error, undefined, 'not an error: a question');
+  assert.equal(out.answer, '1. Which locale?\n2. Keep accents?');
+  assert.equal(out.stopped.by, 'Planner');
+  assert.match(out.note, /Ask the user these questions, then call Lead again with the request and the answers\./);
+  assert.match(out._markdown, /did not run: Planner asked questions first/);
+  const leadRun = started.find(r => r.agent === 'Lead');
+  assert.match(finished.find(f => f.id === leadRun.id).out.error, /Did not run: Planner asked questions first/);
+});
+
+test('unattended: the Before agent is told nobody can answer, and a STOP goes through as an ordinary answer', async () => {
+  const agents = agentsOf([['Planner'], ['Tester'], ['Lead', { before: 'planner', after: 'tester' }]]);
+  const { deps, calls } = stageDeps(agents, STOPPING);
+  const out = await runAgentTool({ name: 'Lead', task: 'slugify' }, { conversationId: 'un' }, { ...deps, unattended: (id) => id === 'un' });
+  assert.deepEqual(calls.map(c => c.name), ['Planner', 'Lead', 'Tester']);
+  assert.equal(calls[0].def.stopMode, 'unattended');
+  assert.equal(calls[1].def.stopMode, undefined, 'only a Before agent gets the sentence');
+  assert.match(calls[1].task, /^slugify\n\nFrom Planner:\nSTOP\n1\. Which locale\?/);
+  assert.equal(out.stopped, undefined);
+  assert.equal(calls[1].opts.context.unattended, true, 'the mode travels into the run, so members inherit it');
+});
+
+test('a coordinator whose member\'s Before stops is told to answer or report, not to ask the user', async () => {
+  const agents = agentsOf([['Planner'], ['Coder', { before: 'planner', offeredTo: 'team' }], ['Lead', { team: ['coder'], members: ['coder'] }]]);
+  const { deps } = stageDeps(agents, STOPPING);
+  const team = { ids: new Set(['coder']), names: ['Coder'], maxCalls: 6, used: 0 };
+  const out = await runAgentTool({ name: 'Coder', task: 't' }, { conversationId: 'att', team, agentPath: ['Lead'], unattended: false, runId: 'lead-run' }, deps);
+  assert.equal(out.stopped.by, 'Planner');
+  assert.match(out.note, /Answer them from what you know and call Coder again .*, or end your run and report the questions\./);
+});

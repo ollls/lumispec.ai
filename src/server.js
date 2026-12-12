@@ -15,6 +15,7 @@ import templateRoutes from './routes/templates.js';
 import sessionRoutes from './routes/sessions.js';
 import compactRoutes from './routes/compacts.js';
 import taskRoutes from './routes/tasks.js';
+import { noteRunFlags } from './services/runFlags.js';
 import taskProcessorRoutes from './routes/taskProcessor.js';
 import pluginRoutes from './routes/plugins.js';
 import llamaRoutes from './routes/llama.js';
@@ -34,6 +35,8 @@ app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true }));
 app.use(express.static(join(__dirname, 'public')));
 
+// Flags of a turn that tools read but the loops do not carry (Unattended): noted before either turn route runs.
+app.post(['/api/conversations/:id/messages', '/api/conversations/:id/tasks'], noteRunFlags);
 app.use('/api/conversations', conversationRoutes);
 app.use('/api/slots', slotRoutes);
 app.use('/api/health', healthRoutes);

@@ -27,7 +27,7 @@ import {
   listAgents, findAgent, runnableAgent, ensureBuiltinAgents, unavailableReason, cannotRunReason, inTeam, modelOptions, MAIN_MODEL,
 } from '../services/agents.js';
 import { runAgent, MAX_TEAM_CALLS } from '../services/agentLoop.js';
-import { stagesOf, resolveStages, stagesCallerNote } from '../services/agentStages.js';
+import { stagesOf, resolveStages, stagesCallerNote, asksToStop, stopQuestions } from '../services/agentStages.js';
 import { startRun, recordEvent, finishRun, newRunId } from '../services/agentRuns.js';
 import { clientFor } from '../services/models/index.js';
 import { toolCatalog, watchTurnCancel } from './index.js';
@@ -35,6 +35,7 @@ import config from '../config.js';
 // Workspaces come from whichever workspace plugins registered providers (src/workspaces/index.js):
 // the agent's "Each run" setting names one (or auto), the registry finds it.
 import { resolveProvider, closeWorkspace, enabledProviderIds, WORKSPACE_OFF } from '../workspaces/index.js';
+import { isUnattended } from '../services/runFlags.js';
 
 /**
  * A workspace of its own for one run of `agent`, made from `folder` by the provider its setting
@@ -199,6 +200,10 @@ export async function runAgentTool(args, context = {}, deps = {}) {
   }
   if (team) team.used++;   // counted before the run, so calls made in one round count too
 
+  // The turn's Unattended switch (services/runFlags.js), read once at the chat's call and passed
+  // down, so a member and every Before / After run in the same mode.
+  if (context.unattended === undefined) context = { ...context, unattended: d.unattended(context.conversationId) };
+
   return runStaged(agent, task, context, d, {
     parentRunId: team ? context.runId ?? null : null,
     path: [...(context.agentPath || []), agent.name],
@@ -216,6 +221,7 @@ function toolDeps(deps) {
     // main = the chat's model this turn — for a team member too, not its coordinator's model.
     resolveModel: (def, ctx) => (def.target ? clientFor(def.target) : ctx.chatModel || ctx.model || clientFor()),
     models: () => env().models,
+    unattended: isUnattended,
     workspaces: { prepare: prepareWorkspace, close: closeWorkspace },
     ...deps,
   };
@@ -253,6 +259,8 @@ async function runStaged(agent, task, context, d, opts) {
   // when the agent does, with the task it really got.
   const def = runnableAgent(agent);
   def.stages = stagesOf(agent, B, A);   // what it is told about them (null when "Tell" is off)
+  // A Before agent is told whether anyone can answer questions (open point 2).
+  if (opts.stage === 'before') def.stopMode = context.unattended ? 'unattended' : 'attended';
   const runId = B ? (d.track.newRunId?.() ?? null) : null;
   const stageCtx = (folder, testCommand) => ({ ...context, projectDir: folder || context.projectDir, testCommand: testCommand || context.testCommand, stageDepth: depth + 1 });
   const parts = [];
@@ -262,10 +270,29 @@ async function runStaged(agent, task, context, d, opts) {
     const rB = await runStagePart(B, task, stageCtx(def.project || context.projectDir, def.testCommand), d, { stage: 'before', stageOf: agent.name, parentRunId: runId, path, label });
     parts.push(rB._markdown);
     const failure = rB.error ? `${B.name} did not finish: ${rB.error.replace(/^Agent "[^"]*": /, '')}` : !String(rB.answer || '').trim() ? `${B.name} did not finish: it returned nothing.` : null;
-    if (failure) {
+    const notRun = async (why) => {
       const record = d.track.startRun({ id: runId, conversationId: context.conversationId ?? null, agent: agent.name, model: d.resolveModel(def, context), task, parentRunId: opts.parentRunId ?? null, stage: opts.stage ?? null, stageOf: opts.stageOf ?? null });
-      await d.track.finishRun(record, { text: '', toolUses: [], rounds: 0, ended: 'error', error: `Did not run: ${failure}` });
-      return { error: `${tag}: ${failure} ${agent.name} did not run.`, agent: agent.name, runId: record?.id ?? null, before: { agent: B.name, runId: rB.runId ?? null }, _markdown: parts.join('\n\n') };
+      await d.track.finishRun(record, { text: '', toolUses: [], rounds: 0, ended: 'error', error: `Did not run: ${why}` });
+      return record?.id ?? null;
+    };
+    if (failure) {
+      const id = await notRun(failure);
+      return { error: `${tag}: ${failure} ${agent.name} did not run.`, agent: agent.name, runId: id, before: { agent: B.name, runId: rB.runId ?? null }, _markdown: parts.join('\n\n') };
+    }
+    // B asks to stop (its first line STOP), and someone can answer: the agent and its After do
+    // not run; the caller gets the questions. Unattended, a STOP is not honoured: B's answer goes on.
+    const questions = rB.stopped ? rB.answer : !context.unattended && asksToStop(rB.answer) ? (stopQuestions(rB.answer) || '(no questions written)') : null;
+    if (questions !== null) {
+      const id = await notRun(`${B.name} asked questions first`);
+      return {
+        agent: agent.name, runId: id,
+        stopped: { by: B.name, runId: rB.runId ?? null },
+        answer: questions,
+        note: `${B.name} needs answers before ${agent.name} can start, so ${agent.name} did not run. ${context.team
+          ? `Answer them from what you know and call ${agent.name} again with the request and the answers, or end your run and report the questions.`
+          : `Ask the user these questions, then call ${agent.name} again with the request and the answers.`}`,
+        _markdown: [...parts, `**${tag}** · did not run: ${B.name} asked questions first`].join('\n\n'),
+      };
     }
     xTask = agent.beforeReplaces ? rB.answer : `${task}\n\nFrom ${B.name}:\n${rB.answer}`;
   }

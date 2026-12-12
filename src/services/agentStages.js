@@ -74,3 +74,26 @@ export function stagesCallerNote(stages) {
   const back = A?.replaces ? `; its answer comes back rewritten by ${A.name}` : ', and report everything that comes back';
   return `${who}: pass the request on as it was asked${back}`;
 }
+
+/**
+ * A Before agent's stop mode (AGENTS.MD, open point 2): a fact about its own run, like "Your
+ * limits". 'attended' — someone can answer: it may stop the call with a first line STOP and its
+ * questions. 'unattended' (the Unattended switch) — nobody can: it decides and lists what it
+ * assumed. Anything else: no section. Pure.
+ */
+export function stopModeSection(mode) {
+  if (mode === 'attended') return '\n\n## Questions before the work starts\nIf something must be answered before the work can start, begin your answer with the line STOP, then ask your questions: nothing after you runs until they are answered. Otherwise answer as usual.';
+  if (mode === 'unattended') return '\n\n## Questions before the work starts\nNobody can answer questions during this run: decide, and list what you assumed.';
+  return '';
+}
+
+/** Does an answer ask to stop: its first non-empty line is STOP (marks and a colon or full stop tolerated)? Pure. */
+export function asksToStop(answer) {
+  const first = String(answer ?? '').trimStart().split('\n')[0] || '';
+  return /^[\s*_#>`]*STOP[\s*_`:.!]*$/.test(first);
+}
+
+/** The answer without its STOP line: the questions. Pure. */
+export function stopQuestions(answer) {
+  return String(answer ?? '').trimStart().split('\n').slice(1).join('\n').trim();
+}
