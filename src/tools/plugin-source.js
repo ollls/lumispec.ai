@@ -4,7 +4,7 @@ import config from '../config.js';
 import { listTemplates, getTemplateByName } from '../services/templates.js';
 import { renderTemplateFile } from '../services/templateExpansion.js';
 import { getPythonEnv, toolEnv, pipRedirect } from '../services/pythonEnv.js';
-import { summarizeTree, readSlice } from '../services/toolResultLimits.js';
+import { summarizeTree, readSlice, clipOutput, OUTPUT_MAX_CHARS, STDERR_MAX_CHARS } from '../services/toolResultLimits.js';
 import { runShell } from '../services/shellRun.js';
 import { findLlamaStop, llamaStopWarning, LLAMA_STOP_DENIED } from '../services/llamaGuard.js';
 import { findMailboxAccess, mailboxWarning, MAILBOX_DENIED } from '../services/mailGuard.js';
@@ -743,11 +743,11 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
               res({
                 command: `git ${fullCmd}`,
                 exitCode: typeof err.code === 'number' ? err.code : 1,
-                stdout: tagLineCount(stdout, 8000),
-                stderr: ((stderr || '') + (err.killed ? '\n[source_git] killed: exceeded 30s timeout' : '')).slice(0, 4000),
+                stdout: tagLineCount(stdout, OUTPUT_MAX_CHARS),
+                stderr: clipOutput((stderr || '') + (err.killed ? '\n[source_git] killed: exceeded 30s timeout' : ''), STDERR_MAX_CHARS),
               });
             } else {
-              res({ command: `git ${fullCmd}`, exitCode: 0, stdout: tagLineCount(stdout, 8000), stderr: (stderr || '').slice(0, 4000) });
+              res({ command: `git ${fullCmd}`, exitCode: 0, stdout: tagLineCount(stdout, OUTPUT_MAX_CHARS), stderr: clipOutput(stderr || '', STDERR_MAX_CHARS) });
             }
           });
         });
@@ -793,11 +793,11 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
 
         // PYTHON_VENV "activated" for the shell: python3 is run_python's interpreter
         const { exitCode, stdout, stderr, timedOut } = await runShell(command, { cwd: sourceRoot, env: toolEnv(pyEnv), timeoutMs: config.toolTimeoutSec * 1000 });
-        const result = { command, exitCode, stdout: tagLineCount(stdout, 8000), stderr: (stderr || '').slice(0, 4000) };
+        const result = { command, exitCode, stdout: tagLineCount(stdout, OUTPUT_MAX_CHARS), stderr: clipOutput(stderr || '', STDERR_MAX_CHARS) };
         if (timedOut) {
           result.timedOut = true;
           result.stderr = (result.stderr + `\n[source_run] stopped: exceeded the ${config.toolTimeoutSec}s limit; the command and everything it started were ended. `
-            + 'For a longer job, give the user the command to run and read its output in a later turn.').slice(-4000);
+            + 'For a longer job, give the user the command to run and read its output in a later turn.').slice(-STDERR_MAX_CHARS);
         }
         return result;
       },
@@ -819,8 +819,8 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
           command: config.sourceTest,
           exitCode,
           passed: exitCode === 0,
-          stdout: tagLineCount(stdout, 8000),
-          stderr: ((stderr || '') + (timedOut ? `\n[source_test] killed: exceeded ${config.toolTimeoutSec}s timeout` : '')).slice(0, 4000),
+          stdout: tagLineCount(stdout, OUTPUT_MAX_CHARS),
+          stderr: clipOutput((stderr || '') + (timedOut ? `\n[source_test] killed: exceeded ${config.toolTimeoutSec}s timeout` : ''), STDERR_MAX_CHARS),
         };
       },
     },
