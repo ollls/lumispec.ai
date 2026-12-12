@@ -1304,3 +1304,28 @@ area, decides the stop mode of a run (open point 2):
    "the program applies `omitted` correctly but fails to slice the `problems` array". No test was
    changed after it failed. Its answer opened with a few lines of its own working before the report.
    So the stricter prompt held where the run-5 one did not, on the same model and code.
+   **Run 7, Lead Claude** (same evening; Lead Claude on Sonnet 5.5, everything else local, 1 slot;
+   branch `max-report-run7`): Planner 7 rounds (54 s) → Lead Claude briefed three parts in its
+   **third round** (README, the option in `src/`, the tests) — the first parallel briefing in these
+   runs, the three Coders taking turns on the one slot → README in, the option's Coder out of 30
+   rounds but its commit in (the run-5 rule as meant), the tests' Coder **edited the option's three
+   `src` files** to make its tests pass, so its merge conflicted and nothing of it came in → Lead
+   Claude sent the tests again (in) → 439 tests pass → Tester 21 rounds, 88 s: **wrote no tests**
+   ("the existing test file … was already present"), checked the `--baseline` JSON case by hand
+   on `"omitted"` only and reported all pass. The bug was built again (`problems` 7 entries for
+   `--max-report 2`); **Lead Claude** flagged it as a deviation and the chat asked the user whether
+   to apply n strictly. Claude: 8 rounds, 145,600 prompt tokens (104,033 cache reads, 41,535
+   written), 6,505 output — about $0.18. ~10½ min. Changes the same day:
+   - an appending After agent's task is framed in code (`afterTask()`, `agentStages.js`): "Lead has
+     finished the request below; its work is in your folder. The request was written for Lead: what
+     it asks Lead to build, add, run or report is Lead's work, already done — not yours…", then
+     `## The request Lead was given` — Tester had read Lead's "add tests … run the test suite …
+     report" as its own brief;
+   - Tester: always its own new file (`test/acceptance-<feature>.test.js`, a name not yet taken);
+     tests already in the project, the builders' included, are not its own; check every field,
+     count and line a requirement names;
+   - Coder: a file another part builds **or changes** is not its own, existing ones included —
+     never edited to make its tests pass; tests waiting on another part are expected to fail in its
+     folder: commit and say which.
+   Both prompts reach installed agents through `BUILTIN_PREVIOUS`. The `--baseline` JSON case was
+   built wrong in 3 of the 4 builds (runs 5 and 7 and the earlier local runs; right in run 6).

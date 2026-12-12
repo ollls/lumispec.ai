@@ -47,6 +47,17 @@ export function resolveStages(agent, all = []) {
   return stagesOf(agent, find(agent.before), find(agent.after));
 }
 
+/**
+ * The task an appending After agent gets: the request the agent before it was given, framed so the
+ * After agent does not take that request's instructions as its own. Run 7 (2026-12-11): Tester got
+ * Lead's task — "…add tests. Run the test suite before you finish and report…" — found the builders'
+ * test file, called it the one its task named, wrote no tests and reported "all pass" over a bug.
+ * Pure.
+ */
+export function afterTask(name, task) {
+  return `${name} has finished the request below; its work is in your folder. The request was written for ${name}: what it asks ${name} to build, add, run or report is ${name}'s work, already done — not yours. Do your own work on it, as your instructions say.\n\n## The request ${name} was given\n${task}`;
+}
+
 /** The agent's own section, after "Where your answer goes". '' when there is nothing to tell. Pure. */
 export function stagesSection(stages) {
   if (!stages?.before && !stages?.after) return '';

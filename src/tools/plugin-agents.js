@@ -27,7 +27,7 @@ import {
   listAgents, findAgent, runnableAgent, ensureBuiltinAgents, unavailableReason, cannotRunReason, inTeam, modelOptions, MAIN_MODEL,
 } from '../services/agents.js';
 import { runAgent, MAX_TEAM_CALLS } from '../services/agentLoop.js';
-import { stagesOf, resolveStages, stagesCallerNote, asksToStop, stopQuestions } from '../services/agentStages.js';
+import { afterTask, stagesOf, resolveStages, stagesCallerNote, asksToStop, stopQuestions } from '../services/agentStages.js';
 import { startRun, recordEvent, finishRun, newRunId } from '../services/agentRuns.js';
 import { clientFor } from '../services/models/index.js';
 import { toolCatalog, watchTurnCancel } from './index.js';
@@ -303,7 +303,7 @@ async function runStaged(agent, task, context, d, opts) {
   if (!A || result.error) return result;
 
   // After: in the project the agent worked on (its work is already brought in), or its own folder.
-  const aTask = agent.afterReplaces ? `${xTask}\n\n${agent.name}'s answer:\n${result.answer}` : xTask;
+  const aTask = agent.afterReplaces ? `${xTask}\n\n${agent.name}'s answer:\n${result.answer}` : afterTask(agent.name, xTask);
   const rA = await runStagePart(A, aTask, stageCtx(x.folder, x.testCommand), d, { stage: 'after', stageOf: agent.name, parentRunId: result.runId, path, label, emptyAnswerOk: !agent.afterReplaces });
   result._markdown = `${result._markdown}\n\n${rA._markdown}`;
   const aFailed = rA.error ? `${A.name} did not finish: ${rA.error.replace(/^Agent "[^"]*": /, '')}` : null;

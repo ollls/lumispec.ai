@@ -252,7 +252,9 @@ test('Before, then the agent on the request followed by Before\'s answer, then A
   assert.deepEqual(calls.map(c => c.name), ['Planner', 'Lead', 'Tester']);
   assert.equal(calls[0].task, 'Add --max.');
   assert.equal(calls[1].task, 'Add --max.\n\nFrom Planner:\nR1. do it.');
-  assert.equal(calls[2].task, calls[1].task, 'After gets the task the agent got, not its answer');
+  assert.ok(calls[2].task.endsWith(`## The request Lead was given\n${calls[1].task}`), 'After gets the task the agent got, not its answer');
+  assert.match(calls[2].task, /^Lead has finished the request below; its work is in your folder\. The request was written for Lead: what it asks Lead to build, add, run or report is Lead's work, already done — not yours\./);
+  assert.doesNotMatch(calls[2].task, /built/, 'not its answer');
   assert.equal(r.answer, 'built', 'the agent\'s answer first, untouched');
   assert.deepEqual({ agent: r.after.agent, answer: r.after.answer }, { agent: 'Tester', answer: 'R1 passes' });
   assert.equal(r.before, undefined, 'Before\'s answer is not in the result');
