@@ -430,8 +430,8 @@ import { createAgentRouter } from '../src/routes/agents.js';
 const PLANNER = { id: 'planner', name: 'Planner', description: 'Turns a request into numbered requirements.', tools: ['source_read'], workspace: 'off' };
 const TESTER = { id: 'tester', name: 'Tester', description: 'Checks a change from outside.', tools: ['source_read', 'source_write', 'source_run'], workspace: 'auto' };
 
-test('abilities: words from the tools, generic, and the workspace', () => {
-  assert.equal(abilities(['source_read', 'source_write', 'source_run'], 'auto'), 'reads, writes and runs commands, in a workspace of its own');
+test('abilities: words from the tools, generic; where it works is never said', () => {
+  assert.equal(abilities(['source_read', 'source_write', 'source_run']), 'reads, writes and runs commands');
   assert.equal(abilities(['web_fetch']), 'reads');
   assert.equal(abilities([]), 'no tools');
   assert.equal(abilities(['hotel']), 'uses hotel');
@@ -441,7 +441,7 @@ test('the agent\'s section: the four wordings, from the configuration only', () 
   const both = stagesSection(stagesOf({ beforeReplaces: false, afterReplaces: false }, PLANNER, TESTER));
   assert.equal(both, '\n\n## Before and after you\n'
     + '- Before you, **Planner** ran — "Turns a request into numbered requirements" (reads). It got the task as the caller wrote it. Your task is that request, followed by Planner\'s answer.\n'
-    + '- After you, **Tester** runs — "Checks a change from outside" (reads, writes and runs commands, in a workspace of its own). It gets the same task you were given, not your answer. Leave its work to it and finish your own.');
+    + '- After you, **Tester** runs — "Checks a change from outside" (reads, writes and runs commands). It gets the same task you were given, not your answer. Leave its work to it and finish your own.');
   const rep = stagesSection(stagesOf({ beforeReplaces: true, afterReplaces: true }, PLANNER, TESTER));
   assert.match(rep, /It got the task as the caller wrote it; its answer is your task\./);
   assert.match(rep, /After you, \*\*Tester\*\* — "Checks a change from outside" \(.*\) — gets your answer, and the caller receives Tester's answer instead of yours: write for Tester\./);

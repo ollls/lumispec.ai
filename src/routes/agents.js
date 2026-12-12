@@ -40,12 +40,14 @@ import { subscribe as subscribeRuns, listRuns, getRun } from '../services/agentR
 import { ensureWorktree } from '../services/worktrees.js';
 import config from '../config.js';
 
-import { PROVIDERS } from '../workspaces/index.js';
-import { enabledProviderIds } from '../tools/plugin-workspaces.js';
-/** The workspace providers for the editor's "Each run" select, with whether each may be used now. */
+import { registeredProviders, enabledProviderIds } from '../workspaces/index.js';
+/**
+ * The workspace providers for the editor's "Each run" select — every provider a workspace plugin
+ * has registered, with the plugin offering it and whether it may be used now.
+ */
 async function workspaceOptions() {
   const on = await enabledProviderIds().catch(() => []);
-  return PROVIDERS.map(p => ({ id: p.id, label: p.label, enabled: on.includes(p.id) }));
+  return registeredProviders().map(r => ({ id: r.provider.id, label: r.provider.label, plugin: r.plugin, enabled: on.includes(r.provider.id) }));
 }
 
 export { modelOptions };

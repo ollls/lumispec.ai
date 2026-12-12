@@ -7,8 +7,10 @@
  * The project's history and branches live once in <repo>/.git. Integrating = `git merge` of the
  * branch into the branch the project folder is on; a merge that conflicts is aborted, so the project
  * is never left half-merged. Releasing = `git worktree remove` + `git branch -d`, only for a
- * workspace whose work is merged and that has nothing uncommitted — git's own safe forms, no
- * --force anywhere. The repo's node_modules (ignored by git, so absent from a new worktree) is linked.
+ * workspace whose work is merged and that has nothing uncommitted — git's own safe forms.
+ * Discarding (a run that failed, or work that cannot be brought in) is the one forced removal:
+ * `git worktree remove --force` + `git branch -D`, the branch kept when asked. The repo's
+ * node_modules (ignored by git, so absent from a new worktree) is linked, and never committed.
  */
 import { execFile } from 'child_process';
 import { existsSync, symlinkSync, realpathSync, lstatSync, unlinkSync } from 'fs';
@@ -136,8 +138,10 @@ export function createGitProvider({ run = sh } = {}) {
       const log = await run(root, ['log', '--oneline', `HEAD..${w.label}`]);
       const stat = await run(root, ['diff', '--stat', `HEAD...${w.label}`]);
       const full = await run(root, ['diff', `HEAD...${w.label}`]);
+      const names = await run(root, ['diff', '--name-only', `HEAD...${w.label}`]);
       const text = full.stdout;
       return {
+        names: names.stdout.trim().split('\n').filter(Boolean),
         commits: log.stdout.trim().split('\n').filter(Boolean),
         files: stat.stdout.trim(),
         diff: text.length > MAX_DIFF_CHARS ? text.slice(0, MAX_DIFF_CHARS) + `\n…[diff cut at ${MAX_DIFF_CHARS} of ${text.length} characters]` : text,
@@ -148,7 +152,7 @@ export function createGitProvider({ run = sh } = {}) {
     async integrate({ folder, workspace: w }) {
       const root = await top(folder);
       const dirty = await run(root, ['status', '--porcelain', '--untracked-files=no']);
-      if (dirty.stdout.trim()) return { error: `The project at ${root} has changes not committed: commit or stash them first, so a merge cannot mix with them.` };
+      if (dirty.stdout.trim()) return { dirty: true, files: dirty.stdout.split('\n').filter(l => l.trim()).map(l => l.slice(3)), error: `The project at ${root} has changes not committed: commit or stash them first, so a merge cannot mix with them.` };
       if (!w.unmerged) return { merged: false, note: `Nothing to merge: ${w.label} has no commits that are not already in the project.` };
       const branch = (await run(root, ['branch', '--show-current'])).stdout.trim() || '(detached HEAD)';
       const m = await run(root, ['merge', '--no-edit', w.label]);
@@ -163,6 +167,33 @@ export function createGitProvider({ run = sh } = {}) {
       const head = await run(root, ['rev-parse', '--short', 'HEAD']);
       return { merged: true, into: branch, commit: head.stdout.trim(), commits: w.unmerged,
         note: w.uncommitted ? `${w.uncommitted} uncommitted file(s) in the workspace were not part of the merge.` : undefined };
+    },
+
+    /** Commit everything left uncommitted in the workspace (never the linked node_modules). → { committed } | { error } */
+    async commit({ workspace: w, message }) {
+      const add = await run(w.path, ['add', '-A', '--', '.', ':(exclude)node_modules']);
+      if (!add.ok) return { error: `git add failed: ${lastLine(add.stderr)}` };
+      const staged = await run(w.path, ['diff', '--cached', '--name-only']);
+      const files = staged.stdout.trim().split('\n').filter(Boolean);
+      if (!files.length) return { committed: 0 };
+      const c = await run(w.path, ['commit', '-q', '-m', message]);
+      return c.ok ? { committed: files.length, files } : { error: `git commit failed: ${lastLine(c.stderr)}` };
+    },
+
+    /** Remove a workspace whatever it holds; its branch too unless `keepBranch`. → { discarded } | { error } */
+    async discard({ folder, workspace: w, keepBranch = false }) {
+      const root = await top(folder);
+      if (existsSync(w.path)) {
+        const nm = join(w.path, 'node_modules');
+        try { if (lstatSync(nm).isSymbolicLink()) unlinkSync(nm); } catch { /* none there */ }
+        const rm = await run(root, ['worktree', 'remove', '--force', w.path]);
+        if (!rm.ok) return { error: `git worktree remove failed: ${lastLine(rm.stderr)}` };
+      } else {
+        await run(root, ['worktree', 'prune']);
+      }
+      if (keepBranch) return { discarded: true, branchKept: w.label };
+      const del = await run(root, ['branch', '-D', w.label]);
+      return { discarded: true, branchDeleted: del.ok };
     },
 
     /** Remove a finished workspace: only when its work is merged and nothing is left uncommitted. */

@@ -1,7 +1,7 @@
 /**
  * Before and After (AGENTS.MD, "Design 2026-12-11: Before and After"), build step 3: what an agent
  * and its caller are told about the agents that run before and after it. Built from the
- * configuration only — the neighbours' names, descriptions, tools and workspace setting, the two
+ * configuration only — the neighbours' names, descriptions and tools, the two
  * Replace boxes — and the runner's own data flow. No role words: the runner knows no planners or
  * testers. Only the agent itself is told (its own settings name them); the Before and After agents
  * are never told who uses them. Pure.
@@ -10,7 +10,7 @@
 const one = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 
 /** What a neighbour may do, in words from its tools: "reads, writes and runs commands". Pure. */
-export function abilities(tools = [], workspace = 'off') {
+export function abilities(tools = []) {
   const kinds = [
     ['reads', /read|fetch|search|tabs|scan|list|status|datetime/],
     ['writes', /write|edit|delete|save|index|draft/],
@@ -20,12 +20,12 @@ export function abilities(tools = [], workspace = 'off') {
   const other = tools.filter(t => !kinds.some(([, re]) => re.test(t)));
   if (other.length) got.push(`uses ${other.join(', ')}`);
   const words = got.length ? (got.length === 1 ? got[0] : `${got.slice(0, -1).join(', ')} and ${got[got.length - 1]}`) : 'no tools';
-  return workspace && workspace !== 'off' ? `${words}, in a workspace of its own` : words;
+  return words;   // where it works (a workspace or not) is the machine's business, not the agent's
 }
 
 /** One neighbour as the texts need it. */
 function neighbour(o, replaces) {
-  return { name: one(o.name), description: one(o.description).replace(/[.\s]+$/, ''), tools: [...(o.tools || [])], workspace: o.workspace || 'off', replaces: !!replaces };
+  return { name: one(o.name), description: one(o.description).replace(/[.\s]+$/, ''), tools: [...(o.tools || [])], replaces: !!replaces };
 }
 
 /**
@@ -53,13 +53,13 @@ export function stagesSection(stages) {
   const lines = [];
   const B = stages.before, A = stages.after;
   if (B) {
-    lines.push(`- Before you, **${B.name}** ran — "${B.description}" (${abilities(B.tools, B.workspace)}). It got the task as the caller wrote it`
+    lines.push(`- Before you, **${B.name}** ran — "${B.description}" (${abilities(B.tools)}). It got the task as the caller wrote it`
       + (B.replaces ? '; its answer is your task.' : `. Your task is that request, followed by ${B.name}'s answer.`));
   }
   if (A) {
     lines.push(A.replaces
-      ? `- After you, **${A.name}** — "${A.description}" (${abilities(A.tools, A.workspace)}) — gets your answer, and the caller receives ${A.name}'s answer instead of yours: write for ${A.name}.`
-      : `- After you, **${A.name}** runs — "${A.description}" (${abilities(A.tools, A.workspace)}). It gets the same task you were given, not your answer. Leave its work to it and finish your own.`);
+      ? `- After you, **${A.name}** — "${A.description}" (${abilities(A.tools)}) — gets your answer, and the caller receives ${A.name}'s answer instead of yours: write for ${A.name}.`
+      : `- After you, **${A.name}** runs — "${A.description}" (${abilities(A.tools)}). It gets the same task you were given, not your answer. Leave its work to it and finish your own.`);
   }
   return `\n\n## Before and after you\n${lines.join('\n')}`;
 }

@@ -136,7 +136,7 @@ keeping the shipped one as it is.
 
 The list always has two **built-in agents** that come with the app, ready to use: **Coder** (writes one piece
 of code with its tests, commits; each run in a workspace of its own) and **Lead** (splits a request,
-briefs copies of Coder in one round, checks, integrates with the `workspace` tool, runs the tests).
+briefs copies of Coder in one round, runs the tests, sends fixes).
 They are marked with a hammer-and-wrench icon and cannot be deleted. Nothing needs changing beyond
 Lead's project folder. You may still edit them like any agent; the editor then lists what you
 changed as small **↺** buttons — click one to put that field back as shipped, then Save — and
@@ -144,7 +144,7 @@ changed as small **↺** buttons — click one to put that field back as shipped
 Your project folder, test command and On switch are yours: they never count as a change and a
 reset leaves them alone.
 
-To use them: turn on **Workspaces** (Lead needs its tool), set Lead's **Project folder** to the
+To use them: turn on **Workspaces** (so the copies of Coder work side by side), set Lead's **Project folder** to the
 project you want built (a git repository with at least one commit), and ask the chat: "Ask Lead to
 build …". Coder has no folder of its own; it works where Lead sends it.
 
@@ -154,28 +154,33 @@ Instead of a Coder A and a Coder B with a folder each, make **one** Coder and se
 Project folder) to **gets a workspace of its own — auto**. Every time it is called, the app makes a
 workspace for that run from the project folder before the run starts — on git, a worktree
 `<project>-coder-1` on branch `agent/coder-1`, the next run `coder-2`, and so on — so a coordinator can
-call Coder twice in one round and both copies work at once. The run's result, the live block and the
-Runs tab name the workspace. A copy sees the project as of its last commit, and only what it commits
-comes back.
+call Coder twice in one round and both copies work at once. A copy starts from the project as of
+its last commit.
 
-**Sending a copy back to its own work.** If the coordinator finds a problem in what Coder did before
-integrating it, it calls Coder again with the workspace named in the result —
-`{"name": "Coder", "task": "fix …", "workspace": "coder-1"}` — and that run continues in coder-1,
-with the earlier work there (committed or not). Without `workspace` it would get a fresh copy of the
-project and not see that work. A workspace another run is working in right now cannot be continued
-until that run has answered.
+**When a run ends, the app finishes the job by itself** — nobody lists, merges or removes anything:
 
-Bringing the work back: give the coordinator the **workspace** tool (and `source_test`). It can
-`list` the workspaces (commits not merged, files not committed), `diff` one, `integrate` one (on
-git: a merge into the branch your project is on; a merge that conflicts is undone and reported, so
-the project is never left half-merged) and `release` one whose work is in (the folder and branch are
-removed). Integrate and release ask for your approval unless Autorun is on; a workspace that still
-holds work is never removed. You can do the same by hand, or with the ✕ on the Workspaces card.
+- The run ended with an answer: whatever it left uncommitted is committed ("Work of Coder"), the work
+  is merged into the branch your project is on, and the workspace (folder and branch) is removed.
+  The caller is told which files changed in the project.
+- The run failed, was stopped, or ran out of rounds or room without an answer: the workspace is
+  removed and nothing is applied.
+- Its changes conflict with changes already in the project: the merge is undone (the project is
+  never left half-merged), the workspace removed, and the caller is told which files conflicted —
+  with the agent's answer, so it can send the part again on the project as it now is.
+- Your project has changes you have not committed: nothing is merged into them. The work is kept
+  on its branch (`agent/coder-1`) and the caller is told; commit your changes, then merge that
+  branch yourself.
+
+Several runs that finish together are brought in one after the other. A fix is simply a new call:
+it starts from the project with the earlier work already in it. The agent and the chat are never
+told about workspaces — the agent sees the folder it works in, the chat what changed in the
+project. The Runs tab shows where each run worked and what came of it.
 
 **Plugins → Workspaces** shows the workspace providers — how a workspace is made and merged — with
-a switch each, and the workspaces in use. Git worktrees is the first; "auto" picks the first provider
+a switch each, and the workspaces that exist now (normally only those of runs still going; the ✕
+removes a leftover one whose work is merged). Git worktrees is the first; "auto" picks the first provider
 switched on that fits the folder (git needs a repository with at least one commit). When none fits,
-the runs of that agent take turns in the project folder, and the result says why. The Workspaces
+the runs of that agent take turns in the project folder. The Workspaces
 plugin needs Agents (turning it on turns Agents on).
 
 ## Watching and stopping a run

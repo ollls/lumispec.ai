@@ -1,15 +1,16 @@
 // Workspace providers (dev3): src/workspaces/ (registry + git provider against a real temp repo),
-// the `workspace` tool (plugin-workspaces.js), and the agent tool preparing a workspace per run.
+// and the agent tool making a workspace per run and closing it when the run ends (invisible
+// workspaces, AGENTS.MD "Decision 2026-12-11").
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, mkdirSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, basename, dirname } from 'path';
 import { execFileSync } from 'child_process';
-import { PROVIDERS, resolveProvider, listWorkspaces, findWorkspace, workspaceChoices } from '../src/workspaces/index.js';
+import { PROVIDERS, resolveProvider, listWorkspaces, findWorkspace, workspaceChoices, closeWorkspace, registerWorkspacePlugin, registeredProviders, enabledProviderIds } from '../src/workspaces/index.js';
 import gitProvider, { workspacePlan } from '../src/workspaces/provider-git.js';
-import { runWorkspaceTool, toolFolders } from '../src/tools/plugin-workspaces.js';
-import { runAgentTool, prepareWorkspace, continueWorkspace } from '../src/tools/plugin-agents.js';
+import plugin from '../src/tools/plugin-workspaces.js';
+import { runAgentTool, prepareWorkspace } from '../src/tools/plugin-agents.js';
 import { validateAgent, renderAgentFile, parseAgentFile } from '../src/services/agents.js';
 import { normalizeAgent, projectSection } from '../src/services/agentLoop.js';
 
@@ -122,33 +123,6 @@ test('findWorkspace: name, branch, path, a fragment fitting one; several or none
   assert.match(findWorkspace(list, '').error, /Say which/);
 });
 
-test('workspace tool: list, diff, integrate and release with approval; Autorun skips it; work is never released', async () => {
-  const r = repo();
-  const w = await gitProvider.prepare({ folder: r, agentId: 'coder' });
-  commitIn(w.path, 'c.txt', 'c\n');
-  const on = { enabled: async () => ['git'] };
-  const asked = [];
-  const ctx = { projectDir: r, confirmFn: async (t) => { asked.push(t); return true; } };
-
-  const l = await runWorkspaceTool({}, ctx, on);
-  assert.deepEqual(l.workspaces.map(x => [x.name, x.unmergedCommits]), [['coder-1', 1]]);
-  assert.match(l._markdown, /coder-1/);
-  assert.match((await runWorkspaceTool({ action: 'diff', name: 'coder-1' }, ctx, on)).files, /c\.txt/);
-  assert.match((await runWorkspaceTool({ action: 'release', name: 'coder-1' }, ctx, on)).error, /still holds work/);
-  assert.equal(asked.length, 0, 'refused before asking');
-
-  const denied = await runWorkspaceTool({ action: 'integrate', name: 'coder-1' }, { ...ctx, confirmFn: async () => false }, on);
-  assert.match(denied.error, /did not approve/);
-  const m = await runWorkspaceTool({ action: 'integrate', name: 'coder-1' }, ctx, on);
-  assert.equal(m.merged, true);
-  assert.match(asked[0], /Integrate workspace "coder-1"/);
-  const rel = await runWorkspaceTool({ action: 'release', name: 'coder-1' }, { projectDir: r, autorun: true }, on);
-  assert.equal(rel.released, true);
-
-  assert.match((await runWorkspaceTool({}, ctx, { enabled: async () => [] })).error, /No workspace provider is switched on/);
-  assert.match((await runWorkspaceTool({ action: 'push' }, ctx, on)).error, /Unknown action/);
-});
-
 test('agent setting: off by default, stored only when on, unknown provider warns, app agents have none', () => {
   const base = { name: 'Coder', description: 'Codes.', prompt: 'p' };
   const ENV = { models: [{ id: 'main', label: 'Main', configured: true }] };
@@ -164,142 +138,184 @@ test('agent setting: off by default, stored only when on, unknown provider warns
   assert.doesNotMatch(renderAgentFile({ ...a, workspace: 'off' }), /^workspace:/m);
 });
 
-test('a run gets its workspace before it starts: project = the workspace, prompt says so, result names it', async () => {
-  const r = repo();
-  const coder = { id: 'coder', name: 'Coder', description: 'd', model: 'main', tools: ['source_write'], maxRounds: 4, resultChars: 4000, enabled: true, prompt: 'Code.', errors: [], warnings: [], workspace: 'auto', project: '' };
-  const seen = [];
-  const started = [];
-  const deps = {
-    find: () => coder, list: () => [coder],
-    run: async (def) => { seen.push(def); return { text: 'done', toolUses: [], rounds: 1, ended: 'answer', missing: [] }; },
+
+const CODER = { id: 'coder', name: 'Coder', description: 'd', model: 'main', tools: ['source_write'], maxRounds: 4, resultChars: 4000, enabled: true, prompt: 'Code.', errors: [], warnings: [], workspace: 'auto', project: '' };
+/** Deps for runAgentTool with the real git provider; `work(def, task)` is what the "agent" does in its folder. */
+function realDeps(work, { agent = CODER, events = [], started = [] } = {}) {
+  const on = { enabled: async () => ['git'] };
+  return {
+    find: () => agent, list: () => [agent],
+    // The folder its tools work in: its own project, else the caller's (projectRoot()).
+    run: async (def, task, o) => { const r = await work({ ...def, project: def.project || o.context.projectDir || '' }, task); return { text: 'done', toolUses: [], rounds: 1, ended: 'answer', missing: [], ...r }; },
     watch: () => ({ signal: new AbortController().signal, done() {} }),
-    track: { startRun: (x) => { started.push(x); return { id: 'run-1' }; }, recordEvent() {}, async finishRun() {} },
+    track: { startRun: (x) => { started.push(x); return { id: `run-${started.length}` }; }, recordEvent: (rec, e) => events.push(e), async finishRun() {} },
     resolveModel: () => ({ kind: 'llama' }),
-    workspaces: { prepare: (agent, folder) => prepareWorkspace(agent, folder, { enabled: async () => ['git'] }) },
+    workspaces: { prepare: (a, f) => prepareWorkspace(a, f, on), close: closeWorkspace },
   };
-  const [x, y] = await Promise.all([
-    runAgentTool({ name: 'Coder', task: 'a' }, { projectDir: r, testCommand: 'npm test' }, deps),
-    runAgentTool({ name: 'Coder', task: 'b' }, { projectDir: r }, deps),
-  ]);
-  assert.deepEqual([x.workspace.name, y.workspace.name].sort(), ['coder-1', 'coder-2']);
-  assert.ok(seen.every(d => d.project.includes('proj-coder-')), 'each run works in its workspace');
-  assert.equal(seen.find(d => d.testCommand)?.testCommand, 'npm test', 'the caller\'s test command comes along');
-  assert.equal(started[0].workspace.provider, 'git');
-  assert.match(x._markdown, /workspace `coder-\d` \(agent\/coder-\d\)/);
-  assert.match(x.workspace.note, /integrate/);
-  const section = projectSection(normalizeAgent({ name: 'Coder', prompt: 'p', tools: [], project: seen[0].project, workspace: seen[0].workspace }));
-  assert.match(section, /workspace of its own/);
-  assert.match(section, /Commit your work here/);
+}
+const branches = (r) => git(r, 'branch', '--format=%(refname:short)').trim().split('\n').filter(Boolean);
+const worktrees = (r) => git(r, 'worktree', 'list', '--porcelain').split('\n').filter(l => l.startsWith('worktree ')).length;
+
+test('a run works in a workspace of its own and, when it ends, its work is in the project and the workspace gone', async () => {
+  const r = repo();
+  const seen = [], events = [], started = [];
+  const deps = realDeps(async (def) => {
+    seen.push(def);
+    commitIn(def.project, 'b.txt', 'b\n', 'b by the agent');
+    writeFileSync(join(def.project, 'c.txt'), 'left uncommitted\n');   // the machine commits it
+  }, { events, started });
+  const out = await runAgentTool({ name: 'Coder', task: 't' }, { projectDir: r, testCommand: 'npm test' }, deps);
+  assert.ok(seen[0].project.includes('proj-coder-1'), 'it worked in a workspace');
+  assert.equal(seen[0].testCommand, 'npm test', 'the caller\'s test command comes along');
+  assert.equal(readFileSync(join(r, 'b.txt'), 'utf-8'), 'b\n');
+  assert.equal(readFileSync(join(r, 'c.txt'), 'utf-8'), 'left uncommitted\n');
+  assert.match(git(r, 'log', '--format=%s'), /Work of Coder/);
+  assert.deepEqual(out.project.changed.sort(), ['b.txt', 'c.txt']);
+  assert.equal(out.project.commits, 2);
+  assert.equal(worktrees(r), 1, 'the workspace is removed');
+  assert.deepEqual(branches(r), ['main'], 'and its branch');
+  assert.doesNotMatch(JSON.stringify(out), /workspace|coder-1|agent\//, 'the caller hears project terms only');
+  assert.match(out._markdown, /2 files changed in the project/);
+  assert.match(events.at(-1).text, /came into the project: 2 file/);
+  assert.equal(started[0].workspace.provider, 'git', 'the run record keeps where it worked');
+  assert.equal(projectSection(normalizeAgent({ name: 'Coder', prompt: 'p', tools: [], project: seen[0].project })).includes('workspace'), false);
 });
 
-test('no workspace possible: the runs take turns in the folder, and the result says why', async () => {
+test('two runs at once: each in its own workspace, both brought in one after the other', async () => {
+  const r = repo();
+  const deps = realDeps(async (def, task) => { await new Promise(res => setTimeout(res, 20)); writeFileSync(join(def.project, `${task}.txt`), `${task}\n`); });
+  const [x, y] = await Promise.all(['x', 'y'].map(t => runAgentTool({ name: 'Coder', task: t }, { projectDir: r }, deps)));
+  assert.deepEqual([x.error, y.error], [undefined, undefined]);
+  assert.ok(existsSync(join(r, 'x.txt')) && existsSync(join(r, 'y.txt')));
+  assert.equal(worktrees(r), 1);
+  assert.deepEqual(branches(r), ['main']);
+});
+
+test('a run that fails: nothing applied, the workspace discarded, the caller told', async () => {
+  const r = repo();
+  const deps = realDeps(async (def) => { commitIn(def.project, 'bad.txt', 'half done\n'); return { text: '', ended: 'error', error: 'model went away' }; });
+  const out = await runAgentTool({ name: 'Coder', task: 't' }, { projectDir: r }, deps);
+  assert.match(out.error, /model went away\. Nothing it changed was applied to the project\./);
+  assert.ok(!existsSync(join(r, 'bad.txt')));
+  assert.equal(worktrees(r), 1);
+  assert.deepEqual(branches(r), ['main']);
+  // Out of rounds without an answer: the same.
+  const out2 = await runAgentTool({ name: 'Coder', task: 't' }, { projectDir: r }, realDeps(async (def) => { writeFileSync(join(def.project, 'x.txt'), 'x'); return { text: '', ended: 'rounds' }; }));
+  assert.ok(!existsSync(join(r, 'x.txt')), 'out of rounds with no answer: nothing applied');
+  assert.match(out2._markdown, /nothing applied/);
+});
+
+test('a run that changed nothing: no merge, nothing to report but that', async () => {
+  const r = repo();
+  const head = git(r, 'rev-parse', 'HEAD');
+  const out = await runAgentTool({ name: 'Coder', task: 't' }, { projectDir: r }, realDeps(async () => {}));
+  assert.equal(out.error, undefined);
+  assert.equal(out.project, undefined);
+  assert.equal(git(r, 'rev-parse', 'HEAD'), head);
+  assert.match(out._markdown, /no changes to the project/);
+  assert.equal(worktrees(r), 1);
+});
+
+test('a conflict: the merge undone, the project as it was, the caller gets an error in project terms with the answer kept', async () => {
+  const r = repo();
+  const deps = realDeps(async (def) => {
+    commitIn(r, 'a.txt', 'changed in the project meanwhile\n', 'other');
+    commitIn(def.project, 'a.txt', 'changed by the agent\n');
+    return { text: 'I changed a.txt' };
+  });
+  const out = await runAgentTool({ name: 'Coder', task: 't' }, { projectDir: r }, deps);
+  assert.match(out.error, /Coder's changes to a\.txt conflict with changes already in the project; nothing was applied\./);
+  assert.equal(out.answer, 'I changed a.txt');
+  assert.deepEqual(out.conflicts, ['a.txt']);
+  assert.equal(readFileSync(join(r, 'a.txt'), 'utf-8'), 'changed in the project meanwhile\n');
+  assert.equal(git(r, 'status', '--porcelain'), '', 'no merge left half done');
+  assert.equal(worktrees(r), 1);
+  assert.deepEqual(branches(r), ['main']);
+});
+
+test('the project has uncommitted changes: nothing merged into them, the work kept on its branch and the caller told how to bring it in', async () => {
+  const r = repo();
+  writeFileSync(join(r, 'a.txt'), 'the user is editing this\n');
+  const out = await runAgentTool({ name: 'Coder', task: 't' }, { projectDir: r }, realDeps(async (def) => { writeFileSync(join(def.project, 'n.txt'), 'n\n'); }));
+  assert.match(out.error, /The project has changes not committed \(a\.txt\), so Coder's work was not brought in\. It is kept on branch agent\/coder-1/);
+  assert.equal(readFileSync(join(r, 'a.txt'), 'utf-8'), 'the user is editing this\n', 'the user\'s edit untouched');
+  assert.ok(!existsSync(join(r, 'n.txt')));
+  assert.equal(worktrees(r), 1, 'the folder is removed');
+  assert.ok(branches(r).includes('agent/coder-1'), 'the work is not lost');
+  assert.match(git(r, 'show', 'agent/coder-1:n.txt'), /^n$/m);
+});
+
+test('After runs on the project with the agent\'s work already in it', async () => {
+  const r = repo();
+  const tester = { ...CODER, id: 'tester', name: 'Tester', workspace: 'off' };
+  const writer = { ...CODER, after: 'tester' };
+  const seen = {};
+  const deps = { ...realDeps(async (def) => {
+    seen[def.name] = { project: def.project, has: existsSync(join(def.project, 'w.txt')) };
+    if (def.name === 'Coder') writeFileSync(join(def.project, 'w.txt'), 'w\n');
+  }), find: () => writer, list: () => [writer, tester] };
+  const out = await runAgentTool({ name: 'Coder', task: 't' }, { projectDir: r }, deps);
+  assert.equal(out.error, undefined);
+  assert.equal(seen.Tester.project, r, 'After works in the project, not the removed workspace');
+  assert.equal(seen.Tester.has, true);
+});
+
+test('no workspace possible: the runs take turns in the folder, and nobody is told about workspaces', async () => {
   const folder = temp();   // not a repository
-  const coder = { id: 'coder', name: 'Coder', description: 'd', model: 'main', tools: [], maxRounds: 4, resultChars: 4000, enabled: true, prompt: 'Code.', errors: [], warnings: [], workspace: 'auto', project: '' };
   let running = 0, most = 0;
-  const deps = {
-    find: () => coder, list: () => [coder],
-    run: async (def) => { running++; most = Math.max(most, running); await new Promise(r => setTimeout(r, 30)); running--; return { text: def.project || 'none', toolUses: [], rounds: 1, ended: 'answer', missing: [] }; },
-    watch: () => ({ signal: new AbortController().signal, done() {} }),
-    track: { startRun: () => ({ id: 'r' }), recordEvent() {}, async finishRun() {} },
-    resolveModel: () => ({ kind: 'llama' }),
-    workspaces: { prepare: (agent, f) => prepareWorkspace(agent, f, { enabled: async () => ['git'] }) },
-  };
+  const deps = realDeps(async (def) => { running++; most = Math.max(most, running); await new Promise(r => setTimeout(r, 30)); running--; return { text: def.project || 'none' }; });
   const out = await Promise.all([1, 2].map(() => runAgentTool({ name: 'Coder', task: 't' }, { projectDir: folder }, deps)));
   assert.equal(most, 1, 'one at a time');
-  assert.match(out[0].workspaceNote, /not a git repository.*one run at a time/);
-  assert.equal(out[0].workspace, undefined);
+  assert.equal(out[0].answer, folder);
+  assert.doesNotMatch(JSON.stringify(out), /workspace/i);
 });
 
-test('continue in a workspace: the same folder with the earlier work; only its own, not busy, not with the setting off', async () => {
-  const r = repo();
-  const coder = { id: 'coder', name: 'Coder', description: 'd', model: 'main', tools: ['source_write'], maxRounds: 4, resultChars: 4000, enabled: true, prompt: 'Code.', errors: [], warnings: [], workspace: 'auto', project: '' };
-  const on = { enabled: async () => ['git'] };
-  const seen = [];
-  let release = null;
-  const deps = {
-    find: (n) => (n.toLowerCase() === 'coder' ? coder : null), list: () => [coder],
-    run: async (def, task) => {
-      seen.push(def);
-      if (task === 'hold') await new Promise(r => { release = r; });
-      if (task === 'write') writeFileSync(join(def.project, 'draft.txt'), 'not committed yet\n');
-      return { text: 'ok', toolUses: [], rounds: 1, ended: 'answer', missing: [] };
-    },
-    watch: () => ({ signal: new AbortController().signal, done() {} }),
-    track: { startRun: () => ({ id: 'r' }), recordEvent() {}, async finishRun() {} },
-    resolveModel: () => ({ kind: 'llama' }),
-    workspaces: { prepare: (a, f) => prepareWorkspace(a, f, on), resume: (a, f, s) => continueWorkspace(a, f, s, on) },
-  };
-  const first = await runAgentTool({ name: 'Coder', task: 'write' }, { projectDir: r }, deps);
-  assert.equal(first.workspace.name, 'coder-1');
-  assert.match(first.workspace.note, /"workspace": "coder-1"/);
-
-  const again = await runAgentTool({ name: 'Coder', task: 'fix it', workspace: 'coder-1' }, { projectDir: r }, deps);
-  assert.equal(again.workspace.path, first.workspace.path, 'the same folder');
-  assert.ok(existsSync(join(seen[1].project, 'draft.txt')), 'the earlier, uncommitted work is there');
-  assert.equal(seen[1].workspace.continued, true);
-  assert.match(again._markdown, /continued in workspace `coder-1`/);
-  assert.match(projectSection(normalizeAgent({ name: 'C', prompt: 'p', tools: [], project: seen[1].project, workspace: seen[1].workspace })), /continues in a workspace an earlier run worked in/);
-
-  assert.match((await runAgentTool({ name: 'Coder', task: 't', workspace: 'coder-9' }, { projectDir: r }, deps)).error, /no workspace "coder-9".*Coder's workspaces: coder-1/);
-  const other = await gitProvider.prepare({ folder: r, agentId: 'tester' });
-  assert.match((await runAgentTool({ name: 'Coder', task: 't', workspace: other.name }, { projectDir: r }, deps)).error, /no workspace "tester-1"/, 'another agent\'s workspace is not its own');
-
-  const holding = runAgentTool({ name: 'Coder', task: 'hold', workspace: 'coder-1' }, { projectDir: r }, deps);
-  await new Promise(r => setTimeout(r, 50));
-  assert.match((await runAgentTool({ name: 'Coder', task: 't', workspace: 'coder-1' }, { projectDir: r }, deps)).error, /being worked in by another run/);
-  release();
-  await holding;
-
-  const plain = { ...coder, workspace: 'off' };
-  const off = await runAgentTool({ name: 'Coder', task: 't', workspace: 'coder-1' }, { projectDir: r }, { ...deps, find: () => plain });
-  assert.match(off.error, /does not work in workspaces/);
-});
-
-test('a team with a workspace member is told how to send it back to its workspace', async () => {
+test('the agent tool takes no "workspace" any more; a team member that runs side by side is described without one', async () => {
   const { teamSection } = await import('../src/services/agentLoop.js');
-  assert.match(teamSection({ lines: '- Coder — x.', maxCalls: 6, workspaces: true }), /"workspace": "coder-1"/);
-  assert.doesNotMatch(teamSection({ lines: '- Coder — x.', maxCalls: 6 }), /workspace/);
+  const t = teamSection({ lines: '- Coder — x.', maxCalls: 6, workspaces: true });
+  assert.match(t, /may be called more than once in the same round/);
+  assert.doesNotMatch(t, /workspace/);
+  const r = repo();
+  const out = await runAgentTool({ name: 'Coder', task: 't', workspace: 'coder-1' }, { projectDir: r }, realDeps(async () => {}));
+  assert.equal(out.error, undefined, 'an old-style call still runs, in a fresh workspace');
 });
 
-test('workspace tool in the chat finds an agent project\'s workspaces; inside an agent only its own project', async () => {
-  const chat = repo();           // stands in for the chat's SOURCE_DIR
-  const proj = repo();           // an agent's project folder
-  const other = repo();
-  const w = await gitProvider.prepare({ folder: proj, agentId: 'coder' });
-  commitIn(w.path, 'd.txt', 'd\n');
-  const o = await gitProvider.prepare({ folder: other, agentId: 'coder' });
-  commitIn(o.path, 'e.txt', 'e\n');
-  const on = { enabled: async () => ['git'] };
-
-  assert.deepEqual(toolFolders({ projectDir: proj }, () => [other]), [proj], 'an agent run sees its own project only');
-
-  // Two projects with a coder-1: the chat must say which.
-  const two = { ...on, folders: () => [proj, other] };
-  const amb = await runWorkspaceTool({ action: 'diff', name: 'coder-1' }, { autorun: true }, two);
-  assert.match(amb.error, /Several projects have a workspace "coder-1"/);
-  const picked = await runWorkspaceTool({ action: 'diff', name: 'coder-1', project: basename(dirname(other)) }, { autorun: true }, two);
-  assert.match(picked.files, /e\.txt/);
-
-  // The chat's own project has none; the agent's project has coder-1 → found, merged there, released.
-  const one = { ...on, folders: () => [chat, proj] };
-  const l = await runWorkspaceTool({}, { autorun: true }, one);
-  assert.ok(l.workspaces.some(x => x.name === 'coder-1' && x.project === proj));
-  const m = await runWorkspaceTool({ action: 'integrate', name: 'coder-1' }, { autorun: true }, one);
-  assert.equal(m.merged, true);
-  assert.equal(m.project, proj);
-  assert.equal(readFileSync(join(proj, 'd.txt'), 'utf-8'), 'd\n', 'merged into the agent\'s project');
-  assert.equal((await runWorkspaceTool({ action: 'release', name: 'coder-1' }, { autorun: true }, one)).released, true);
+test('the Workspaces card stays: providers, the workspaces in use; no tool for the model', () => {
+  assert.deepEqual(Object.keys(plugin.tools), []);
+  assert.equal(plugin.routing, undefined);
+  const ui = plugin.configUi();
+  assert.ok(ui.fields.some(f => f.key === 'git'));
+  assert.equal(ui.list.deletable, true);
 });
 
-test('workspace tool in the chat: a project folder named by its full path is searched even when no agent lists it', async () => {
-  const proj = repo();
-  const w = await gitProvider.prepare({ folder: proj, agentId: 'coder' });
-  commitIn(w.path, 'f.txt', 'f\n');
-  const opts = { enabled: async () => ['git'], folders: () => [] };
-  const named = await runWorkspaceTool({ action: 'integrate', name: 'coder-1', project: proj }, { autorun: true }, opts);
-  assert.equal(named.merged, true);
-  assert.equal(named.project, proj);
-  assert.match((await runWorkspaceTool({ action: 'list', project: 'nowhere-xyz' }, { autorun: true }, opts)).error, /No project "nowhere-xyz"/);
-  // inside an agent run, no: its own project only
-  assert.match((await runWorkspaceTool({ action: 'list', project: proj }, { projectDir: repo(), autorun: true }, opts)).error, /No project/);
+test('registry: a workspace plugin registers its providers; the agents code finds them by the agent\'s setting, never by import', async () => {
+  const { readFileSync: read } = await import('fs');
+  for (const f of ['src/tools/plugin-agents.js', 'src/routes/agents.js', 'src/services/agents.js']) {
+    assert.doesNotMatch(read(f, 'utf-8'), /plugin-workspaces/, `${f} does not import a workspace plugin`);
+  }
+  assert.deepEqual(registeredProviders().filter(r => r.provider.id === 'git').map(r => r.plugin), ['Workspaces'], 'the Workspaces plugin registered git when it loaded');
+
+  // A second workspace plugin, as one may be added later: one provider, switched on by its own card.
+  let on = true;
+  const made = [];
+  const copy = {
+    id: 'copy', label: 'Plain copies', description: 'd',
+    status: async () => ({ ok: true, text: 'ok' }),
+    detect: async () => ({ ok: true }),
+    prepare: async ({ folder, agentId }) => { const path = join(temp(), `${agentId}-copy`); mkdirSync(path); made.push(path); return { provider: 'copy', name: `${agentId}-1`, path, label: path, note: 'a copy' }; },
+  };
+  registerWorkspacePlugin({ group: 'copies', label: 'Copies', providers: () => [copy], enabled: async () => (on ? ['copy'] : []) });
+  assert.ok(registeredProviders().some(r => r.provider.id === 'copy' && r.plugin === 'Copies'));
+  assert.ok(workspaceChoices().includes('copy'), 'the editor offers it');
+  assert.ok((await enabledProviderIds()).includes('copy'));
+
+  const ENV = { models: [{ id: 'main', label: 'Main', configured: true }] };
+  assert.deepEqual(validateAgent({ name: 'C', description: 'd', prompt: 'p', workspace: 'copy' }, ENV).warnings, [], 'a known provider id');
+
+  const folder = temp();
+  const got = await prepareWorkspace({ id: 'coder', workspace: 'copy' }, folder);
+  assert.equal(got.workspace.provider, 'copy', 'found at run time through the registry');
+  assert.equal(made.length, 1);
+  on = false;
+  assert.match((await prepareWorkspace({ id: 'coder', workspace: 'copy' }, folder)).reason, /Plain copies provider is switched off \(Plugins → Copies\)/);
 });

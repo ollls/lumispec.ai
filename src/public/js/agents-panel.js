@@ -423,8 +423,8 @@
       case 'workspace': {
         const on = (f.workspace || 'off') !== 'off';
         return [
-          R('agent', on, on ? 'Its "Your project folder" section names the workspace it got and says to commit there.' : 'Nothing.'),
-          R('run', true, on ? 'Each run gets a workspace of its own made from the project folder, so several runs work at once. With none possible, runs take turns in the folder.' : 'Its runs work in the project folder itself.'),
+          R('agent', false, on ? 'Nothing: it is told only the folder it works in.' : 'Nothing.'),
+          R('run', true, on ? 'Each run gets a workspace of its own made from the project folder, so several runs work at once. When a run ends with an answer, its work is brought into the project and the workspace removed; a run that fails leaves nothing behind. With none possible, runs take turns in the folder.' : 'Its runs work in the project folder itself.'),
         ];
       }
       case 'before': case 'after': {
@@ -901,8 +901,8 @@
     const opt = (v, label) => `<option value="${esc(v)}" ${v === (value || 'off') ? 'selected' : ''}>${esc(label)}</option>`;
     const anyOn = ws.some(w => w.enabled);
     return opt('off', 'works in the project folder')
-      + opt('auto', `gets a workspace of its own — auto${anyOn ? '' : ' (no provider switched on: Plugins → Workspaces)'}`)
-      + ws.map(w => opt(w.id, `gets a workspace of its own — ${w.label}${w.enabled ? '' : ' (switched off)'}`)).join('');
+      + opt('auto', `gets a workspace of its own — auto${anyOn ? '' : ' (no provider switched on: see Plugins)'}`)
+      + ws.map(w => opt(w.id, `gets a workspace of its own — ${w.label}${w.enabled ? '' : ` (switched off: Plugins → ${w.plugin || 'Workspaces'})`}`)).join('');
   }
 
   /** Project folder (its own copy of the code) and test command, with the worktree helper. */

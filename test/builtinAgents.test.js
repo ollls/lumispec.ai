@@ -32,7 +32,8 @@ test('ensureBuiltinAgents writes Coder, then Lead with Coder as its team; valid,
     assert.equal(unavailableReason(a), null, `${a.name} is offered`);
   }
   assert.match(agentsSection(all, ENV.models), /- Lead — .*team: Coder/);
-  assert.match(agentsSection(all, ENV.models), /- Coder — .*each run in a workspace of its own/);
+  assert.match(agentsSection(all, ENV.models), /- Coder — .*several calls can run at once/);
+  assert.doesNotMatch(agentsSection(all, ENV.models), /workspace/i, 'the chat is not told about workspaces');
   assert.match(readFileSync(join(root, 'lead.md'), 'utf-8'), /^builtin: lead$/m);
   ensureBuiltinAgents(ENV, root);
   assert.equal(listAgents(ENV, root).length, 2, 'not written twice');
@@ -63,10 +64,13 @@ test('a built-in agent stays one through edits; a create cannot make one; change
   assert.deepEqual(builtinChanges({ ...BUILTINS.coder.defaults, tools: [...BUILTINS.coder.defaults.tools].reverse() }, BUILTINS.coder.defaults), [], 'tool order does not count');
 });
 
-test('the defaults are the panel\'s section form (Role / How to work / What to return) and name the workspace call', () => {
-  for (const s of Object.values(BUILTINS)) assert.match(s.defaults.prompt, /^## Role\n[\s\S]*\n## How to work\n[\s\S]*\n## What to return\n/);
-  assert.match(BUILTINS.lead.defaults.prompt, /"workspace": "coder-\d"/);
-  assert.ok(BUILTINS.lead.defaults.tools.includes('workspace'));
+test('the defaults are the panel\'s section form (Role / How to work / What to return) and never name a workspace', () => {
+  for (const s of Object.values(BUILTINS)) {
+    assert.match(s.defaults.prompt, /^## Role\n[\s\S]*\n## How to work\n[\s\S]*\n## What to return\n/);
+    assert.doesNotMatch(s.defaults.prompt + s.defaults.description, /workspace|integrat|release/i);
+    assert.ok(!s.defaults.tools.includes('workspace'));
+  }
+  assert.match(BUILTINS.lead.defaults.prompt, /its work is already in the project/);
 });
 
 test('REST: listing writes them, they carry builtinChanges, options carry the defaults, DELETE resets', async () => {
@@ -157,5 +161,24 @@ test('a Lead with the round-2 prompt moves to the current one', async () => {
   ensureBuiltinAgents(ENV, root);
   const lead = listAgents(ENV, root).find(a => a.id === 'lead');
   assert.equal(lead.prompt, BUILTINS.lead.defaults.prompt);
-  assert.match(lead.prompt, /never to "main"/);
+});
+
+test('a Lead and Coder as shipped before workspaces became invisible move on; the workspace tool is dropped on read', async () => {
+  const { BUILTIN_PREVIOUS } = await import('../src/services/builtinAgents.js');
+  const root = temp();
+  ensureBuiltinAgents(ENV, root);
+  const [, l2, l3] = BUILTIN_PREVIOUS.lead;
+  updateAgent('lead', { prompt: l3.prompt, description: l3.description }, ENV, root);
+  updateAgent('coder', { prompt: BUILTIN_PREVIOUS.coder[1].prompt }, ENV, root);
+  // The file as it was written then: tools with "workspace" (updateAgent would drop it now).
+  const f = join(root, 'lead.md');
+  writeFileSync(f, readFileSync(f, 'utf-8').replace(/^tools: .*$/m, `tools: ${l2.tools.join(', ')}`));
+  const before = listAgents(ENV, root).find(a => a.id === 'lead');
+  assert.deepEqual(before.tools, ['source_read', 'source_run', 'source_test'], 'dropped on read');
+  assert.equal(unavailableReason(before), null, 'still offered');
+  ensureBuiltinAgents(ENV, root);
+  const all = listAgents(ENV, root);
+  assert.deepEqual(changesFromBuiltin(all.find(a => a.id === 'lead'), all), []);
+  assert.deepEqual(changesFromBuiltin(all.find(a => a.id === 'coder'), all), []);
+  assert.doesNotMatch(readFileSync(f, 'utf-8'), /workspace, /, 'rewritten without it');
 });

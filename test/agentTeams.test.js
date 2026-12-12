@@ -62,11 +62,9 @@ test('offeredTo "team": the chat is not offered it, its coordinator may still ru
   assert.match(s, /- Tester/, 'a member offered to the chat stays offered');
 });
 
-test('the chat is told a coordinator integrates its own work, only while a coordinator is offered', () => {
+test('the chat is not told who merges: a run\'s work comes into the project by itself', () => {
   const all = listAgents(ENV, teamStore());
-  assert.match(agentsSection(all, MODELS), /a coordinator\) finishes the whole job itself.*never tell it to leave integrating, merging or releasing to you/);
-  const noLead = all.filter(a => !a.members?.length);
-  assert.doesNotMatch(agentsSection(noLead, MODELS), /coordinator/);
+  assert.doesNotMatch(agentsSection(all, MODELS), /integrat|merg|releas|workspace/i);
 });
 
 test('one level only: no self, no app agents, no member that leads, no leader that is a member', () => {

@@ -32,37 +32,20 @@ import { startRun, recordEvent, finishRun, newRunId } from '../services/agentRun
 import { clientFor } from '../services/models/index.js';
 import { toolCatalog, watchTurnCancel } from './index.js';
 import config from '../config.js';
-import { resolveProvider, listWorkspaces, findWorkspace, WORKSPACE_OFF } from '../workspaces/index.js';
-import { enabledProviderIds } from './plugin-workspaces.js';
+// Workspaces come from whichever workspace plugins registered providers (src/workspaces/index.js):
+// the agent's "Each run" setting names one (or auto), the registry finds it.
+import { resolveProvider, closeWorkspace, enabledProviderIds, WORKSPACE_OFF } from '../workspaces/index.js';
 
 /**
  * A workspace of its own for one run of `agent`, made from `folder` by the provider its setting
  * resolves to among those switched on. → { workspace } or { reason } (no workspace: why).
  */
-export async function prepareWorkspace(agent, folder, { enabled = enabledProviderIds, resolve = resolveProvider } = {}) {
-  const { provider, reason } = await resolve(agent.workspace, folder, { enabled: await enabled() });
+export async function prepareWorkspace(agent, folder, { enabled = enabledProviderIds, resolve = resolveProvider, providers } = {}) {
+  const { provider, reason } = await resolve(agent.workspace, folder, { enabled: await enabled(), ...(providers ? { providers } : {}) });
   if (!provider) return { reason };
   const w = await provider.prepare({ folder, agentId: agent.id });
   return w.error ? { reason: w.error } : { workspace: w };
 }
-
-/**
- * Continue in a workspace an earlier run of `agent` worked in (the `agent` tool's "workspace"):
- * one of its own, still there, and not being worked in right now. → { workspace } or { error }.
- */
-export async function continueWorkspace(agent, folder, spec, { enabled = enabledProviderIds, list = listWorkspaces, busy = (p) => inUse.has(p) } = {}) {
-  if (!agent.workspace || agent.workspace === WORKSPACE_OFF) return { error: `"${agent.name}" does not work in workspaces (its "Each run" setting is off): call it without "workspace".` };
-  const own = (await list(folder, { enabled: await enabled() })).filter(w => new RegExp(`^${agent.id}-\\d+$`).test(w.name));
-  const pick = findWorkspace(own, spec);
-  if (pick.error) return { error: `${pick.error} ${agent.name}'s workspaces: ${own.map(w => w.name).join(', ') || 'none'}. The project itself is not a workspace: name the one that part was built in, or leave "workspace" out for a fresh one.` };
-  const w = pick.workspace;
-  if (w.missing) return { error: `The folder of workspace "${w.name}" (${w.path}) is gone.` };
-  if (busy(w.path)) return { error: `Workspace "${w.name}" is being worked in by another run right now: wait for its answer, then call again.` };
-  return { workspace: { ...w, continued: true, note: `Continued in workspace ${w.name} (${w.path}, ${w.label}): the earlier run's work is there, committed or not.` } };
-}
-
-// Workspace folders a run is working in now: a second run cannot continue in one of them.
-const inUse = new Set();
 
 // Runs of one agent that could not get a workspace share its folder: they run one at a time.
 const folderQueues = new Map();
@@ -104,7 +87,7 @@ export function agentLine(a, models = [], all = []) {
   bits.push(a.tools.length ? `tools: ${a.tools.join(', ')}` : (a.members?.length ? 'no tools of its own' : 'no tools'));
   if (a.model !== MAIN_MODEL) bits.push(`runs on ${label(a.model)}`);
   if (a.project) bits.push(`works in ${a.project}`);
-  if (a.workspace && a.workspace !== 'off') bits.push('each run in a workspace of its own');
+  if (a.workspace && a.workspace !== 'off') bits.push('several calls can run at once');
   const note = stagesCallerNote(resolveStages(a, all));   // what runs before and after it, when it is told
   if (note) bits.push(note);
   const desc = a.description.replace(/[.\s]+$/, '');
@@ -127,7 +110,7 @@ export function resolveTeam(agent, all = [], models = [], maxCalls = MAX_TEAM_CA
     ids: new Set(members.map(m => m.id)),
     names: members.map(m => m.name),
     maxCalls,
-    workspaces: members.some(m => m.workspace && m.workspace !== 'off'),   // the team rules then explain "workspace"
+    workspaces: members.some(m => m.workspace && m.workspace !== 'off'),   // the team rules then say they may run at once
   };
 }
 
@@ -136,19 +119,12 @@ export function agentsSection(agents, models = []) {
   const offered = agents.filter(a => !unavailableReason(a));
   if (!offered.length) return '';
   const lines = offered.map(a => agentLine(a, models, agents));
-  // Only while a coordinator is offered, so the block is unchanged otherwise. 2026-12-11: the chat
-  // briefed Lead Claude "Do not merge to the main project yourself — I will integrate", Lead obeyed,
-  // and the chat could not reach the workspaces (they were in the agent's project), so the built
-  // and tested work was left unmerged.
-  const coordinatorRule = offered.some(a => a.members?.length)
-    ? '\n- An agent with a team (a coordinator) finishes the whole job itself, including bringing its team\'s work into the project and releasing the workspaces when the user asks for that. Pass the user\'s request on as asked; never tell it to leave integrating, merging or releasing to you.'
-    : '';
   return `## Agents
 Agents are assistants you can hand one task to with the "agent" tool: {"name": "<agent>", "task": "<the task>"}.
 - Call one only when the task fits its description; answer simple questions yourself.
 - The agent sees ONLY the task you write — not this conversation, not the user's files or earlier results. Put everything it needs into "task": the question, names, figures, constraints, and what to return.
 - Its answer comes back as the tool result. Check it like any tool result before you rely on it, and say that the agent did the work.
-- Several agents may run in one round when their tasks are independent.${coordinatorRule}
+- Several agents may run in one round when their tasks are independent.
 ${lines.join('\n')}`;
 }
 
@@ -223,15 +199,11 @@ export async function runAgentTool(args, context = {}, deps = {}) {
   }
   if (team) team.used++;   // counted before the run, so calls made in one round count too
 
-  const out = await runStaged(agent, task, context, d, {
+  return runStaged(agent, task, context, d, {
     parentRunId: team ? context.runId ?? null : null,
     path: [...(context.agentPath || []), agent.name],
     label: [context.agentLabel || (context.agentPath || []).join(' › '), agent.name].filter(Boolean).join(' › '),
-    again: String(args.workspace ?? '').trim(),
   });
-  if (out.refused && team) team.used--;   // a refused workspace call is not counted
-  delete out.refused;
-  return out;
 }
 
 function toolDeps(deps) {
@@ -244,7 +216,7 @@ function toolDeps(deps) {
     // main = the chat's model this turn — for a team member too, not its coordinator's model.
     resolveModel: (def, ctx) => (def.target ? clientFor(def.target) : ctx.chatModel || ctx.model || clientFor()),
     models: () => env().models,
-    workspaces: { prepare: prepareWorkspace, resume: continueWorkspace },
+    workspaces: { prepare: prepareWorkspace, close: closeWorkspace },
     ...deps,
   };
 }
@@ -299,12 +271,11 @@ async function runStaged(agent, task, context, d, opts) {
   }
 
   const x = await runSingle(agent, xTask, context, d, { ...opts, def, runId });
-  if (x.refused) return x;
   const result = x.result;
   if (B) result._markdown = [...parts, result._markdown].join('\n\n');
   if (!A || result.error) return result;
 
-  // After: where the agent worked (its workspace, if it had one), unless it has a folder of its own.
+  // After: in the project the agent worked on (its work is already brought in), or its own folder.
   const aTask = agent.afterReplaces ? `${xTask}\n\n${agent.name}'s answer:\n${result.answer}` : xTask;
   const rA = await runStagePart(A, aTask, stageCtx(x.folder, x.testCommand), d, { stage: 'after', stageOf: agent.name, parentRunId: result.runId, path, label, emptyAnswerOk: !agent.afterReplaces });
   result._markdown = `${result._markdown}\n\n${rA._markdown}`;
@@ -328,15 +299,15 @@ async function runStagePart(S, task, context, d, { stage, stageOf, parentRunId, 
   const sLabel = `${label} → ${S.name}`;
   const why = cannotRunReason(S);
   if (why) return { error: `Agent "${sLabel}" cannot run now: ${why}`, _markdown: `**Agent "${sLabel}"** · ${stage} · cannot run now: ${why}` };
-  return runStaged(S, task, context, d, { stage, stageOf, parentRunId, path: [...path, S.name], label: sLabel, again: '', emptyAnswerOk });
+  return runStaged(S, task, context, d, { stage, stageOf, parentRunId, path: [...path, S.name], label: sLabel, emptyAnswerOk });
 }
 
 /**
  * One run of one agent: its workspace, its run record, the loop, the result. `opts.runId` = an id
- * reserved earlier (its Before points at it). → { result, folder, testCommand } or { refused, error }.
+ * reserved earlier (its Before points at it). → { result, folder, testCommand }.
  */
 async function runSingle(agent, task, context, d, opts) {
-  const { path, label, again = '', stage = null, stageOf = null, emptyAnswerOk = false } = opts;
+  const { path, label, stage = null, stageOf = null, emptyAnswerOk = false } = opts;
   const team = context.team || null;
   const def = opts.def || runnableAgent(agent);
   // A coordinator's run: its team resolved now (only members that can run), and the budget.
@@ -354,22 +325,21 @@ async function runSingle(agent, task, context, d, opts) {
       }
     : undefined;
   // A workspace of its own for this run (src/workspaces/), made before it starts from its project
-  // folder — else the caller's, else SOURCE_DIR. No workspace (setting on, none possible): it works
-  // in that folder, and its runs take turns there.
+  // folder — else the caller's, else SOURCE_DIR — and closed by the machine when it ends: the work
+  // brought into the project, the workspace removed. Invisible to the agent and its caller
+  // (AGENTS.MD, "Decision 2026-12-11: workspaces are invisible"): the agent is told only the folder,
+  // the caller only what came into the project. No workspace possible (setting on, no provider
+  // fits): it works in the project folder, and its runs take turns there.
   let workspace = null;
-  let workspaceNote = null;
   let queueKey = null;
-  if (again || (agent.workspace && agent.workspace !== WORKSPACE_OFF)) {
-    const from = def.project || context.projectDir || config.sourceDir || '';
-    const got = again ? await d.workspaces.resume(agent, from, again) : await d.workspaces.prepare(agent, from);
-    if (got.error) return { refused: true, error: got.error };
+  const from = def.project || context.projectDir || config.sourceDir || '';
+  if (agent.workspace && agent.workspace !== WORKSPACE_OFF) {
+    const got = await d.workspaces.prepare(agent, from);
     if (got.workspace) {
       workspace = got.workspace;
       if (!def.project) def.testCommand = def.testCommand || context.testCommand || '';
       def.project = workspace.path;
-      def.workspace = { label: workspace.label, from, provider: workspace.provider, name: workspace.name, continued: !!workspace.continued };
     } else {
-      workspaceNote = `No workspace of its own: ${got.reason}. It worked in ${from || 'the project folder'}, one run at a time.`;
       queueKey = `${agent.id}\0${from}`;
     }
   }
@@ -388,13 +358,22 @@ async function runSingle(agent, task, context, d, opts) {
       onEvent: (e) => d.track.recordEvent(record, e),
       ...(emptyAnswerOk ? { emptyAnswerOk: true } : {}),
     });
-    if (workspace) inUse.add(workspace.path);
-    try { out = await (queueKey ? oneAtATime(queueKey, go) : go()); }
-    finally { if (workspace) inUse.delete(workspace.path); }
+    out = await (queueKey ? oneAtATime(queueKey, go) : go());
   } catch (err) {
     out = { text: '', toolUses: [], rounds: 0, ended: 'error', error: err?.message || String(err) };
   } finally {
     turn.done();
+  }
+  // Close the workspace: a run that ended with an answer has its work brought in; any other is
+  // discarded. What happened is told in project terms, never the workspace's.
+  let brought = null;
+  if (workspace) {
+    const ok = !out.error && (!!String(out.text || '').trim() || ['answer', 'no-tools'].includes(out.ended));
+    brought = await d.workspaces.close({ folder: from, workspace, ok, agentName: agent.name })
+      .catch(err => ({ applied: false, error: `${agent.name}'s work could not be brought into the project (${err?.message || err}); nothing was applied.` }));
+    d.track.recordEvent?.(record, { type: 'status', text: brought.applied
+      ? `Its work came into the project: ${brought.files.length} file(s), ${brought.commits} commit(s)${brought.into ? ` on ${brought.into}` : ''}.`
+      : brought.error || (brought.nothing ? 'It changed nothing in the project.' : 'Nothing it changed was applied to the project.') });
   }
   await d.track.finishRun(record, out);
   const runId = record?.id ?? null;
@@ -402,8 +381,10 @@ async function runSingle(agent, task, context, d, opts) {
 
   const steps = stepLines(toolUses);
   const failed = toolUses.filter(tu => { try { return !!JSON.parse(tu.result)?.error; } catch { return false; } }).length;
-  const where = workspace ? ` · ${workspace.continued ? 'continued in ' : ''}workspace \`${workspace.name}\` (${workspace.label})` : '';
-  const head = `**${tag}**${stage ? ` · ${stage}` : ''}${runId ? ` (run \`${runId}\`)` : ''}${where} · ${out.rounds} round${out.rounds === 1 ? '' : 's'} · ${toolUses.length} tool call${toolUses.length === 1 ? '' : 's'}${failed ? ` (${failed} failed)` : ''}${!out.text && !out.error ? ' · nothing to add' : ''}`;
+  const where = !brought ? '' : brought.applied
+    ? ` · ${brought.files.length} file${brought.files.length === 1 ? '' : 's'} changed in the project`
+    : brought.nothing ? ' · no changes to the project' : brought.discarded ? ' · nothing applied' : ' · not applied';
+  const head = `**${tag}**${stage ? ` · ${stage}` : ''}${runId ? ` (run \`${runId}\`)` : ''} · ${out.rounds} round${out.rounds === 1 ? '' : 's'} · ${toolUses.length} tool call${toolUses.length === 1 ? '' : 's'}${failed ? ` (${failed} failed)` : ''}${!out.text && !out.error ? ' · nothing to add' : ''}${where}`;
   const result = {
     agent: agent.name,
     runId,
@@ -413,15 +394,18 @@ async function runSingle(agent, task, context, d, opts) {
     ended: out.ended,
     _markdown: steps.length ? `${head}\n\n${steps.join('\n')}` : head,
   };
-  if (workspace) result.workspace = { name: workspace.name, provider: workspace.provider, path: workspace.path, label: workspace.label, note: `${workspace.note} Its committed work is on ${workspace.label}; bring it into the project with the workspace tool (integrate) or by hand. To send it back to this work before that, call it again with "workspace": "${workspace.name}".` };
-  if (workspaceNote) result.workspaceNote = workspaceNote;
+  if (brought?.applied) result.project = { changed: brought.files, commits: brought.commits };
   if (failed) result.failedCalls = failed;
   if (out.truncated) result.truncated = true;
   if (out.missing?.length) result.toolsUnavailable = out.missing;
-  const done = { folder: def.project || context.projectDir || '', testCommand: def.testCommand || context.testCommand || '' };
+  const done = { folder: workspace ? from : def.project || context.projectDir || '', testCommand: def.testCommand || context.testCommand || '' };
+  const unapplied = workspace && brought?.discarded ? ' Nothing it changed was applied to the project.' : '';
   if (out.error) {
-    if (!out.text) return { ...done, result: { error: `${tag}: ${out.error}`, agent: agent.name, runId, rounds: out.rounds, toolCalls: toolUses.length, _markdown: result._markdown } };
+    if (!out.text) return { ...done, result: { error: `${tag}: ${out.error}${unapplied && !/[.!?]$/.test(out.error) ? '.' : ''}${unapplied}`, agent: agent.name, runId, rounds: out.rounds, toolCalls: toolUses.length, _markdown: result._markdown } };
     result.note = out.error;
   }
+  // Its work could not be brought in (a conflict, or the project has uncommitted changes): an error
+  // with its answer kept, so the caller sees both and nothing runs After on a project without it.
+  if (brought?.error) return { ...done, result: { ...result, error: `${tag}: ${brought.error}`, ...(brought.conflicts?.length ? { conflicts: brought.conflicts } : {}) } };
   return { ...done, result };
 }

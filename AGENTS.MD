@@ -876,7 +876,7 @@ Test material kept: the five baseline questions (see "agents are workflow archit
 
 ## Design 2026-12-11: Before and After (draft — not built)
 
-Agreed in discussion on 2026-12-11; open points at the end. **Built so far: steps 1–3 (fields, store, validation, editor; the runner; what the agent and its caller are told).**
+Agreed in discussion on 2026-12-11; open points at the end. **Built so far: steps 1–4 (fields, store, validation, editor; the runner; what the agent and its caller are told; invisible workspaces).**
 
 ### Why
 
@@ -1125,6 +1125,10 @@ infrastructure, not a role:
     A fix is a new call on the project as it now is.
   - The Workspaces card no longer lists workspaces to release by hand; at most it shows the ones in
     use while runs are going.
+  - **The card itself stays** (user, same day): "invisible" is about the run — it runs, merges and
+    reports, and nobody needs to know a workspace was used — not about the Plugins panel. The card
+    keeps the providers, their switches and the workspaces that exist; some day a different
+    workspace plugin (another way of making a separate copy of a project) may take over from git.
   - Lead's job shrinks to: split, brief, run the project's tests, send fixes. This also removes most
     of the routine that cost the local Lead its rounds.
   - Two parallel runs still work side by side; their work is brought in one after the other as each
@@ -1196,6 +1200,36 @@ area, decides the stop mode of a run (open point 2):
 4. Invisible workspaces: commit leftovers → merge → remove at the end of a normal run, discard on a
    failed one, undo and report on a conflict (one lock per project); retire the `workspace` tool,
    "continue in a workspace" and workspace names in answers. Tests on real temp repos.
+   **Built 2026-12-11** (dev3): `closeWorkspace()` (`src/workspaces/index.js`, one lock per project)
+   after every run that had a workspace — commit leftovers ("Work of ‹agent›", never the linked
+   `node_modules`) → merge → `release`; a run with no answer → `discard` (new provider method:
+   `worktree remove --force` + `branch -D`); a conflict → merge aborted, workspace discarded, error
+   "‹agent›'s changes to a.txt conflict with changes already in the project; nothing was applied"
+   with the answer and `conflicts` kept (After does not run); a project with uncommitted changes →
+   nothing merged, the folder removed, **the branch kept** and named in the error (a case the table
+   did not cover: merging would mix with the user's edits, discarding would lose the work). Result
+   `project: { changed, commits }`; the Runs tab gets a status line. Gone: the `workspace` tool
+   (the plugin keeps its card, `tools: {}`), `agent { workspace }`, `continueWorkspace()`, the
+   workspace wording in the agent's project section, its caller's line ("several calls can run at
+   once"), the team rule, `abilities()`, and the chat's "a coordinator integrates its own work" rule.
+   `RETIRED_TOOLS` in `services/agents.js` drops `workspace` from an agent's tools on read and in
+   validation, so an agent that listed it stays offered. Lead's prompt is split → brief all in one
+   round → test → fix (tools `source_read`, `source_run`, `source_test`); its and Coder's earlier
+   defaults are in `BUILTIN_PREVIOUS`, compared without retired tools. After runs in the project
+   (the work is already there). Live once on Qwen4-35B (Coder alone, temp repo): 7 rounds, 18.7 s,
+   2 files merged into main, worktree and branch gone, 2/2 tests — Coder's answer still named its
+   branch, read from git's own output.
+   **How the agents find a workspace plugin** (user, same day: "agent code should know which
+   workspace plugin is configured … later we can have one or two more, so we configure it in the
+   Agent UI, and when the plugin runs it can find it"): a registry in `src/workspaces/index.js`.
+   A workspace plugin calls `registerWorkspacePlugin({ group, label, providers(), enabled() })` when
+   it is loaded (every plugin file is imported at startup, on or off); the Workspaces plugin
+   registers git that way. The agent's **Each run** setting names a provider id (or auto); the
+   editor's choices (`/api/agents/options` → `workspaces`, each with its `plugin`), validation and
+   the run (`prepareWorkspace()` → `resolveProvider()`, `closeWorkspace()`) all ask the registry
+   (`registeredProviders()`, `enabledProviderIds()`). No agents file imports a workspace plugin any
+   more (a test checks), so a second plugin's providers appear in the editor and are found at run
+   time with no change to the agents code (tested with a fake "Copies" plugin).
 5. The **Unattended** switch: input checkbox, POST body flag, tool context, the Before agent's
    stop-mode sentence and the `STOP` rule.
 6. Presets: Planner, Tester, Coder Solo; Coder and Lead updated with `BUILTIN_PREVIOUS` entries

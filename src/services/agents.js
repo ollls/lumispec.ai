@@ -46,7 +46,7 @@ import { fileURLToPath } from 'url';
 import { parseFrontmatter } from './frontmatter.js';
 import { AGENT_DEFAULTS, MAX_AGENT_ROUNDS, MIN_RESULT_CHARS, MAX_RESULT_CHARS, AGENT_TOOL, MAX_TEAM } from './agentLoop.js';
 import { clientFor, backendOptions } from './models/index.js';
-import { PROVIDERS } from '../workspaces/index.js';
+import { registeredProviders } from '../workspaces/index.js';
 import { BUILTINS, BUILTIN_ORDER, BUILTIN_PREVIOUS, builtinChanges } from './builtinAgents.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -170,6 +170,14 @@ export function slugify(name) {
 export function isAgentId(id) { return ID_RE.test(String(id || '')); }
 
 /** A tool list from an array or a comma / newline separated string, trimmed and de-duplicated. */
+/**
+ * Tools that no longer exist for agents. `workspace` (2026-12-11): workspaces are closed by the
+ * machine (AGENTS.MD, "workspaces are invisible"). Dropped when a file is read or a save checked,
+ * so an agent that listed one stays offered; its file loses it at the next save.
+ */
+export const RETIRED_TOOLS = new Set(['workspace']);
+const liveTools = (list) => list.filter(t => !RETIRED_TOOLS.has(t));
+
 export function parseToolList(v) {
   const items = Array.isArray(v) ? v : String(v ?? '').split(/[,\n]/);
   return [...new Set(items.map(t => String(t).trim()).filter(Boolean))];
@@ -203,7 +211,7 @@ export function needsToolsHint(text) {
  * @param env.others  the other agents (unique names, team and Before / After rules): [{ id, name, team?, before?, after?, app? }]
  * → { agent, errors: [{ field, message }], warnings: [{ field, message }] }
  */
-export function validateAgent(input = {}, { tools = [], models = [], others = [], dirExists = isDir, workspaceIds = PROVIDERS.map(p => p.id) } = {}) {
+export function validateAgent(input = {}, { tools = [], models = [], others = [], dirExists = isDir, workspaceIds = registeredProviders().map(r => r.provider.id) } = {}) {
   const errors = [], warnings = [];
   const err = (field, message) => errors.push({ field, message });
   const warn = (field, message, blocks = false) => warnings.push(blocks ? { field, message, blocks } : { field, message });
@@ -236,7 +244,7 @@ export function validateAgent(input = {}, { tools = [], models = [], others = []
   if (!choice) err('model', `Unknown model "${model}". Choose one of: ${models.map(m => m.id).join(', ')}.`);
   else if (choice.configured === false) warn('model', `${choice.label} is not configured, so this agent cannot run until it is.`);
 
-  const toolNames = parseToolList(input.tools ?? NEW_AGENT_DEFAULTS.tools);
+  const toolNames = liveTools(parseToolList(input.tools ?? NEW_AGENT_DEFAULTS.tools));
   if (toolNames.includes(AGENT_TOOL)) err('tools', 'An agent cannot call other agents.');
   if (toolNames.length > MAX_TOOLS) err('tools', `An agent has at most ${MAX_TOOLS} tools.`);
   for (const t of toolNames) {
@@ -369,7 +377,7 @@ export function parseAgentFile(text, id) {
     useWhen: fm.useWhen ?? '',
     notFor: fm.notFor ?? '',
     model: fm.model ?? MAIN_MODEL,
-    tools: parseToolList(fm.tools ?? ''),
+    tools: liveTools(parseToolList(fm.tools ?? '')),
     maxRounds: fm.maxRounds ?? NEW_AGENT_DEFAULTS.maxRounds,
     resultChars: fm.resultChars ?? NEW_AGENT_DEFAULTS.resultChars,
     tellLimits: fm.tellLimits ?? 'true',
@@ -691,7 +699,7 @@ export function ensureBuiltinAgents(env = {}, root = AGENTS_ROOT, now = new Date
  */
 function upgradeBuiltin(agent, kind, env, root, now) {
   const same = (x, y) => (Array.isArray(y)
-    ? Array.isArray(x) && [...x].sort().join(',') === [...y].sort().join(',')
+    ? Array.isArray(x) && liveTools([...x]).sort().join(',') === liveTools([...y]).sort().join(',')   // retired tools were dropped on read
     : String(x ?? '').replace(/\r\n/g, '\n').trim() === String(y ?? '').replace(/\r\n/g, '\n').trim());
   const changes = {};
   for (const old of BUILTIN_PREVIOUS[kind] || []) {
