@@ -391,12 +391,14 @@ async function runSingle(agent, task, context, d, opts) {
   } finally {
     turn.done();
   }
-  // Close the workspace: a run that ended with an answer has its work brought in; any other is
-  // discarded. What happened is told in project terms, never the workspace's.
+  // Close the workspace: a run that ended with an answer has all its work brought in; a run cut
+  // short (out of rounds, out of room, a repeat or repair limit) only what it committed — its
+  // uncommitted files are half-done; a failed or stopped run nothing. Told in project terms.
   let brought = null;
+  const finished = !out.error && ['answer', 'no-tools'].includes(out.ended);
   if (workspace) {
-    const ok = !out.error && (!!String(out.text || '').trim() || ['answer', 'no-tools'].includes(out.ended));
-    brought = await d.workspaces.close({ folder: from, workspace, ok, agentName: agent.name })
+    const ok = !out.error;
+    brought = await d.workspaces.close({ folder: from, workspace, ok, leftovers: finished, agentName: agent.name })
       .catch(err => ({ applied: false, error: `${agent.name}'s work could not be brought into the project (${err?.message || err}); nothing was applied.` }));
     d.track.recordEvent?.(record, { type: 'status', text: brought.applied
       ? `Its work came into the project: ${brought.files.length} file(s), ${brought.commits} commit(s)${brought.into ? ` on ${brought.into}` : ''}.`
@@ -410,7 +412,7 @@ async function runSingle(agent, task, context, d, opts) {
   const failed = toolUses.filter(tu => { try { return !!JSON.parse(tu.result)?.error; } catch { return false; } }).length;
   const where = !brought ? '' : brought.applied
     ? ` · ${brought.files.length} file${brought.files.length === 1 ? '' : 's'} changed in the project`
-    : brought.nothing ? ' · no changes to the project' : brought.discarded ? ' · nothing applied' : ' · not applied';
+    : brought.nothing ? (brought.dropped ? ' · nothing applied' : ' · no changes to the project') : brought.discarded ? ' · nothing applied' : ' · not applied';
   const head = `**${tag}**${stage ? ` · ${stage}` : ''}${runId ? ` (run \`${runId}\`)` : ''} · ${out.rounds} round${out.rounds === 1 ? '' : 's'} · ${toolUses.length} tool call${toolUses.length === 1 ? '' : 's'}${failed ? ` (${failed} failed)` : ''}${!out.text && !out.error ? ' · nothing to add' : ''}${where}`;
   const result = {
     agent: agent.name,
@@ -422,6 +424,11 @@ async function runSingle(agent, task, context, d, opts) {
     _markdown: steps.length ? `${head}\n\n${steps.join('\n')}` : head,
   };
   if (brought?.applied) result.project = { changed: brought.files, commits: brought.commits };
+  if (workspace && !finished && !out.error) {
+    const why = { rounds: 'ran out of rounds', 'ctx-budget': 'ran out of room', 'repeat-limit': 'repeated a call too often', 'repair-limit': 'kept writing calls that could not be read' }[out.ended] || 'did not finish';
+    const kept = brought?.applied ? `only what it had committed was brought into the project (${brought.files.length} file${brought.files.length === 1 ? '' : 's'})` : 'it had committed nothing, so nothing was brought into the project';
+    result.unfinished = `${agent.name} ${why} before finishing: ${kept}${brought?.dropped ? `; ${brought.dropped} file${brought.dropped === 1 ? ' it had not committed was' : 's it had not committed were'} dropped` : ''}. Send what is left as a new call, briefed on the project as it now is.`;
+  }
   if (failed) result.failedCalls = failed;
   if (out.truncated) result.truncated = true;
   if (out.missing?.length) result.toolsUnavailable = out.missing;

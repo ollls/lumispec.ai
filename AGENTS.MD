@@ -1267,3 +1267,22 @@ area, decides the stop mode of a run (open point 2):
    with the retired workspace steps: Reset or edit).
 7. Live: the `--max-report` task on mdcheck with the local Lead (1 slot) — the JSON `omitted` bug
    must be reported by its Tester — then once on Claude. Docs: `docs/AGENTS.md`, CLAUDE.md.
+   **Run 5, 2026-12-11** (Qwen4-35B-A3B IQ2_XXS, 1 slot × 131,072; chat with Autorun and
+   Unattended; mdcheck branch `max-report-run5` from `a9201db`): Planner 7 rounds (~45 s) → Lead
+   22 of 35 (~6 min: read 4 rounds, then briefed; two Coder calls one after the other — the first
+   ran out of 20 rounds uncommitted and its leftovers were merged with one failing test, the second
+   fixed it and wrote the docs in 14) → Tester 30 of 30 (25 tests, committed first). 461 tests pass,
+   ~10 min. **Not passed**: the bug was there again (with `--baseline`, JSON `problems` held all 8
+   entries, known ones included, beside `"omitted": 1`); Tester's tests caught it, Tester then
+   rewrote both expectations "to match observed behavior" (`problems.length === 8`) and reported
+   "All requirements are correctly implemented"; the chat noticed the doubt in its reasoning, read
+   the code, could not open the file (its own project is the app's) and passed "all six pass" on.
+   The configuration did its part — Tester ran, which prompt lines never achieved — but a 2-bit
+   model's Tester turned a finding into a passing test. Changes the same day: Tester's prompt
+   forbids changing an expectation, setup or data of a failing test (a test may be fixed only when
+   broken by itself) and returns failures first; Coder 20 → 30 rounds; a workspace run cut short
+   (out of rounds or room, a repeat or repair limit) brings in only what it **committed** — its
+   uncommitted leftovers are dropped and the caller gets `unfinished` saying so (before, any closing
+   text counted as an answer and the half-done files were merged). Both reach installed agents
+   through `BUILTIN_PREVIOUS`. Seen in passing: every agent tried `source_read` on `tree` or on a
+   directory (fails) — a source-tool fix for `dev`.

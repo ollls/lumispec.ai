@@ -146,7 +146,7 @@ function inTurn(key, fn) {
  * Reported in project terms: files, commits, never the workspace's name.
  * → { applied, files?, commits?, into?, nothing?, discarded?, error?, conflicts?, keptBranch? }
  */
-export async function closeWorkspace({ folder, workspace, ok, agentName, providers = registeredProviders().map(r => r.provider) }) {
+export async function closeWorkspace({ folder, workspace, ok, leftovers = true, agentName, providers = registeredProviders().map(r => r.provider) }) {
   const provider = providerOf(workspace, providers);
   if (!provider) return { applied: false, error: `The workspace provider "${workspace.provider}" is gone; nothing was applied.` };
   return inTurn(folder, async () => {
@@ -154,22 +154,25 @@ export async function closeWorkspace({ folder, workspace, ok, agentName, provide
       await provider.discard({ folder, workspace });
       return { applied: false, discarded: true };
     }
-    const c = await provider.commit({ workspace, message: `Work of ${agentName}` });
+    // A run that did not finish (out of rounds, out of room) brings in only what it committed:
+    // its uncommitted leftovers are half-done work, dropped with the workspace.
+    const c = leftovers ? await provider.commit({ workspace, message: `Work of ${agentName}` }) : {};
     if (c.error) {
       await provider.discard({ folder, workspace });
       return { applied: false, error: `Its changes could not be committed (${c.error}); nothing was applied.` };
     }
     const now = (await provider.list({ folder })).find(w => w.name === workspace.name);
+    const dropped = leftovers ? 0 : now?.uncommitted || 0;
     if (!now || !now.unmerged) {
       await provider.discard({ folder, workspace });
-      return { applied: false, nothing: true };
+      return { applied: false, nothing: true, ...(dropped ? { dropped } : {}) };
     }
     const d = await provider.diff({ folder, workspace: now });
     const m = await provider.integrate({ folder, workspace: now });
     if (m.merged) {
       const r = await provider.release({ folder, workspace: { ...now, unmerged: 0, uncommitted: 0 } });
       if (r.error) await provider.discard({ folder, workspace: now });
-      return { applied: true, files: d.names || [], commits: d.commits?.length ?? now.unmerged, into: m.into };
+      return { applied: true, files: d.names || [], commits: d.commits?.length ?? now.unmerged, into: m.into, ...(dropped ? { dropped } : {}) };
     }
     if (m.dirty) {
       await provider.discard({ folder, workspace: now, keepBranch: true });

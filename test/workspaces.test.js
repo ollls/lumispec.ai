@@ -205,6 +205,31 @@ test('a run that fails: nothing applied, the workspace discarded, the caller tol
   assert.match(out2._markdown, /nothing applied/);
 });
 
+test('a run cut short (out of rounds) with a closing answer: what it committed comes in, its uncommitted leftovers are dropped, the caller told', async () => {
+  const r = repo();
+  const out = await runAgentTool({ name: 'Coder', task: 't' }, { projectDir: r }, realDeps(async (def) => {
+    commitIn(def.project, 'done.txt', 'tested\n', 'done part');
+    writeFileSync(join(def.project, 'half.txt'), 'half done\n');
+    return { text: 'I ran out of rounds; here is where I got to.', ended: 'rounds' };
+  }));
+  assert.equal(out.error, undefined);
+  assert.ok(existsSync(join(r, 'done.txt')), 'its commit is in the project');
+  assert.ok(!existsSync(join(r, 'half.txt')), 'its leftovers are not');
+  assert.doesNotMatch(git(r, 'log', '--format=%s'), /Work of Coder/, 'nothing committed for it');
+  assert.deepEqual(out.project.changed, ['done.txt']);
+  assert.match(out.unfinished, /^Coder ran out of rounds before finishing: only what it had committed was brought into the project \(1 file\); 1 file it had not committed was dropped\. Send what is left/);
+  assert.equal(worktrees(r), 1);
+  assert.deepEqual(branches(r), ['main']);
+  // Committed nothing: nothing applied, and said so.
+  const out2 = await runAgentTool({ name: 'Coder', task: 't' }, { projectDir: r }, realDeps(async (def) => {
+    writeFileSync(join(def.project, 'half2.txt'), 'x');
+    return { text: 'Out of rounds.', ended: 'rounds' };
+  }));
+  assert.ok(!existsSync(join(r, 'half2.txt')));
+  assert.match(out2.unfinished, /it had committed nothing, so nothing was brought into the project; 1 file it had not committed was dropped/);
+  assert.match(out2._markdown, /nothing applied/);
+});
+
 test('a run that changed nothing: no merge, nothing to report but that', async () => {
   const r = repo();
   const head = git(r, 'rev-parse', 'HEAD');
