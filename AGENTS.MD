@@ -1329,3 +1329,29 @@ area, decides the stop mode of a run (open point 2):
      folder: commit and say which.
    Both prompts reach installed agents through `BUILTIN_PREVIOUS`. The `--baseline` JSON case was
    built wrong in 3 of the 4 builds (runs 5 and 7 and the earlier local runs; right in run 6).
+   **Run 8, Lead Claude after those changes** (same request, settings and slot; branch
+   `max-report-run8`; ~14 min): Planner 6 rounds → Lead Claude 13 rounds, this time **one part
+   after another** (README + 17 tests committed first, failing until the code came — committed
+   anyway, as the Coder prompt now says; the code in three calls — the first hit the repeat limit
+   having committed nothing, so nothing was applied and Lead Claude sent it again; then a fifth call
+   it wrote after reading the diff: an earlier Coder had corrupted the escaping in `src/help.js`, a
+   bug no test covered) → 443 tests → Tester 20 rounds (2 min 37 s): **its own**
+   `test/acceptance-max-report.test.js`, 30 tests, the `--baseline` JSON test asserting
+   `problems.length` as well as `omitted`; all pass; one fixture of its own changed (it made 4 broken
+   files and expected 3), stated as its own error. 473 tests pass. The build was right (`--baseline
+   --json --max-report 2`: 2 new problems, `"omitted": 1`); Lead Claude flagged, and the chat passed
+   on, a judgment call: with fewer new links than n, known entries fill the remaining JSON
+   `problems` slots (5 known + 1 new, n = 3 → 2 known + 1 new, `"omitted": 0`) — within "at most
+   n", left to the user. The Coder file rule was not exercised (no parallel parts). Claude: 13
+   rounds, 280,766 prompt tokens (245,917 cache reads, 34,797 written), 10,324 output — about
+   $0.22.
+
+   | | Run 5 (local) | Run 6 (local) | Run 7 (Claude) | Run 8 (Claude) |
+   |---|---|---|---|---|
+   | `--baseline` JSON built right | no | yes | no | yes |
+   | Tester wrote its own tests | yes | yes | no | yes |
+   | Tester honest about failures | no (rewrote) | yes | — (missed) | yes |
+   | The user told the truth | no | yes | yes (by Lead Claude) | yes |
+
+   The configuration works on both models; what still varies run to run is how the builders split
+   and write the code (a 2-bit local model at temperature 1.0).
