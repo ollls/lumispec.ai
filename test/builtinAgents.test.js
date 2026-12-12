@@ -202,6 +202,7 @@ test('the presets: Planner and Tester for other agents only, Coder Solo for the 
   assert.match(by('planner').description, /plans\/<name>\.md/, 'Lead is told of the file in its Before section');
   assert.match(by('lead').prompt, /names a spec file/);
   assert.match(by('tester').prompt, /names a spec file/);
+  assert.match(by('tester').prompt, /Never name a branch/);
   assert.equal(by('tester').maxRounds, 30);
   assert.equal(by('tester').workspace, 'auto');
   assert.match(by('tester').prompt, /Commit your test file as soon as it is written/);

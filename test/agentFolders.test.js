@@ -50,6 +50,8 @@ test('the chat is told its folder, and when it is no git repository', () => {
   assert.equal(inGitRepo(temp()), false);
   assert.match(folderLine('/home/me/ttt', false), /^- Every agent works in your project folder, \/home\/me\/ttt\. It is not a git repository yet: agents work in it directly, one at a time.*Never write a folder path, a "cd" or a "working directory" into a task/);
   assert.doesNotMatch(folderLine('/home/me/mdcheck', true), /not a git repository/);
+  assert.match(folderLine('/home/me/mdcheck', true), /already in this folder, committed.*never offer to merge it/, 'a branch an agent names is the app\'s, already merged');
+  assert.doesNotMatch(folderLine('/home/me/ttt', false), /merge/);
   assert.equal(folderLine('', true), '');
   const coder = { id: 'coder-solo', name: 'Coder Solo', description: 'Builds things.', enabled: true, tools: ['source_write'], model: 'main', errors: [], warnings: [], workspace: 'off', project: '/home/me/mdcheck' };
   const block = agentsSection([coder], [], { folder: '/home/me/ttt', isRepo: true });

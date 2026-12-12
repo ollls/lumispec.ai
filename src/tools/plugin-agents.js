@@ -137,7 +137,12 @@ export function inGitRepo(dir) {
  */
 export function folderLine(folder, isRepo) {
   if (!folder) return '';
-  const repo = isRepo ? '' : ' It is not a git repository yet: agents work in it directly, one at a time, and nothing they do is kept as a commit.';
+  // 2026-12-12 (mdcheck run 20): Tester named the branch of its workspace in its answer
+  // ("committed … on branch agent/tester-1"); the chat told the user to merge it — but that branch
+  // had been merged and removed when Tester answered.
+  const repo = isRepo
+    ? ' When an agent answers, what it changed is already in this folder, committed. A branch or workspace an agent names is the app\'s temporary one, already merged and removed: never offer to merge it.'
+    : ' It is not a git repository yet: agents work in it directly, one at a time, and nothing they do is kept as a commit.';
   return `- Every agent works in your project folder, ${folder}.${repo} Never write a folder path, a "cd" or a "working directory" into a task: the app puts the agent there.`;
 }
 
