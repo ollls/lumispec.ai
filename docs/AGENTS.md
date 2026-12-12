@@ -26,6 +26,26 @@ Design notes, decisions and measurements: [`AGENTS.MD`](../AGENTS.MD) at the rep
 2. Open the **Agents panel**: the agents icon in the top bar, right after the Llama Dashboard
    icon.
 
+## Agents belong to a project
+
+Each project has its own agents, saved inside it in **`.lumispec/agents/`** — one file per agent —
+and committed with it like any other file (unless you keep them out of git). The Agents panel
+shows the project the chat is working in (the **Project** button) and that project's agents; switch
+project and you see, and the chat uses, that project's agents.
+
+**A new project has none.** The panel then offers **Set up agents for this project**: tick the
+templates you want — *Lead*, *Coder*, *Planner*, *Tester*, *Coder Solo* (Lead brings Coder, Planner
+and Tester with it) — and, if you like, **Keep them out of git** (adds `.lumispec/agents/` to the
+project's `.gitignore`). Nothing is committed for you. From then on they are the project's: change
+them as you like; **Reset to template** puts one back, the ↺ chips put back one field, **Delete**
+removes it. Templates change with the app; your project's copies do not change by themselves.
+
+Agents cannot change `.lumispec` themselves; you, or the chat when you ask, can. The **Agent
+designer** (behind *Draft from description*) belongs to the app, not to a project.
+
+Agents made before this change were moved to `data/agents.old/` in the app's folder; copy one into a
+project's `.lumispec/agents/` to use it there.
+
 ## Making an agent
 
 Click **New agent**, or start from a **preset**: *Page reader*, *Web researcher*,
@@ -261,7 +281,7 @@ the log, and see [Choosing a slot layout](../README.md#-choosing-a-slot-layout-f
 
 ## Files
 
-Each agent is a markdown file in `data/agents/<id>.md`: settings in the frontmatter, the prompt as
+Each agent is a markdown file in its project, `.lumispec/agents/<id>.md` (the Agent designer: `data/agents/` in the app): settings in the frontmatter, the prompt as
 the body. You can edit it by hand; the app reads it on each use. A file with a mistake is listed
 with the error and not offered to the chat until it is fixed.
 

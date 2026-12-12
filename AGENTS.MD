@@ -1408,3 +1408,25 @@ area, decides the stop mode of a run (open point 2):
 
    (C) = Lead Claude, the rest local. Run 12 is the first local run in which every part did what it
    was built for; one run on a 2-bit model at temperature 1.0 does not show that it repeats.
+
+
+## Decision 2026-12-12: agents belong to the project
+
+Agents move from the app-wide `data/agents/` into each project: `<project>/.lumispec/agents/<id>.md`,
+committed with it by default (the setup step offers a `.gitignore` line). A dot-folder, because a
+top-level `agents/` collides with real code sooner or later. The current project is the one the chat
+works in (`config.sourceDir`: Project button, `source_project`); the chat, the `agent` tool and the
+panel read its agents on each use.
+
+- **Built-ins are templates.** Never offered or written by themselves; "Set up agents for this
+  project" (panel empty state, never automatic on a project switch: that would write into the user's
+  repo uninvited) copies the chosen ones in, plus the ones they name. Afterwards no silent upgrade:
+  the app does not rewrite committed files; "differs from template", ↺ and Reset to template are clicks.
+- **App agents stay app-wide** (`data/agents/`): the Agent designer serves the app's own feature,
+  not a project, and the chat never sees it.
+- **The user's old agents** were moved once to `data/agents.old/`, not deleted.
+- **Agents cannot write under `.lumispec/`**: a Coder's workspace holds the project's agents too,
+  and a change there would merge back.
+- **Why**: an agent's prompt is about one project's layout (Lead's briefs, Coder's tests, Planner's
+  `plans/` folder); one Coder tuned on mdcheck served lumispec.ai as well. The per-agent project
+  folder, the worktree button and their fields existed only because agents lived outside projects.

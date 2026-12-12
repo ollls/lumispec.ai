@@ -131,7 +131,7 @@ src/
     sessions.js            # Session prompts CRUD (upsert by color, reorder, PATCH title, LLM-generated titles)
     tools.js               # List tools, toggle enable/disable (individual tool level)
     templates.js           # Template CRUD, background LLM review on save, on-demand review endpoint
-    agents.js              # Agents store REST: list / create / get / patch / delete, GET /options (models, every tool with its plugin's state, defaults, limits)
+    agents.js              # Agents store REST: list (the current project's agents + the app agents) / create / get / patch / delete, reset to template, project status, setup from templates, GET /options
     llama.js               # Llama Dashboard: GET /dashboard, POST /check-updates, POST /speed/reset
   services/
     conversations.js       # Conversation store (Map-based, pinned convs persisted to data/pinned/)
@@ -140,10 +140,10 @@ src/
     slots.js               # Slot monitor (polling, assignment, pin/unpin, per-slot n_ctx lookup)
     llamaDashboard.js      # Llama Dashboard: server/process/GPU/Xid/updates collectors, per-answer speed recorder (pure parsers tested)
     agentLoop.js           # Agents (AGENTS.MD), step 3: runAgent() — one agent's own prompt, tool allow-list, model client and tool loop; names no slot (server picks), budgets on the smallest window
-    worktrees.js           # Agents: a git worktree per agent (<repo>-<id>, branch agent/<id>) — made or found, node_modules linked; never merges or removes
+    projectAgents.js       # Agents: where a project's agents live (<project>/.lumispec/agents), how many, the "no agents yet" note (fs only)
     agentDesigner.js       # App agent "designer": Draft from description — default agent, task, answer parsing and checks (pure, tested)
-    builtinAgents.js       # Built-in agents: the reference Coder and Lead (defaults, hints), builtinChanges() — pure
-    agents.js              # Agents (AGENTS.MD), step 4: the store — data/agents/<id>.md, validateAgent() (errors refuse a save, warnings are stored), runnableAgent() → runAgent()
+    builtinAgents.js       # Built-in agents = templates (Coder, Planner, Tester, Coder Solo, Lead): defaults, hints, links, builtinChanges() — pure
+    agents.js              # Agents (AGENTS.MD), the store — the current project's .lumispec/agents/<id>.md (app agents: data/agents/), validateAgent(), setupProjectAgents(), retireAppWideAgents(), runnableAgent() → runAgent()
     agentRuns.js           # Agents step 5b: a record per agent run (rounds, waits, tokens, tool calls with outcomes and timing), live event bus, logs/agent-runs_YYYY-MM-DD.jsonl
     browserBridge.js       # WebSocket endpoint /ws/browser for the Chrome extension (search/fetch requests, heartbeat, token)
     pdfToMarkdown.js       # Books: runs scripts/pdf_to_md.py (PyMuPDF) with page progress
@@ -180,7 +180,8 @@ extension/                 # Lumispec Browser Search Chrome extension (MV3, load
 data/                      # Runtime data dir: saved files, prompts.json, sessions.json, tasks.json (served at /files/)
   plugins.json             # Plugin enable/disable config (auto-created on first toggle, gitignored)
   pinned/                  # Pinned conversation JSON files (<id>.json)
-  agents/                  # One markdown file per agent (frontmatter: name, description, useWhen, notFor, model, tools, maxRounds, resultChars, tellLimits, think, enabled, team?, offeredTo?, project?, testCommand?, workspace?, app?, builtin?, created, updated; body = its prompt); gitignored
+  agents/                  # The app agents only (the Agent designer), one markdown file each; a project's own agents are in <project>/.lumispec/agents/ (frontmatter: name, description, useWhen, notFor, model, tools, maxRounds, resultChars, tellLimits, think, enabled, team?, offeredTo?, workspace?, before?, after?, app?, builtin?, created, updated; body = its prompt); gitignored
+  agents.old/              # The app-wide agents from before 2026-12-12, moved here once at startup (never deleted)
   memory/                  # One markdown file per memory (frontmatter: name, color?, created, updated, description?); gitignored
   books/<id>/              # One directory per book: book.json + index/ (LLM-written section summaries); gitignored
 logs/                      # Tool call logs (tools_YYYY-MM-DD.log)
@@ -220,8 +221,10 @@ test/                      # node --test suites (npm test); obsidian.test.js cov
 | `/api/agents/events` | GET | Server-sent events: every agent run's progress live (a `snapshot` of running runs first) |
 | `/api/agents/runs` | GET | Recent agent runs, newest first (`?conversation=ID`, `?running=1`); `/runs/:runId` one run with its events and clipped tool results |
 | `/api/agents/:id/duplicate` | POST | A copy of the agent: same settings and prompt, "<name> copy", switched off (never a built-in or app agent) → 201 the copy |
-| `/api/agents/:id/worktree` | POST | Make (or find) a git worktree of SOURCE_DIR for the agent (`<repo>-<id>`, branch `agent/<id>`) and set it as its project folder → `{ path, branch, created, linked, note, agent }` |
-| `/api/agents/:id` | GET/PATCH/DELETE | One agent in full / change any fields (renaming keeps the file) / remove its file (an app agent is written again from its default: `{ reset: true, agent }`) |
+| `/api/agents/project` | GET | The current project, its agents folder (`.lumispec/agents`), whether it exists and is a git repo, how many agents, the templates |
+| `/api/agents/setup` | POST | "Set up agents for this project": body `{ kinds?, gitignore? }` — the chosen templates plus the ones they name, never over an agent of that kind; `gitignore` adds `.lumispec/agents/` to the project's .gitignore; nothing committed → 201 `{ root, written, skipped, added, gitignored, agents }` |
+| `/api/agents/:id/reset` | POST | Reset to template: every template field of an agent made from one back; its On switch kept |
+| `/api/agents/:id` | GET/PATCH/DELETE | One agent in full / change any fields (renaming keeps the file) / remove its file (an agent made from a template too; an app agent is written again from its default: `{ reset: true, agent }`) |
 | `/api/llama/dashboard` | GET | Llama Dashboard data: server, process, slots, GPU, Xid events, speed, checkout, updates, alerts |
 | `/api/llama/check-updates` | POST | Ask GitHub again how far the llama.cpp checkout is behind (at most once a minute), awaited |
 | `/api/llama/speed/reset` | POST | Clear the recorded per-answer speed samples |
@@ -417,6 +420,7 @@ export default {
 `isToolGroupEnabled(name)` exported for runtime checks in `conversations.js`.
 
 #### Agents (delegate one task to an agent of the user's)
+**Agents live in the project** (dev4, 2026-12-12; decision in memory and below — it supersedes the app-wide store, "Built-in agents" and "Project folders" entries further down): each project has its own agents in `<project>/.lumispec/agents/<id>.md`, committed with it by default. The current project is `config.sourceDir` (Project button / `source_project`); the chat's `## Agents` block, the `agent` tool and the Agents panel read that project's agents on each use (`projectAgentsRoot()`). **Built-ins are templates**: never offered or written by themselves; the panel's empty state **"Set up agents for this project"** (`setupProjectAgents()`, `POST /api/agents/setup`) copies the chosen ones in — a template brings the ones it names (Lead → Coder, Planner, Tester) — with an optional `.gitignore` line, committing nothing; afterwards an agent made from a template is the project's: Delete deletes it, **Reset to template** (`POST /:id/reset`) and the per-field ↺ are clicks, and shipped changes no longer flow into it (`BUILTIN_PREVIOUS` / `ensureBuiltinAgents()` remain for tests only). **App agents** (the Agent designer) stay app-wide in `data/agents/`, never the chat's. A project with no agents: the `## Agents` block says so ("do not do the agent's work in its name"), `agent { name }` answers with that note, and the project switch (`source_project`, the Project button route) carries `agentsNote` — a toast on the page. Agent runs cannot change `.lumispec` (`agentLumispecProblem()` on source_write / edit / delete, `agentLumispecCommandProblem()` on agent_source_run — text recognition): a Coder's workspace holds the agents too and a change would merge. The app-wide agents of before were moved once to `data/agents.old/` (`retireAppWideAgents()` at startup). Tests: `test/projectAgents.test.js`.
 `plugin-agents.js` + `services/agents.js` (store) + `services/agentLoop.js` (engine) + `services/agentRuns.js` (run records) + `routes/agents.js`; panel `public/js/agents-panel.js`, live block `public/js/agent-runs.js`. User guide `docs/AGENTS.md`, design and measurements `AGENTS.MD`, notes `releases/1.8.0.md`. Off by default. **Isolated by decision**: `taskProcessor.js` and the chat loop in `conversations.js` are not touched for it (the feature may be removed one day); never branch on model kind outside `services/models/`.
 - **Tool**: `agent { name, task }`. `runAgent()` builds a context of its own: the agent's prompt as system message (own prompt → `## Where your answer goes` → `## Your limits` if `tellLimits` → tool-call format section with examples from the agent's own tools (`agentToolProtocolSection()` in `toolFormat.js`; the chat's `toolProtocolSection()` is unchanged) → its tool list → rules → FINAL REMINDER; a no-tools agent gets `NO_TOOLS_LINE` instead), one user message = the task + the `[Now: …]` stamp. Allowed tools travel as `context.allowedTools` and are enforced in `executeTool()`; `agent` is never allowed (no nesting). Answers over `resultChars` are cut at the last line break with a notice.
 - **`## Agents` block** (promptTail, so the KV prefix before it survives): rules (the agent sees ONLY the task; several may run in one round) + one line per offered agent: `- Name — description. Use when: … Not for: … (tools: …; runs on X)`. The chat never sees an agent's prompt, so anything the chat must know goes in `description` / `useWhen` / `notFor`. Not offered: disabled, errors, or a `tools` / `model` warning (`unavailableReason()`).
@@ -576,7 +580,7 @@ is why the bar used to show 84K on a 64K slot.
 | `booking` | LiteAPI: prebook, book, list bookings, booking details, cancel |
 | `amazon_cart` | Amazon in the user's own Chrome, and the only way Amazon pages are loaded while the plugin is on: `search` (products with ASIN, price, rating, delivery, picture address), `product` (one item: price, seller, features, picture addresses), `view` (the cart), `add` (one item by ASIN or product address, quantity 1–10; always asks for approval; reports the cart afterwards). No checkout, buy or remove action exists |
 | `mail` | Mail (clean-up actions `scan`, `overview`, `senders`, `preview`, `trash`, `undo` behind their own card switch, for the inbox or with `where: "archive"` for archived mail — machine-sent letters to Trash in approved batches, never deleted for good): `draft` (to?, cc?, bcc?, subject, body, replyTo?) saves a plain-text letter to the account's Drafts folder after the user approves the full text; with the card's reading switch on also `list`, `search` (Gmail syntax), `read` (one letter's text, attachment names), `folders`; `status`. No send, move, flag or delete action exists |
-| `agent` | Agents: hands one task to a stored agent (its own prompt, tools and model, `data/agents/`) and returns its answer plus a step list. Only agents that can run now are offered (`## Agents` block). The agent sees only `task`. See AGENTS.MD |
+| `agent` | Agents: hands one task to one of the current project's agents (its own prompt, tools and model, `.lumispec/agents/`) and returns its answer plus a step list. Only agents that can run now are offered (`## Agents` block). The agent sees only `task`. See AGENTS.MD |
 | `memory` | Memories: list, read, save (new or replace by name) and forget the facts the user asked to keep; save/forget always ask for approval; optional session color only on request |
 | `book_library` | Books: list the library, open/close a book, add a folder as a book (confirmation), start/stop/report background indexing, remove a book's index (confirmation) |
 | `book_read` | Books: `search` (ranked sections with excerpts), `read` (one section's text, ≤16K chars, with previous/next), `contents` (table of contents) — the open book only |
