@@ -204,7 +204,7 @@ test('the presets: Planner and Tester for other agents only, Coder Solo for the 
   assert.deepEqual([by('coder').before, by('coder').after], ['', ''], 'no Tester per briefed part');
   for (const k of ['planner', 'tester', 'coder']) assert.equal(by(k).offeredTo, 'team', k);
   assert.deepEqual(by('planner').tools, ['source_read', 'source_write', 'source_git'], 'Planner reads, writes and commits its spec file');
-  assert.equal(by('planner').maxRounds, 20, 'run 28: the local Planner needed all of 12');
+  assert.equal(by('planner').maxRounds, 80, 'every template: 80 (copies may lower it)');
   assert.match(by('planner').prompt, /Commit it as soon as it is written/);
   assert.match(by('planner').prompt, /Where it touches the code \(not requirements\)/);
   assert.doesNotMatch(by('planner').prompt, /8,000/, 'the file is not cut, and neither is it capped');
@@ -237,7 +237,7 @@ test('the presets: Planner and Tester for other agents only, Coder Solo for the 
     assert.match(by(k).prompt, /use source_edit with only the lines that change/, k);
     assert.match(by(k).prompt, /Commit after every change that works/, k);
   }
-  assert.equal(by('tester').maxRounds, 30);
+  assert.equal(by('tester').maxRounds, 80);
   assert.equal(by('tester').workspace, 'auto');
   assert.match(by('tester').prompt, /Commit your test file as soon as it is written/);
   assert.match(by('lead').prompt, /A Tester checks the finished feature from outside after you/);
@@ -328,6 +328,6 @@ test('an installed Planner as shipped before spec files moves on: tools, workspa
   updateAgent('planner', { tools: p3.tools, maxRounds: p3.maxRounds, prompt: p3.prompt, think: true }, ENV, root);
   ensureBuiltinAgents(ENV, root);
   const now = listAgents(ENV, root).find(a => a.id === 'planner');
-  assert.deepEqual([now.tools, now.maxRounds, now.prompt, now.think], [BUILTINS.planner.defaults.tools, 20, BUILTINS.planner.defaults.prompt, true], 'the 8-round, no-commit Planner moves on; Think stays the user\'s');
+  assert.deepEqual([now.tools, now.maxRounds, now.prompt, now.think], [BUILTINS.planner.defaults.tools, 80, BUILTINS.planner.defaults.prompt, true], 'the 8-round, no-commit Planner moves on; Think stays the user\'s');
   assert.deepEqual(p.tools, BUILTINS.planner.defaults.tools, 'each field on its own');
 });
