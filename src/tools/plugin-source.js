@@ -33,6 +33,19 @@ export async function listSourceFiles(sourceRoot) {
  * No path → every file. Pure. 2026-11-30: `grep { path: "Blank.md" }` ignored the path and
  * searched 301 files (1,086 matches, the first 50 from other files).
  */
+/**
+ * The action a source_read call runs: the one it names, else "read" with a path, "grep" with a
+ * pattern, "tree" with neither. One rule for execute() and the `reads` declaration the agent loop
+ * uses, so the two cannot disagree (until 2026-12-12 `reads` knew only a named action, and the
+ * local model names none). A "read" of a folder still becomes a tree inside execute().
+ */
+export function sourceReadAction({ action, path, pattern } = {}) {
+  if (action) return action;
+  if (path) return 'read';
+  if (pattern) return 'grep';
+  return 'tree';
+}
+
 export function grepScope(all, path) {
   const p = String(path ?? '').trim().replace(/^\.\//, '').replace(/\/+$/, '');
   if (!p || p === '.') return { files: all };
@@ -329,7 +342,9 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         + '- "tree": list source files (excludes node_modules/.git/data/logs). Optional "path" lists one subdirectory. A tree over 300 files comes back summarized: top-level layout with counts plus the first 300 paths — then narrow with "path" or use grep\n'
         + '- "read": read a file. Requires "path" (relative to project root, e.g. "src/server.js"). One call returns up to 15,000 chars of whole lines; a longer file comes back with "fromLine", "toLine" and a note naming the "offset" for the next part. Optional "offset" (line to start at, 1 = first) and "limit" (number of lines)\n'
         + '- "grep": search source code. Requires "pattern" (extended regex). Optional "path" searches only that file or directory. Optional "glob" to filter files: no "/" matches file names (e.g. "*.js"), with "/" matches the path from project root (e.g. "src/tools/*.js", "**/plugin-etrade.js"). node_modules/.git/data/logs are always excluded',
-      reads: (args) => (args.action === 'read' || args.action === 'grep' ? args.path : null),   // agentLoop: a reread after a change is not a repeat
+      // agentLoop: a reread after a change is not a repeat, and an older copy is replaced. The action
+      // comes from sourceReadAction(), as in execute: mdcheck run 23's Coders never named it.
+      reads: (args) => { const a = sourceReadAction(args); return a === 'read' || a === 'grep' ? args.path || null : null; },
       parameters: {
         action: 'string (tree, read, grep)',
         path: 'string (optional: file path for read; subdirectory for tree; file or directory to search for grep)',
@@ -342,9 +357,7 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         // The names the model reaches for when it has not read the description (2026-11-30)
         if (offset == null && startLine != null) offset = startLine;
         if (limit == null && endLine != null && Number(endLine) >= (Number(offset) || 1)) limit = Number(endLine) - (Number(offset) || 1) + 1;
-        if (!action && filePath) action = 'read';
-        if (!action && pattern) action = 'grep';
-        if (!action) action = 'tree';
+        action = sourceReadAction({ action, path: filePath, pattern });
 
         if (!projectRoot(context)) return { error: 'SOURCE_DIR not configured in .env' };
         const sourceRoot = resolve(projectRoot(context));

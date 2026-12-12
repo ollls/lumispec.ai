@@ -50,6 +50,7 @@ export const MAX_RESULT_CHARS = 40000;
 const MAX_REPAIR_ROUNDS = 3;
 const MAX_SAME_TOOL_REPEATS = 3;
 const MAX_PARALLEL_TOOLS = 4;
+export const STALE_COPY_MIN_CHARS = 2000;   // a file's copy in the history worth replacing once it is out of date
 const CTX_WIND_DOWN = 0.8;
 // An agent's own tool list never holds this name. Only a coordinator — an agent with a team —
 // gets the tool, from its team (not its tool list), and only one level deep: a team member's
@@ -294,6 +295,7 @@ export async function runAgent(agentDef, task, opts = {}) {
   const toolUses = [];
   const sigCounts = {};
   const readPath = {};   // call signature → the file it reads (filesOf), for resetting after a write
+  const copies = [];     // whole copies of a file in `messages`: { path, msg, text, chars, kind } (shrinkStaleCopies)
   const limit = model.contextLimit({ slotId });
   let promptTokens = 0;
   let lastUsage = null;
@@ -368,6 +370,46 @@ export async function runAgent(agentDef, task, opts = {}) {
     });
   }
 
+  // A file's text the agent wrote out (the body of a write, in its own answer) or read back stays in
+  // its history in full, and nothing else trims the agent's own messages. Once a later write or edit
+  // of that file succeeds, those copies are out of date: each becomes one line saying where the file
+  // is and to read it again. Only copies of at least STALE_COPY_MIN_CHARS; changing an earlier message
+  // makes the server read the prompt again from there, once. 2026-12-12 (mdcheck run 22): a local test
+  // Coder wrote a 24K-char test file (~7K tokens), then wrote it whole again, and reached the
+  // wind-down at 34K of 43,776 tokens with the second version uncommitted.
+  function shrinkStaleCopies(calls, uses, parts, assistantAt) {
+    const ok = (i) => { try { const r = JSON.parse(uses[i]?.result); return !(r?.error || r?.denied); } catch { return true; } };
+    const changed = new Set();
+    calls.forEach((tc, i) => { const w = filesOf(tc.name, tc.arguments).writes; if (w && ok(i)) changed.add(w); });
+    for (const c of copies) {
+      if (c.done || !changed.has(c.path)) continue;
+      const m = messages[c.msg];
+      if (typeof m?.content !== 'string') continue;
+      const note = c.kind === 'write'
+        ? `[${c.path}: ${c.chars} chars written here; changed later in this run — the file on disk is current: read it again before relying on its text]`
+        : `Tool "${c.name}" result: {"note":"${c.path}: ${c.chars} chars read here; the file changed later in this run — read it again before relying on its text"}`;
+      const at = c.texts.find(t => m.content.includes(t));
+      if (!at) continue;   // already trimmed or rewritten
+      m.content = m.content.replace(at, () => note);
+      c.done = true;
+      emit({ type: 'shrunk', path: c.path, kind: c.kind, chars: c.chars });
+    }
+    // This round's copies, for a later change. The answer will be messages[assistantAt], its results the next.
+    calls.forEach((tc, i) => {
+      if (!ok(i)) return;
+      const { reads, writes } = filesOf(tc.name, tc.arguments);
+      if (writes) {
+        const body = Object.values(tc.arguments || {}).filter(v => typeof v === 'string').sort((a, b) => b.length - a.length)[0] || '';
+        if (body.length >= STALE_COPY_MIN_CHARS) {
+          copies.push({ path: writes, msg: assistantAt, kind: 'write', name: tc.name, chars: body.length, texts: [JSON.stringify(body).slice(1, -1), body] });
+        }
+      }
+      if (reads && !writes && parts[i]?.length >= STALE_COPY_MIN_CHARS) {
+        copies.push({ path: reads, msg: assistantAt + 1, kind: 'read', name: tc.name, chars: parts[i].length, texts: [parts[i]] });
+      }
+    });
+  }
+
   async function runCalls(calls) {
     const results = await Promise.all(calls.map(async (tc) => {
       const call = toolUses.length + calls.indexOf(tc);
@@ -436,7 +478,9 @@ export async function runAgent(agentDef, task, opts = {}) {
           route(round, result, 'tools', null, fixes, calls);
           repairRounds = 0;
           const parts = await runCalls(kept);
-          forgetReadsOfWrittenFiles(kept, toolUses.slice(-kept.length));
+          const uses = toolUses.slice(-kept.length);
+          forgetReadsOfWrittenFiles(kept, uses);
+          shrinkStaleCopies(kept, uses, parts, messages.length);
           messages.push({ role: 'assistant', content: result.content });
           const left = agent.maxRounds - round - 1;
           messages.push({ role: 'user', content: parts.join('\n\n') + droppedCallsNote(dropped, MAX_PARALLEL_TOOLS) + `\n\nRounds left: ${left}. ${toolReminder(fmt)}` });

@@ -167,12 +167,41 @@ test('a file read again after the agent changed it is no repeat; unchanged rerea
   assert.equal(r.ended, 'repeat-limit');
 });
 
+test('an older copy of a file is replaced by one line once the file is written or edited again (mdcheck run 22)', async () => {
+  const filesOf = (name, args) => ({ reads: name === 'rd' ? args.path : null, writes: name === 'wr' || name === 'ed' ? args.path : null });
+  const big = 'line "one"\n' + 'x'.repeat(3000);             // quotes and a newline: escaped in the JSON call
+  const other = 'y'.repeat(3000);
+  const exec = async (name, args) => (name === 'rd' ? JSON.stringify({ content: args.path === 'a.js' ? big : other })
+    : name === 'ed' && args.fail ? '{"error":"no match"}' : '{"ok":true}');
+  const events = [];
+  const model = fakeClient([
+    call('wr', { path: 'a.js', content: big }),            // round 0: a whole write of a.js
+    call('rd', { path: 'a.js' }) + call('rd', { path: 'b.js' }),   // round 1: reads a.js and b.js
+    call('ed', { path: 'a.js', fail: true }),               // round 2: a failed edit changes nothing
+    call('ed', { path: 'a.js', old: 'one', new: 'two' }),   // round 3: an edit that worked
+    'Done.',
+  ]);
+  const r = await runAgent({ name: 'a', tools: ['rd', 'wr', 'ed'] }, 'go', { model, ...base, filesOf, execute: exec, onEvent: (e) => events.push(e) });
+  assert.equal(r.ended, 'answer');
+  const before = model.sent[3].map(m => m.content).join('\n');   // sent before the good edit
+  assert.ok(before.includes('x'.repeat(3000)), 'the failed edit left every copy');
+  const after = model.sent[4];
+  const all = after.map(m => m.content).join('\n');
+  assert.ok(!all.includes('x'.repeat(3000)), 'both copies of a.js are gone');
+  assert.ok(all.includes('y'.repeat(3000)), 'b.js was not changed: its copy stays');
+  assert.match(all, /\[a\.js: \d+ chars written here; changed later in this run/);
+  assert.match(all, /a\.js: \d+ chars read here; the file changed later/);
+  assert.match(after[2].content, /<tool_call>\{"name": "wr".*\[a\.js:.*\]"\}\}<\/tool_call>/s, 'the call itself stays, its body shortened');
+  assert.deepEqual(events.filter(e => e.type === 'shrunk').map(e => e.kind), ['write', 'read']);
+});
+
 test('filesOfCall: source tools declare what they read and write, paths normalized', async () => {
   const { filesOfCall, loadPlugins } = await import('../src/tools/index.js');
   await loadPlugins();
   if (filesOfCall('source_edit', { path: 'x' }).writes !== 'x') return;   // source plugin not loaded here (no SOURCE_DIR)
   assert.deepEqual(filesOfCall('source_read', { action: 'read', path: './src/a.js' }), { reads: 'src/a.js', writes: null });
   assert.deepEqual(filesOfCall('source_read', { action: 'tree', path: 'src' }), { reads: null, writes: null });
+  assert.deepEqual(filesOfCall('source_read', { path: 'src/a.js' }), { reads: 'src/a.js', writes: null }, 'no action with a path is a read');
   assert.deepEqual(filesOfCall('source_edit', { path: 'src/a.js' }), { reads: null, writes: 'src/a.js' });
   assert.deepEqual(filesOfCall('source_write', { path: 'src//b.js' }), { reads: null, writes: 'src/b.js' });
   assert.deepEqual(filesOfCall('nope', { path: 'x' }), { reads: null, writes: null });

@@ -207,6 +207,11 @@ test('the presets: Planner and Tester for other agents only, Coder Solo for the 
   assert.match(by('lead').prompt, /names a spec file/);
   assert.match(by('tester').prompt, /names a spec file/);
   assert.match(by('tester').prompt, /Never name a branch/);
+  for (const k of ['coder', 'coder-solo']) {
+    assert.match(by(k).prompt, /run your own test file only/, k);
+    assert.match(by(k).prompt, /use source_edit with only the lines that change/, k);
+    assert.match(by(k).prompt, /Commit after every change that works/, k);
+  }
   assert.equal(by('tester').maxRounds, 30);
   assert.equal(by('tester').workspace, 'auto');
   assert.match(by('tester').prompt, /Commit your test file as soon as it is written/);

@@ -41,7 +41,9 @@ A careful developer who changes code in its own folder and leaves it tested and 
 - Read the files the task names before you change them, and follow the project's existing style.
 - Create and change only the files the task names: the code and its tests. A file another part of the work builds or changes is not yours — existing files included — write against the interface the task gives, and never create a stand-in for it or edit it to make your tests pass.
 - Commit as soon as the code is written, before running the whole test suite: source_git {"command": "add -A"}, then {"command": "commit -m '<what and why>'"}. Work that is not committed when your run ends is lost. Commit on the branch your folder is on; never create or switch branches.
-- Then run the tests with source_test (or the command the task names, with source_run). Fix and commit again until they pass; if you cannot, stop and name the failing tests in your answer. Tests that need another part's work fail in your folder until that part is brought in: that is expected — say which tests wait for which part.
+- Then run your own test file only, with source_run (the command that runs just that file, e.g. node --test test/x.test.js). Fix and commit again until it passes; then run the whole suite once with source_test (or the command the task names). If you cannot make them pass, stop and name the failing tests in your answer.
+- To change a file you already wrote, use source_edit with only the lines that change: writing it whole again costs as much room as the first time. Write a file whole only when most of it changes.
+- Commit after every change that works, a fix to a test included: whatever is not committed when your run ends is lost. Tests that need another part's work fail in your folder until that part is brought in: that is expected — say which tests wait for which part.
 - Do not study git history (log, show, repeated status): one status before committing is enough.
 - If the task is unclear or contradicts the code, do what is clearly asked and report the question.
 
@@ -157,7 +159,9 @@ A careful developer who builds what the request asks, in its own folder, and lea
 - Your task is the request itself. Read the files it names and the ones you will change, and follow the project's existing style.
 - Change only what the request needs: the code and its tests.
 - Commit as soon as the code is written, before running the whole test suite: source_git {"command": "add -A"}, then {"command": "commit -m '<what and why>'"}. Work that is not committed when your run ends is lost. Commit on the branch your folder is on; never create or switch branches.
-- Then run the tests with source_test (or the command the task names, with source_run). Fix and commit again until they pass; if you cannot, stop and name the failing tests in your answer.
+- Then run your own test file only, with source_run (the command that runs just that file, e.g. node --test test/x.test.js). Fix and commit again until it passes; then run the whole suite once with source_test (or the command the task names). If you cannot make them pass, stop and name the failing tests in your answer.
+- To change a file you already wrote, use source_edit with only the lines that change: writing it whole again costs as much room as the first time. Write a file whole only when most of it changes.
+- Commit after every change that works, a fix to a test included: whatever is not committed when your run ends is lost.
 - Do not study git history (log, show, repeated status): one status before committing is enough.
 - If the request is unclear or contradicts the code, do what is clearly asked and report the question.
 
@@ -642,10 +646,44 @@ A tech lead who gets code built by a team and answers for the result.
 - The final test result in the project.
 - Anything still open, and parts that could not be brought into the project.`;
 
+// Shipped until 2026-12-12 (before "run your own test file", source_edit for changes, commit after every fix).
+const PREV5_CODER_PROMPT = `## Role
+A careful developer who changes code in its own folder and leaves it tested and committed.
+
+## How to work
+- Read the files the task names before you change them, and follow the project's existing style.
+- Create and change only the files the task names: the code and its tests. A file another part of the work builds or changes is not yours — existing files included — write against the interface the task gives, and never create a stand-in for it or edit it to make your tests pass.
+- Commit as soon as the code is written, before running the whole test suite: source_git {"command": "add -A"}, then {"command": "commit -m '<what and why>'"}. Work that is not committed when your run ends is lost. Commit on the branch your folder is on; never create or switch branches.
+- Then run the tests with source_test (or the command the task names, with source_run). Fix and commit again until they pass; if you cannot, stop and name the failing tests in your answer. Tests that need another part's work fail in your folder until that part is brought in: that is expected — say which tests wait for which part.
+- Do not study git history (log, show, repeated status): one status before committing is enough.
+- If the task is unclear or contradicts the code, do what is clearly asked and report the question.
+
+## What to return
+- The files changed, one line each on what changed.
+- The test result line (tests / pass / fail).
+- The commit hash.
+- Anything left open.`;
+const PREV2_CODER_SOLO_PROMPT = `## Role
+A careful developer who builds what the request asks, in its own folder, and leaves it tested and committed.
+
+## How to work
+- Your task is the request itself. Read the files it names and the ones you will change, and follow the project's existing style.
+- Change only what the request needs: the code and its tests.
+- Commit as soon as the code is written, before running the whole test suite: source_git {"command": "add -A"}, then {"command": "commit -m '<what and why>'"}. Work that is not committed when your run ends is lost. Commit on the branch your folder is on; never create or switch branches.
+- Then run the tests with source_test (or the command the task names, with source_run). Fix and commit again until they pass; if you cannot, stop and name the failing tests in your answer.
+- Do not study git history (log, show, repeated status): one status before committing is enough.
+- If the request is unclear or contradicts the code, do what is clearly asked and report the question.
+
+## What to return
+- The files changed, one line each on what changed.
+- The test result line (tests / pass / fail).
+- The commit hash.
+- Anything left open.`;
+
 export const BUILTIN_PREVIOUS = Object.freeze({
-  coder: [{ maxRounds: 14, prompt: PREV_CODER_PROMPT }, { prompt: PREV2_CODER_PROMPT }, { offeredTo: 'chat' }, { maxRounds: 20 }, { prompt: PREV3_CODER_PROMPT }, { prompt: PREV4_CODER_PROMPT }],
+  coder: [{ maxRounds: 14, prompt: PREV_CODER_PROMPT }, { prompt: PREV2_CODER_PROMPT }, { offeredTo: 'chat' }, { maxRounds: 20 }, { prompt: PREV3_CODER_PROMPT }, { prompt: PREV4_CODER_PROMPT }, { prompt: PREV5_CODER_PROMPT }],
   lead: [{ maxRounds: 12, tools: ['workspace', 'source_read', 'source_test'], prompt: PREV_LEAD_PROMPT }, { prompt: PREV2_LEAD_PROMPT, tools: ['workspace', 'source_read', 'source_run', 'source_test'] }, { prompt: PREV3_LEAD_PROMPT, description: 'Gets software built: splits a request into independent parts, has copies of Coder build them side by side, checks and integrates their work, and runs the tests.' }, { prompt: PREV4_LEAD_PROMPT, notFor: 'a one-file change (ask Coder); questions about code', before: '', after: '' }, { prompt: PREV5_LEAD_PROMPT }, { prompt: PREV6_LEAD_PROMPT }, { prompt: PREV7_LEAD_PROMPT }],
-  'coder-solo': [{ prompt: PREV_CODER_SOLO_PROMPT }],
+  'coder-solo': [{ prompt: PREV_CODER_SOLO_PROMPT }, { prompt: PREV2_CODER_SOLO_PROMPT }],
   tester: [{ prompt: PREV_TESTER_PROMPT }, { prompt: PREV2_TESTER_PROMPT }, { prompt: PREV3_TESTER_PROMPT }, { prompt: PREV4_TESTER_PROMPT }, { prompt: PREV5_TESTER_PROMPT }, { prompt: PREV6_TESTER_PROMPT }],
   planner: [{ tools: ['source_read'], workspace: 'off', description: PREV_PLANNER_DESCRIPTION, prompt: PREV_PLANNER_PROMPT }, { prompt: PREV2_PLANNER_PROMPT }, { tools: ['source_read', 'source_write'], maxRounds: 8, prompt: PREV3_PLANNER_PROMPT }],
 });
