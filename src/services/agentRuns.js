@@ -102,6 +102,10 @@ export function recordEvent(run, e, now = Date.now()) {
     event.result = clip(e.result, RESULT_CHARS);
     run.toolCalls++;
     if (event.outcome === 'failed') run.failedCalls++;
+    // source_test found nothing to run in its folder: the turn's summary tells the user where to set one.
+    if (e.name === 'source_test' && typeof e.result === 'string' && e.result.includes('"noTestCommand":true')) {
+      try { run.noTestCommand = JSON.parse(e.result).folder || true; } catch { run.noTestCommand = true; }
+    }
   }
   if (e.type === 'round_end') run.rounds = Math.max(run.rounds, (e.round ?? 0) + 1);
   run.events.push(event);

@@ -323,8 +323,9 @@ export function validateAgent(input = {}, { tools = [], models = [], others = []
   // ignored and dropped on the next save. Why: the only paths the chat ever saw were two agents'
   // "works in ~/mdcheck", so asked for work in another folder it wrote that path into the task.
   const project = '';
-  const testCommand = oneLine(input.testCommand);
-  if (testCommand.length > 300) err('testCommand', 'A test command has at most 300 characters.');
+  // Nor a test command of its own (same day): the folder's command (Project button, data/projects.json)
+  // or one worked out from the folder. A `testCommand:` line in an older file is ignored and dropped.
+  const testCommand = '';
   if (app && offeredTo !== 'chat') err('offeredTo', 'An app agent is never offered to anyone.');
   // Each run in a workspace of its own (src/workspaces/): off, auto, or a provider id.
   const workspace = oneLine(input.workspace || 'off').toLowerCase();
@@ -385,7 +386,7 @@ export function parseAgentFile(text, id) {
     team: parseToolList(fm.team ?? ''),
     offeredTo: fm.offeredTo ?? 'chat',
     project: '',            // retired: a stored folder is ignored (see validateAgent)
-    testCommand: fm.testCommand ?? '',
+    testCommand: '',        // retired: the project folder's command is used (services/projects.js)
     workspace: fm.workspace ?? 'off',
     before: fm.before ?? '',
     beforeReplaces: fm.beforeReplaces ?? 'false',

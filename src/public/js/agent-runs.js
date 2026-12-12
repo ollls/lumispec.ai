@@ -193,6 +193,7 @@
     if (r.status !== 'running') parts.push(fmt(r.durationMs ?? r.elapsedMs));
     if (!finished && r.status === 'done' && ENDED[r.ended]) parts.push(ENDED[r.ended]);
     if (r.failedCalls) parts.push(`${r.failedCalls} failed call${r.failedCalls === 1 ? '' : 's'}`);
+    if (r.noTestCommand) parts.push('no test command found');
     const b = r.brought;
     if (b) parts.push(b.error ? 'not applied (conflict)' : b.applied ? `${b.files} file${b.files === 1 ? '' : 's'} into the project` : b.nothing && !b.dropped ? 'no changes' : 'nothing applied');
     return parts.join(' · ');
@@ -236,6 +237,14 @@
     return `Agents — ${list.length} run${list.length === 1 ? '' : 's'} · ${fmt(end - start)}`;
   }
 
+  /** The warning under a turn's summary when an agent found no test command (pure): text or null. */
+  function noTestNote(list) {
+    const r = list.find(x => x.noTestCommand);
+    if (!r) return null;
+    const folder = typeof r.noTestCommand === 'string' ? r.noTestCommand.replace(/^\/home\/[^/]+/, '~') : 'this project';
+    return `⚠ No test command for ${folder}: the agents had to guess how to run the tests. Set one on the Project button.`;
+  }
+
   let summaryToken = 0;
   /** Draws the summary under each stored answer that called an agent (app.js renderMessages). */
   async function drawSummaries(convId, messages) {
@@ -277,6 +286,13 @@
         line.addEventListener('click', () => window.AgentsPanel?.openRun?.(row.runId));
         box.appendChild(line);
       }
+      const note = noTestNote(mine);
+      if (note) {
+        const line = document.createElement('div');
+        line.textContent = note;
+        line.style.cssText = `color:${TONE.warn};margin-top:4px;white-space:pre-wrap;`;
+        box.appendChild(line);
+      }
       // Under the answer, above its Print / Troubleshoot row (app.js appendMessage).
       const row = bubble.lastElementChild;
       if (row && row.querySelector('button') && !row.querySelector('span, p, pre')) bubble.insertBefore(box, row);
@@ -284,7 +300,7 @@
     }
   }
 
-  const api = { reduce, lines, fmt, running, summaryText, summaryRows, runsOfTurn, summaryHead, drawSummaries };
+  const api = { reduce, lines, fmt, running, summaryText, summaryRows, runsOfTurn, summaryHead, noTestNote, drawSummaries };
   if (typeof window !== 'undefined') {
     window.AgentRuns = api;
     if (typeof document !== 'undefined' && !window.__agentRunsNoConnect) connect();

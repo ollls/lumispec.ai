@@ -901,7 +901,7 @@
         ? `You changed: ${chips} — click one to put it back, then Save. <b>Reset to default</b> (below) puts all of them back at once.`
         : 'As shipped.'}
       <button class="ap-btn" data-act="showDefault">${st.showDefault ? 'Hide the shipped version' : 'Show the shipped version'}</button></div>
-      <div class="ap-hint" style="margin-top:4px">Your test command and On switch are yours: neither counts as a change nor is touched by a reset.</div>${def}</div>`;
+      <div class="ap-hint" style="margin-top:4px">Your On switch is yours: it does not count as a change and a reset leaves it.</div>${def}</div>`;
   }
 
   /** The selected built-in's shipped team, Before and After, as ids in this install. */
@@ -917,16 +917,14 @@
       + ws.map(w => opt(w.id, `gets a workspace of its own — ${w.label}${w.enabled ? '' : ` (switched off: Plugins → ${w.plugin || 'Workspaces'})`}`)).join('');
   }
 
-  /** Test command (an override) and Each run. An agent has no folder of its own: it works in the
-   *  chat's project folder (the Project button), or in a copy of it for each run. */
+  /** Each run. An agent has no folder or test command of its own: it works in the chat's project
+   *  folder (the Project button, which also holds the folder's test command), or in a copy of it. */
   function projectBox(f) {
     return `<div class="ap-row">
-        <div><label class="ap-l">Test command ${dests('testCommand')}</label>
-          <input type="text" data-field="testCommand" value="${esc(f.testCommand)}" placeholder="blank = worked out from the project (npm test, pytest…)">${fieldNotes('testCommand')}</div>
         <div><label class="ap-l">Each run ${dests('workspace')}</label>
           <select data-field="workspace">${workspaceOptions(f.workspace)}</select>${fieldNotes('workspace')}</div>
       </div>
-      <div class="ap-hint">It works in your project folder — the one the chat's Project button sets — or, with a workspace, in a copy of it made for each run.</div>`;
+      <div class="ap-hint">It works in your project folder — the one the chat's Project button sets — or, with a workspace, in a copy of it made for each run. Its tests run with that folder's test command, set on the Project button or worked out from the folder.</div>`;
   }
 
   /** Team (makes it a coordinator) and Offered to (keep it for coordinators only). */
@@ -983,7 +981,7 @@
       ${isNew || st.app ? '' : `<button class="ap-btn" data-act="duplicate" title="A copy of the saved version — same settings and prompt, switched off — to change without touching this one">Duplicate</button>`}
       <button class="ap-btn" data-act="preview" title="The prompt exactly as the agent will get it, and the line the chat reads">Preview prompt</button>
       ${isNew ? '' : st.app || st.builtin
-        ? `<button class="ap-btn danger ${st.deleteArmed ? 'armed' : ''}" data-act="delete" title="${st.builtin ? 'Put every shipped field back (prompt, tools, model, team…); your project folder, test command and On switch stay' : 'Bring back the shipped version, on Main'}">${st.deleteArmed ? 'Reset? Click again' : 'Reset to default'}</button>`
+        ? `<button class="ap-btn danger ${st.deleteArmed ? 'armed' : ''}" data-act="delete" title="${st.builtin ? 'Put every shipped field back (prompt, tools, model, team…); your On switch stays' : 'Bring back the shipped version, on Main'}">${st.deleteArmed ? 'Reset? Click again' : 'Reset to default'}</button>`
         : `<button class="ap-btn danger ${st.deleteArmed ? 'armed' : ''}" data-act="delete">${st.deleteArmed ? 'Delete? Click again' : 'Delete'}</button>`}`;
   }
 

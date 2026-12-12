@@ -6,6 +6,8 @@ import { exec } from 'child_process';
 import { stat, readdir } from 'fs/promises';
 import { createReadStream } from 'fs';
 import config from './config.js';
+import { projectTest, switchProject } from './tools/plugin-source.js';
+import { saveTest } from './services/projects.js';
 import conversationRoutes from './routes/conversations.js';
 import slotRoutes from './routes/slots.js';
 import healthRoutes from './routes/health.js';
@@ -108,8 +110,20 @@ app.get('/api/tool-image/:file', (req, res) => {
   res.end(img.buffer);
 });
 
+// The project folder's test command and where it comes from (project / env / detected / null).
+const projectInfo = () => (config.sourceDir ? { test: projectTest(config.sourceDir) } : { test: { command: null, source: null } });
+
 app.get('/api/config', (_req, res) => {
-  res.json({ location: config.location, terminal: !!config.terminal, sourceDir: config.sourceDir || '' });
+  res.json({ location: config.location, terminal: !!config.terminal, sourceDir: config.sourceDir || '', project: projectInfo() });
+});
+
+// Set (or with an empty `test` remove) the current project folder's test command: any shell command.
+app.post('/api/config/project-test', (req, res) => {
+  if (!config.sourceDir) return res.status(400).json({ error: 'No project folder is set.' });
+  try {
+    saveTest(config.sourceDir, req.body?.test ?? '');
+    res.json({ sourceDir: config.sourceDir, project: projectInfo() });
+  } catch (err) { res.status(400).json({ error: err.message }); }
 });
 
 app.post('/api/config/source-dir', async (req, res) => {
@@ -125,8 +139,8 @@ app.post('/api/config/source-dir', async (req, res) => {
     return res.status(500).json({ error: err.message });
   }
   const prev = config.sourceDir;
-  config.sourceDir = full;
-  res.json({ switched: true, previous: prev || '', current: full });
+  switchProject(full);
+  res.json({ switched: true, previous: prev || '', current: full, project: projectInfo() });
 });
 
 app.post('/api/terminal', (_req, res) => {

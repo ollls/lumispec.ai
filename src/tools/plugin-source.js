@@ -8,6 +8,7 @@ import { getPythonEnv, toolEnv, pipRedirect } from '../services/pythonEnv.js';
 import { summarizeTree, readSlice } from '../services/toolResultLimits.js';
 import { runShell } from '../services/shellRun.js';
 import { detectTestCommand, pytestAvailable, noTestCommandMessage } from '../services/testCommand.js';
+import { saveCurrent, testFor } from '../services/projects.js';
 import { findLlamaStop, llamaStopWarning, LLAMA_STOP_DENIED } from '../services/llamaGuard.js';
 import { findMailboxAccess, mailboxWarning, MAILBOX_DENIED } from '../services/mailGuard.js';
 import { isSecretFile, redactEnv, grepRedacted, REDACTION_NOTE } from '../services/secretFiles.js';
@@ -102,7 +103,7 @@ async function runCiteCheck(diff, newContent, filePath, sourceRoot) {
 }
 
 // Original SOURCE_DIR from .env — used by source_project to reset
-const originalSourceDir = config.sourceDir;
+const originalSourceDir = config.envSourceDir ?? config.sourceDir;
 
 /**
  * The folder the source tools act in for this call: an agent's own project folder
@@ -176,16 +177,26 @@ export function agentCdProblem(command, folder) {
   return null;
 }
 /**
- * The test command for this call: the agent's own (an override), else SOURCE_TEST when the folder is
- * the one .env names (it was written for that project), else worked out from the folder
- * (services/testCommand.js) — so the same agent runs npm test in one project and pytest in another.
+ * A folder's test command and where it comes from: set for it on the Project button ('project'),
+ * SOURCE_TEST when it is the folder .env names ('env'), worked out from what is in it ('detected',
+ * services/testCommand.js), or none. → { command, source }.
  */
-export const testCommandOf = (context) => {
-  if (context?.testCommand) return context.testCommand;
-  const root = projectRoot(context);
-  if (config.sourceTest && root && resolve(root) === resolve(originalSourceDir || '')) return config.sourceTest;
-  return detectTestCommand(root, { hasPytest: () => pytestAvailable(toolEnv(getPythonEnv(config.python.venvPath))) });
-};
+export const projectTest = (dir) => testFor(dir, {
+  envDir: originalSourceDir, envTest: config.sourceTest,
+  detect: (d) => detectTestCommand(d, { hasPytest: () => pytestAvailable(toolEnv(getPythonEnv(config.python.venvPath))) }),
+});
+
+/**
+ * The test command for this call: the one an agent run carries (its project's, passed into a copy
+ * of it — a copy's own path has no setting), else its folder's (projectTest).
+ */
+export const testCommandOf = (context) => context?.testCommand || projectTest(projectRoot(context)).command;
+
+/** Switch the chat's project folder and remember it across restarts (Project button and source_project). */
+export function switchProject(dir) {
+  config.sourceDir = dir;
+  try { saveCurrent(dir); } catch (err) { console.warn(`[projects] could not save the project folder: ${err.message}`); }
+}
 
 // ── source_edit helpers ────────────────────────────────
 const fileEditLocks = new Map();
@@ -268,7 +279,7 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
             const prev = config.sourceDir;
             const approved = await context.confirmFn(`Reset source directory:\n  from: ${prev}\n  to:   ${originalSourceDir}`);
             if (!approved) return { denied: true, message: 'User denied project reset.' };
-            config.sourceDir = originalSourceDir;
+            switchProject(originalSourceDir);
             return { switched: true, previous: prev, current: config.sourceDir };
           }
 
@@ -287,7 +298,7 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
             const prev = config.sourceDir;
             const approved = await context.confirmFn(`Switch source directory:\n  from: ${prev || '(not set)'}\n  to:   ${full}`);
             if (!approved) return { denied: true, message: 'User denied project switch.' };
-            config.sourceDir = full;
+            switchProject(full);
             return { switched: true, previous: prev || '(not set)', current: full };
           }
 
@@ -911,7 +922,9 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
       execute: async (_args, context) => {
         if (!projectRoot(context)) return { error: 'SOURCE_DIR not configured in .env' };
         const command = testCommandOf(context);
-        if (!command) return { error: noTestCommandMessage(projectRoot(context)) };
+        // Not an error: the call worked, there is just nothing to run. The run record notes it
+        // (agentRuns: noTestCommand) so the turn's summary can tell the user where to set one.
+        if (!command) return { noTestCommand: true, folder: projectRoot(context), note: noTestCommandMessage(projectRoot(context)) };
 
         const sourceRoot = resolve(projectRoot(context));
         const { exitCode, stdout, stderr, timedOut } = await runShell(command, {

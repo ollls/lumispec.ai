@@ -32,6 +32,7 @@ import { startRun, recordEvent, finishRun, newRunId } from '../services/agentRun
 import { clientFor } from '../services/models/index.js';
 import { toolCatalog, watchTurnCancel } from './index.js';
 import config from '../config.js';
+import { projectTest } from './plugin-source.js';
 import { existsSync } from 'fs';
 import { join, dirname, resolve as resolvePath } from 'path';
 // Workspaces come from whichever workspace plugins registered providers (src/workspaces/index.js):
@@ -390,7 +391,8 @@ async function runSingle(agent, task, context, d, opts) {
     const got = await d.workspaces.prepare(agent, from);
     if (got.workspace) {
       workspace = got.workspace;
-      if (!def.project) def.testCommand = def.testCommand || context.testCommand || '';
+      // A copy's own path has no setting: it takes its project's command (or its caller's).
+      if (!def.project) def.testCommand = context.testCommand || projectTest(from).command || '';
       def.project = workspace.path;
     } else {
       queueKey = `${agent.id}\0${from}`;

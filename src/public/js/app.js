@@ -2146,11 +2146,8 @@ async function sendMessage(content, images, { sessionInit = false } = {}) {
                 try {
                   const r = JSON.parse(data.tool_use.result);
                   if (r.switched || r.current) {
-                    const dir = r.current || '';
-                    const short = dir.replace(/^\/home\/[^/]+/, '~');
-                    state.sourceDir = short;
-                    const projBtn = document.getElementById('project-btn');
-                    projBtn.title = 'Project: ' + short;
+                    // The new folder's test command comes with it: ask the server for both.
+                    fetch('/api/config').then(x => x.json()).then(c => state.showProject?.(c.sourceDir, c.project)).catch(() => {});
                   }
                 } catch {}
               }
@@ -5610,34 +5607,85 @@ saveCompactBtn.addEventListener('click', async () => {
     const cfg = await (await fetch('/api/config')).json();
     state.location = cfg.location || '';
     {
+      // Project button: the folder the chat and its agents work in, and that folder's test command —
+      // both kept in data/projects.json across restarts (services/projects.js).
       const projBtn = document.getElementById('project-btn');
-      if (cfg.sourceDir) {
-        const short = cfg.sourceDir.replace(/^\/home\/[^/]+/, '~');
-        state.sourceDir = short;
-        projBtn.title = 'Project: ' + short;
-      } else {
-        projBtn.title = 'Select project directory';
-      }
+      const TEST_SOURCE = {
+        project: 'set for this folder',
+        env: 'SOURCE_TEST from .env',
+        detected: 'worked out from the folder',
+      };
+      const showProject = (dir, project) => {
+        state.sourceDir = dir ? dir.replace(/^\/home\/[^/]+/, '~') : '';
+        state.projectTest = project?.test || { command: null, source: null };
+        const t = state.projectTest;
+        projBtn.title = dir
+          ? `Project: ${state.sourceDir}\nTests: ${t.command ? `${t.command} (${TEST_SOURCE[t.source] || t.source})` : 'none found — click to set one'}`
+          : 'Select project directory';
+        projBtn.classList.toggle('text-amber-400', !!dir && !t.command);
+      };
+      showProject(cfg.sourceDir, cfg.project);
+      state.showProject = showProject;
       projBtn.classList.remove('hidden');
-      projBtn.addEventListener('click', async () => {
-        const current = state.sourceDir || '';
-        const dir = prompt('Project path:\n(Tip: LLM can also switch via source_project tool)', current);
-        if (!dir || dir === current) return;
-        try {
-          const res = await fetch('/api/config/source-dir', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ path: dir }),
-          });
-          const data = await res.json();
-          if (!res.ok) { alert(data.error); return; }
-          const short = data.current.replace(/^\/home\/[^/]+/, '~');
-          state.sourceDir = short;
-          projBtn.title = 'Project: ' + short;
-          projBtn.classList.add('text-green-400');
-          setTimeout(() => projBtn.classList.remove('text-green-400'), 1500);
-        } catch (e) { alert('Failed to switch project: ' + e.message); }
-      });
+
+      let pop = null;
+      const closePop = () => { pop?.remove(); pop = null; document.removeEventListener('mousedown', outside, true); };
+      const outside = (e) => { if (pop && !pop.contains(e.target) && e.target !== projBtn && !projBtn.contains(e.target)) closePop(); };
+      const esc = (v) => String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+      const testLine = (t) => t.command
+        ? `<span style="color:#a1a1aa">Runs <code>${esc(t.command)}</code> — ${esc(TEST_SOURCE[t.source] || t.source)}.</span>`
+        : '<span style="color:#f59e0b">None found: agents will have to guess how to run the tests. Enter the command you run them with — any shell command (crystal spec, bundle exec rspec, ./run_tests.sh…).</span>';
+      const openPop = () => {
+        closePop();
+        const t = state.projectTest || {};
+        const own = t.source === 'project' ? t.command : '';
+        pop = document.createElement('div');
+        pop.id = 'project-popover';
+        pop.style.cssText = 'position:fixed;z-index:60;width:440px;padding:12px;background:#18181b;border:1px solid #3f3f46;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.5);font-size:12px;color:#e4e4e7;';
+        pop.innerHTML = `
+          <label style="display:block;color:#a1a1aa;margin-bottom:3px">Project folder</label>
+          <div style="display:flex;gap:6px;margin-bottom:10px">
+            <input data-k="dir" type="text" value="${esc(state.sourceDir)}" style="flex:1;background:#09090b;border:1px solid #3f3f46;border-radius:4px;padding:4px 6px;color:#e4e4e7">
+            <button data-k="switch" style="padding:4px 10px;border-radius:4px;background:#27272a;border:1px solid #3f3f46">Switch</button>
+          </div>
+          <label style="display:block;color:#a1a1aa;margin-bottom:3px">Test command for this folder</label>
+          <div style="display:flex;gap:6px">
+            <input data-k="test" type="text" value="${esc(own)}" placeholder="${esc(t.command && t.source !== 'project' ? `blank = ${t.command}` : 'blank = worked out from the folder')}" style="flex:1;background:#09090b;border:1px solid #3f3f46;border-radius:4px;padding:4px 6px;color:#e4e4e7">
+            <button data-k="save" style="padding:4px 10px;border-radius:4px;background:#27272a;border:1px solid #3f3f46">Save</button>
+          </div>
+          <div data-k="info" style="margin-top:6px;line-height:1.45">${testLine(t)}</div>
+          <div data-k="err" style="margin-top:6px;color:#f87171"></div>`;
+        document.body.appendChild(pop);
+        const r = projBtn.getBoundingClientRect();
+        // The button sits low in the input area: open upward when there is no room below.
+        const h = pop.offsetHeight;
+        pop.style.top = `${r.bottom + 6 + h < window.innerHeight ? r.bottom + 6 : Math.max(8, r.top - 6 - h)}px`;
+        pop.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - 456))}px`;
+        const $ = (k) => pop.querySelector(`[data-k="${k}"]`);
+        const fail = (m) => { $('err').textContent = m; };
+        const post = async (url, body) => {
+          const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+          return data;
+        };
+        const flash = () => { projBtn.classList.add('text-green-400'); setTimeout(() => projBtn.classList.remove('text-green-400'), 1500); };
+        $('switch').addEventListener('click', async () => {
+          const dir = $('dir').value.trim();
+          if (!dir) return fail('Enter a folder.');
+          try { const d = await post('/api/config/source-dir', { path: dir }); showProject(d.current, d.project); flash(); openPop(); }
+          catch (e) { fail(e.message); }
+        });
+        $('save').addEventListener('click', async () => {
+          try { const d = await post('/api/config/project-test', { test: $('test').value }); showProject(d.sourceDir, d.project); flash(); openPop(); }
+          catch (e) { fail(e.message); }
+        });
+        $('dir').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('switch').click(); });
+        $('test').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('save').click(); });
+        pop.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePop(); });
+        document.addEventListener('mousedown', outside, true);
+      };
+      projBtn.addEventListener('click', () => (pop ? closePop() : openPop()));
     }
     {
       const termBtn = document.getElementById('terminal-btn');

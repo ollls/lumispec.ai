@@ -1,6 +1,7 @@
 import { clampToolTimeout } from './services/shellRun.js';
 import { config as dotenvConfig } from 'dotenv';
 import { existsSync } from 'fs';
+import { startFolder } from './services/projects.js';
 
 if (!existsSync('.env')) {
   console.error('Error: .env file not found.');
@@ -75,7 +76,10 @@ export default {
     vault: process.env.OBSIDIAN_VAULT || '',
   },
   location: process.env.LOCATION || '',
-  sourceDir: process.env.SOURCE_DIR || '',
+  // The folder the chat works in: the one last chosen (data/projects.json) while it exists, else
+  // SOURCE_DIR. `envSourceDir` stays what .env says: source_project "reset" goes back to it.
+  sourceDir: startFolder(process.env.SOURCE_DIR || ''),
+  envSourceDir: process.env.SOURCE_DIR || '',
   sourceTest: process.env.SOURCE_TEST || '',
   // Seconds one source_run / source_test / run_python call may take before it is ended (10–600)
   toolTimeoutSec: clampToolTimeout(process.env.TOOL_TIMEOUT_SEC),

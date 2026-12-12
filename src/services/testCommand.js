@@ -63,5 +63,6 @@ export function pytestAvailable(env = process.env) {
 /** What source_test answers when no command is set and none can be worked out. */
 export function noTestCommandMessage(dir) {
   return `No test command for ${dir}: it has no package.json test script, Python tests (test_*.py, pytest.ini, pyproject.toml), Cargo.toml, go.mod or Makefile "test" target. `
-    + 'Run the tests with source_run using the standard runner of the project\'s language (for example "python3 -m unittest -v" or "python3 -m pytest", "node --test"), and say which one you used.';
+    + 'Run the tests with source_run using the standard runner of the project\'s language (for example "python3 -m unittest -v" or "python3 -m pytest", "node --test"), and say which one you used. '
+    + 'Tell the user too: no test command is set for this project, and they can set one on the Project button.';
 }

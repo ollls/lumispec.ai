@@ -20,7 +20,7 @@ after(() => dirs.forEach(d => rmSync(d, { recursive: true, force: true })));
 const ENV = { tools: [{ name: 'source_read', available: true, plugin: 'Source' }], models: [{ id: 'main', label: 'Main', configured: true }] };
 const base = { name: 'Coder', description: 'Codes.', prompt: 'p', tools: ['source_read'] };
 
-test('an agent has no folder of its own: a project setting is ignored, never stored, never blocks; a test command is kept', () => {
+test('an agent has no folder of its own: a project setting is ignored, never stored, never blocks; nor a test command', () => {
   assert.equal(expandHome('~/x'), join(homedir(), 'x'));
   const v = validateAgent({ ...base, project: '/no/such/folder' }, { ...ENV, dirExists: () => false });
   assert.deepEqual([v.errors.length, v.warnings.length, v.agent.project], [0, 0, '']);
@@ -33,7 +33,9 @@ test('an agent has no folder of its own: a project setting is ignored, never sto
   assert.equal(a.project, '');
   assert.equal(cannotRunReason(a), null);
   assert.doesNotMatch(renderAgentFile(a), /^project:/m);
-  assert.equal(parseAgentFile(renderAgentFile(a), 'coder').testCommand, 'node --test');
+  assert.equal(a.testCommand, '', 'no test command of its own either: the project folder has one');
+  assert.doesNotMatch(renderAgentFile(a), /^testCommand:/m);
+  assert.equal(parseAgentFile('---\nname: Old\ntestCommand: npm test\n---\nDo it.', 'old').testCommand, '');
   // An older file with a folder line: read as no folder.
   assert.equal(parseAgentFile(`---\nname: Old\nproject: ${dir}\n---\nDo it.`, 'old').project, '');
 });
