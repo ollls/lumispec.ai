@@ -3132,10 +3132,16 @@ function renderSlotCards(slotsData) {
 
     let cacheHtml = '';
     if (slot.n_ctx) {
-      const used = slot.n_past || 0;
+      // Tokens the slot holds. Older llama-server builds sent n_past; current ones send
+      // n_prompt_tokens (+ n_prompt_tokens_cache) and the tokens generated so far in next_token.
+      // Reading n_past alone left the bar at 0 on every current build.
+      const generated = (Array.isArray(slot.next_token) ? slot.next_token[0] : slot.next_token)?.n_decoded || 0;
+      const used = slot.n_past ?? ((slot.n_prompt_tokens || 0) + generated);
+      const reused = slot.n_prompt_tokens_cache;
       const pct = Math.min(100, (used / slot.n_ctx) * 100);
+      const tip = reused != null ? ` title="${reused} of the last prompt's ${slot.n_prompt_tokens || 0} tokens came from the cache"` : '';
       cacheHtml = `
-        <div class="mt-2">
+        <div class="mt-2"${tip}>
           <div class="flex justify-between text-zinc-500 mb-1">
             <span>Cache</span><span>${used}/${slot.n_ctx}</span>
           </div>
