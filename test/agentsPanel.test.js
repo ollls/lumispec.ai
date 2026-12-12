@@ -17,8 +17,8 @@ const plain = (x) => JSON.parse(JSON.stringify(x));
 
 test('a new agent\'s form starts from the defaults in Form mode; a saved one keeps its values and its prompt mode', () => {
   const defaults = { model: 'main', tools: [], maxRounds: 8, resultChars: 8000, tellLimits: true, think: false, enabled: true };
-  assert.deepEqual(plain(H.formFromAgent({}, defaults)), { name: '', description: '', useWhen: '', notFor: '', model: 'main', tools: [], maxRounds: 8, resultChars: 8000, tellLimits: true, think: false, enabled: true, team: [], offeredTo: 'chat', project: '', testCommand: '', workspace: 'off', before: '', beforeReplaces: false, after: '', afterReplaces: false, tellBeforeAfter: true, promptMode: 'form', role: '', how: '', ret: '', prompt: '' });
-  const saved = { name: 'R', description: 'd', useWhen: 'u', notFor: 'n', model: 'claude', tools: ['web_fetch'], maxRounds: 3, resultChars: 2000, tellLimits: false, think: true, enabled: false, team: [], offeredTo: 'chat', project: '', testCommand: '', workspace: 'off', before: '', beforeReplaces: false, after: '', afterReplaces: false, tellBeforeAfter: true, prompt: 'p' };
+  assert.deepEqual(plain(H.formFromAgent({}, defaults)), { name: '', description: '', useWhen: '', notFor: '', model: 'main', tools: [], maxRounds: 8, resultChars: 8000, tellLimits: true, think: false, enabled: true, team: [], offeredTo: 'chat', workspace: 'off', before: '', beforeReplaces: false, after: '', afterReplaces: false, tellBeforeAfter: true, promptMode: 'form', role: '', how: '', ret: '', prompt: '' });
+  const saved = { name: 'R', description: 'd', useWhen: 'u', notFor: 'n', model: 'claude', tools: ['web_fetch'], maxRounds: 3, resultChars: 2000, tellLimits: false, think: true, enabled: false, team: [], offeredTo: 'chat', workspace: 'off', before: '', beforeReplaces: false, after: '', afterReplaces: false, tellBeforeAfter: true, prompt: 'p' };
   const f = H.formFromAgent(saved, defaults);
   assert.equal(f.promptMode, 'free', 'text that is not made of the sections opens as free text');
   assert.equal(f.prompt, 'p');
@@ -30,7 +30,7 @@ test('a new agent\'s form starts from the defaults in Form mode; a saved one kee
 
 test('the REST body: trimmed text, numbers as numbers, a non-number left for the server to refuse', () => {
   const body = H.payloadFromForm({ name: ' R ', description: ' d ', useWhen: ' u ', notFor: '', model: 'main', tools: ['a'], maxRounds: '12', resultChars: 'lots', tellLimits: 0, think: 'yes', enabled: 1, promptMode: 'free', prompt: '  keep  ' });
-  assert.deepEqual(plain(body), { name: 'R', description: 'd', useWhen: 'u', notFor: '', model: 'main', tools: ['a'], maxRounds: 12, resultChars: 'lots', tellLimits: false, think: true, enabled: true, team: [], offeredTo: 'chat', project: '', testCommand: '', workspace: 'off', before: '', beforeReplaces: false, after: '', afterReplaces: false, tellBeforeAfter: true, prompt: '  keep  ' });
+  assert.deepEqual(plain(body), { name: 'R', description: 'd', useWhen: 'u', notFor: '', model: 'main', tools: ['a'], maxRounds: 12, resultChars: 'lots', tellLimits: false, think: true, enabled: true, team: [], offeredTo: 'chat', workspace: 'off', before: '', beforeReplaces: false, after: '', afterReplaces: false, tellBeforeAfter: true, prompt: '  keep  ' });
 });
 
 test('Form ↔ free text: the parts round-trip; form → free keeps everything typed; free → form splits or keeps it under How to work', () => {
@@ -246,14 +246,13 @@ test('teams in the panel: picker rows, a member cannot lead, offer lines, nested
 test('built-in agents: live list of changed shipped fields, one-field revert, the icon', async () => {
   const { BUILTINS } = await import('../src/services/builtinAgents.js');
   const d = BUILTINS.lead.defaults;
-  const shipped = H.formFromAgent({ ...d, team: ['coder'], project: '/my/proj', testCommand: 'npm test', enabled: false });
-  assert.deepEqual(plain(H.builtinFormChanges(shipped, d, ['coder'])), [], 'project, test command and On are not changes');
+  const shipped = H.formFromAgent({ ...d, team: ['coder'], enabled: false });
+  assert.deepEqual(plain(H.builtinFormChanges(shipped, d, ['coder'])), [], 'On is not a change');
   assert.deepEqual(plain(H.builtinFormChanges({ ...shipped, name: 'Lead 2' }, d, ['coder'])), [], 'a numbered default name is its name');
   const edited = { ...shipped, maxRounds: 3, tools: [...shipped.tools, 'web_fetch'], how: shipped.how + '\n- Be brief.' };
   assert.deepEqual(plain(H.builtinFormChanges(edited, d, ['coder'])), ['tools', 'maxRounds', 'prompt']);
   const back = H.revertBuiltinField(edited, 'prompt', d, ['coder']);
   assert.deepEqual(plain(H.builtinFormChanges(back, d, ['coder'])), ['tools', 'maxRounds']);
-  assert.equal(back.project, '/my/proj', 'the user\'s folder stays');
   assert.equal(back.maxRounds, 3, 'other edits stay');
   assert.deepEqual(plain(H.builtinFormChanges(H.revertBuiltinField({ ...shipped, team: [] }, 'team', d, ['coder']), d, ['coder'])), []);
   assert.match(H.toolsIcon(13), /^<svg [^>]*width="13"[\s\S]*Built-in agent/);

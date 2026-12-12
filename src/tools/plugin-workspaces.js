@@ -17,8 +17,7 @@
  */
 import { createHash } from 'crypto';
 import config from '../config.js';
-import { readPluginConfig, toolCatalog } from './index.js';
-import { listAgents, modelOptions, expandHome } from '../services/agents.js';
+import { readPluginConfig } from './index.js';
 import { PROVIDERS, listWorkspaces, providerOf, registerWorkspacePlugin } from '../workspaces/index.js';
 
 const GROUP = 'workspaces';
@@ -41,20 +40,10 @@ export async function enabledProviderIds() {
 // code finds this plugin's providers, and any other workspace plugin's, the same way.
 registerWorkspacePlugin({ group: GROUP, label: 'Workspaces', providers: () => PROVIDERS, enabled: enabledProviderIds });
 
-/**
- * The project folders whose workspaces the card shows: every agent's
- * project folder, and SOURCE_DIR. Not only those of agents whose own workspace setting is on: the
- * workspaces of a team are made in the coordinator's project by members that have no project of
- * their own (2026-12-11: Lead Claude in ~/mdcheck, Coder with "auto" and no folder — ~/mdcheck was
- * on no list, so neither the card nor the chat saw coder-1 and coder-2).
- */
+/** The project folder whose workspaces the card shows: the current one (agents live in it, 2026-12-12). */
 function projectFolders() {
-  const set = new Set();
-  let agents = [];
-  try { agents = listAgents({ tools: toolCatalog(), models: modelOptions() }); } catch { /* no agents folder */ }
-  for (const a of agents) if (a.project) set.add(expandHome(a.project));
-  if (config.sourceDir) set.add(config.sourceDir);
-  return [...set];
+  // Agents have no folder of their own: their runs' workspaces are made in the current project.
+  return config.sourceDir ? [config.sourceDir] : [];
 }
 
 const rowId = (folder, name) => createHash('sha1').update(`${folder}\0${name}`).digest('hex').slice(0, 12);

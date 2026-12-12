@@ -9,7 +9,6 @@ import { join } from 'path';
 import { execFileSync } from 'child_process';
 import { validateAgent, createAgent, listAgents, cannotRunReason, expandHome, renderAgentFile, parseAgentFile } from '../src/services/agents.js';
 import { normalizeAgent, buildAgentPrompt, runAgent } from '../src/services/agentLoop.js';
-import { worktreePlan, parseWorktreeList, ensureWorktree } from '../src/services/worktrees.js';
 import source, { worktreeCommand, escapesFolder, agentGitProblem } from '../src/tools/plugin-source.js';
 import express from 'express';
 import { createAgentRouter } from '../src/routes/agents.js';
@@ -82,34 +81,6 @@ test('the source tools act in context.projectDir; an agent cannot switch project
   assert.match(escape.error, /escapes/);
   const sw = await source.tools.source_project.execute({ action: 'switch', path: '/tmp' }, { agent: 'Coder', projectDir: dir });
   assert.match(sw.error, /cannot switch projects/);
-});
-
-test('worktrees: the plan, the porcelain list, and a real one made, found again, with node_modules linked', async () => {
-  assert.deepEqual(worktreePlan('/home/u/lumi', 'coder'), { path: '/home/u/lumi-coder', branch: 'agent/coder' });
-  assert.deepEqual(parseWorktreeList('worktree /a\nHEAD 1\nbranch refs/heads/dev3\n\nworktree /a-c\nHEAD 2\nbranch refs/heads/agent/c\n'), [{ path: '/a', branch: 'dev3' }, { path: '/a-c', branch: 'agent/c' }]);
-
-  const parent = temp('agent-wt-');
-  const repo = join(parent, 'proj');
-  mkdirSync(join(repo, 'node_modules'), { recursive: true });
-  const g = (...a) => execFileSync('git', a, { cwd: repo, stdio: 'pipe' });
-  g('init', '-q'); writeFileSync(join(repo, '.gitignore'), 'node_modules\n'); writeFileSync(join(repo, 'a.js'), '1\n');
-  g('add', '-A'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'base');
-  writeFileSync(join(repo, 'a.js'), '2\n');   // uncommitted
-
-  const first = await ensureWorktree(repo, 'coder');
-  assert.ok(!first.error, first.error);
-  assert.equal(first.path, join(parent, 'proj-coder'));
-  assert.equal(first.branch, 'agent/coder');
-  assert.equal(first.created, true);
-  assert.equal(readFileSync(join(first.path, 'a.js'), 'utf8'), '1\n', 'from the last commit');
-  assert.ok(lstatSync(join(first.path, 'node_modules')).isSymbolicLink());
-  assert.match(first.note, /not yet committed/);
-  const again = await ensureWorktree(repo, 'coder');
-  assert.deepEqual([again.created, again.path], [false, first.path]);
-
-  mkdirSync(join(parent, 'proj-other'));
-  assert.match((await ensureWorktree(repo, 'other')).error, /already exists and is not a worktree/);
-  assert.match((await ensureWorktree(temp(), 'x')).error, /not a git repository/);
 });
 
 test('source_git and worktrees: an agent cannot change them or leave its folder; in the chat a change always asks', async () => {

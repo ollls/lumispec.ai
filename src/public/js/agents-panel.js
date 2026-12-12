@@ -11,7 +11,7 @@
   'use strict';
 
   // ── Pure helpers ────────────────────────────────────
-  const FIELDS = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'enabled', 'team', 'offeredTo', 'project', 'testCommand', 'workspace', 'before', 'beforeReplaces', 'after', 'afterReplaces', 'tellBeforeAfter', 'prompt'];
+  const FIELDS = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'enabled', 'team', 'offeredTo', 'workspace', 'before', 'beforeReplaces', 'after', 'afterReplaces', 'tellBeforeAfter', 'prompt'];
   // Tools that can do anything the user's account can: marked in the picker.
   const OPEN_ACCESS = { run_python: 'runs any Python code', source_run: 'runs any shell command', agent_source_run: 'runs any shell command in its folder', source_write: 'writes files', source_edit: 'edits files', source_delete: 'deletes files', source_git: 'runs git' };
 
@@ -103,8 +103,6 @@
       enabled: a.enabled ?? defaults.enabled ?? true,
       team: [...(a.team ?? [])],                       // ids of the agents it may hand tasks to
       offeredTo: a.offeredTo === 'team' ? 'team' : 'chat',
-      project: a.project ?? '',
-      testCommand: a.testCommand ?? '',
       workspace: a.workspace || 'off',                  // each run in a workspace of its own: off / auto / a provider id
       before: a.before ?? '', beforeReplaces: !!a.before && a.beforeReplaces === true,   // an agent id run first, or blank
       after: a.after ?? '', afterReplaces: !!a.after && a.afterReplaces === true,       // an agent id run last, or blank
@@ -142,7 +140,7 @@
       useWhen: String(f.useWhen ?? '').trim(), notFor: String(f.notFor ?? '').trim(), model: f.model,
       tools: [...f.tools], maxRounds: num(f.maxRounds), resultChars: num(f.resultChars), tellLimits: !!f.tellLimits, think: !!f.think,
       enabled: !!f.enabled, team: [...(f.team || [])], offeredTo: f.offeredTo === 'team' ? 'team' : 'chat',
-      project: String(f.project ?? '').trim(), testCommand: String(f.testCommand ?? '').trim(), workspace: f.workspace || 'off',
+      workspace: f.workspace || 'off',
       before: f.before || '', beforeReplaces: !!f.before && !!f.beforeReplaces, after: f.after || '', afterReplaces: !!f.after && !!f.afterReplaces,
       tellBeforeAfter: f.tellBeforeAfter !== false, prompt: promptOf(f),
     };
@@ -419,17 +417,6 @@
           R('chat', !team, team ? 'Not listed for the chat: only coordinators that have it in their team call it.' : 'Listed for the chat, and for any coordinator that has it in its team.'),
         ];
       }
-      case 'project': {
-        const has = !!String(f.project || '').trim();
-        return [
-          R('chat', has, has ? 'Shown to the chat as "works in …".' : 'Nothing shown: it works in the app\'s project folder.'),
-          R('agent', has, has ? 'Its prompt gets a "Your project folder" section.' : 'No folder section in its prompt.'),
-          R('run', true, has ? 'Its source tools and run_python work in this folder only.' : 'Its source tools work in the app\'s project folder (or its coordinator\'s).'),
-        ];
-      }
-      case 'testCommand': return [
-        R('run', true, 'What source_test runs for this agent, in any project. Blank = worked out from the project folder: npm test, pytest or unittest, cargo test, go test, make test.'),
-      ];
       case 'workspace': {
         const on = (f.workspace || 'off') !== 'off';
         return [
