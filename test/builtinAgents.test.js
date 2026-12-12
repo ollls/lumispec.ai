@@ -194,7 +194,12 @@ test('the presets: Planner and Tester for other agents only, Coder Solo for the 
   assert.deepEqual([by('coder-solo').before, by('coder-solo').after], ['', 'tester']);
   assert.deepEqual([by('coder').before, by('coder').after], ['', ''], 'no Tester per briefed part');
   for (const k of ['planner', 'tester', 'coder']) assert.equal(by(k).offeredTo, 'team', k);
-  assert.deepEqual(by('planner').tools, ['source_read'], 'Planner changes nothing');
+  assert.deepEqual(by('planner').tools, ['source_read', 'source_write'], 'Planner reads, and writes its spec file');
+  assert.equal(by('planner').workspace, 'auto', 'its spec is committed into the project, so every Coder and Tester copy has it');
+  assert.match(by('planner').prompt, /plans\/<name>\.md/);
+  assert.match(by('planner').description, /plans\/<name>\.md/, 'Lead is told of the file in its Before section');
+  assert.match(by('lead').prompt, /names a spec file/);
+  assert.match(by('tester').prompt, /names a spec file/);
   assert.equal(by('tester').maxRounds, 30);
   assert.equal(by('tester').workspace, 'auto');
   assert.match(by('tester').prompt, /Commit your test file as soon as it is written/);
@@ -223,7 +228,7 @@ test('installed Lead and Coder move to the step-6 defaults where untouched: Befo
   const { BUILTIN_PREVIOUS } = await import('../src/services/builtinAgents.js');
   const root = temp();
   ensureBuiltinAgents(ENV, root);
-  const prev = BUILTIN_PREVIOUS.lead.at(-1);
+  const prev = BUILTIN_PREVIOUS.lead.find(p => p.notFor);
   // As installed before step 6: no Before / After, the old prompt and Not for; Coder offered to the chat.
   updateAgent('lead', { before: '', after: '', prompt: 'My own Lead prompt.', notFor: prev.notFor }, ENV, root);
   updateAgent('coder', { offeredTo: 'chat' }, ENV, root);
@@ -238,4 +243,20 @@ test('installed Lead and Coder move to the step-6 defaults where untouched: Befo
   updateAgent('lead', { prompt: prev.prompt }, ENV, root);
   ensureBuiltinAgents(ENV, root);
   assert.equal(listAgents(ENV, root).find(a => a.id === 'lead').prompt, BUILTINS.lead.defaults.prompt, 'the step-4 prompt, untouched, moves on');
+});
+
+test('an installed Planner as shipped before spec files moves on: tools, workspace, description and prompt; one the user changed stays', async () => {
+  const { BUILTIN_PREVIOUS } = await import('../src/services/builtinAgents.js');
+  const old = BUILTIN_PREVIOUS.planner[0];
+  const root = temp();
+  ensureBuiltinAgents(ENV, root);
+  updateAgent('planner', { tools: old.tools, workspace: old.workspace, description: old.description, prompt: old.prompt }, ENV, root);
+  ensureBuiltinAgents(ENV, root);
+  let p = listAgents(ENV, root).find(a => a.id === 'planner');
+  assert.deepEqual([p.tools, p.workspace, p.description, p.prompt], [BUILTINS.planner.defaults.tools, 'auto', BUILTINS.planner.defaults.description, BUILTINS.planner.defaults.prompt]);
+  updateAgent('planner', { tools: old.tools, workspace: old.workspace, prompt: 'My own Planner.' }, ENV, root);
+  ensureBuiltinAgents(ENV, root);
+  p = listAgents(ENV, root).find(a => a.id === 'planner');
+  assert.equal(p.prompt, 'My own Planner.');
+  assert.deepEqual(p.tools, BUILTINS.planner.defaults.tools, 'each field on its own');
 });
