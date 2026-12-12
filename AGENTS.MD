@@ -876,7 +876,7 @@ Test material kept: the five baseline questions (see "agents are workflow archit
 
 ## Design 2026-12-11: Before and After (draft — not built)
 
-Agreed in discussion on 2026-12-11; open points at the end. **Built so far: steps 1–2 (fields, store, validation, editor; the runner).**
+Agreed in discussion on 2026-12-11; open points at the end. **Built so far: steps 1–3 (fields, store, validation, editor; the runner; what the agent and its caller are told).**
 
 ### Why
 
@@ -1186,6 +1186,13 @@ area, decides the stop mode of a run (open point 2):
    (an appending After) in `runAgent()`; the run record is "done" with `noAnswer`. Depth guard 6.
    Runs tab and live block: nested to any depth, "(before)" / "(after)".
 3. The generated statement: one pure function for X's section and the caller's line; Preview prompt.
+   **Built 2026-12-11** (dev3): `services/agentStages.js` — `stagesOf()` / `resolveStages()` (null
+   when Tell is off or nothing resolves; a missing agent is not mentioned), `stagesSection()` (after
+   "Where your answer goes", the four wordings) and `stagesCallerNote()` (added by `agentLine()` to
+   the chat's and a coordinator's line). The neighbour's abilities come from its tools
+   (`abilities()`: reads / writes / runs commands / uses …, plus "in a workspace of its own"). The
+   run passes `def.stages`; Before and After get none about the agent. Preview prompt and its chat
+   line show both from unsaved fields.
 4. Invisible workspaces: commit leftovers → merge → remove at the end of a normal run, discard on a
    failed one, undo and report on a conflict (one lock per project); retire the `workspace` tool,
    "continue in a workspace" and workspace names in answers. Tests on real temp repos.

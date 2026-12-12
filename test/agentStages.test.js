@@ -227,7 +227,7 @@ function stageDeps(agents, answers = {}) {
     find: (x) => agents.find(a => a.name.toLowerCase() === x.toLowerCase() || a.id === x) || null,
     list: () => agents,
     run: async (def, task, opts) => {
-      calls.push({ name: def.name, task, opts });
+      calls.push({ name: def.name, task, opts, def });
       let a = answers[def.name] ?? `${def.name} done`;
       if (typeof a === 'function') a = a(task, opts);
       return typeof a === 'string' ? { text: a, toolUses: [], rounds: 1, ended: 'answer', missing: [] } : { toolUses: [], rounds: 1, missing: [], ...a };
@@ -417,4 +417,101 @@ test('runAgent: an After that ends normally with nothing is not forced to answer
   r = await runAgent({ name: 'Q', prompt: 'p' }, 't', opts(m, { emptyAnswerOk: true }));
   assert.equal(r.ended, 'no-tools');
   assert.equal(r.error, undefined);
+});
+
+// ── Step 3: what the agent and its caller are told (services/agentStages.js) ──
+
+import { abilities, stagesOf, resolveStages, stagesSection, stagesCallerNote } from '../src/services/agentStages.js';
+import { buildAgentPrompt, normalizeAgent } from '../src/services/agentLoop.js';
+import { agentLine, agentsSection } from '../src/tools/plugin-agents.js';
+import express from 'express';
+import { createAgentRouter } from '../src/routes/agents.js';
+
+const PLANNER = { id: 'planner', name: 'Planner', description: 'Turns a request into numbered requirements.', tools: ['source_read'], workspace: 'off' };
+const TESTER = { id: 'tester', name: 'Tester', description: 'Checks a change from outside.', tools: ['source_read', 'source_write', 'source_run'], workspace: 'auto' };
+
+test('abilities: words from the tools, generic, and the workspace', () => {
+  assert.equal(abilities(['source_read', 'source_write', 'source_run'], 'auto'), 'reads, writes and runs commands, in a workspace of its own');
+  assert.equal(abilities(['web_fetch']), 'reads');
+  assert.equal(abilities([]), 'no tools');
+  assert.equal(abilities(['hotel']), 'uses hotel');
+});
+
+test('the agent\'s section: the four wordings, from the configuration only', () => {
+  const both = stagesSection(stagesOf({ beforeReplaces: false, afterReplaces: false }, PLANNER, TESTER));
+  assert.equal(both, '\n\n## Before and after you\n'
+    + '- Before you, **Planner** ran — "Turns a request into numbered requirements" (reads). It got the task as the caller wrote it. Your task is that request, followed by Planner\'s answer.\n'
+    + '- After you, **Tester** runs — "Checks a change from outside" (reads, writes and runs commands, in a workspace of its own). It gets the same task you were given, not your answer. Leave its work to it and finish your own.');
+  const rep = stagesSection(stagesOf({ beforeReplaces: true, afterReplaces: true }, PLANNER, TESTER));
+  assert.match(rep, /It got the task as the caller wrote it; its answer is your task\./);
+  assert.match(rep, /After you, \*\*Tester\*\* — "Checks a change from outside" \(.*\) — gets your answer, and the caller receives Tester's answer instead of yours: write for Tester\./);
+  const generated = (both + rep).replace(/"[^"]*"/g, '').replace(/Planner|Tester/g, '');
+  assert.doesNotMatch(generated, /plan|test|spec|finding|requirement|bug/i, 'no role words outside the configured names and descriptions');
+});
+
+test('Tell off, or nothing to tell: no section, no note', () => {
+  assert.equal(stagesOf({ tellBeforeAfter: false }, PLANNER, TESTER), null);
+  assert.equal(stagesOf({}, null, null), null);
+  assert.equal(stagesSection(null), '');
+  assert.equal(stagesCallerNote(null), '');
+  assert.equal(resolveStages({ id: 'x', before: 'ghost' }, [PLANNER]), null, 'a missing one is not mentioned');
+});
+
+test('the caller\'s note: both, one, and an After that replaces', () => {
+  assert.equal(stagesCallerNote(stagesOf({}, PLANNER, TESTER)), 'Planner runs before it and Tester after it, both on the task as you send it: pass the request on as it was asked, and report everything that comes back');
+  assert.equal(stagesCallerNote(stagesOf({}, PLANNER, null)), 'Planner runs before it, on the task as you send it: pass the request on as it was asked, and report everything that comes back');
+  assert.equal(stagesCallerNote(stagesOf({ afterReplaces: true }, null, TESTER)), 'Tester runs after it, on the task as you send it: pass the request on as it was asked; its answer comes back rewritten by Tester');
+});
+
+test('the prompt: the section right after "Where your answer goes", with tools or without', () => {
+  const stages = stagesOf({}, PLANNER, TESTER);
+  const describe = (n) => ({ lines: n.map(x => `- ${x}`).join('\n'), missing: [] });
+  for (const tools of [[], ['source_read']]) {
+    const { prompt } = buildAgentPrompt(normalizeAgent({ name: 'Lead', prompt: 'Lead.', tools, tellLimits: true, stages }), { describe });
+    assert.match(prompt, /## Where your answer goes\n[^\n]+\n\n## Before and after you\n- Before you, \*\*Planner\*\*[^\n]+\n- After you, \*\*Tester\*\*[^\n]+\n\n## Your limits/);
+  }
+  const { prompt } = buildAgentPrompt(normalizeAgent({ name: 'Lead', prompt: 'Lead.', tools: [] }), { describe });
+  assert.doesNotMatch(prompt, /Before and after you/);
+});
+
+test('the chat\'s and a coordinator\'s line about the agent carry the note; only the agent is told, never its neighbours', () => {
+  const all = agentsOf([['Planner', { offeredTo: 'team' }], ['Tester', { offeredTo: 'team' }], ['Lead', { before: 'planner', after: 'tester' }], ['Quiet', { after: 'tester', tellBeforeAfter: false }]]);
+  const section = agentsSection(all, MODELS);
+  assert.match(section, /- Lead — Lead\. \(no tools; Planner runs before it and Tester after it, both on the task as you send it: pass the request on as it was asked, and report everything that comes back\)/);
+  assert.match(section, /- Quiet — Quiet\. \(no tools\)$/m, 'Tell off: nothing in the caller\'s line');
+  const tester = all.find(a => a.name === 'Tester');
+  assert.doesNotMatch(agentLine(tester, MODELS, all), /runs (before|after)/);
+});
+
+test('a run tells the agent (and not with Tell off); Before and After get no section about it', async () => {
+  for (const tell of [true, false]) {
+    const agents = agentsOf([['Planner'], ['Tester'], ['Lead', { before: 'planner', after: 'tester', tellBeforeAfter: tell }]]);
+    const { deps, calls } = stageDeps(agents);
+    await runAgentTool({ name: 'Lead', task: 'T' }, {}, deps);
+    const def = (n) => calls.find(c => c.name === n).def;
+    if (tell) assert.deepEqual(plainStages(def('Lead').stages), { before: 'Planner', after: 'Tester' });
+    else assert.equal(def('Lead').stages, null);
+    assert.equal(def('Planner').stages, null, 'Before is not told who uses it');
+    assert.equal(def('Tester').stages, null, 'nor is After');
+  }
+});
+
+function plainStages(st) { return st ? { before: st.before?.name, after: st.after?.name } : null; }
+
+test('REST preview shows the section and the caller\'s note from unsaved fields', async () => {
+  const root = stageStore();
+  const app = express();
+  app.use(express.json());
+  const fake = { refreshToolFormat: async () => 'json', promptRules: () => [] };
+  app.use('/api/agents', createAgentRouter({ root, tools: () => TOOLS, models: () => MODELS, client: () => fake,
+    describe: (names) => ({ lines: names.map(n => `- ${n}`).join('\n'), missing: [] }) }));
+  const server = app.listen(0);
+  try {
+    const post = async (body) => (await fetch(`http://127.0.0.1:${server.address().port}/api/agents/preview`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json();
+    let b = await post({ ...base('Solo'), id: 'solo', after: 'tester', afterReplaces: true });
+    assert.match(b.prompt, /## Before and after you\n- After you, \*\*Tester\*\* — "Tester does things" \(reads\) — gets your answer/);
+    assert.match(b.chatLine, /Tester runs after it, on the task as you send it: pass the request on as it was asked; its answer comes back rewritten by Tester\)$/);
+    b = await post({ ...base('Solo'), id: 'solo', after: 'tester', tellBeforeAfter: false });
+    assert.doesNotMatch(b.prompt + b.chatLine, /Before and after you|runs after it/);
+  } finally { server.close(); }
 });

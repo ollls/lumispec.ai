@@ -27,6 +27,7 @@ import {
   listAgents, findAgent, runnableAgent, ensureBuiltinAgents, unavailableReason, cannotRunReason, inTeam, modelOptions, MAIN_MODEL,
 } from '../services/agents.js';
 import { runAgent, MAX_TEAM_CALLS } from '../services/agentLoop.js';
+import { stagesOf, resolveStages, stagesCallerNote } from '../services/agentStages.js';
 import { startRun, recordEvent, finishRun, newRunId } from '../services/agentRuns.js';
 import { clientFor } from '../services/models/index.js';
 import { toolCatalog, watchTurnCancel } from './index.js';
@@ -104,6 +105,8 @@ export function agentLine(a, models = [], all = []) {
   if (a.model !== MAIN_MODEL) bits.push(`runs on ${label(a.model)}`);
   if (a.project) bits.push(`works in ${a.project}`);
   if (a.workspace && a.workspace !== 'off') bits.push('each run in a workspace of its own');
+  const note = stagesCallerNote(resolveStages(a, all));   // what runs before and after it, when it is told
+  if (note) bits.push(note);
   const desc = a.description.replace(/[.\s]+$/, '');
   const when = a.useWhen ? ` Use when: ${a.useWhen}.` : '';
   const not = a.notFor ? ` Not for: ${a.notFor}.` : '';
@@ -277,6 +280,7 @@ async function runStaged(agent, task, context, d, opts) {
   // The agent's run id is reserved first, so Before's run points at it; its record starts only
   // when the agent does, with the task it really got.
   const def = runnableAgent(agent);
+  def.stages = stagesOf(agent, B, A);   // what it is told about them (null when "Tell" is off)
   const runId = B ? (d.track.newRunId?.() ?? null) : null;
   const stageCtx = (folder, testCommand) => ({ ...context, projectDir: folder || context.projectDir, testCommand: testCommand || context.testCommand, stageDepth: depth + 1 });
   const parts = [];

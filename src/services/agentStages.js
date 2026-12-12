@@ -1,0 +1,76 @@
+/**
+ * Before and After (AGENTS.MD, "Design 2026-12-11: Before and After"), build step 3: what an agent
+ * and its caller are told about the agents that run before and after it. Built from the
+ * configuration only — the neighbours' names, descriptions, tools and workspace setting, the two
+ * Replace boxes — and the runner's own data flow. No role words: the runner knows no planners or
+ * testers. Only the agent itself is told (its own settings name them); the Before and After agents
+ * are never told who uses them. Pure.
+ */
+// No imports from agents.js: agentLoop.js imports this file, and agents.js imports agentLoop.js.
+const one = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
+
+/** What a neighbour may do, in words from its tools: "reads, writes and runs commands". Pure. */
+export function abilities(tools = [], workspace = 'off') {
+  const kinds = [
+    ['reads', /read|fetch|search|tabs|scan|list|status|datetime/],
+    ['writes', /write|edit|delete|save|index|draft/],
+    ['runs commands', /run|test|python/],
+  ];
+  const got = kinds.filter(([, re]) => tools.some(t => re.test(t))).map(([w]) => w);
+  const other = tools.filter(t => !kinds.some(([, re]) => re.test(t)));
+  if (other.length) got.push(`uses ${other.join(', ')}`);
+  const words = got.length ? (got.length === 1 ? got[0] : `${got.slice(0, -1).join(', ')} and ${got[got.length - 1]}`) : 'no tools';
+  return workspace && workspace !== 'off' ? `${words}, in a workspace of its own` : words;
+}
+
+/** One neighbour as the texts need it. */
+function neighbour(o, replaces) {
+  return { name: one(o.name), description: one(o.description).replace(/[.\s]+$/, ''), tools: [...(o.tools || [])], workspace: o.workspace || 'off', replaces: !!replaces };
+}
+
+/**
+ * The stages an agent is told about, from the agents found for its Before and After (or null for
+ * none). Null when nothing runs or "Tell" is off. → { before?, after? } | null. Pure.
+ */
+export function stagesOf(agent, B, A) {
+  if (agent.tellBeforeAfter === false || (!B && !A)) return null;
+  return {
+    ...(B ? { before: neighbour(B, agent.beforeReplaces) } : {}),
+    ...(A ? { after: neighbour(A, agent.afterReplaces) } : {}),
+  };
+}
+
+/** The same, looking the neighbours up in `all` (a missing one is left out, as the runner skips it). Pure. */
+export function resolveStages(agent, all = []) {
+  const lower = (v) => String(v ?? '').toLowerCase();
+  const find = (ref) => (ref ? all.find(x => x.id !== agent.id && (lower(ref) === x.id || lower(ref) === lower(x.name))) || null : null);   // as inTeam()
+  return stagesOf(agent, find(agent.before), find(agent.after));
+}
+
+/** The agent's own section, after "Where your answer goes". '' when there is nothing to tell. Pure. */
+export function stagesSection(stages) {
+  if (!stages?.before && !stages?.after) return '';
+  const lines = [];
+  const B = stages.before, A = stages.after;
+  if (B) {
+    lines.push(`- Before you, **${B.name}** ran — "${B.description}" (${abilities(B.tools, B.workspace)}). It got the task as the caller wrote it`
+      + (B.replaces ? '; its answer is your task.' : `. Your task is that request, followed by ${B.name}'s answer.`));
+  }
+  if (A) {
+    lines.push(A.replaces
+      ? `- After you, **${A.name}** — "${A.description}" (${abilities(A.tools, A.workspace)}) — gets your answer, and the caller receives ${A.name}'s answer instead of yours: write for ${A.name}.`
+      : `- After you, **${A.name}** runs — "${A.description}" (${abilities(A.tools, A.workspace)}). It gets the same task you were given, not your answer. Leave its work to it and finish your own.`);
+  }
+  return `\n\n## Before and after you\n${lines.join('\n')}`;
+}
+
+/** The caller's note about the agent, added to its line in "## Agents" / "## Your team". '' for none. Pure. */
+export function stagesCallerNote(stages) {
+  const B = stages?.before, A = stages?.after;
+  if (!B && !A) return '';
+  const who = B && A ? `${B.name} runs before it and ${A.name} after it, both on the task as you send it`
+    : B ? `${B.name} runs before it, on the task as you send it`
+    : `${A.name} runs after it, on the task as you send it`;
+  const back = A?.replaces ? `; its answer comes back rewritten by ${A.name}` : ', and report everything that comes back';
+  return `${who}: pass the request on as it was asked${back}`;
+}

@@ -26,6 +26,7 @@
  *   CLAUDE.md "Slots, window and VRAM"). That is a speed question, never a correctness one.
  * - Several agents asked in one round run side by side; with fewer slots the server queues them.
  */
+import { stagesSection } from './agentStages.js';
 import { clientFor } from './models/index.js';
 import {
   describeTools, executeTool, getDatetimeStamp, parseToolCalls, detectArgFixes,
@@ -82,6 +83,8 @@ export function normalizeAgent(agent = {}) {
     // The workspace this run got (plugin-agents.js): { label, from, provider } — project is then its path.
     workspace: agent.workspace?.label ? { label: String(agent.workspace.label), from: String(agent.workspace.from || ''), provider: String(agent.workspace.provider || ''), continued: agent.workspace.continued === true } : null,
     team: agent.team?.lines ? { lines: String(agent.team.lines), maxCalls: clampInt(agent.team.maxCalls, 1, 50, MAX_TEAM_CALLS), workspaces: agent.team.workspaces === true } : null,
+    // What runs before and after it, as it is told (services/agentStages.js stagesOf()); null = nothing to tell.
+    stages: agent.stages?.before || agent.stages?.after ? agent.stages : null,
   };
 }
 
@@ -154,7 +157,7 @@ export function buildAgentPrompt(agent, { fmt = 'json', model, describe = descri
   const own = agent.prompt || `You are "${agent.name}", an assistant that completes one task and reports the result.`;
   const role = `\n\n## Where your answer goes
 You were called by another assistant to do one task. Your final answer goes back to it, not to the user, and it is all that assistant will see of your work: make it complete and self-contained — facts, figures, names, sources — with no questions back and no offers of further help.`;
-  const limits = (tools) => (agent.tellLimits ? limitsSection(agent, { tools }) : '');
+  const limits = (tools) => stagesSection(agent.stages) + (agent.tellLimits ? limitsSection(agent, { tools }) : '');
   const team = teamSection(agent.team) + projectSection(agent);
   if (!agent.tools.length && !agent.team) return { prompt: own + role + limits(false) + NO_TOOLS_LINE, missing: [] };
   const { lines, missing, tools: defs } = agent.team ? describeWithTeam(agent, describe) : describe(agent.tools);

@@ -21,6 +21,7 @@
  * come back on the agent. createAgentRouter() takes its dependencies so the tests run it on a temp
  * directory with a fake tool catalog.
  */
+import { resolveStages } from '../services/agentStages.js';
 import { Router } from 'express';
 import {
   AGENTS_ROOT, NEW_AGENT_DEFAULTS, LIMITS, modelOptions,
@@ -124,13 +125,13 @@ export function createAgentRouter(opts = {}) {
     const v = validateAgent({ ...NEW_AGENT_DEFAULTS, ...body }, { ...env(), others });
     // A coordinator's team as a run would see it: the saved agents it names that can run now.
     const team = resolveTeam({ ...v.agent, id: body.id }, others, models());
-    const agent = normalizeAgent({ ...runnableAgent(v.agent), team });
+    const agent = normalizeAgent({ ...runnableAgent(v.agent), team, stages: resolveStages({ ...v.agent, id: body.id }, others) });
     const model = client(agent.target);
     const fmt = agent.tools.length || team ? await model.refreshToolFormat().catch(() => 'json') : 'json';
     const { prompt, missing } = buildAgentPrompt(agent, { fmt, model, describe });
     const members = team ? others.filter(a => team.ids.has(a.id)) : [];
     const chatLine = v.agent.offeredTo === 'team' ? null
-      : agentLine({ ...v.agent, members: members.map(m => m.id) }, models(), members);
+      : agentLine({ ...v.agent, id: body.id, members: members.map(m => m.id) }, models(), others);
     res.json({ prompt, chars: prompt.length, chatLine, missing, errors: v.errors });
   });
 
