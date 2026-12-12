@@ -1,5 +1,6 @@
 import { mkdir, writeFile, readFile, stat, unlink } from 'fs/promises';
 import { join, resolve, basename, extname } from 'path';
+import { tmpdir, homedir } from 'os';
 import config from '../config.js';
 import { listTemplates, getTemplateByName } from '../services/templates.js';
 import { renderTemplateFile } from '../services/templateExpansion.js';
@@ -150,6 +151,30 @@ export function agentGitProblem(command) {
 }
 
 export const projectRoot = (context) => context?.projectDir || config.sourceDir;
+
+/**
+ * A `cd` in an agent's shell command that leaves its folder: an absolute (or ~) path outside it,
+ * other than a temporary folder (Tester tries the program on samples under /tmp). → the reason, or
+ * null. Text recognition, like agentGitProblem — not a sandbox. Why (2026-12-12, mdcheck run 15):
+ * Lead's brief said "Project: /home/ols/mdcheck"; a Coder working in its copy ran
+ * `cd /home/ols/mdcheck && npm test` five times, tested the real project instead of its own work,
+ * and ran out of rounds. Pure apart from os.tmpdir().
+ */
+export function agentCdProblem(command, folder) {
+  if (!folder) return null;
+  const root = resolve(folder);
+  const temps = [resolve(tmpdir()), '/tmp', '/var/tmp'];
+  const inside = (p, d) => p === d || p.startsWith(d.endsWith('/') ? d : d + '/');
+  for (const m of String(command || '').matchAll(/(?:^|[\s;&|(`])(?:cd|pushd)\s+(["']?)([^\s;&|)`"']+)\1/g)) {
+    let target = m[2];
+    if (target.startsWith('~')) target = homedir() + target.slice(1);
+    if (target.startsWith('$')) continue;           // a variable: cannot tell
+    const abs = resolve(root, target);
+    if (inside(abs, root) || temps.some(t => inside(abs, t))) continue;
+    return `works only in its own folder (${root}); "cd ${m[2]}" leaves it. Run the command without the cd: it already runs in that folder.`;
+  }
+  return null;
+}
 /**
  * The test command for this call: the agent's own (an override), else SOURCE_TEST when the folder is
  * the one .env names (it was written for that project), else worked out from the folder
@@ -837,7 +862,7 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         if (!projectRoot(context)) return { error: 'SOURCE_DIR not configured in .env' };
         if (!command?.trim()) return { error: 'command is required' };
         if (context?.agent) {
-          const why = agentGitProblem(command);
+          const why = agentGitProblem(command) || agentCdProblem(command, projectRoot(context));
           if (why) return { error: `Blocked: agent "${context.agent}" ${why}` };
         }
         // A `pip install` that cannot reach run_python's interpreter (venv without pip → system pip)

@@ -63,3 +63,24 @@ test('Tester names its test file the project\'s way, not always .test.js', () =>
   assert.match(p, /test_<feature>_acceptance\.py for Python/);
   assert.doesNotMatch(p, /in a new file: test\/acceptance-<feature>\.test\.js \(/);
 });
+
+test('an agent\'s cd that leaves its folder is refused; its own subfolders and temp folders are not', async () => {
+  const { agentCdProblem } = await import('../src/tools/plugin-source.js');
+  const copy = '/home/me/mdcheck-coder-1';
+  assert.match(agentCdProblem('cd /home/me/mdcheck && npm test', copy), /works only in its own folder \(\/home\/me\/mdcheck-coder-1\); "cd \/home\/me\/mdcheck" leaves it/);
+  for (const c of ['cd ..', 'pushd /etc', 'ls; cd "/home/me/other" && ls']) assert.ok(agentCdProblem(c, copy), c);
+  for (const c of ['npm test', 'cd src && ls', 'cd /tmp/mc && node x', 'mkdir -p /tmp/x && cd /tmp/x', `cd ${copy}/test`, 'cd "$TMP"']) assert.equal(agentCdProblem(c, copy), null, c);
+  assert.equal(agentCdProblem('cd /etc', ''), null, 'no folder known: nothing to compare');
+});
+
+test('Coders commit as soon as the code is written; coordinators never write a folder into a brief', async () => {
+  const { teamSection } = await import('../src/services/agentLoop.js');
+  for (const kind of ['coder', 'coder-solo']) {
+    const p = BUILTINS[kind].defaults.prompt;
+    assert.match(p, /Commit as soon as the code is written, before running the whole test suite/, kind);
+    assert.match(p, /Work that is not committed when your run ends is lost/, kind);
+    assert.doesNotMatch(p, /Commit as soon as your tests pass/, kind);
+  }
+  assert.match(BUILTINS.lead.defaults.prompt, /Never put a folder path, a "cd" or a "working directory" in a brief/);
+  assert.match(teamSection({ lines: '- Coder — builds.', maxCalls: 6, workspaces: true }), /Never write a folder path, a "cd" or a "working directory" into a task/);
+});

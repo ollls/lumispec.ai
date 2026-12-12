@@ -110,6 +110,7 @@ You lead a team of agents. Hand one of them a task with the "agent" tool: {"name
 - A member sees ONLY the task you write — not your task, not the other members' answers. Put everything it needs into "task": file names, decisions already made, what to return.
 - Its answer comes back as the tool result. Check it before you rely on it; send it back with corrections when it falls short.
 - Members cannot call each other or you: you pass results between them.
+- Never write a folder path, a "cd" or a "working directory" into a task: the app puts each member in its folder (a copy of the project for a member that runs several at once), and a path sends it outside it. Name files relative to the project.
 ${team.workspaces
     // Before workspaces this said only "one at a time, never in the same round" — read literally by
     // a small model, that forbade the parallel calls Lead's prompt asks for (runs 5-9, 2026-12-11).
