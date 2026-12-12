@@ -96,10 +96,13 @@ You lead a team of agents. Hand one of them a task with the "agent" tool: {"name
 - A member sees ONLY the task you write — not your task, not the other members' answers. Put everything it needs into "task": file names, decisions already made, what to return.
 - Its answer comes back as the tool result. Check it before you rely on it; send it back with corrections when it falls short.
 - Members cannot call each other or you: you pass results between them.
-- Members that change the same files work one at a time, never in the same round. Members that only read may run alongside them.
-- You have ${team.maxCalls} team call${team.maxCalls === 1 ? '' : 's'} in this run. Do the simple parts yourself.
+${team.workspaces
+    // Before workspaces this said only "one at a time, never in the same round" — read literally by
+    // a small model, that forbade the parallel calls Lead's prompt asks for (runs 5-9, 2026-12-11).
+    ? '- A member marked "several calls can run at once" works in a copy of the project of its own on every call: give it one part per call and put all those calls in the SAME answer — they run side by side. Each call starts from the project as it stands, and its changes are in the project when its answer comes back. To have something fixed, call it again with what to fix.\n- Other members that change the same files work one at a time. Members that only read may run alongside anyone.\n'
+    : '- Members that change the same files work one at a time, never in the same round. Members that only read may run alongside them.\n'}- You have ${team.maxCalls} team call${team.maxCalls === 1 ? '' : 's'} in this run. Do the simple parts yourself.
 - Your final answer reports what the team did: who did what, what was checked, what is still open.
-${team.workspaces ? '- A member marked "several calls can run at once" may be called more than once in the same round: each call works on the project as it stands, and its changes are in the project when its answer comes back. To have something fixed, call it again with what to fix.\n' : ''}${team.lines}`;
+${team.lines}`;
 }
 
 /** Where its file tools work, when the agent has a folder of its own. Pure. */

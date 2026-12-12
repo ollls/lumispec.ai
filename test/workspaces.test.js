@@ -298,7 +298,8 @@ test('no workspace possible: the runs take turns in the folder, and nobody is to
 test('the agent tool takes no "workspace" any more; a team member that runs side by side is described without one', async () => {
   const { teamSection } = await import('../src/services/agentLoop.js');
   const t = teamSection({ lines: '- Coder — x.', maxCalls: 6, workspaces: true });
-  assert.match(t, /may be called more than once in the same round/);
+  assert.match(t, /put all those calls in the SAME answer — they run side by side/);
+  assert.doesNotMatch(t, /never in the same round/, 'no rule that forbids the parallel calls');
   assert.doesNotMatch(t, /workspace/);
   const r = repo();
   const out = await runAgentTool({ name: 'Coder', task: 't', workspace: 'coder-1' }, { projectDir: r }, realDeps(async () => {}));
