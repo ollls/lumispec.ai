@@ -1372,3 +1372,16 @@ area, decides the stop mode of a run (open point 2):
    every "answer now" an agent gets when cut short (context or rounds) adds `CUT_SHORT_HONESTY` —
    report only what it did, list what it did not finish, run or check, never report an unchecked
    requirement or an unrun test as passing, name its uncommitted changes.
+   **Run 11, local on one slot again** (131,072; both changes above in force; ~7½ min): no agent ran
+   out of room. Lead read 9 files (~27K), then — **the first time on the local model** — sent two
+   Coder calls in one answer: `coder-1` the source and README ("Do NOT create any test files"),
+   `coder-2` only `test/max-report-option.test.js`; both ran side by side in the app (by turns on
+   the one slot), 18 and 16 rounds, ~170 s, kept to their own files and merged cleanly. Tester wrote
+   and committed its own 26 tests; 466 pass. The build had a new bug in the same corner:
+   `--baseline --json --max-report 2` with 5 known and 3 new gave `"omitted": 6` (known ones
+   counted; should be 1) — the text output was right. Tester's baseline JSON test asserted
+   `"omitted" in data` only; the chat reported "466 tests, 0 failures" and described the baseline
+   rule from the text output. The `--baseline` × `--max-report` case has now been built wrong in 4 of
+   7 builds (runs 5, 7, 10, 11), three ways. Change the same day: Tester asserts the exact value of
+   every number a requirement defines (presence or type is not a check), and builds cases where the
+   right number differs from a plausible mistake (known and new in different numbers).
