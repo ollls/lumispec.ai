@@ -27,7 +27,7 @@ export const BUILTINS = Object.freeze({
       notFor: 'deciding what to build; reviewing or merging other work',
       model: 'main',
       tools: ['source_read', 'source_write', 'source_edit', 'source_git', 'source_test'],
-      maxRounds: 30,
+      maxRounds: 50,
       resultChars: 6000,
       tellLimits: true,
       think: false,
@@ -65,7 +65,7 @@ A careful developer who changes code in its own folder and leaves it tested and 
       notFor: 'writing or changing code; checking finished work',
       model: 'main',
       tools: ['source_read', 'source_write', 'source_git'],
-      maxRounds: 12,
+      maxRounds: 20,
       resultChars: 6000,
       tellLimits: true,
       think: false,
@@ -186,7 +186,7 @@ A careful developer who builds what the request asks, in its own folder, and lea
       notFor: 'a one-file change (ask Coder Solo); questions about code',
       model: 'main',
       tools: ['source_read', 'source_test'],
-      maxRounds: 20,
+      maxRounds: 35,
       resultChars: 8000,
       tellLimits: true,
       think: false,
@@ -820,9 +820,9 @@ A careful developer who builds what the request asks, in its own folder, and lea
 - Anything left open.`;
 
 export const BUILTIN_PREVIOUS = Object.freeze({
-  coder: [{ maxRounds: 14, prompt: PREV_CODER_PROMPT }, { prompt: PREV2_CODER_PROMPT }, { offeredTo: 'chat' }, { maxRounds: 20 }, { prompt: PREV3_CODER_PROMPT }, { prompt: PREV4_CODER_PROMPT }, { prompt: PREV5_CODER_PROMPT }, { prompt: PREV6_CODER_PROMPT }, { tools: ['source_read', 'source_write', 'source_edit', 'source_run', 'source_git', 'source_test'], prompt: PREV7_CODER_PROMPT }],
-  lead: [{ maxRounds: 12, tools: ['workspace', 'source_read', 'source_test'], prompt: PREV_LEAD_PROMPT }, { prompt: PREV2_LEAD_PROMPT, tools: ['workspace', 'source_read', 'source_run', 'source_test'] }, { prompt: PREV3_LEAD_PROMPT, description: 'Gets software built: splits a request into independent parts, has copies of Coder build them side by side, checks and integrates their work, and runs the tests.' }, { prompt: PREV4_LEAD_PROMPT, notFor: 'a one-file change (ask Coder); questions about code', before: '', after: '' }, { prompt: PREV5_LEAD_PROMPT }, { prompt: PREV6_LEAD_PROMPT }, { prompt: PREV7_LEAD_PROMPT }, { prompt: PREV8_LEAD_PROMPT }, { tools: ['source_read', 'source_run', 'source_test'], prompt: PREV9_LEAD_PROMPT }],
+  coder: [{ maxRounds: 14, prompt: PREV_CODER_PROMPT }, { prompt: PREV2_CODER_PROMPT }, { offeredTo: 'chat' }, { maxRounds: 20 }, { prompt: PREV3_CODER_PROMPT }, { prompt: PREV4_CODER_PROMPT }, { prompt: PREV5_CODER_PROMPT }, { prompt: PREV6_CODER_PROMPT }, { tools: ['source_read', 'source_write', 'source_edit', 'source_run', 'source_git', 'source_test'], prompt: PREV7_CODER_PROMPT }, { maxRounds: 30 }],
+  lead: [{ maxRounds: 12, tools: ['workspace', 'source_read', 'source_test'], prompt: PREV_LEAD_PROMPT }, { prompt: PREV2_LEAD_PROMPT, tools: ['workspace', 'source_read', 'source_run', 'source_test'] }, { prompt: PREV3_LEAD_PROMPT, description: 'Gets software built: splits a request into independent parts, has copies of Coder build them side by side, checks and integrates their work, and runs the tests.' }, { prompt: PREV4_LEAD_PROMPT, notFor: 'a one-file change (ask Coder); questions about code', before: '', after: '' }, { prompt: PREV5_LEAD_PROMPT }, { prompt: PREV6_LEAD_PROMPT }, { prompt: PREV7_LEAD_PROMPT }, { prompt: PREV8_LEAD_PROMPT }, { tools: ['source_read', 'source_run', 'source_test'], prompt: PREV9_LEAD_PROMPT }, { maxRounds: 20 }],
   'coder-solo': [{ prompt: PREV_CODER_SOLO_PROMPT }, { prompt: PREV2_CODER_SOLO_PROMPT }, { tools: ['source_read', 'source_write', 'source_edit', 'source_run', 'source_git', 'source_test'], prompt: PREV3_CODER_SOLO_PROMPT }],
   tester: [{ prompt: PREV_TESTER_PROMPT }, { prompt: PREV2_TESTER_PROMPT }, { prompt: PREV3_TESTER_PROMPT }, { prompt: PREV4_TESTER_PROMPT }, { prompt: PREV5_TESTER_PROMPT }, { prompt: PREV6_TESTER_PROMPT }, { tools: ['source_read', 'source_write', 'source_edit', 'source_run', 'source_git', 'source_test'], prompt: PREV7_TESTER_PROMPT }],
-  planner: [{ tools: ['source_read'], workspace: 'off', description: PREV_PLANNER_DESCRIPTION, prompt: PREV_PLANNER_PROMPT }, { prompt: PREV2_PLANNER_PROMPT }, { tools: ['source_read', 'source_write'], maxRounds: 8, prompt: PREV3_PLANNER_PROMPT }, { prompt: PREV4_PLANNER_PROMPT }],
+  planner: [{ tools: ['source_read'], workspace: 'off', description: PREV_PLANNER_DESCRIPTION, prompt: PREV_PLANNER_PROMPT }, { prompt: PREV2_PLANNER_PROMPT }, { tools: ['source_read', 'source_write'], maxRounds: 8, prompt: PREV3_PLANNER_PROMPT }, { prompt: PREV4_PLANNER_PROMPT }, { maxRounds: 12 }],
 });
