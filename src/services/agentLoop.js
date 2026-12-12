@@ -88,6 +88,16 @@ export function normalizeAgent(agent = {}) {
   };
 }
 
+/**
+ * Added to every "answer now" an agent gets when its run is cut short (context or rounds).
+ * Run 10 (2026-12-11, 4 x 32K slots): Tester hit the context wind-down before running its own test
+ * file, and reported every requirement ✓ and "No issues found" — the README it marked as checked did
+ * not mention the option, and the build had a bug its hand checks missed. In run 9 the same cut-off
+ * gave an honest "I was unable to run the tests". In a workspace, a run cut short brings in only
+ * what it committed — hence the last clause.
+ */
+export const CUT_SHORT_HONESTY = 'Your run is being cut short: report only what you actually did and saw. List what you did not finish, run or check — never report an unchecked requirement or a test you did not run as passing — and name any changes you did not commit.';
+
 /** What the coordinator reads about its team: how to call it, the rules, one line per member. Pure. */
 export function teamSection(team) {
   if (!team?.lines) return '';
@@ -287,7 +297,7 @@ export async function runAgent(agentDef, task, opts = {}) {
   let windDown = false;
   let ended = null;
   let finalContent = '';
-  let forcedPrompt = 'You have used all your tool rounds. Write your answer now from what you have. Do NOT call any tools.';
+  let forcedPrompt = `You have used all your tool rounds. Write your answer now from what you have. Do NOT call any tools. ${CUT_SHORT_HONESTY}`;
 
   async function streamRound() {
     let content = '', reasoning = '', usage = null, finish = null;
@@ -368,7 +378,7 @@ export async function runAgent(agentDef, task, opts = {}) {
           const fit = await fitToolResultsToContext(messages, { count: (m) => model.countTokens(m), target: limit * 0.9, trimOld: trimOldToolResults });
           promptTokens = fit.promptTokens;
           emit({ type: 'status', text: `⚠ Agent "${agent.name}": context nearly full — answering with what it has` });
-          messages.push({ role: 'user', content: `CONTEXT LIMIT REACHED (${promptTokens} of ${limit} tokens). This is your LAST round — older tool results were trimmed. Write your answer NOW from what you have. Do NOT call any tools. Say plainly what you could not find.` });
+          messages.push({ role: 'user', content: `CONTEXT LIMIT REACHED (${promptTokens} of ${limit} tokens). This is your LAST round — older tool results were trimmed. Write your answer NOW from what you have. Do NOT call any tools. Say plainly what you could not find. ${CUT_SHORT_HONESTY}` });
         }
 
         const result = await streamRound();

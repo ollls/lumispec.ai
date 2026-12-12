@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   runAgent, normalizeAgent, buildAgentPrompt, finishAgentText, agentToolResultText, limitsSection, NO_TOOLS_LINE,
-  AGENT_DEFAULTS, MAX_AGENT_ROUNDS,
+  AGENT_DEFAULTS, MAX_AGENT_ROUNDS, CUT_SHORT_HONESTY,
 } from '../src/services/agentLoop.js';
 
 /** A client that answers each round with the next scripted reply and records what it was sent. */
@@ -124,6 +124,7 @@ test('round limit: the last round is forced to answer without tools', async () =
   assert.equal(r.ended, 'rounds');
   assert.equal(r.text, 'Summary.');
   assert.match(model.sent[2].at(-1).content, /used all your tool rounds/);
+  assert.ok(model.sent[2].at(-1).content.includes(CUT_SHORT_HONESTY), 'told to report only what it did');
 });
 
 test('identical calls are cut off after three repeats', async () => {
@@ -161,6 +162,8 @@ test('context wind-down: past 80% the round is terminal and its tool calls do no
   assert.equal(r.ended, 'ctx-budget');
   assert.equal(ran, 1);
   assert.match(model.sent[1].at(-1).content, /CONTEXT LIMIT REACHED/);
+  assert.ok(model.sent[1].at(-1).content.includes(CUT_SHORT_HONESTY), 'told to report only what it did');
+  assert.match(CUT_SHORT_HONESTY, /never report an unchecked requirement or a test you did not run as passing/);
   assert.equal(r.error, 'The agent returned no answer.', 'a tool call as the last word is no answer');
 });
 

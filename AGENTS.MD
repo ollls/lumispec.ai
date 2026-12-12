@@ -1355,3 +1355,20 @@ area, decides the stop mode of a run (open point 2):
 
    The configuration works on both models; what still varies run to run is how the builders split
    and write the code (a 2-bit local model at temperature 1.0).
+   **Runs 9 and 10, local on 4 slots** (same evening; llama-server restarted with 4 slots of
+   32,768 each, so every agent winds down at ~26K): run 9 — Planner, Lead and Tester all hit the
+   wind-down; Lead read 11 files (~21K) before its one Coder call, which did the whole job (`--baseline`
+   JSON right); no README section, no tests; Tester ran out before committing its file (dropped) but
+   said so and named the README gap. Then the team-rule fix (`teamSection()`: a workspace member is
+   called once per part, all in the same answer; the old "one at a time, never in the same round",
+   which forbade it, now applies only to members without a workspace). Run 10 — Lead read 10 files
+   (~24K), briefed one Coder ("You own these files: …" — it had split the work) and ran out; the build
+   had the `problems` bug again; Tester ran out after 18 hand checks without running its own file and
+   reported every requirement ✓ and "No issues found", the README (not documented) included; the chat
+   then briefed Coder Solo with the two missing parts, which ran out in 8 rounds with nothing, and its
+   Tester answered nothing. So: 32K windows are too small for this team (on 1 × 131K, runs 6 and 8
+   built right), and this model sends one brief per answer whatever the team rule says — what keeps
+   Lead from parallel calls here is the reading it does before delegating. Change the same day:
+   every "answer now" an agent gets when cut short (context or rounds) adds `CUT_SHORT_HONESTY` —
+   report only what it did, list what it did not finish, run or check, never report an unchecked
+   requirement or an unrun test as passing, name its uncommitted changes.
