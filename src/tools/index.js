@@ -4,7 +4,7 @@ import { readdir } from 'fs/promises';
 import config from '../config.js';
 import { toolProtocolSection, toolRulesReminder, toolFinalReminder } from '../services/toolFormat.js';
 import { clientFor } from '../services/models/index.js';
-import { serializeToolResult } from '../services/toolResultLimits.js';
+import { serializeToolResult, clipOutput, OUTPUT_MAX_CHARS } from '../services/toolResultLimits.js';
 
 import { fileURLToPath } from 'url';
 const __dirname = import.meta.dirname || (() => { const f = fileURLToPath(import.meta.url); return f.substring(0, f.lastIndexOf('/')); })();
@@ -48,10 +48,13 @@ export function detectArgFixes(calls = []) {
   return fixes;
 }
 
-export function tagLineCount(stdout, limit) {
-  const out = (stdout || '').slice(0, limit);
-  const lines = out.split('\n').filter(Boolean);
-  return lines.length > 3 ? out + `\n[${lines.length} lines total]` : out;
+export function tagLineCount(stdout, limit = OUTPUT_MAX_CHARS) {
+  const all = stdout || '';
+  // Over the limit, clipOutput() keeps start, failure-looking lines and end, and its marker
+  // names the real line count; a "lines total" here would count only the lines kept.
+  if (all.length > limit) return clipOutput(all, limit);
+  const lines = all.split('\n').filter(Boolean);
+  return lines.length > 3 ? all + `\n[${lines.length} lines total]` : all;
 }
 
 // ── Cite mode helpers ───────────────────────────────────

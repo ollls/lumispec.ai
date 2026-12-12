@@ -3,6 +3,7 @@ import { join, resolve } from 'path';
 import { spawn } from 'child_process';
 import config from '../config.js';
 import { fixPythonBooleans, fixEscapedNewlines, tagLineCount } from './index.js';
+import { clipOutput, OUTPUT_MAX_CHARS, STDERR_MAX_CHARS } from '../services/toolResultLimits.js';
 import { killTree, track, describeTimeout } from '../services/shellRun.js';
 import { findLlamaStop, llamaStopWarning, LLAMA_STOP_DENIED } from '../services/llamaGuard.js';
 import { findMailboxAccess, mailboxWarning, MAILBOX_DENIED } from '../services/mailGuard.js';
@@ -93,9 +94,9 @@ export default {
         console.log(`[run_python] process exited: code=${exitCode} timedOut=${timedOut} stdout=${stdout.length}B stderr=${stderr.length}B (${elapsed()})`);
         await unlink(tmpFile).catch(() => {});
 
-        const result = { exitCode, stdout: tagLineCount(stdout, 8000) };
+        const result = { exitCode, stdout: tagLineCount(stdout, OUTPUT_MAX_CHARS) };
         if (timedOut) result.timedOut = true;
-        if (stderr) result.stderr = stderr.slice(0, 4000);
+        if (stderr) result.stderr = clipOutput(stderr, STDERR_MAX_CHARS);
         // A missing module gets the install command for THIS interpreter, so the model does not guess at pip
         const hint = missingModuleHint(stderr, env);
         if (hint) result.hint = hint;

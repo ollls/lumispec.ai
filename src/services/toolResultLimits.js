@@ -198,3 +198,91 @@ export function trimOldToolResults(messages, keep = 3, cap = 400) {
   }
   return freed;
 }
+
+/**
+ * Max chars of a command's stdout / stderr that `source_run`, `source_test`, `source_git` and
+ * `run_python` hand to the model. One place, so every tool cuts the same way.
+ */
+export const OUTPUT_MAX_CHARS = 8000;
+export const STDERR_MAX_CHARS = 4000;
+
+// Lines worth keeping from the part of a long output that is cut: test failures and errors in
+// the forms common runners print (node:test TAP and spec, Jest/Vitest, pytest, cargo, mocha).
+const FAILURE_LINE_RE = new RegExp([
+  String.raw`^\s*not ok\b`,
+  String.raw`\bFAIL(?:ED|URE|S)?\b`,
+  String.raw`[✖✗✘×]`,
+  String.raw`\b[A-Z]\w*(?:Error|Exception)\b`,
+  String.raw`\bpanicked\b`,
+  String.raw`^\s*E\s{2,}`,
+  String.raw`Traceback \(most recent call last\)`,
+  String.raw`^\s*(?:error|expected|actual|location|failureType):`,
+].join('|'));
+
+/**
+ * Cut a long command output so the model still sees what matters. Short output passes through
+ * unchanged. Over `max` it keeps the start, the lines from the cut middle that look like failures
+ * or errors, and the end — where test runners print their totals — with a marker naming how many
+ * lines were left out. 2026-12-12 (mdcheck run 18): `npm test` printed 99,076 chars, the tools
+ * kept the first 8,000, and the coordinator saw neither `# fail 1` nor the failing test. Pure.
+ */
+export function clipOutput(text, max = OUTPUT_MAX_CHARS) {
+  const s = String(text ?? '');
+  if (s.length <= max) return s;
+  const room = Math.max(200, max - 300);           // the markers' own chars
+  const headBudget = Math.floor(room * 0.2);
+  const failBudget = Math.floor(room * 0.3);
+
+  // Cut at line breaks when there is one close enough, else mid-line.
+  let headEnd = headBudget;
+  const nl = s.lastIndexOf('\n', headBudget);
+  if (nl > headBudget / 2) headEnd = nl + 1;
+  const head = s.slice(0, headEnd);
+
+  const totalLines = s.split('\n').length;
+  const afterHead = s.slice(headEnd);
+  const restLines = afterHead.split('\n');
+
+  // Failure-looking lines anywhere after the head, oldest first, until their budget is spent.
+  // Whatever the tail will show anyway is excluded later, so nothing is printed twice.
+  const candidates = [];
+  restLines.forEach((line, i) => { if (FAILURE_LINE_RE.test(line)) candidates.push(i); });
+
+  // The tail gets what is left after the failures actually kept.
+  const pickFailures = (limitIdx) => {
+    const kept = [];
+    let used = 0;
+    for (const i of candidates) {
+      if (i >= limitIdx) break;
+      const line = restLines[i].length > 300 ? restLines[i].slice(0, 300) + '…' : restLines[i];
+      if (used + line.length + 1 > failBudget) break;
+      kept.push(line);
+      used += line.length + 1;
+    }
+    return { kept, used };
+  };
+  let { kept, used } = pickFailures(restLines.length);
+  const tailBudget = room - head.length - used;
+  let tailStart = Math.max(headEnd, s.length - tailBudget);
+  const nl2 = s.indexOf('\n', tailStart);
+  if (nl2 !== -1 && nl2 - tailStart < tailBudget / 2) tailStart = nl2 + 1;
+  const tail = s.slice(tailStart);
+  // Failures that the tail shows anyway are not repeated.
+  const tailFirstIdx = s.slice(headEnd, tailStart).split('\n').length - 1;
+  ({ kept } = pickFailures(tailFirstIdx));
+
+  const middle = s.slice(headEnd, tailStart);
+  const leftOut = middle.split('\n').length - 1 - kept.length;
+  const parts = [head.replace(/\n?$/, '\n')];
+  if (kept.length) {
+    parts.push(`… [output cut: ${leftOut} of ${totalLines} lines (${s.length} chars in all) left out here; `
+      + `${kept.length} lines from that part look like failures or errors:]\n`);
+    parts.push(kept.join('\n') + '\n');
+    parts.push('… [the end of the output:]\n');
+  } else {
+    parts.push(`… [output cut: ${leftOut} of ${totalLines} lines (${s.length} chars in all) left out here; `
+      + `none of them looks like a failure or error. The end of the output follows:]\n`);
+  }
+  parts.push(tail);
+  return parts.join('');
+}
