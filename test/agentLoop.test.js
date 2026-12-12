@@ -38,7 +38,7 @@ const noLog = () => {};
 const base = { log: noLog, describe };
 
 test('normalizeAgent clamps limits, dedupes tools and never lists the agent tool', () => {
-  const a = normalizeAgent({ name: ' r ', tools: ['web_search', 'web_search', 'agent', ' web_fetch ', ''], maxRounds: 99, resultChars: 3 });
+  const a = normalizeAgent({ name: ' r ', tools: ['web_search', 'web_search', 'agent', ' web_fetch ', ''], maxRounds: 120, resultChars: 3 });
   assert.equal(a.name, 'r');
   assert.deepEqual(a.tools, ['web_search', 'web_fetch']);
   assert.equal(a.maxRounds, MAX_AGENT_ROUNDS);
