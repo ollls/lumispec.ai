@@ -1,4 +1,5 @@
 import { mkdir, writeFile, readFile, stat, unlink } from 'fs/promises';
+import { noMatchHelp } from '../services/editMatch.js';
 import { join, resolve, basename, extname } from 'path';
 import { tmpdir, homedir } from 'os';
 import config from '../config.js';
@@ -744,7 +745,7 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
           }
 
           if (matchCount === 0) {
-            return { error: 'No match found for old_string', hint: 'Verify current file content with source_read.', fileLines: content.split('\n').length };
+            return noMatchHelp(content, oldStr);
           }
           if (matchCount > 1) {
             return { error: `Found ${matchCount} matches — old_string must be unique. Include more surrounding context.`, matches: matchPositions };
