@@ -114,7 +114,7 @@ test('draftFromAnswer: known tools only, open access suggested not ticked, clamp
   assert.equal(draft.name, 'Researcher 2');
   assert.equal(draft.description, 'Reads. Pages.');
   assert.equal(draft.useWhen.length, LIMITS.useWhen);
-  assert.equal(draft.maxRounds, 40);
+  assert.equal(draft.maxRounds, 80, 'clamped to the ceiling');
   assert.equal(draft.resultChars, 8000, 'rounded to the editor\'s step');
   assert.equal(draft.think, true);
   assert.equal(draft.model, 'main');

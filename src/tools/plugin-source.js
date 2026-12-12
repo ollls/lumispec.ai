@@ -258,6 +258,9 @@ export async function testFileCommand(suite, file, root) {
   const full = resolve(root, file);
   if (full !== root && !full.startsWith(root + '/')) return { error: `"${file}" is outside the project folder.` };
   const st = await stat(full).catch(() => null);
+  // A folder (".", "test") means the tests in general: the whole suite (2026-12-12, mdcheck run 28:
+  // a Coder sent "test", Lead ".").
+  if (st?.isDirectory()) return { command: suite, whole: true };
   if (!st?.isFile()) return { error: `No test file "${file}" in the project folder.` };
   const rel = full.slice(root.length + 1);
   const quoted = `'${rel.replace(/'/g, `'\\''`)}'`;
@@ -974,10 +977,12 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
 
         const sourceRoot = resolve(projectRoot(context));
         let command = suite;
+        let note;
         if (testFile?.trim()) {
           const one = await testFileCommand(suite, testFile.trim(), sourceRoot);
           if (one.error) return { error: one.error };
           command = one.command;
+          if (one.whole) note = `"${testFile.trim()}" is a folder: the whole suite was run. "path" takes one test file.`;
         }
         const { exitCode, stdout, stderr, timedOut } = await runShell(command, {
           cwd: sourceRoot, env: toolEnv(getPythonEnv(config.python.venvPath)), timeoutMs: config.toolTimeoutSec * 1000,
@@ -988,6 +993,7 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
           passed: exitCode === 0,
           stdout: tagLineCount(stdout, OUTPUT_MAX_CHARS),
           stderr: clipOutput((stderr || '') + (timedOut ? `\n[source_test] killed: exceeded ${config.toolTimeoutSec}s timeout` : ''), STDERR_MAX_CHARS),
+          ...(note ? { note } : {}),
         };
       },
     },

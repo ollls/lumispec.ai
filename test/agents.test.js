@@ -128,7 +128,7 @@ test('store: create, list, find, update (rename keeps the file), delete', () => 
 
 test('store: a hand-edited file with problems is listed with its errors, not dropped', () => {
   const root = tempRoot();
-  writeFileSync(join(root, 'broken.md'), '---\nname: Broken\nmodel: gpt-9\ntools: web_search, teleport\nmaxRounds: 50\n---\n\nDo it.\n');
+  writeFileSync(join(root, 'broken.md'), '---\nname: Broken\nmodel: gpt-9\ntools: web_search, teleport\nmaxRounds: 90\n---\n\nDo it.\n');
   writeFileSync(join(root, 'Not An Id.md'), 'ignored');
   const [a] = listAgents(ENV, root);
   assert.equal(listAgents(ENV, root).length, 1);
@@ -163,7 +163,7 @@ test('REST: the whole cycle over HTTP', async () => {
     assert.equal(opts.status, 200);
     assert.deepEqual(opts.body.models.map(m => m.id), ['main', 'llama', 'claude']);
     assert.equal(opts.body.defaults.maxRounds, 8);
-    assert.deepEqual(opts.body.limits.maxRounds, { min: 1, max: 40 });
+    assert.deepEqual(opts.body.limits.maxRounds, { min: 1, max: 80 });
     assert.equal(opts.body.tools.find(t => t.name === 'mail').available, false);
 
     const bad = await call('POST', '', { name: 'X' });

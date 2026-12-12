@@ -86,7 +86,7 @@ test('the store: source_run in an agent becomes agent_source_run, on create and 
   assert.deepEqual(listAgents(env, root).find(a => a.id === made.agent.id).tools, ['source_read', 'agent_source_run']);
 });
 
-test('source_test { path }: one test file; outside the folder, missing, or a runner that takes no file is refused', async () => {
+test('source_test { path }: one test file; outside the folder, missing, or a runner that takes no file is refused; a folder runs the whole suite', async () => {
   const root = project();
   const ctx = { projectDir: root };
   // node --test started under the test runner reports to it instead of printing (NODE_TEST_CONTEXT)
@@ -100,6 +100,13 @@ test('source_test { path }: one test file; outside the folder, missing, or a run
   const all = await plugin.tools.source_test.execute({}, ctx);
   assert.match(all.stdout, /# tests 3/, 'no path: the whole suite');
   assert.match((await plugin.tools.source_test.execute({ path: '../x.test.js' }, ctx)).error, /outside the project folder/);
+  // a folder ("test", ".") means the tests in general: the whole suite, with a note (mdcheck run 28)
+  for (const dir of ['test', '.']) {
+    const r = await plugin.tools.source_test.execute({ path: dir }, ctx);
+    assert.match(r.stdout, /# tests 3/, dir);
+    assert.match(r.note, /is a folder: the whole suite was run/, dir);
+  }
+  assert.equal(one.note, undefined);
   assert.match((await plugin.tools.source_test.execute({ path: 'test/nope.test.js' }, ctx)).error, /No test file/);
   assert.match((await testFileCommand('make test', 'test/one.test.js', root)).error, /cannot run one file/);
   assert.deepEqual(await testFileCommand('pytest -x', 'test/one.test.js', root), { command: "pytest -x 'test/one.test.js'" });
