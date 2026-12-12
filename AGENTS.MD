@@ -1286,3 +1286,13 @@ area, decides the stop mode of a run (open point 2):
    text counted as an answer and the half-done files were merged). Both reach installed agents
    through `BUILTIN_PREVIOUS`. Seen in passing: every agent tried `source_read` on `tree` or on a
    directory (fails) — a source-tool fix for `dev`.
+   **Run 6, same evening** (same model, slot, request and settings; branch `max-report-run6` from
+   `a9201db`; with Coder 30 rounds, keep-only-commits, the stricter Tester and the `source_read`
+   folder fix — `dev` `a333cdb`): Planner 7 rounds (54 s) → Lead 20 of 35 (5 min 19 s, three
+   Coder calls of 14, 11 and 11 rounds, each answered and committed) → Tester 27 of 30 (3 min 13 s,
+   28 acceptance tests). 470 tests pass, ~9½ min, 1 failed call in the whole run (run 5: 4 per
+   agent). **The code was right this time**, the `--baseline` JSON case included (checked by hand:
+   `problems` = the 2 new links, `"omitted": 1`), so Tester had no bug to find. Its one fix was
+   legitimate and stated — its own line count (5 → 4 for two problems, "… and 2 more", summary) —
+   and the chat relayed it as such. What run 6 does not show: whether the stricter Tester keeps a
+   failing expectation against buggy code; that needs Tester alone on `max-report-run5`.
