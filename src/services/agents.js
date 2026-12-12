@@ -815,7 +815,7 @@ export function resetBuiltinAgent(id, env = {}, root = projectAgentsRoot(), now 
   const all = listAgents(env, root);
   const current = all.find(a => a.id === id);
   const spec = BUILTINS[current?.builtin];
-  if (!spec) return { error: `"${id}" is not a built-in agent.`, status: 400 };
+  if (!spec) return { error: `"${id}" was not made from a template.`, status: 400 };
   const links = builtinLinks(current.builtin, all);
   const nameFree = !all.some(a => a.id !== id && a.name.toLowerCase() === spec.defaults.name.toLowerCase());
   const { enabled: _on, ...shipped } = spec.defaults;

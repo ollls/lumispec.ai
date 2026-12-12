@@ -75,7 +75,7 @@ test('the defaults are the panel\'s section form (Role / How to work / What to r
   assert.match(BUILTINS.lead.defaults.prompt, /its work is already in the project/);
 });
 
-test('REST: listing writes nothing; setup writes the templates, they carry builtinChanges, options carry the defaults, DELETE resets', async () => {
+test('REST: listing writes nothing; setup writes the templates, they carry builtinChanges, options carry the defaults, reset is its own route, DELETE deletes', async () => {
   const root = temp();
   const app = express(); app.use(express.json());
   app.use('/api/agents', createAgentRouter({ root, project: () => dirname(dirname(root)), tools: () => TOOLS, models: () => ENV.models, refresh: async () => {} }));
@@ -97,15 +97,18 @@ test('REST: listing writes nothing; setup writes the templates, they carry built
     await fetch(`${url}/coder`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ maxRounds: 3 }) });
     assert.deepEqual((await (await fetch(`${url}/coder`)).json()).builtinChanges, ['maxRounds']);
     await fetch(`${url}/coder`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: false }) });
-    const del = await (await fetch(`${url}/coder`, { method: 'DELETE' })).json();
-    assert.equal(del.reset, true);
-    assert.equal(del.agent.id, 'coder');
-    assert.deepEqual(del.agent.builtinChanges, []);
+    const reset = await (await fetch(`${url}/coder/reset`, { method: 'POST' })).json();
+    assert.equal(reset.reset, true);
+    assert.equal(reset.agent.id, 'coder');
+    assert.deepEqual(reset.agent.builtinChanges, []);
     const kept = await (await fetch(`${url}/coder`)).json();
     assert.equal(kept.enabled, false, 'a reset keeps the user\'s On switch');
-    assert.ok(existsSync(join(root, 'coder.md')), 'never deleted');
     assert.equal(parseAgentFile(readFileSync(join(root, 'coder.md'), 'utf-8'), 'coder').maxRounds, String(BUILTINS.coder.defaults.maxRounds));
     assert.deepEqual((await (await fetch(`${url}/lead`)).json()).team, ['coder'], 'Lead still leads it');
+    // the project's own now: Delete deletes it
+    assert.equal((await fetch(`${url}/tester`, { method: 'DELETE' })).status, 200);
+    assert.ok(!existsSync(join(root, 'tester.md')));
+    assert.equal((await fetch(`${url}/planner/reset`, { method: 'POST' })).status, 200);
   } finally { server.close(); }
 });
 

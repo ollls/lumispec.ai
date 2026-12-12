@@ -467,6 +467,11 @@
   #agents-panel.ap-hidden{display:none}
   #agents-panel .ap-wrap{max-width:1200px;margin:0 auto}
   #agents-panel .ap-head{display:flex;align-items:center;gap:16px;margin-bottom:14px}
+  #agents-panel .ap-proj{color:#d4d4d8;font-size:13px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #agents-panel .ap-proj small{color:#71717a;font-size:11px;margin-left:6px}
+  #agents-panel .ap-setup label{display:flex;gap:8px;align-items:flex-start;padding:5px 2px;cursor:pointer}
+  #agents-panel .ap-setup label.off{cursor:default;opacity:.55}
+  #agents-panel .ap-setup small{display:block;color:#71717a;font-size:11px}
   #agents-panel h2{font-size:18px;font-weight:600;color:#e4e4e7;margin:0}
   #agents-panel .ap-tabs{display:flex;gap:4px;margin-left:12px}
   #agents-panel .ap-tab{padding:4px 12px;border-radius:6px;color:#a1a1aa;cursor:pointer}
@@ -592,14 +597,18 @@
     runs: [], runId: null, run: null,
     app: '', feature: '',  // the selected agent is an app agent: its kind and the feature that runs it
     draftText: '', drafting: false,
+    project: null,         // GET /api/agents/project: the current project, its agents folder, the templates
+    setup: null,           // the "Set up agents" box while open: { kinds: Set, gitignore }
+    resetArmed: false,
   };
   const dirty = () => st.form && !sameForm(st.form, st.saved);
   const isOpen = () => !panel.classList.contains('ap-hidden');
 
   // ── data ────────────────────────────────────────────
   async function loadAll() {
-    const [opts, list, plugins] = await Promise.all([api('/api/agents/options'), api('/api/agents'), api('/api/plugins')]);
+    const [opts, list, plugins, project] = await Promise.all([api('/api/agents/options'), api('/api/agents'), api('/api/plugins'), api('/api/agents/project')]);
     if (opts.ok) st.options = opts.body;
+    if (project.ok) st.project = project.body;
     if (list.ok) st.agents = list.body;
     if (plugins.ok) st.pluginOn = !!plugins.body.find(g => g.group === 'agents')?.enabled;
   }
@@ -675,6 +684,32 @@
     render();
   }
 
+  /** "Set up agents for this project": the chosen templates written into its .lumispec/agents. */
+  async function setupProject() {
+    const body = { kinds: [...st.setup.kinds], gitignore: st.setup.gitignore };
+    const r = await api('/api/agents/setup', { method: 'POST', body: JSON.stringify(body) });
+    if (!r.ok) { st.notice = { tone: 'warn', text: r.body?.error || `Setup failed (${r.status}).` }; render(); return; }
+    st.setup = null;
+    await loadAll();
+    const names = r.body.written.map(w => w.name);
+    st.notice = { tone: 'ok', text: names.length
+      ? `Set up: ${names.join(', ')} — in ${r.body.root}${r.body.gitignored ? ', kept out of git' : ''}. Nothing was committed.`
+      : 'Those agents are already in this project.' };
+    render();
+  }
+
+  /** "Reset to template" for an agent made from one: every template field back; its On switch stays. */
+  async function resetToTemplate() {
+    if (!st.resetArmed) { st.resetArmed = true; renderActions(); setTimeout(() => { if (st.resetArmed) { st.resetArmed = false; renderActions(); } }, 4000); return; }
+    st.resetArmed = false;
+    const r = await api(`/api/agents/${encodeURIComponent(st.selected)}/reset`, { method: 'POST' });
+    if (!r.ok) { st.notice = { tone: 'warn', text: r.body?.error || 'Reset failed.' }; render(); return; }
+    await loadAll();
+    await select(r.body.agent?.id || st.selected, { force: true });
+    st.notice = { tone: 'ok', text: `"${r.body.agent?.name || ''}" is back to its template. Your On switch is as it was.` };
+    render();
+  }
+
   /** Draft from description: the Agent designer writes a draft into the editor; nothing is saved. */
   async function draft() {
     const description = st.draftText.trim();
@@ -720,7 +755,10 @@
   function render() {
     if (!isOpen()) return;
     hideTip();   // the chip it points at is about to be replaced
-    const head = `<div class="ap-head"><h2>Agents</h2>
+    const pj = st.project?.project;
+    const projLine = pj ? `<span class="ap-proj" title="Agents live in ${esc(st.project.folder)}">Project: ${esc(pj.split('/').filter(Boolean).pop() || pj)}<small>${esc(pj)}</small></span>`
+      : '<span class="ap-proj ap-warn">No project open</span>';
+    const head = `<div class="ap-head"><h2>Agents</h2>${projLine}
       <div class="ap-tabs"><span class="ap-tab ${st.tab === 'agents' ? 'on' : ''}" data-act="tab" data-tab="agents">Agents</span><span class="ap-tab ${st.tab === 'runs' ? 'on' : ''}" data-act="tab" data-tab="runs">Runs</span></div>
       <button class="ap-close" data-act="close" title="Close (Esc)">×</button></div>`;
     const plug = st.pluginOn === false
@@ -751,14 +789,47 @@
       return `<div class="ap-item ${a.id === st.selected ? 'on' : ''}" data-act="select" data-id="${esc(a.id)}">
         <div class="ap-name">${a.builtin ? `${toolsIcon(13)} ` : ''}${esc(a.name)}</div>
         <div class="ap-meta">${esc(model)} · ${a.tools.length ? `${a.tools.length} tool${a.tools.length === 1 ? '' : 's'}` : 'no tools'}${a.team?.length ? ` · leads ${esc(st.agents.filter(m => a.team.includes(m.id)).map(m => m.name).join(', ') || a.team.join(', '))}` : ''}</div>
-        <div class="ap-meta ${o.offered && !o.warn ? 'ap-ok' : o.team ? 'ap-dim' : a.enabled ? 'ap-warn' : 'ap-dim'}" title="${esc(o.tip || o.text)}">${o.offered ? '● ' : '○ '}${esc(o.text)}</div>${a.builtin ? `<div class="ap-meta ap-dim">${a.builtinChanges?.length ? `changed: ${esc(a.builtinChanges.map(f => BUILTIN_LABELS[f] || f).join(', '))}` : 'as shipped'}</div>` : ''}</div>`;
+        <div class="ap-meta ${o.offered && !o.warn ? 'ap-ok' : o.team ? 'ap-dim' : a.enabled ? 'ap-warn' : 'ap-dim'}" title="${esc(o.tip || o.text)}">${o.offered ? '● ' : '○ '}${esc(o.text)}</div>${a.builtin ? `<div class="ap-meta ap-dim">${a.builtinChanges?.length ? `differs from template: ${esc(a.builtinChanges.map(f => BUILTIN_LABELS[f] || f).join(', '))}` : 'as the template'}</div>` : ''}</div>`;
     };
-    const list = mine.map(row).join('') || '<div class="ap-dim" style="padding:8px">None yet: + New agent.</div>';
-    const builtinSection = builtins.length ? `<div class="ap-sec" title="These come with the app and are ready to use. Edit them if you like; Reset to default brings the shipped version back.">${toolsIcon(13)} Built-in agents<small>come with the app — ready to use</small></div>${builtins.map(row).join('')}` : '';
-    const appSection = appRows ? `<div class="ap-sec" title="Agents the app's own features run. You can change how they work; the chat never calls them.">App agents<small>run by the app's features, never offered to the chat</small></div>${appRows}` : '';
-    const left = `<div class="ap-card"><button class="ap-btn primary" data-act="select" data-id="new" style="width:100%;margin-bottom:10px">+ New agent</button>
-      ${builtinSection}<div class="ap-sec">Your agents<small>the chat, or their coordinator, can hand them tasks</small></div>${list}${appSection}</div>`;
+    const appSection = appRows ? `<div class="ap-sec" title="Agents the app's own features run. They belong to the app, not to a project; the chat never calls them.">App agents<small>run by the app's features, never offered to the chat</small></div>${appRows}` : '';
+    const P = st.project || {};
+    let projectPart;
+    if (!P.project) {
+      projectPart = `<div class="ap-banner warn" style="display:block">No project is open. Agents live in a project, in its <code>.lumispec/agents</code> folder: open one with the chat's Project button.</div>`;
+    } else if (st.setup) {
+      projectPart = setupBox();
+    } else {
+      const projectAgents = [...builtins, ...mine];
+      const missing = (P.templates || []).filter(t => !projectAgents.some(a => a.builtin === t.kind));
+      projectPart = `<button class="ap-btn primary" data-act="select" data-id="new" style="width:100%;margin-bottom:10px">+ New agent</button>
+        <div class="ap-sec" title="Saved in ${esc(P.folder || '')}: they are part of the project and go with it.">Agents in this project<small>the chat, or their coordinator, can hand them tasks</small></div>
+        ${projectAgents.map(row).join('') || `<div class="ap-dim" style="padding:8px 2px">This project has no agents yet.</div>
+          <button class="ap-btn primary" data-act="setup-open" style="width:100%;margin-top:4px">Set up agents for this project</button>
+          <div class="ap-hint" style="margin-top:6px">Copies the templates you choose — Lead, Coder, Planner, Tester, Coder Solo — into ${esc(P.folder || '.lumispec/agents')}. They are the project's from then on: change them as you like.</div>`}
+        ${projectAgents.length && missing.length ? `<button class="ap-btn" data-act="setup-open" style="width:100%;margin-top:8px" title="Copy more templates into this project">Add from templates</button>` : ''}`;
+    }
+    const left = `<div class="ap-card">${projectPart}${appSection}</div>`;
     return `<div class="ap-cols">${left}<div class="ap-card">${editor()}</div></div>`;
+  }
+
+  /** "Set up agents for this project": the templates with checkboxes, .gitignore, Set up / Cancel. */
+  function setupBox() {
+    const P = st.project || {};
+    const have = new Set(st.agents.filter(a => a.builtin && !a.app).map(a => a.builtin));
+    const nameOf = (k) => (P.templates || []).find(t => t.kind === k)?.name || k;
+    const rows = (P.templates || []).map(t => {
+      const l = t.links || {};
+      const brings = [...(l.team || []), l.before, l.after].filter(Boolean).filter(k => !have.has(k));
+      if (have.has(t.kind)) return `<label class="off"><input type="checkbox" checked disabled><span><b>${esc(t.name)}</b> <small>already in this project</small></span></label>`;
+      return `<label><input type="checkbox" data-act="setup-kind" data-kind="${esc(t.kind)}" ${st.setup.kinds.has(t.kind) ? 'checked' : ''}>
+        <span><b>${esc(t.name)}</b><small>${esc(t.description)}${brings.length ? ` Brings ${esc(brings.map(nameOf).join(', '))} with it.` : ''}</small></span></label>`;
+    }).join('');
+    return `<div class="ap-setup"><div class="ap-sec" style="border-top:0;margin-top:0;padding-top:0">Set up agents for this project<small>${esc(P.project || '')}</small></div>
+      ${rows}
+      <label style="margin-top:6px"><input type="checkbox" data-act="setup-gitignore" ${st.setup.gitignore ? 'checked' : ''}><span>Keep them out of git<small>adds <code>.lumispec/agents/</code> to the project's .gitignore. Otherwise they are committed with the project like any other file, once you commit them.</small></span></label>
+      ${P.isRepo ? '' : '<div class="ap-fieldwarn">This folder is not a git repository: agents that work in a copy of the project per run (Coder, Planner, Tester) need one with a commit.</div>'}
+      <div style="display:flex;gap:8px;margin-top:10px"><button class="ap-btn primary" data-act="setup-go" ${st.setup.kinds.size ? '' : 'disabled'}>Set up</button><button class="ap-btn" data-act="setup-cancel">Cancel</button></div>
+      <div class="ap-hint" style="margin-top:6px">Nothing is committed for you.</div></div>`;
   }
 
   function fieldNotes(field) {
@@ -879,15 +950,15 @@
     const ch = builtinFormChanges(st.form, spec?.defaults, links);
     const nameOf = (id) => st.agents.find(a => a.id === id)?.name || id;
     const linkText = [links.team.length ? `team: ${links.team.map(nameOf).join(', ')}` : '', links.before ? `before: ${nameOf(links.before)}` : '', links.after ? `after: ${nameOf(links.after)}` : ''].filter(Boolean).map(t => `, ${t}`).join('');
-    const chips = ch.map(f => `<button class="ap-btn" data-act="revertField" data-name="${esc(f)}" title="Put ${esc(BUILTIN_LABELS[f] || f)} back as shipped (then Save)">↺ ${esc(BUILTIN_LABELS[f] || f)}</button>`).join(' ');
-    const def = st.showDefault && spec ? `<div class="ap-hint" style="margin-top:6px">${esc(d.name)} as shipped — model ${esc(d.model)}, tools: ${esc((d.tools || []).join(', ') || 'none')}${esc(linkText)}, each run: ${esc(d.workspace)}, ${esc(String(d.maxRounds))} rounds, offered to ${esc(d.offeredTo)}.</div>
+    const chips = ch.map(f => `<button class="ap-btn" data-act="revertField" data-name="${esc(f)}" title="Put ${esc(BUILTIN_LABELS[f] || f)} back as the template has it (then Save)">↺ ${esc(BUILTIN_LABELS[f] || f)}</button>`).join(' ');
+    const def = st.showDefault && spec ? `<div class="ap-hint" style="margin-top:6px">${esc(d.name)} template — model ${esc(d.model)}, tools: ${esc((d.tools || []).join(', ') || 'none')}${esc(linkText)}, each run: ${esc(d.workspace)}, ${esc(String(d.maxRounds))} rounds, offered to ${esc(d.offeredTo)}.</div>
         <div class="ap-hint">What it does: ${esc(d.description)} Use when: ${esc(d.useWhen)}. Not for: ${esc(d.notFor)}.</div><pre>${esc(d.prompt)}</pre>` : '';
-    return `<div class="ap-banner info" style="display:block"><div style="display:flex;gap:8px;align-items:center">${toolsIcon(16)}<b>Built-in agent</b> — comes with the app, ready to use. It cannot be deleted.</div>
+    return `<div class="ap-banner info" style="display:block"><div style="display:flex;gap:8px;align-items:center">${toolsIcon(16)}<b>Made from the ${esc(d.name || 'built-in')} template</b> — it is this project's now: change it as you like.</div>
       ${spec ? `<div style="margin-top:4px">${esc(spec.hint)}</div>` : ''}
       <div style="margin-top:6px">${ch.length
-        ? `You changed: ${chips} — click one to put it back, then Save. <b>Reset to default</b> (below) puts all of them back at once.`
-        : 'As shipped.'}
-      <button class="ap-btn" data-act="showDefault">${st.showDefault ? 'Hide the shipped version' : 'Show the shipped version'}</button></div>
+        ? `Differs from the template in: ${chips} — click one to put it back, then Save. <b>Reset to template</b> (below) puts all of them back at once.`
+        : 'As the template.'}
+      <button class="ap-btn" data-act="showDefault">${st.showDefault ? 'Hide the template' : 'Show the template'}</button></div>
       <div class="ap-hint" style="margin-top:4px">Your On switch is yours: it does not count as a change and a reset leaves it.</div>${def}</div>`;
   }
 
@@ -967,9 +1038,10 @@
       <span style="flex:1"></span>
       ${isNew || st.app ? '' : `<button class="ap-btn" data-act="duplicate" title="A copy of the saved version — same settings and prompt, switched off — to change without touching this one">Duplicate</button>`}
       <button class="ap-btn" data-act="preview" title="The prompt exactly as the agent will get it, and the line the chat reads">Preview prompt</button>
-      ${isNew ? '' : st.app || st.builtin
-        ? `<button class="ap-btn danger ${st.deleteArmed ? 'armed' : ''}" data-act="delete" title="${st.builtin ? 'Put every shipped field back (prompt, tools, model, team…); your On switch stays' : 'Bring back the shipped version, on Main'}">${st.deleteArmed ? 'Reset? Click again' : 'Reset to default'}</button>`
-        : `<button class="ap-btn danger ${st.deleteArmed ? 'armed' : ''}" data-act="delete">${st.deleteArmed ? 'Delete? Click again' : 'Delete'}</button>`}`;
+      ${isNew ? '' : st.app
+        ? `<button class="ap-btn danger ${st.deleteArmed ? 'armed' : ''}" data-act="delete" title="Bring back the shipped version, on Main">${st.deleteArmed ? 'Reset? Click again' : 'Reset to default'}</button>`
+        : `${st.builtin ? `<button class="ap-btn ${st.resetArmed ? 'armed' : ''}" data-act="reset" title="Put every template field back (prompt, tools, model, team…); your On switch stays">${st.resetArmed ? 'Reset? Click again' : 'Reset to template'}</button>` : ''}
+          <button class="ap-btn danger ${st.deleteArmed ? 'armed' : ''}" data-act="delete" title="Remove it from this project">${st.deleteArmed ? 'Delete? Click again' : 'Delete'}</button>`}`;
   }
 
   function updateCounters() {
@@ -1087,6 +1159,16 @@
     if (act === 'save') return save();
     if (act === 'revert') { st.form = formFromAgent(st.saved); st.errors = {}; return render(); }
     if (act === 'delete') return remove();
+    if (act === 'reset') return resetToTemplate();
+    if (act === 'setup-open') {
+      const have = new Set(st.agents.filter(a => a.builtin && !a.app).map(a => a.builtin));
+      st.setup = { kinds: new Set((st.project?.templates || []).map(x => x.kind).filter(k => !have.has(k))), gitignore: false };
+      st.notice = null; return render();
+    }
+    if (act === 'setup-cancel') { st.setup = null; return render(); }
+    if (act === 'setup-kind' && st.setup) { t.checked ? st.setup.kinds.add(t.dataset.kind) : st.setup.kinds.delete(t.dataset.kind); return render(); }
+    if (act === 'setup-gitignore' && st.setup) { st.setup.gitignore = t.checked; return; }
+    if (act === 'setup-go' && st.setup) return setupProject();
     if (act === 'duplicate' && st.selected && st.selected !== 'new') {
       const from = st.saved?.name || st.selected;
       const r = await api(`/api/agents/${encodeURIComponent(st.selected)}/duplicate`, { method: 'POST' });

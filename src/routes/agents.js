@@ -259,17 +259,20 @@ export function createAgentRouter(opts = {}) {
     res.json(out.agent);
   });
 
+  // "Reset to template": a project agent made from a template gets every template field back; its On switch stays.
+  router.post('/:id/reset', (req, res) => {
+    const root = rootOf(req.params.id);
+    const r = resetBuiltinAgent(req.params.id, env(), root);
+    if (r.error || r.errors) return fail(res, r.error ? r : { error: r.errors[0].message, status: 400 });
+    const all = everyAgent();
+    const back = all.find(a => a.id === req.params.id);
+    res.json({ ok: true, reset: true, agent: back ? summary(withBuiltin(back, all)) : null });
+  });
+
   router.delete('/:id', (req, res) => {
     const root = rootOf(req.params.id);
     const was = getAgent(req.params.id, env(), root);
-    // A built-in agent is never deleted: it is reset — shipped fields back, the user's folder, test command and On kept.
-    if (was?.builtin) {
-      const r = resetBuiltinAgent(was.id, env(), root);
-      if (r.error || r.errors) return fail(res, r.error ? r : { error: r.errors[0].message, status: 400 });
-      const all = everyAgent();
-      const back = all.find(a => a.id === was.id);
-      return res.json({ ok: true, reset: true, agent: back ? summary(withBuiltin(back, all)) : null });
-    }
+    // A project's agent made from a template is the project's: Delete deletes it ("Reset to template" is /:id/reset).
     const out = deleteAgent(req.params.id, root);
     if (out.error) return fail(res, out);
     if (was?.app) {   // an app agent is not removed: written again from its default ("Reset to default")
