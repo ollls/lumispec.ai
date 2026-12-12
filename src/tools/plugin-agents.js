@@ -178,9 +178,8 @@ export default {
 
   promptTail: () => {
     const e = env();
-    // The built-in Lead and Coder are always in the registry (written when missing; sync, cheap).
-    let all;
-    try { all = ensureBuiltinAgents(e); } catch (err) { console.warn('[agents]', err.message); all = listAgents(e); }
+    // The current project's agents (.lumispec/agents); built-ins are templates, never written here.
+    const all = listAgents(e);
     const folder = config.sourceDir || '';
     return agentsSection(all, e.models, { folder, isRepo: inGitRepo(folder) });
   },

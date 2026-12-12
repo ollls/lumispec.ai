@@ -22,7 +22,7 @@
 import { resolveStages } from '../services/agentStages.js';
 import { Router } from 'express';
 import {
-  AGENTS_ROOT, NEW_AGENT_DEFAULTS, LIMITS, modelOptions,
+  APP_AGENTS_ROOT, projectAgentsRoot, setupProjectAgents, projectAgentsStatus, NEW_AGENT_DEFAULTS, LIMITS, modelOptions,
   listAgents, getAgent, createAgent, updateAgent, deleteAgent, validateAgent, runnableAgent, ensureAppAgent,
   ensureBuiltinAgents, changesFromBuiltin, resetBuiltinAgent, duplicateAgent, AGENT_TOOL_FOR,
 } from '../services/agents.js';
@@ -78,7 +78,11 @@ export function closeEventStreams() {
 
 export function createAgentRouter(opts = {}) {
   const {
-    root = AGENTS_ROOT,
+    // `root` (tests) puts the project's agents and the app agents in one folder.
+    root = null,
+    projectRoot = root ? () => root : () => projectAgentsRoot(),
+    project = () => config.sourceDir,   // the current project (source_project switches it)
+    appRoot = root || APP_AGENTS_ROOT,
     tools = () => toolCatalog(),
     models = () => modelOptions(),
     runs = { subscribe: subscribeRuns, listRuns, getRun, findRuns, findRun },
@@ -99,15 +103,20 @@ export function createAgentRouter(opts = {}) {
 
   // The app agents exist whenever the list is read: one deleted by the user comes back on default.
   const ensureAppAgents = () => {
-    try { ensureAppAgent('designer', DESIGNER_DEFAULTS, env(), root); } catch (err) { console.warn('[agents]', err.message); }
-    try { ensureBuiltinAgents(env(), root); } catch (err) { console.warn('[agents]', err.message); }
+    try { ensureAppAgent('designer', DESIGNER_DEFAULTS, env(), appRoot); } catch (err) { console.warn('[agents]', err.message); }
   };
+  // The current project's agents (an app agent's file there is not one of them) and the app agents.
+  const projectAgents = () => listAgents(env(), projectRoot()).filter(a => !a.app);
+  const appAgents = () => listAgents(env(), appRoot).filter(a => a.app);
+  const everyAgent = () => [...projectAgents(), ...appAgents()];
+  // Where agent `id` lives: the app folder for an app agent, else the project's.
+  const rootOf = (id) => (appAgents().some(a => a.id === id) ? appRoot : projectRoot());
   // A built-in agent carries which fields differ from its default (the panel shows them).
   const withBuiltin = (a, all) => (a.builtin ? { ...a, builtinChanges: changesFromBuiltin(a, all) } : a);
 
   router.get('/', (_req, res) => {
     ensureAppAgents();
-    const all = listAgents(env(), root);
+    const all = everyAgent();
     res.json(all.map(a => summary(withBuiltin(a, all))));
   });
 
@@ -124,6 +133,19 @@ export function createAgentRouter(opts = {}) {
     });
   });
 
+  // The current project and its agents folder: the panel's header and its empty state.
+  router.get('/project', (_req, res) => {
+    res.json(projectAgentsStatus(env(), project(), projectRoot()));
+  });
+
+  // "Set up agents for this project": templates written into .lumispec/agents (nothing committed).
+  router.post('/setup', (req, res) => {
+    const { kinds, gitignore } = req.body || {};
+    const out = setupProjectAgents({ kinds: Array.isArray(kinds) ? kinds.map(String) : undefined, gitignore: !!gitignore, env: env(), project: project(), root: projectRoot() });
+    if (out.error) return fail(res, out);
+    res.status(201).json({ ...out, agents: out.agents.map(a => summary(withBuiltin(a, out.agents))) });
+  });
+
   router.get('/events', (req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
     res.write(`data: ${JSON.stringify({ type: 'snapshot', runs: runs.listRuns({ running: true }) })}\n\n`);
@@ -138,7 +160,7 @@ export function createAgentRouter(opts = {}) {
   // out) and the line the chat reads to pick it. Nothing is stored.
   router.post('/preview', async (req, res) => {
     const body = req.body || {};
-    const all = listAgents(env(), root);
+    const all = projectAgents();
     const others = all.filter(a => a.id !== body.id);
     const v = validateAgent({ ...NEW_AGENT_DEFAULTS, ...body }, { ...env(), others });
     // A coordinator's team as a run would see it: the saved agents it names that can run now.
@@ -160,14 +182,14 @@ export function createAgentRouter(opts = {}) {
     if (!description) return res.status(400).json({ error: 'Describe the agent you want.' });
     if (description.length > MAX_DESCRIPTION_INPUT) return res.status(400).json({ error: `A description has at most ${MAX_DESCRIPTION_INPUT} characters.` });
     let designer;
-    try { designer = ensureAppAgent('designer', DESIGNER_DEFAULTS, env(), root); }
+    try { designer = ensureAppAgent('designer', DESIGNER_DEFAULTS, env(), appRoot); }
     catch (err) { return res.status(500).json({ error: err.message }); }
     if (designer.errors?.length) return res.status(409).json({ error: `Agent designer cannot run: ${designer.errors[0].message} Fix it under App agents.` });
     const modelWarn = (designer.warnings || []).find(w => w.field === 'model');
     if (modelWarn) return res.status(409).json({ error: `Agent designer cannot run: ${modelWarn.message} Pick another model for it under App agents.` });
 
     const catalog = tools().filter(t => t.name !== 'agent' && !AGENT_TOOL_FOR[t.name]);
-    const names = listAgents(env(), root).map(a => a.name);
+    const names = projectAgents().map(a => a.name);
     const def = runnableAgent(designer);
     const model = client(def.target);
     const record = track.startRun({ conversationId: null, agent: designer.name, model, task: description });
@@ -193,7 +215,7 @@ export function createAgentRouter(opts = {}) {
       return res.status(502).json({ error, runId, by, answer: String(out.text || '').slice(0, 2000) });
     }
     const { draft, dropped, suggested } = draftFromAnswer(parsed, { catalog, names, limits: LIMITS, defaults: NEW_AGENT_DEFAULTS });
-    const v = validateAgent(draft, { ...env(), others: listAgents(env(), root) });
+    const v = validateAgent(draft, { ...env(), others: projectAgents() });
     res.json({ draft, dropped, suggested, errors: v.errors, warnings: v.warnings, runId, by });
   });
 
@@ -212,38 +234,39 @@ export function createAgentRouter(opts = {}) {
   });
 
   router.get('/:id', (req, res) => {
-    const all = listAgents(env(), root);
+    const all = everyAgent();
     const agent = all.find(a => a.id === req.params.id);
     if (!agent) return res.status(404).json({ error: `No agent "${req.params.id}".` });
     res.json(withBuiltin(agent, all));
   });
 
   router.post('/', (req, res) => {
-    const out = createAgent(req.body || {}, env(), root);
+    const out = createAgent(req.body || {}, env(), projectRoot());
     if (!out.agent) return fail(res, out);
     res.status(201).json(out.agent);
   });
 
   // A copy to change without touching the original: same settings and prompt, "<name> copy", Off.
   router.post('/:id/duplicate', (req, res) => {
-    const out = duplicateAgent(req.params.id, env(), root);
+    const out = duplicateAgent(req.params.id, env(), rootOf(req.params.id));
     if (!out.agent) return fail(res, out);
     res.status(201).json(out.agent);
   });
 
   router.patch('/:id', (req, res) => {
-    const out = updateAgent(req.params.id, req.body || {}, env(), root);
+    const out = updateAgent(req.params.id, req.body || {}, env(), rootOf(req.params.id));
     if (!out.agent) return fail(res, out);
     res.json(out.agent);
   });
 
   router.delete('/:id', (req, res) => {
+    const root = rootOf(req.params.id);
     const was = getAgent(req.params.id, env(), root);
     // A built-in agent is never deleted: it is reset — shipped fields back, the user's folder, test command and On kept.
     if (was?.builtin) {
       const r = resetBuiltinAgent(was.id, env(), root);
       if (r.error || r.errors) return fail(res, r.error ? r : { error: r.errors[0].message, status: 400 });
-      const all = listAgents(env(), root);
+      const all = everyAgent();
       const back = all.find(a => a.id === was.id);
       return res.json({ ok: true, reset: true, agent: back ? summary(withBuiltin(back, all)) : null });
     }
@@ -251,7 +274,7 @@ export function createAgentRouter(opts = {}) {
     if (out.error) return fail(res, out);
     if (was?.app) {   // an app agent is not removed: written again from its default ("Reset to default")
       ensureAppAgents();
-      const back = listAgents(env(), root).find(a => a.app === was.app);
+      const back = appAgents().find(a => a.app === was.app);
       return res.json({ ...out, reset: true, agent: back ? summary(back) : null });
     }
     res.json(out);

@@ -1,0 +1,131 @@
+// Agents per project (dev4, 2026-12-12): <project>/.lumispec/agents, built-ins as templates a project
+// is set up from, the Agent designer app-wide and never the chat's.
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync, readdirSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import express from 'express';
+import config from '../src/config.js';
+import { projectAgentsRoot, setupProjectAgents, projectAgentsStatus, builtinKindsWith, listAgents, createAgent, AGENTS_GITIGNORE_LINE } from '../src/services/agents.js';
+import { createAgentRouter } from '../src/routes/agents.js';
+import pluginAgents from '../src/tools/plugin-agents.js';
+
+const made = [];
+after(() => { for (const d of made) rmSync(d, { recursive: true, force: true }); });
+const temp = (p = 'pa-') => { const d = mkdtempSync(join(tmpdir(), p)); made.push(d); return d; };
+const TOOLS = ['source_read', 'source_write', 'source_edit', 'agent_source_run', 'source_git', 'source_test'].map(name => ({ name, group: 'source', available: true }));
+const MODELS = [{ id: 'main', label: 'Main', configured: true }];
+const ENV = { tools: TOOLS, models: MODELS };
+
+test('the agents folder is <project>/.lumispec/agents; no project, no folder', () => {
+  assert.equal(projectAgentsRoot('/x/proj'), '/x/proj/.lumispec/agents');
+  assert.equal(projectAgentsRoot(''), null);
+  assert.deepEqual(listAgents(ENV, null), []);
+  assert.equal(createAgent({ name: 'A', description: 'd', prompt: 'p' }, ENV, null).status, 409);
+});
+
+test('the current project follows config.sourceDir (what source_project switches)', () => {
+  const was = config.sourceDir;
+  const a = temp(), b = temp();
+  try {
+    config.sourceDir = a;
+    setupProjectAgents({ kinds: ['coder'], env: ENV });
+    assert.deepEqual(listAgents(ENV).map(x => x.id), ['coder']);
+    config.sourceDir = b;
+    assert.deepEqual(listAgents(ENV), [], 'another project: its own agents, none yet');
+  } finally { config.sourceDir = was; }
+});
+
+test('setup: a template brings the templates it names; nothing written twice; nothing committed', () => {
+  assert.deepEqual(builtinKindsWith(['lead']), ['coder', 'planner', 'tester', 'lead']);
+  assert.deepEqual(builtinKindsWith(['coder']), ['coder']);
+  const p = temp();
+  const out = setupProjectAgents({ kinds: ['lead'], env: ENV, project: p });
+  assert.deepEqual(out.written.map(w => w.kind), ['coder', 'planner', 'tester', 'lead']);
+  assert.deepEqual(out.added, ['coder', 'planner', 'tester']);
+  const lead = out.agents.find(a => a.id === 'lead');
+  assert.deepEqual(lead.team, ['coder']);
+  assert.equal(lead.before, 'planner');
+  assert.equal(lead.after, 'tester');
+  const again = setupProjectAgents({ kinds: ['lead', 'coder-solo'], env: ENV, project: p });
+  assert.deepEqual(again.written.map(w => w.kind), ['coder-solo']);
+  assert.deepEqual(again.skipped, ['coder', 'planner', 'tester', 'lead']);
+  assert.deepEqual(readdirSync(join(p, '.lumispec', 'agents')).sort(), ['coder-solo.md', 'coder.md', 'lead.md', 'planner.md', 'tester.md']);
+  assert.match(setupProjectAgents({ kinds: ['wizard'], env: ENV, project: p }).error, /No template called "wizard"/);
+  assert.match(setupProjectAgents({ kinds: [], env: ENV, project: p }).error, /at least one/);
+});
+
+test('setup with gitignore: one line added once, the rest of .gitignore kept', () => {
+  const p = temp();
+  writeFileSync(join(p, '.gitignore'), 'node_modules');
+  setupProjectAgents({ kinds: ['coder'], gitignore: true, env: ENV, project: p });
+  setupProjectAgents({ kinds: ['tester'], gitignore: true, env: ENV, project: p });
+  assert.equal(readFileSync(join(p, '.gitignore'), 'utf-8'), `node_modules\n${AGENTS_GITIGNORE_LINE}\n`);
+});
+
+test('status: the project, its folder, whether it is a git repo, the templates', () => {
+  const p = temp();
+  let st = projectAgentsStatus(ENV, p);
+  assert.equal(st.exists, false);
+  assert.equal(st.isRepo, false);
+  assert.equal(st.count, 0);
+  assert.equal(st.templates.find(t => t.kind === 'lead').name, 'Lead');
+  mkdirSync(join(p, '.git'));
+  setupProjectAgents({ kinds: ['coder'], env: ENV, project: p });
+  st = projectAgentsStatus(ENV, p);
+  assert.deepEqual([st.exists, st.isRepo, st.count], [true, true, 1]);
+  assert.equal(projectAgentsStatus(ENV, null).project, null);
+});
+
+test('REST: the designer lives in the app folder, project agents in the project; each is changed where it lives', async () => {
+  const p = temp(), appRoot = temp('pa-app-');
+  const app = express(); app.use(express.json());
+  app.use('/api/agents', createAgentRouter({ project: () => p, projectRoot: () => projectAgentsRoot(p), appRoot, tools: () => TOOLS, models: () => MODELS, refresh: async () => {} }));
+  const server = app.listen(0);
+  const url = `http://127.0.0.1:${server.address().port}/api/agents`;
+  const json = { 'Content-Type': 'application/json' };
+  try {
+    const list = await (await fetch(url)).json();
+    assert.deepEqual(list.map(a => a.app), ['designer'], 'a fresh project has no agents; the designer is the app\'s');
+    assert.ok(!existsSync(join(p, '.lumispec')), 'listing writes nothing into the project');
+    assert.deepEqual(readdirSync(appRoot), ['agent-designer.md']);
+    const made = await (await fetch(url, { method: 'POST', headers: json, body: JSON.stringify({ name: 'Writer', description: 'Writes.', prompt: 'Write.' }) })).json();
+    assert.ok(existsSync(join(p, '.lumispec', 'agents', `${made.id}.md`)), 'a new agent goes into the project');
+    const designer = list[0];
+    const patched = await (await fetch(`${url}/${designer.id}`, { method: 'PATCH', headers: json, body: JSON.stringify({ maxRounds: 9 }) })).json();
+    assert.equal(patched.maxRounds, 9);
+    assert.ok(readFileSync(join(appRoot, `${designer.id}.md`), 'utf-8').includes('maxRounds: 9'), 'changed in the app folder');
+    const st = await (await fetch(`${url}/project`)).json();
+    assert.deepEqual([st.project, st.count], [p, 1]);
+  } finally { server.close(); }
+});
+
+test('REST: no project open — the list has only the designer, creating or setting up says why', async () => {
+  const appRoot = temp('pa-app-');
+  const app = express(); app.use(express.json());
+  app.use('/api/agents', createAgentRouter({ project: () => '', projectRoot: () => null, appRoot, tools: () => TOOLS, models: () => MODELS, refresh: async () => {} }));
+  const server = app.listen(0);
+  const url = `http://127.0.0.1:${server.address().port}/api/agents`;
+  const json = { 'Content-Type': 'application/json' };
+  try {
+    assert.deepEqual((await (await fetch(url)).json()).map(a => a.app), ['designer']);
+    const c = await fetch(url, { method: 'POST', headers: json, body: JSON.stringify({ name: 'W', description: 'd', prompt: 'p' }) });
+    assert.equal(c.status, 409);
+    assert.match((await c.json()).error, /No project is open/);
+    assert.equal((await fetch(`${url}/setup`, { method: 'POST', headers: json, body: '{}' })).status, 409);
+  } finally { server.close(); }
+});
+
+test('the chat sees the current project\'s agents only — never the designer, never a template', () => {
+  const was = config.sourceDir;
+  const p = temp();
+  try {
+    config.sourceDir = p;
+    assert.match(pluginAgents.cardStatus().text, /^No agents yet/);
+    pluginAgents.promptTail({});
+    assert.ok(!existsSync(join(p, '.lumispec')), 'the chat\'s prompt writes nothing');
+    setupProjectAgents({ kinds: ['coder-solo', 'tester'], env: ENV, project: p });
+    assert.match(pluginAgents.cardStatus().text, /of 2 agents/, 'the project\'s two, no designer');
+  } finally { config.sourceDir = was; }
+});

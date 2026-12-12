@@ -4,7 +4,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from 'fs';
 import { tmpdir } from 'os';
-import { join } from 'path';
+import { dirname, join } from 'path';
 import express from 'express';
 import { ensureBuiltinAgents, changesFromBuiltin, createAgent, updateAgent, listAgents, unavailableReason, parseAgentFile, resetBuiltinAgent } from '../src/services/agents.js';
 import { BUILTINS, builtinChanges } from '../src/services/builtinAgents.js';
@@ -75,13 +75,19 @@ test('the defaults are the panel\'s section form (Role / How to work / What to r
   assert.match(BUILTINS.lead.defaults.prompt, /its work is already in the project/);
 });
 
-test('REST: listing writes them, they carry builtinChanges, options carry the defaults, DELETE resets', async () => {
+test('REST: listing writes nothing; setup writes the templates, they carry builtinChanges, options carry the defaults, DELETE resets', async () => {
   const root = temp();
   const app = express(); app.use(express.json());
-  app.use('/api/agents', createAgentRouter({ root, tools: () => TOOLS, models: () => ENV.models, refresh: async () => {} }));
+  app.use('/api/agents', createAgentRouter({ root, project: () => dirname(dirname(root)), tools: () => TOOLS, models: () => ENV.models, refresh: async () => {} }));
   const server = app.listen(0);
   const url = `http://127.0.0.1:${server.address().port}/api/agents`;
   try {
+    assert.deepEqual((await (await fetch(url)).json()).filter(a => a.builtin), [], 'templates are never written by a listing');
+    const status = await (await fetch(`${url}/project`)).json();
+    assert.equal(status.count, 0);
+    assert.deepEqual(status.templates.map(t => t.kind), ['coder', 'planner', 'tester', 'coder-solo', 'lead']);
+    const setup = await fetch(`${url}/setup`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) });
+    assert.equal(setup.status, 201);
     const list = await (await fetch(url)).json();
     assert.deepEqual(list.filter(a => a.builtin).map(a => [a.id, a.builtinChanges]).sort(), [['coder', []], ['coder-solo', []], ['lead', []], ['planner', []], ['tester', []]]);
     const opts = await (await fetch(`${url}/options`)).json();

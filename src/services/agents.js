@@ -44,13 +44,26 @@ import { resolve, dirname, join, isAbsolute } from 'path';
 import { homedir } from 'os';
 import { fileURLToPath } from 'url';
 import { parseFrontmatter } from './frontmatter.js';
+import config from '../config.js';
 import { AGENT_DEFAULTS, MAX_AGENT_ROUNDS, MIN_RESULT_CHARS, MAX_RESULT_CHARS, AGENT_TOOL, MAX_TEAM } from './agentLoop.js';
 import { clientFor, backendOptions } from './models/index.js';
 import { registeredProviders } from '../workspaces/index.js';
 import { BUILTINS, BUILTIN_ORDER, BUILTIN_PREVIOUS, LINK_FIELDS, builtinChanges, builtinLinks } from './builtinAgents.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-export const AGENTS_ROOT = resolve(__dirname, '../../data/agents');
+// Where agents live (2026-12-12, dev4): each project has its own, in <project>/.lumispec/agents/,
+// committed with it — the chat, the Agents panel and the ## Agents block read the current project's
+// (config.sourceDir, which source_project switches). The app's own agents (the Agent designer) are
+// app-wide in data/agents/ and never the chat's. Built-in agents are templates a project is set up from.
+export const APP_AGENTS_ROOT = resolve(__dirname, '../../data/agents');
+export const AGENTS_ROOT = APP_AGENTS_ROOT;   // the earlier name
+export const PROJECT_AGENTS_DIR = join('.lumispec', 'agents');
+/** The agents folder of project `dir` (default: the current project), or null with no project. */
+export function projectAgentsRoot(dir = config.sourceDir) {
+  const d = String(dir ?? '').trim();
+  return d ? join(resolve(expandHome(d)), PROJECT_AGENTS_DIR) : null;
+}
+const NO_PROJECT = { error: 'No project is open: agents live in a project\'s .lumispec/agents folder. Set SOURCE_DIR, or switch to a project first.', status: 409 };
 
 export const MAIN_MODEL = 'main';
 export const MAX_NAME_CHARS = 40;
@@ -60,7 +73,7 @@ export const MAX_PROMPT_CHARS = 20000;
 export const MAX_TOOLS = 30;
 const NAME_RE = /^[\p{L}\p{N}][\p{L}\p{N} _.-]*$/u;
 const ID_RE = /^[a-z0-9][a-z0-9-]{0,59}$/;
-export const RESERVED_IDS = new Set(['options', 'events', 'runs', 'draft']);
+export const RESERVED_IDS = new Set(['options', 'events', 'runs', 'draft', 'project', 'setup', 'preview']);
 
 /**
  * App agents: agents the app's own features run, never offered to the chat. Each kind is defined
@@ -555,7 +568,7 @@ export function checkLookalikes(agents) {
  * it cannot tell apart until the copy has a line of its own. Never a built-in or app agent: the
  * copy is the user's own. → createAgent()'s answer, or { error, status }.
  */
-export function duplicateAgent(id, env = {}, root = AGENTS_ROOT, now = new Date()) {
+export function duplicateAgent(id, env = {}, root = projectAgentsRoot(), now = new Date()) {
   const all = listAgents(env, root);
   const src = all.find(a => a.id === id);
   if (!src) return { error: `No agent "${id}".`, status: 404 };
@@ -579,8 +592,9 @@ function writeAtomic(path, text) {
 }
 
 /** Every agent file, parsed and checked against `env`: [{ id, …fields, errors, warnings }]. */
-export function listAgents(env = {}, root = AGENTS_ROOT) {
+export function listAgents(env = {}, root = projectAgentsRoot()) {
   let files = [];
+  if (!root) return [];
   try { files = readdirSync(root).filter(f => f.endsWith('.md') && isAgentId(f.slice(0, -3))); } catch { return []; }
   const raws = files.sort().map(f => {
     const id = f.slice(0, -3);
@@ -594,20 +608,21 @@ export function listAgents(env = {}, root = AGENTS_ROOT) {
   }));
 }
 
-export function getAgent(id, env = {}, root = AGENTS_ROOT) {
+export function getAgent(id, env = {}, root = projectAgentsRoot()) {
   if (!isAgentId(id)) return null;
   return listAgents(env, root).find(a => a.id === id) || null;
 }
 
 /** Find an agent by id or by name (case-insensitive) — what the chat's `agent { name }` passes. */
-export function findAgent(nameOrId, env = {}, root = AGENTS_ROOT) {
+export function findAgent(nameOrId, env = {}, root = projectAgentsRoot()) {
   const key = oneLine(nameOrId).toLowerCase();
   if (!key) return null;
   return listAgents(env, root).find(a => a.id === key || a.name.toLowerCase() === key) || null;
 }
 
 /** → { agent, warnings } or { errors, status } (400 invalid). Missing fields take the form defaults. */
-export function createAgent(input, env = {}, root = AGENTS_ROOT, now = new Date()) {
+export function createAgent(input, env = {}, root = projectAgentsRoot(), now = new Date()) {
+  if (!root) return NO_PROJECT;
   const existing = listAgents(env, root);
   const { app: _app, builtin: _builtin, ...fields } = input || {};   // app and built-in agents come only from ensure…()
   const v = validateAgent({ ...NEW_AGENT_DEFAULTS, ...fields }, { ...env, others: existing });
@@ -625,7 +640,7 @@ export function createAgent(input, env = {}, root = AGENTS_ROOT, now = new Date(
 }
 
 /** Change some fields. → { agent, warnings } | { errors, status } (400) | { error, status: 404 }. */
-export function updateAgent(id, changes, env = {}, root = AGENTS_ROOT, now = new Date()) {
+export function updateAgent(id, changes, env = {}, root = projectAgentsRoot(), now = new Date()) {
   const all = listAgents(env, root);
   const current = all.find(a => a.id === id);
   if (!current) return { error: `No agent "${id}".`, status: 404 };
@@ -640,7 +655,8 @@ export function updateAgent(id, changes, env = {}, root = AGENTS_ROOT, now = new
   return { agent: { id, ...stored, errors: [], warnings: v.warnings }, warnings: v.warnings };
 }
 
-export function deleteAgent(id, root = AGENTS_ROOT) {
+export function deleteAgent(id, root = projectAgentsRoot()) {
+  if (!root) return NO_PROJECT;
   if (!isAgentId(id) || !existsSync(fileOf(root, id))) return { error: `No agent "${id}".`, status: 404 };
   rmSync(fileOf(root, id));
   return { deleted: id };
@@ -651,7 +667,7 @@ export function deleteAgent(id, root = AGENTS_ROOT) {
  * the user — "recreated"). Its id is the kind's, with a suffix if a user agent holds it; a name
  * taken by another agent gets " 2", " 3"… → the agent as listAgents() gives it.
  */
-export function ensureAppAgent(kind, defaults, env = {}, root = AGENTS_ROOT, now = new Date()) {
+export function ensureAppAgent(kind, defaults, env = {}, root = APP_AGENTS_ROOT, now = new Date()) {
   const spec = APP_AGENT_KINDS[kind];
   if (!spec) throw new Error(`Unknown app agent kind "${kind}".`);
   const all = listAgents(env, root);
@@ -675,25 +691,92 @@ export function ensureAppAgent(kind, defaults, env = {}, root = AGENTS_ROOT, now
  * agent of that kind exists — first use, or after "Reset to default". Lead's team names Coder by
  * the id it has. A name already taken by another agent gets a number ("Coder 2"). → the list.
  */
-export function ensureBuiltinAgents(env = {}, root = AGENTS_ROOT, now = new Date()) {
+export function ensureBuiltinAgents(env = {}, root = projectAgentsRoot(), now = new Date()) {
+  if (!root) return [];
   for (const kind of BUILTIN_ORDER) {
-    const all = listAgents(env, root);
-    const have = all.find(a => a.builtin === kind);
+    const have = listAgents(env, root).find(a => a.builtin === kind);
     if (have) { upgradeBuiltin(have, kind, env, root, now); continue; }
-    const spec = BUILTINS[kind];
-    const links = builtinLinks(kind, all);   // the fellow built-ins it names, by their ids here
-    const taken = new Set(all.map(a => a.name.toLowerCase()));
-    let name = spec.defaults.name, n = 2;
-    while (taken.has(name.toLowerCase())) name = `${spec.defaults.name} ${n++}`;
-    const v = validateAgent({ ...NEW_AGENT_DEFAULTS, ...spec.defaults, ...links, name, builtin: kind }, { ...env, others: all });
-    if (v.errors.length) throw new Error(`The built-in ${kind} agent is invalid: ${v.errors.map(e => e.message).join(' ')}`);
-    mkdirSync(root, { recursive: true });
-    let id = spec.id; n = 2;
-    while (existsSync(fileOf(root, id))) id = `${spec.id}-${n++}`;
-    const ts = now.toISOString();
-    writeAtomic(fileOf(root, id), renderAgentFile({ ...v.agent, created: ts, updated: ts }));
+    writeBuiltin(kind, env, root, now);
   }
   return listAgents(env, root);
+}
+
+/** Write built-in `kind` from its template into `root`; its links name the fellow built-ins already there. → its id. */
+function writeBuiltin(kind, env, root, now) {
+  const all = listAgents(env, root);
+  const spec = BUILTINS[kind];
+  const links = builtinLinks(kind, all);   // the fellow built-ins it names, by their ids here
+  const taken = new Set(all.map(a => a.name.toLowerCase()));
+  let name = spec.defaults.name, n = 2;
+  while (taken.has(name.toLowerCase())) name = `${spec.defaults.name} ${n++}`;
+  const v = validateAgent({ ...NEW_AGENT_DEFAULTS, ...spec.defaults, ...links, name, builtin: kind }, { ...env, others: all });
+  if (v.errors.length) throw new Error(`The built-in ${kind} agent is invalid: ${v.errors.map(e => e.message).join(' ')}`);
+  mkdirSync(root, { recursive: true });
+  let id = spec.id; n = 2;
+  while (existsSync(fileOf(root, id))) id = `${spec.id}-${n++}`;
+  const ts = now.toISOString();
+  writeAtomic(fileOf(root, id), renderAgentFile({ ...v.agent, created: ts, updated: ts }));
+  return id;
+}
+
+/** `kinds` plus every built-in they name (Lead → Coder, Planner, Tester), in BUILTIN_ORDER. Pure. */
+export function builtinKindsWith(kinds = []) {
+  const want = new Set(kinds.filter(k => BUILTINS[k]));
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const k of [...want]) {
+      const l = BUILTINS[k].links || {};
+      for (const dep of [...(l.team || []), l.before, l.after].filter(Boolean)) if (!want.has(dep)) { want.add(dep); grew = true; }
+    }
+  }
+  return BUILTIN_ORDER.filter(k => want.has(k));
+}
+
+/** The line .gitignore gets when the user keeps a project's agents out of git. */
+export const AGENTS_GITIGNORE_LINE = '.lumispec/agents/';
+
+/**
+ * "Set up agents for this project": the chosen templates (and the built-ins they name) written into
+ * <project>/.lumispec/agents — never over an agent of that kind already there. Nothing is committed.
+ * `gitignore` adds AGENTS_GITIGNORE_LINE to the project's .gitignore.
+ * → { root, written: [{ kind, id, name }], skipped: [kind], added: [kind], gitignored, agents } | { error, status }
+ */
+export function setupProjectAgents({ kinds = BUILTIN_ORDER, gitignore = false, env = {}, project = config.sourceDir, root = projectAgentsRoot(project), now = new Date() } = {}) {
+  if (!root) return NO_PROJECT;
+  const unknown = (kinds || []).filter(k => !BUILTINS[k]);
+  if (unknown.length) return { error: `No template called ${unknown.map(k => `"${k}"`).join(', ')}. Templates: ${BUILTIN_ORDER.join(', ')}.`, status: 400 };
+  const want = builtinKindsWith(kinds || []);
+  if (!want.length) return { error: 'Choose at least one template.', status: 400 };
+  const written = [], skipped = [];
+  for (const kind of want) {
+    if (listAgents(env, root).some(a => a.builtin === kind)) { skipped.push(kind); continue; }
+    const id = writeBuiltin(kind, env, root, now);
+    written.push({ kind, id, name: listAgents(env, root).find(a => a.id === id)?.name });
+  }
+  let gitignored = false;
+  if (gitignore && project) {
+    const file = join(resolve(expandHome(project)), '.gitignore');
+    const text = existsSync(file) ? readFileSync(file, 'utf-8') : '';
+    if (!text.split('\n').some(l => l.trim().replace(/^\//, '') === AGENTS_GITIGNORE_LINE)) {
+      writeFileSync(file, `${text}${text && !text.endsWith('\n') ? '\n' : ''}${AGENTS_GITIGNORE_LINE}\n`, 'utf-8');
+    }
+    gitignored = true;
+  }
+  return { root, written, skipped, added: want.filter(k => !kinds.includes(k)), gitignored, agents: listAgents(env, root) };
+}
+
+/** What the Agents panel shows about the current project. → { project, folder, exists, count, isRepo, templates } */
+export function projectAgentsStatus(env = {}, project = config.sourceDir, root = projectAgentsRoot(project)) {
+  if (!root || !project) return { project: null, folder: null, exists: false, count: 0, isRepo: false, templates: [] };
+  const dir = resolve(expandHome(project));
+  return {
+    project: dir,
+    folder: root,
+    exists: isDir(root),
+    count: listAgents(env, root).filter(a => !a.app).length,
+    isRepo: existsSync(join(dir, '.git')),
+    templates: BUILTIN_ORDER.map(kind => ({ kind, name: BUILTINS[kind].defaults.name, description: BUILTINS[kind].defaults.description, hint: BUILTINS[kind].hint || '', links: BUILTINS[kind].links || {} })),
+  };
 }
 
 /**
@@ -728,7 +811,7 @@ export function changesFromBuiltin(agent, all = []) {
  * Before and After back to the fellow built-ins), the user's own settings kept — project folder, test command, On. The default
  * name only when no other agent has taken it. The file stays where it is. → updateAgent()'s answer.
  */
-export function resetBuiltinAgent(id, env = {}, root = AGENTS_ROOT, now = new Date()) {
+export function resetBuiltinAgent(id, env = {}, root = projectAgentsRoot(), now = new Date()) {
   const all = listAgents(env, root);
   const current = all.find(a => a.id === id);
   const spec = BUILTINS[current?.builtin];
