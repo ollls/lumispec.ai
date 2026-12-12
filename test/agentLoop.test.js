@@ -146,6 +146,38 @@ test('a call written twice in one answer, or past the parallel cap, is no repeat
   assert.equal(r.toolUses.length, 6);
 });
 
+test('a file read again after the agent changed it is no repeat; unchanged rereads still are (mdcheck run 22)', async () => {
+  // reads: rd { path }; writes: wr { path } — as source_read / source_edit declare them.
+  const filesOf = (name, args) => ({ reads: name === 'rd' ? args.path.replace(/^\.\//, '') : null, writes: name === 'wr' ? args.path : null });
+  const read = call('rd', { path: 'src/help.js' });
+  const edit = (n) => call('wr', { path: 'src/help.js', n });
+  const exec = async (name, args) => (name === 'wr' && args.n === 'bad' ? '{"error":"no match"}' : '{"ok":true}');
+  // read, edit, read, edit, read, edit, read: four reads of one path, each after a change → never cut off
+  let model = fakeClient([read, edit(1), read, edit(2), read, edit(3), read, 'Done.']);
+  let r = await runAgent({ name: 'a', tools: ['rd', 'wr'] }, 'go', { model, ...base, filesOf, execute: exec });
+  assert.equal(r.ended, 'answer');
+  assert.equal(r.toolUses.filter(u => u.name === 'rd').length, 4);
+  // a failed edit changed nothing: the reads around it still count
+  model = fakeClient([read, edit('bad'), read, edit('bad'), read, read, 'Stopped.']);
+  r = await runAgent({ name: 'a', tools: ['rd', 'wr'] }, 'go', { model, ...base, filesOf, execute: exec });
+  assert.equal(r.ended, 'repeat-limit');
+  // an edit of another file resets nothing
+  model = fakeClient([read, call('wr', { path: 'README.md' }), read, read, read, 'Stopped.']);
+  r = await runAgent({ name: 'a', tools: ['rd', 'wr'] }, 'go', { model, ...base, filesOf, execute: exec });
+  assert.equal(r.ended, 'repeat-limit');
+});
+
+test('filesOfCall: source tools declare what they read and write, paths normalized', async () => {
+  const { filesOfCall, loadPlugins } = await import('../src/tools/index.js');
+  await loadPlugins();
+  if (filesOfCall('source_edit', { path: 'x' }).writes !== 'x') return;   // source plugin not loaded here (no SOURCE_DIR)
+  assert.deepEqual(filesOfCall('source_read', { action: 'read', path: './src/a.js' }), { reads: 'src/a.js', writes: null });
+  assert.deepEqual(filesOfCall('source_read', { action: 'tree', path: 'src' }), { reads: null, writes: null });
+  assert.deepEqual(filesOfCall('source_edit', { path: 'src/a.js' }), { reads: null, writes: 'src/a.js' });
+  assert.deepEqual(filesOfCall('source_write', { path: 'src//b.js' }), { reads: null, writes: 'src/b.js' });
+  assert.deepEqual(filesOfCall('nope', { path: 'x' }), { reads: null, writes: null });
+});
+
 test('unreadable calls get repair messages, then the agent must answer', async () => {
   const bad = '<tool_call>{not json</tool_call>';
   const model = fakeClient([bad, bad, bad, bad, 'Could not search.']);

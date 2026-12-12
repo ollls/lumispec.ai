@@ -30,7 +30,7 @@ import { stagesSection, stopModeSection } from './agentStages.js';
 import { clientFor } from './models/index.js';
 import {
   describeTools, executeTool, getDatetimeStamp, parseToolCalls, detectArgFixes,
-  capToolCalls, droppedCallsNote,
+  capToolCalls, droppedCallsNote, filesOfCall,
 } from '../tools/index.js';
 import {
   toolProtocolSection, agentToolProtocolSection, toolRulesReminder, toolFinalReminder, toolReminder, repairMessage,
@@ -251,7 +251,7 @@ export async function runAgent(agentDef, task, opts = {}) {
   const agent = normalizeAgent(agentDef);
   const {
     context = {}, signal, onEvent = () => {}, slotId = null, execute = executeTool, emptyAnswerOk = false,
-    now = () => new Date(), log = logRouteDecision, describe = describeTools,
+    now = () => new Date(), log = logRouteDecision, describe = describeTools, filesOf = filesOfCall,
   } = opts;
   const model = opts.model || clientFor(agent.target);
   const emit = (e) => { try { onEvent(e); } catch {} };
@@ -293,6 +293,7 @@ export async function runAgent(agentDef, task, opts = {}) {
 
   const toolUses = [];
   const sigCounts = {};
+  const readPath = {};   // call signature → the file it reads (filesOf), for resetting after a write
   const limit = model.contextLimit({ slotId });
   let promptTokens = 0;
   let lastUsage = null;
@@ -354,6 +355,19 @@ export async function runAgent(agentDef, task, opts = {}) {
     state: { toolUseCount: toolUses.length, round, maxRounds: agent.maxRounds },
   });
 
+  // A file the agent changed is new content: reads of it start counting again. Only a write that
+  // succeeded counts; a change made by other means (a shell command, git) is not seen, so its reads
+  // count as before. 2026-12-12 (mdcheck run 22): a docs Coder read src/help.js after each of its
+  // edits, the third read hit the repeat limit, and its uncommitted work was dropped.
+  function forgetReadsOfWrittenFiles(calls, uses) {
+    calls.forEach((tc, i) => {
+      const w = filesOf(tc.name, tc.arguments).writes;
+      if (!w) return;
+      try { const r = JSON.parse(uses[i]?.result); if (r?.error || r?.denied) return; } catch {}
+      for (const [s, path] of Object.entries(readPath)) if (path === w) delete sigCounts[s];
+    });
+  }
+
   async function runCalls(calls) {
     const results = await Promise.all(calls.map(async (tc) => {
       const call = toolUses.length + calls.indexOf(tc);
@@ -401,7 +415,12 @@ export async function runAgent(agentDef, task, opts = {}) {
           // answer; all ten counted, its one later read of src/cli.js made four and the tool was
           // switched off in round 1 with nothing written.
           const { kept, dropped } = capToolCalls(calls, MAX_PARALLEL_TOOLS);
-          for (const tc of kept) { const s = sigOf(tc); sigCounts[s] = (sigCounts[s] || 0) + 1; }
+          for (const tc of kept) {
+            const s = sigOf(tc);
+            sigCounts[s] = (sigCounts[s] || 0) + 1;
+            const r = filesOf(tc.name, tc.arguments).reads;
+            if (r) readPath[s] = r;
+          }
           const over = kept.filter(tc => sigCounts[sigOf(tc)] > MAX_SAME_TOOL_REPEATS);
           if (over.length) {
             route(round, result, 'force', 'repeat-limit', fixes, calls);
@@ -417,6 +436,7 @@ export async function runAgent(agentDef, task, opts = {}) {
           route(round, result, 'tools', null, fixes, calls);
           repairRounds = 0;
           const parts = await runCalls(kept);
+          forgetReadsOfWrittenFiles(kept, toolUses.slice(-kept.length));
           messages.push({ role: 'assistant', content: result.content });
           const left = agent.maxRounds - round - 1;
           messages.push({ role: 'user', content: parts.join('\n\n') + droppedCallsNote(dropped, MAX_PARALLEL_TOOLS) + `\n\nRounds left: ${left}. ${toolReminder(fmt)}` });

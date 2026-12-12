@@ -1029,6 +1029,19 @@ const toolLine = (name, t) => `- ${name}: ${t.description.replace(/\n(?=.)/g, '\
  * chat prompt's format. → { lines, missing }: `missing` = names not registered or switched off now
  * (their plugin is off), which the agent cannot use this run.
  */
+/**
+ * The file a tool call reads or writes, from the tool's own declaration (`reads` / `writes`: args →
+ * path or null), normalized ("./src/a.js" → "src/a.js"). → { reads, writes } (null when none). The
+ * agent loop uses it to tell a loop from a reread: a file read again after the agent changed it is
+ * new content, not a repeat (mdcheck run 22). No file is inspected — the loop knows which calls it ran.
+ */
+export function filesOfCall(name, args = {}) {
+  const def = tools[name];
+  const norm = (p) => (typeof p === 'string' && p.trim() ? p.trim().replace(/\\/g, '/').replace(/^(\.\/)+/, '').replace(/\/{2,}/g, '/') : null);
+  const one = (fn) => { try { return typeof fn === 'function' ? norm(fn(args || {})) : null; } catch { return null; } };
+  return { reads: one(def?.reads), writes: one(def?.writes) };
+}
+
 export function describeTools(names = []) {
   const lines = [], missing = [], defs = [];
   for (const name of names) {

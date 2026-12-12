@@ -329,6 +329,7 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         + '- "tree": list source files (excludes node_modules/.git/data/logs). Optional "path" lists one subdirectory. A tree over 300 files comes back summarized: top-level layout with counts plus the first 300 paths — then narrow with "path" or use grep\n'
         + '- "read": read a file. Requires "path" (relative to project root, e.g. "src/server.js"). One call returns up to 15,000 chars of whole lines; a longer file comes back with "fromLine", "toLine" and a note naming the "offset" for the next part. Optional "offset" (line to start at, 1 = first) and "limit" (number of lines)\n'
         + '- "grep": search source code. Requires "pattern" (extended regex). Optional "path" searches only that file or directory. Optional "glob" to filter files: no "/" matches file names (e.g. "*.js"), with "/" matches the path from project root (e.g. "src/tools/*.js", "**/plugin-etrade.js"). node_modules/.git/data/logs are always excluded',
+      reads: (args) => (args.action === 'read' || args.action === 'grep' ? args.path : null),   // agentLoop: a reread after a change is not a repeat
       parameters: {
         action: 'string (tree, read, grep)',
         path: 'string (optional: file path for read; subdirectory for tree; file or directory to search for grep)',
@@ -546,6 +547,7 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         + '- "path": relative file path (e.g. "src/services/newFile.js")\n'
         + '- "content": the full file content to write\n\n'
         + 'Creates parent directories automatically. Shows a diff preview to the user. Requires user approval unless autorun is enabled.',
+      writes: (args) => args.path,
       parameters: {
         path: 'string (relative file path)',
         content: 'string (file content)',
@@ -602,6 +604,7 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         + '- old_string must be unique in the file. If multiple matches found, the tool returns all match locations — retry with more surrounding context.\n'
         + '- Copy old_string exactly from source_read output, including indentation.\n'
         + '- A color-coded diff is always shown to the user. Requires approval unless autorun is enabled.',
+      writes: (args) => args.path,
       parameters: {
         path: 'string (relative file path)',
         old_string: 'string (exact text to find, or empty to create new file)',
@@ -739,6 +742,7 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         + 'Parameters:\n'
         + '- "path": relative file path to delete (e.g. "src/services/old.js")\n\n'
         + 'Requires user approval unless autorun is enabled.',
+      writes: (args) => args.path,
       parameters: {
         path: 'string (relative file path)',
       },
