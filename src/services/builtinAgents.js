@@ -1,22 +1,25 @@
 /**
- * Built-in agents: the app's reference Lead and Coder. Ordinary agents — offered to the chat,
+ * Built-in agents: the app's reference Planner, Tester, Coder, Coder Solo and Lead. Ordinary agents —
  * editable, runnable — that are always in the registry: written from these defaults when none of
  * their kind exists, and written again on "Reset to default" (DELETE). The file carries
  * `builtin: <kind>`; the panel lists them under "Built-in agents" and says which fields differ from
  * the default, which it can show (GET /api/agents/options → builtins).
  *
- * Together they are the shape the Agents machinery is built for: Lead (a coordinator) hands parts
- * to copies of Coder, each run of Coder gets a workspace of its own (`workspace: auto`) whose work
- * the machine brings into the project when it ends, and Lead tests. Coder has no project folder: it works where it
- * is sent — Lead's folder, or the chat's. Pure data.
+ * Together they are the shape the Agents machinery is built for (AGENTS.MD, "Presets shipped"):
+ * Lead (offered to the chat) has Planner before it and Tester after it, and hands parts to copies of
+ * Coder (other agents only), each run in a workspace whose work the machine brings into the project;
+ * Coder Solo takes a one-part job straight from the chat, with Tester after it. A spec's `links`
+ * name fellow built-ins by kind (team, before, after); they are stored as those agents' ids
+ * (builtinLinks()). Pure data.
  */
 
-export const BUILTIN_ORDER = ['coder', 'lead'];   // Coder first: Lead's team names it
+// Linked ones first: Lead's team, Before and After, and Coder Solo's After, name their ids.
+export const BUILTIN_ORDER = ['coder', 'planner', 'tester', 'coder-solo', 'lead'];
 
 export const BUILTINS = Object.freeze({
   coder: Object.freeze({
     id: 'coder',
-    hint: 'Each run gets a workspace of its own made from the folder it is sent to, so several copies can work at once; its work is brought into that folder when it finishes. It has no project folder of its own: it works where Lead (or the chat) sends it.',
+    hint: 'Builds one briefed part for Lead (or another coordinator); the chat is not offered it — Coder Solo is the one for a job straight from the chat. Each run gets a workspace of its own made from the folder it is sent to, so several copies can work at once; its work is brought into that folder when it finishes. It has no project folder of its own.',
     defaults: Object.freeze({
       name: 'Coder',
       description: 'Writes and changes code in a project: builds one well-specified piece with its tests, runs them and commits.',
@@ -29,7 +32,7 @@ export const BUILTINS = Object.freeze({
       tellLimits: true,
       think: false,
       enabled: true,
-      offeredTo: 'chat',
+      offeredTo: 'team',
       workspace: 'auto',
       prompt: `## Role
 A careful developer who changes code in its own folder and leaves it tested and committed.
@@ -49,14 +52,118 @@ A careful developer who changes code in its own folder and leaves it tested and 
 - Anything left open.`,
     }),
   }),
+  planner: Object.freeze({
+    id: 'planner',
+    hint: 'Runs before Lead: turns the request into numbered requirements that Lead builds from and Tester checks against. Reads the project, changes nothing. Not offered to the chat. With Unattended off it may stop the call to ask you first.',
+    defaults: Object.freeze({
+      name: 'Planner',
+      description: 'Turns a request into a spec: numbered, testable requirements with acceptance criteria, what was assumed, and open questions — what, never how. Reads the project, changes nothing.',
+      useWhen: 'a request must be turned into requirements before anyone builds it',
+      notFor: 'writing or changing code; checking finished work',
+      model: 'main',
+      tools: ['source_read'],
+      maxRounds: 8,
+      resultChars: 6000,
+      tellLimits: true,
+      think: false,
+      enabled: true,
+      offeredTo: 'team',
+      workspace: 'off',
+      prompt: `## Role
+A careful analyst who turns a request into a spec others can build from and test against.
+
+## How to work
+- Read what the request is about in the project (source_read): the README, the files it names, the interfaces it touches. Change nothing.
+- Write what must be true when the work is done, never how to build it: no code, no file layout unless the request fixes one.
+- Number each requirement (R1, R2, …) and make it testable: inputs, outputs, error cases, messages and exit codes where they matter.
+- Keep the request's own words for anything it states exactly: names, options, formats.
+- Where the request is silent, choose the most likely reading and say so under "Assumed".
+
+## What to return
+- The requirements, numbered, each with its acceptance criteria.
+- Assumed: what you decided where the request was silent.
+- Open questions: what only the person asking can decide, if anything.`,
+    }),
+  }),
+  tester: Object.freeze({
+    id: 'tester',
+    hint: 'Runs after Lead and Coder Solo: checks the finished change against the task alone, from outside, and leaves its acceptance tests in the project — failing ones too, as a record of what is still wrong. Not offered to the chat.',
+    defaults: Object.freeze({
+      name: 'Tester',
+      description: 'Checks a finished change against the task alone: writes acceptance tests from the requirements without reading the new code, tries the program from outside, commits its tests and reports per requirement.',
+      useWhen: 'a finished change must be checked against what was asked',
+      notFor: 'writing or fixing the code under test',
+      model: 'main',
+      tools: ['source_read', 'source_write', 'source_edit', 'source_run', 'source_git', 'source_test'],
+      maxRounds: 30,
+      resultChars: 6000,
+      tellLimits: true,
+      think: false,
+      enabled: true,
+      offeredTo: 'team',
+      workspace: 'auto',
+      prompt: `## Role
+An independent tester. You check that a change does what was asked — from the task alone, not from the code that was written for it.
+
+## How to work
+- Your folder holds the project with the change already in it. Learn only the interface a user sees: the README, the program's --help (run it), the package file, and one existing test file for the conventions. Do not read the source files of the change: you test what was asked, not what was built.
+- Write acceptance tests from the requirements in your task: at least one per requirement, plus edge cases and error paths (exit codes, messages, empty or odd input). Put them in a new test file — the one your task names, else test/acceptance-<feature>.test.js — with the project's own test runner, and drive the program from outside wherever a requirement is about behaviour.
+- Commit your test file as soon as it is written (source_git add, then commit), then run it with source_test. Commit again after any change to it, whether its tests pass or fail. Change no other file.
+- Try the program by hand with source_run on small samples you make in a temporary directory.
+- A failing test is a finding, not a mistake to hide: change an expectation only when you misread the requirement, and then say so.
+
+## What to return
+- Per requirement: how you tested it, pass or fail.
+- Each failure: what the requirement says and what the program does (the command, its output, its exit code).
+- Anything the requirements leave unclear or contradictory.
+- Your test file and its commit.`,
+    }),
+  }),
+  'coder-solo': Object.freeze({
+    id: 'coder-solo',
+    hint: 'The Coder for a job straight from the chat: the request is its task, Tester checks the result after it. Each run gets a workspace of its own made from the folder it is sent to; its work is brought into that folder when it finishes.',
+    links: Object.freeze({ after: 'tester' }),
+    defaults: Object.freeze({
+      name: 'Coder Solo',
+      description: 'Builds a one-part coding job straight from the request: the code and its tests, run and committed in the project.',
+      useWhen: 'the request is one piece of code — a file or module with its tests — described fully',
+      notFor: 'work in several parts (ask Lead); questions about code',
+      model: 'main',
+      tools: ['source_read', 'source_write', 'source_edit', 'source_run', 'source_git', 'source_test'],
+      maxRounds: 20,
+      resultChars: 6000,
+      tellLimits: true,
+      think: false,
+      enabled: true,
+      offeredTo: 'chat',
+      workspace: 'auto',
+      prompt: `## Role
+A careful developer who builds what the request asks, in its own folder, and leaves it tested and committed.
+
+## How to work
+- Your task is the request itself. Read the files it names and the ones you will change, and follow the project's existing style.
+- Change only what the request needs: the code and its tests.
+- Run the tests with source_test (or the command the task names, with source_run). Fix until they pass; if you cannot, stop and say why.
+- Commit as soon as your tests pass: source_git {"command": "add -A"}, then {"command": "commit -m '<what and why>'"}. Commit on the branch your folder is on; never create or switch branches.
+- Do not study git history (log, show, repeated status): one status before committing is enough.
+- If the request is unclear or contradicts the code, do what is clearly asked and report the question.
+
+## What to return
+- The files changed, one line each on what changed.
+- The test result line (tests / pass / fail).
+- The commit hash.
+- Anything left open.`,
+    }),
+  }),
   lead: Object.freeze({
     id: 'lead',
-    hint: 'Set its Project folder to the project you want built (blank = the app\'s own project folder). With the Workspaces plugin on, the copies of Coder it calls work side by side; with it off, one after the other.',
+    hint: 'Set its Project folder to the project you want built (blank = the app\'s own project folder). Planner turns the request into requirements before it, Tester checks the result after it. With the Workspaces plugin on, the copies of Coder it calls work side by side; with it off, one after the other.',
+    links: Object.freeze({ team: ['coder'], before: 'planner', after: 'tester' }),
     defaults: Object.freeze({
       name: 'Lead',
       description: 'Gets software built: splits a request into independent parts, has copies of Coder build them side by side, and runs the tests.',
       useWhen: 'a request needs several files or parts written and tested in a project',
-      notFor: 'a one-file change (ask Coder); questions about code',
+      notFor: 'a one-file change (ask Coder Solo); questions about code',
       model: 'main',
       tools: ['source_read', 'source_run', 'source_test'],
       maxRounds: 20,
@@ -71,15 +178,16 @@ A careful developer who changes code in its own folder and leaves it tested and 
 A tech lead who gets code built by a team and answers for the result.
 
 ## How to work
-- Read only what the briefs need (source_read): the files the request names and one test file for the conventions. Brief early — reading every file first leaves no rounds for the rest.
-- Split the request into parts that can be built independently: separate files, each with its own tests. Decide the shared names and data shapes yourself and write them into every brief, and name the files each part owns — a part must not create files another part owns.
+- Work from the requirements in your task. Read only what the briefs need (source_read): the files the requirements name and one test file for the conventions. Brief early — reading every file first leaves no rounds for the rest.
+- Split the work into parts that can be built independently: separate files, each with its own tests. Decide the shared names and data shapes yourself and write them into every brief, name the files each part owns — a part must not create files another part owns — and the requirements it covers.
 - Call Coder once per part, all in the SAME round: several agent calls in one answer run at the same time. A brief stands on its own: file paths, functions with inputs and outputs, edge cases, the test file, and "commit as soon as the tests pass".
 - When a Coder answers, its work is already in the project. A call that reports its changes conflict with the project: send that part again, briefed on the project as it now is.
 - When all parts are in, run source_test in the project. When a test fails, call Coder with the fix — the file, the failing test, what to change; the fix is in the project when it answers. Then run the tests again.
+- A Tester checks the finished feature from outside after you: do not try the program by hand beyond a quick look, but the project's own tests must pass before you answer.
 - source_run is for looking (git status, git log, ls, running the program); never edit files with it, and never spend a Coder call on running a command. Do not write code yourself.
 
 ## What to return
-- Per part: what it does, its files, its test result.
+- Per part: the requirements it covers, its files, its test result.
 - The final test result in the project.
 - Anything still open, and parts that could not be brought into the project.`,
     }),
@@ -87,15 +195,34 @@ A tech lead who gets code built by a team and answers for the result.
 });
 
 /** Fields a built-in agent's default sets — what "changed from the default" compares. Project, test command and On are the user's. */
-export const BUILTIN_FIELDS = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'offeredTo', 'workspace', 'team', 'prompt'];
+export const BUILTIN_FIELDS = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'offeredTo', 'workspace', 'team', 'before', 'after', 'beforeReplaces', 'afterReplaces', 'prompt'];
+
+/** Fields that name other built-in agents (by kind in `links`, stored as their actual ids). */
+export const LINK_FIELDS = ['team', 'before', 'after'];
+
+/**
+ * A built-in's links resolved to the ids its fellow built-ins have in this install ("Coder 2" when
+ * the user's own agent took "coder"): { team: [ids], before: id | '', after: id | '' }. A kind not
+ * installed resolves to nothing. Pure over the agent list.
+ */
+export function builtinLinks(kind, all = []) {
+  const links = BUILTINS[kind]?.links || {};
+  const idOf = (k) => all.find(a => a.builtin === k)?.id || '';
+  return {
+    team: (links.team || []).map(idOf).filter(Boolean),
+    before: links.before ? idOf(links.before) : '',
+    after: links.after ? idOf(links.after) : '',
+  };
+}
 
 const norm = (v) => (Array.isArray(v) ? [...v].map(String).sort().join(',') : String(v ?? '').replace(/\r\n/g, '\n').trim());
 
-/** The fields of a built-in agent that differ from its default (team compared by ids). Pure. */
-export function builtinChanges(agent, defaults, team = []) {
+/** The fields of a built-in agent that differ from its default (links compared by ids: builtinLinks()). Pure. */
+export function builtinChanges(agent, defaults, links = {}) {
   if (!defaults) return [];
-  const want = { ...defaults, team };
-  return BUILTIN_FIELDS.filter(f => f in want && norm(agent[f]) !== norm(want[f]));
+  const want = { beforeReplaces: false, afterReplaces: false, ...defaults, team: [], before: '', after: '', ...links };
+  const have = { beforeReplaces: false, afterReplaces: false, team: [], before: '', after: '', ...agent };   // a field not set is its empty value
+  return BUILTIN_FIELDS.filter(f => f in want && norm(have[f]) !== norm(want[f]));
 }
 
 // Shipped until 2026-12-10 (before the mdcheck round 2 run: Coder never committed within 14 rounds,
@@ -191,7 +318,25 @@ A tech lead who gets code built by a team and answers for the result.
 - The final test result in the project.
 - Anything still open, and conflicts you could not resolve.`;
 
+// Shipped until 2026-12-11 (step 6 of Before and After: Planner before Lead, Tester after it,
+// Coder for coordinators only, Coder Solo for the chat).
+const PREV4_LEAD_PROMPT = `## Role
+A tech lead who gets code built by a team and answers for the result.
+
+## How to work
+- Read only what the briefs need (source_read): the files the request names and one test file for the conventions. Brief early — reading every file first leaves no rounds for the rest.
+- Split the request into parts that can be built independently: separate files, each with its own tests. Decide the shared names and data shapes yourself and write them into every brief, and name the files each part owns — a part must not create files another part owns.
+- Call Coder once per part, all in the SAME round: several agent calls in one answer run at the same time. A brief stands on its own: file paths, functions with inputs and outputs, edge cases, the test file, and "commit as soon as the tests pass".
+- When a Coder answers, its work is already in the project. A call that reports its changes conflict with the project: send that part again, briefed on the project as it now is.
+- When all parts are in, run source_test in the project. When a test fails, call Coder with the fix — the file, the failing test, what to change; the fix is in the project when it answers. Then run the tests again.
+- source_run is for looking (git status, git log, ls, running the program); never edit files with it, and never spend a Coder call on running a command. Do not write code yourself.
+
+## What to return
+- Per part: what it does, its files, its test result.
+- The final test result in the project.
+- Anything still open, and parts that could not be brought into the project.`;
+
 export const BUILTIN_PREVIOUS = Object.freeze({
-  coder: [{ maxRounds: 14, prompt: PREV_CODER_PROMPT }, { prompt: PREV2_CODER_PROMPT }],
-  lead: [{ maxRounds: 12, tools: ['workspace', 'source_read', 'source_test'], prompt: PREV_LEAD_PROMPT }, { prompt: PREV2_LEAD_PROMPT, tools: ['workspace', 'source_read', 'source_run', 'source_test'] }, { prompt: PREV3_LEAD_PROMPT, description: 'Gets software built: splits a request into independent parts, has copies of Coder build them side by side, checks and integrates their work, and runs the tests.' }],
+  coder: [{ maxRounds: 14, prompt: PREV_CODER_PROMPT }, { prompt: PREV2_CODER_PROMPT }, { offeredTo: 'chat' }],
+  lead: [{ maxRounds: 12, tools: ['workspace', 'source_read', 'source_test'], prompt: PREV_LEAD_PROMPT }, { prompt: PREV2_LEAD_PROMPT, tools: ['workspace', 'source_read', 'source_run', 'source_test'] }, { prompt: PREV3_LEAD_PROMPT, description: 'Gets software built: splits a request into independent parts, has copies of Coder build them side by side, checks and integrates their work, and runs the tests.' }, { prompt: PREV4_LEAD_PROMPT, notFor: 'a one-file change (ask Coder); questions about code', before: '', after: '' }],
 });

@@ -105,7 +105,7 @@ export function createAgentRouter(opts = {}) {
       limits: LIMITS,
       workspaces: await workspaceOptions(),
       // The built-in agents' defaults: the reference the panel shows and compares with.
-      builtins: Object.fromEntries(Object.entries(BUILTINS).map(([kind, s]) => [kind, { hint: s.hint, defaults: s.defaults }])),
+      builtins: Object.fromEntries(Object.entries(BUILTINS).map(([kind, s]) => [kind, { hint: s.hint, defaults: s.defaults, links: s.links || {} }])),
     });
   });
 

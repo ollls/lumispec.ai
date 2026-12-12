@@ -1250,5 +1250,20 @@ area, decides the stop mode of a run (open point 2):
    defaults, Writer listed its assumptions, Checker ran (446 s, 381 of them Writer).
 6. Presets: Planner, Tester, Coder Solo; Coder and Lead updated with `BUILTIN_PREVIOUS` entries
    (Lead's prompt without workspace steps).
+   **Built 2026-12-11** (dev3): `BUILTIN_ORDER` coder → planner → tester → coder-solo → lead. A spec's
+   `links` name fellow built-ins by kind (Lead: team Coder, Before Planner, After Tester; Coder Solo:
+   After Tester), stored as their ids in this install (`builtinLinks()`; "Tester 2" when the user's
+   own agent holds the name) — used when writing, upgrading, comparing ("changed: …" now covers
+   Before, After and the Replace boxes) and resetting, and by the panel (`resolveBuiltinLinks()`,
+   options carry `links`); the hard-wired "Lead's team = Coder" is gone. Coder `offeredTo: team`
+   (previous `chat` in `BUILTIN_PREVIOUS`); Lead's Not for names Coder Solo, its prompt works from the
+   requirements and has the Tester line; previous Lead entry `{ prompt, notFor, before: '', after: '' }`
+   so an installed Lead gets Before / After. Tester from the trial (30 rounds, workspace auto, commit
+   the test file first), without workspace wording. On the user's install (same day, at their word:
+   "override or remove Tester which is present"): their own `tester.md` was backed up and removed
+   before the first listing, so the built-in Tester took the id `tester` their Lead and Lead Claude
+   teams name; their Lead moved to Before Planner / After Tester and the new description, keeping
+   its rounds, team (Coder, Tester — so Tester is also a member) and prompt (still the step-3 one,
+   with the retired workspace steps: Reset or edit).
 7. Live: the `--max-report` task on mdcheck with the local Lead (1 slot) — the JSON `omitted` bug
    must be reported by its Tester — then once on Claude. Docs: `docs/AGENTS.md`, CLAUDE.md.

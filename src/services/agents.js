@@ -47,7 +47,7 @@ import { parseFrontmatter } from './frontmatter.js';
 import { AGENT_DEFAULTS, MAX_AGENT_ROUNDS, MIN_RESULT_CHARS, MAX_RESULT_CHARS, AGENT_TOOL, MAX_TEAM } from './agentLoop.js';
 import { clientFor, backendOptions } from './models/index.js';
 import { registeredProviders } from '../workspaces/index.js';
-import { BUILTINS, BUILTIN_ORDER, BUILTIN_PREVIOUS, builtinChanges } from './builtinAgents.js';
+import { BUILTINS, BUILTIN_ORDER, BUILTIN_PREVIOUS, LINK_FIELDS, builtinChanges, builtinLinks } from './builtinAgents.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export const AGENTS_ROOT = resolve(__dirname, '../../data/agents');
@@ -677,11 +677,11 @@ export function ensureBuiltinAgents(env = {}, root = AGENTS_ROOT, now = new Date
     const have = all.find(a => a.builtin === kind);
     if (have) { upgradeBuiltin(have, kind, env, root, now); continue; }
     const spec = BUILTINS[kind];
-    const team = kind === 'lead' ? [all.find(a => a.builtin === 'coder')?.id].filter(Boolean) : [];
+    const links = builtinLinks(kind, all);   // the fellow built-ins it names, by their ids here
     const taken = new Set(all.map(a => a.name.toLowerCase()));
     let name = spec.defaults.name, n = 2;
     while (taken.has(name.toLowerCase())) name = `${spec.defaults.name} ${n++}`;
-    const v = validateAgent({ ...NEW_AGENT_DEFAULTS, ...spec.defaults, team, name, builtin: kind }, { ...env, others: all });
+    const v = validateAgent({ ...NEW_AGENT_DEFAULTS, ...spec.defaults, ...links, name, builtin: kind }, { ...env, others: all });
     if (v.errors.length) throw new Error(`The built-in ${kind} agent is invalid: ${v.errors.map(e => e.message).join(' ')}`);
     mkdirSync(root, { recursive: true });
     let id = spec.id; n = 2;
@@ -698,30 +698,30 @@ export function ensureBuiltinAgents(env = {}, root = AGENTS_ROOT, now = new Date
  * the user changed is left alone. → true when the file was rewritten.
  */
 function upgradeBuiltin(agent, kind, env, root, now) {
+  const links = builtinLinks(kind, listAgents(env, root));
   const same = (x, y) => (Array.isArray(y)
     ? Array.isArray(x) && liveTools([...x]).sort().join(',') === liveTools([...y]).sort().join(',')   // retired tools were dropped on read
     : String(x ?? '').replace(/\r\n/g, '\n').trim() === String(y ?? '').replace(/\r\n/g, '\n').trim());
   const changes = {};
   for (const old of BUILTIN_PREVIOUS[kind] || []) {
     for (const [field, value] of Object.entries(old)) {
-      if (!(field in changes) && same(agent[field], value)) changes[field] = BUILTINS[kind].defaults[field];
+      if (!(field in changes) && same(agent[field], value)) changes[field] = LINK_FIELDS.includes(field) ? links[field] : BUILTINS[kind].defaults[field];
     }
   }
   if (!Object.keys(changes).length) return false;
   return !!updateAgent(agent.id, changes, env, root, now).agent;
 }
 
-/** For a built-in agent: which fields differ from its default (Lead's team against Coder's id). */
+/** For a built-in agent: which fields differ from its default (team, Before, After against the fellow built-ins' ids). */
 export function changesFromBuiltin(agent, all = []) {
   const spec = BUILTINS[agent?.builtin];
   if (!spec) return [];
-  const team = agent.builtin === 'lead' ? [all.find(a => a.builtin === 'coder')?.id].filter(Boolean) : [];
-  return builtinChanges({ ...agent, name: agent.name }, spec.defaults, team).filter(f => !(f === 'name' && new RegExp(`^${spec.defaults.name}( \\d+)?$`).test(agent.name)));
+  return builtinChanges({ ...agent, name: agent.name }, spec.defaults, builtinLinks(agent.builtin, all)).filter(f => !(f === 'name' && new RegExp(`^${spec.defaults.name}( \\d+)?$`).test(agent.name)));
 }
 
 /**
- * "Reset to default" for a built-in agent: every shipped field back to its default (Lead's team
- * back to Coder), the user's own settings kept — project folder, test command, On. The default
+ * "Reset to default" for a built-in agent: every shipped field back to its default (its team,
+ * Before and After back to the fellow built-ins), the user's own settings kept — project folder, test command, On. The default
  * name only when no other agent has taken it. The file stays where it is. → updateAgent()'s answer.
  */
 export function resetBuiltinAgent(id, env = {}, root = AGENTS_ROOT, now = new Date()) {
@@ -729,8 +729,8 @@ export function resetBuiltinAgent(id, env = {}, root = AGENTS_ROOT, now = new Da
   const current = all.find(a => a.id === id);
   const spec = BUILTINS[current?.builtin];
   if (!spec) return { error: `"${id}" is not a built-in agent.`, status: 400 };
-  const team = current.builtin === 'lead' ? [all.find(a => a.builtin === 'coder')?.id].filter(Boolean) : [];
+  const links = builtinLinks(current.builtin, all);
   const nameFree = !all.some(a => a.id !== id && a.name.toLowerCase() === spec.defaults.name.toLowerCase());
   const { enabled: _on, ...shipped } = spec.defaults;
-  return updateAgent(id, { ...shipped, team, name: nameFree ? spec.defaults.name : current.name }, env, root, now);
+  return updateAgent(id, { beforeReplaces: false, afterReplaces: false, ...shipped, ...links, name: nameFree ? spec.defaults.name : current.name }, env, root, now);
 }

@@ -258,3 +258,17 @@ test('built-in agents: live list of changed shipped fields, one-field revert, th
   assert.deepEqual(plain(H.builtinFormChanges(H.revertBuiltinField({ ...shipped, team: [] }, 'team', d, ['coder']), d, ['coder'])), []);
   assert.match(H.toolsIcon(13), /^<svg [^>]*width="13"[\s\S]*Built-in agent/);
 });
+
+test('built-in links: kinds resolved to this install\'s ids; Before and After count as changes and revert', async () => {
+  const { BUILTINS } = await import('../src/services/builtinAgents.js');
+  const agents = [{ id: 'coder', builtin: 'coder' }, { id: 'planner', builtin: 'planner' }, { id: 'tester-2', builtin: 'tester' }, { id: 'tester', name: 'Tester' }];
+  const links = plain(H.resolveBuiltinLinks(BUILTINS.lead.links, agents));
+  assert.deepEqual(links, { team: ['coder'], before: 'planner', after: 'tester-2' }, 'the user\'s own "tester" is not the built-in');
+  const d = BUILTINS.lead.defaults;
+  const shipped = H.formFromAgent({ ...d, ...links });
+  assert.deepEqual(plain(H.builtinFormChanges(shipped, d, links)), []);
+  const noAfter = { ...shipped, after: '' };
+  assert.deepEqual(plain(H.builtinFormChanges(noAfter, d, links)), ['after']);
+  assert.deepEqual(plain(H.builtinFormChanges(H.revertBuiltinField(noAfter, 'after', d, links), d, links)), []);
+  assert.deepEqual(plain(H.resolveBuiltinLinks(undefined, agents)), { team: [], before: '', after: '' });
+});

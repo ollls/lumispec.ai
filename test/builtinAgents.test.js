@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from 'fs
 import { tmpdir } from 'os';
 import { join } from 'path';
 import express from 'express';
-import { ensureBuiltinAgents, changesFromBuiltin, createAgent, updateAgent, listAgents, unavailableReason, parseAgentFile } from '../src/services/agents.js';
+import { ensureBuiltinAgents, changesFromBuiltin, createAgent, updateAgent, listAgents, unavailableReason, parseAgentFile, resetBuiltinAgent } from '../src/services/agents.js';
 import { BUILTINS, builtinChanges } from '../src/services/builtinAgents.js';
 import { createAgentRouter } from '../src/routes/agents.js';
 import { agentsSection } from '../src/tools/plugin-agents.js';
@@ -26,17 +26,19 @@ test('ensureBuiltinAgents writes Coder, then Lead with Coder as its team; valid,
   assert.equal(coder.workspace, 'auto');
   assert.deepEqual(lead.team, ['coder']);
   assert.deepEqual(lead.members, ['coder']);
-  for (const a of [coder, lead]) {
+  for (const a of all.filter(x => x.builtin)) {
     assert.deepEqual(a.errors, [], a.name);
     assert.deepEqual(a.warnings, [], a.name);
-    assert.equal(unavailableReason(a), null, `${a.name} is offered`);
   }
-  assert.match(agentsSection(all, ENV.models), /- Lead — .*team: Coder/);
-  assert.match(agentsSection(all, ENV.models), /- Coder — .*several calls can run at once/);
+  assert.equal(unavailableReason(lead), null, 'Lead is offered to the chat');
+  assert.match(unavailableReason(coder), /offered only to its coordinator \(Lead\)/, 'Coder is for coordinators');
+  assert.match(agentsSection(all, ENV.models), /- Lead — .*team: Coder.*Planner runs before it and Tester after it/);
+  assert.match(agentsSection(all, ENV.models), /- Coder Solo — .*several calls can run at once.*Tester runs after it/);
+  assert.doesNotMatch(agentsSection(all, ENV.models), /- (Coder|Planner|Tester) —/);
   assert.doesNotMatch(agentsSection(all, ENV.models), /workspace/i, 'the chat is not told about workspaces');
   assert.match(readFileSync(join(root, 'lead.md'), 'utf-8'), /^builtin: lead$/m);
   ensureBuiltinAgents(ENV, root);
-  assert.equal(listAgents(ENV, root).length, 2, 'not written twice');
+  assert.equal(listAgents(ENV, root).length, 5, 'not written twice');
   assert.deepEqual(changesFromBuiltin(lead, all), []);
   assert.deepEqual(changesFromBuiltin(coder, all), []);
 });
@@ -81,7 +83,7 @@ test('REST: listing writes them, they carry builtinChanges, options carry the de
   const url = `http://127.0.0.1:${server.address().port}/api/agents`;
   try {
     const list = await (await fetch(url)).json();
-    assert.deepEqual(list.filter(a => a.builtin).map(a => [a.id, a.builtinChanges]), [['coder', []], ['lead', []]]);
+    assert.deepEqual(list.filter(a => a.builtin).map(a => [a.id, a.builtinChanges]).sort(), [['coder', []], ['coder-solo', []], ['lead', []], ['planner', []], ['tester', []]]);
     const opts = await (await fetch(`${url}/options`)).json();
     assert.equal(opts.builtins.lead.defaults.name, 'Lead');
     assert.match(opts.builtins.coder.hint, /workspace/);
@@ -181,4 +183,59 @@ test('a Lead and Coder as shipped before workspaces became invisible move on; th
   assert.deepEqual(changesFromBuiltin(all.find(a => a.id === 'lead'), all), []);
   assert.deepEqual(changesFromBuiltin(all.find(a => a.id === 'coder'), all), []);
   assert.doesNotMatch(readFileSync(f, 'utf-8'), /workspace, /, 'rewritten without it');
+});
+
+test('the presets: Planner and Tester for other agents only, Coder Solo for the chat with Tester after it, Lead between Planner and Tester', () => {
+  const root = temp();
+  const all = ensureBuiltinAgents(ENV, root);
+  const by = (k) => all.find(a => a.builtin === k);
+  assert.deepEqual(all.filter(a => a.builtin).map(a => a.id).sort(), ['coder', 'coder-solo', 'lead', 'planner', 'tester']);
+  assert.deepEqual([by('lead').team, by('lead').before, by('lead').after], [['coder'], 'planner', 'tester']);
+  assert.deepEqual([by('coder-solo').before, by('coder-solo').after], ['', 'tester']);
+  assert.deepEqual([by('coder').before, by('coder').after], ['', ''], 'no Tester per briefed part');
+  for (const k of ['planner', 'tester', 'coder']) assert.equal(by(k).offeredTo, 'team', k);
+  assert.deepEqual(by('planner').tools, ['source_read'], 'Planner changes nothing');
+  assert.equal(by('tester').maxRounds, 30);
+  assert.equal(by('tester').workspace, 'auto');
+  assert.match(by('tester').prompt, /Commit your test file as soon as it is written/);
+  assert.match(by('lead').prompt, /A Tester checks the finished feature from outside after you/);
+  assert.ok(all.filter(a => a.builtin).every(a => a.model === 'main'));
+  for (const a of all.filter(x => x.builtin)) assert.deepEqual(changesFromBuiltin(a, all), [], a.name);
+  assert.ok(listAgents(ENV, root).every(a => !a.warnings.some(w => w.lookalike)), 'Coder and Coder Solo never sit side by side in the chat');
+});
+
+test('the user\'s own "Tester": the built-in is numbered and Lead and Coder Solo point at the built-in\'s id; Reset puts the links back', () => {
+  const root = temp();
+  createAgent({ name: 'Tester', description: 'Mine.', prompt: 'p' }, ENV, root);
+  const all = ensureBuiltinAgents(ENV, root);
+  const t = all.find(a => a.builtin === 'tester');
+  assert.deepEqual([t.id, t.name], ['tester-2', 'Tester 2']);
+  assert.equal(all.find(a => a.builtin === 'lead').after, 'tester-2');
+  assert.equal(all.find(a => a.builtin === 'coder-solo').after, 'tester-2');
+  updateAgent('lead', { after: '', before: '' }, ENV, root);
+  let now = listAgents(ENV, root);
+  assert.deepEqual(changesFromBuiltin(now.find(a => a.id === 'lead'), now).sort(), ['after', 'before']);
+  const { agent } = resetBuiltinAgent('lead', ENV, root);
+  assert.deepEqual([agent.before, agent.after], ['planner', 'tester-2']);
+});
+
+test('installed Lead and Coder move to the step-6 defaults where untouched: Before / After set, Coder for coordinators; a changed prompt stays', async () => {
+  const { BUILTIN_PREVIOUS } = await import('../src/services/builtinAgents.js');
+  const root = temp();
+  ensureBuiltinAgents(ENV, root);
+  const prev = BUILTIN_PREVIOUS.lead.at(-1);
+  // As installed before step 6: no Before / After, the old prompt and Not for; Coder offered to the chat.
+  updateAgent('lead', { before: '', after: '', prompt: 'My own Lead prompt.', notFor: prev.notFor }, ENV, root);
+  updateAgent('coder', { offeredTo: 'chat' }, ENV, root);
+  ensureBuiltinAgents(ENV, root);
+  const all = listAgents(ENV, root);
+  const lead = all.find(a => a.id === 'lead');
+  assert.deepEqual([lead.before, lead.after], ['planner', 'tester']);
+  assert.equal(lead.notFor, BUILTINS.lead.defaults.notFor);
+  assert.equal(lead.prompt, 'My own Lead prompt.', 'a prompt the user changed stays');
+  assert.deepEqual(changesFromBuiltin(lead, all), ['prompt']);
+  assert.equal(all.find(a => a.id === 'coder').offeredTo, 'team');
+  updateAgent('lead', { prompt: prev.prompt }, ENV, root);
+  ensureBuiltinAgents(ENV, root);
+  assert.equal(listAgents(ENV, root).find(a => a.id === 'lead').prompt, BUILTINS.lead.defaults.prompt, 'the step-4 prompt, untouched, moves on');
 });

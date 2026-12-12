@@ -132,11 +132,18 @@ the copy a line of its own — e.g. Use when "I ask for a quick prototype" — o
 off if the copy replaces it. Duplicating a built-in agent is the way to make your own variant while
 keeping the shipped one as it is.
 
-### Built-in agents: Lead and Coder
+### Built-in agents: Lead, Coder Solo, and their helpers
 
-The list always has two **built-in agents** that come with the app, ready to use: **Coder** (writes one piece
-of code with its tests, commits; each run in a workspace of its own) and **Lead** (splits a request,
-briefs copies of Coder in one round, runs the tests, sends fixes).
+The list always has five **built-in agents** that come with the app, ready to use:
+
+| Agent | Does | The chat can call it |
+|---|---|---|
+| **Lead** | splits a request into parts, briefs copies of Coder in one round, runs the tests, sends fixes. **Planner** runs before it, **Tester** after it | yes |
+| **Coder Solo** | a one-part coding job straight from the request: code and tests, run and committed. **Tester** runs after it | yes |
+| **Coder** | builds one part Lead briefs it on; each run in a workspace of its own | no — Lead calls it |
+| **Planner** | turns the request into numbered, testable requirements; reads the project, changes nothing. With Unattended off it may stop and ask you first | no — runs before Lead |
+| **Tester** | checks the finished change against the request alone: acceptance tests, the program tried from outside; its tests stay in the project, failing ones too | no — runs after Lead and Coder Solo |
+
 They are marked with a hammer-and-wrench icon and cannot be deleted. Nothing needs changing beyond
 Lead's project folder. You may still edit them like any agent; the editor then lists what you
 changed as small **↺** buttons — click one to put that field back as shipped, then Save — and
