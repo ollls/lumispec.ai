@@ -195,6 +195,35 @@ test('an older copy of a file is replaced by one line once the file is written o
   assert.deepEqual(events.filter(e => e.type === 'shrunk').map(e => e.kind), ['write', 'read']);
 });
 
+test('past 65% of the window the oldest reads of unchanged files are cut for room; rereading one is no repeat (mdcheck run 24)', async () => {
+  const filesOf = (name, args) => ({ reads: name === 'rd' ? args.path : null, writes: null });
+  const body = (p) => `${p} `.repeat(800);   // ~2,400+ chars per file
+  const exec = async (name, args) => JSON.stringify({ content: body(args.path) });
+  const events = [];
+  // tokens: 1,000 per 1,000 chars of prompt; limit 10,000 → room trim past 6,500, wind-down past 8,000
+  const tokens = (msgs) => Math.round(msgs.reduce((n, m) => n + String(m.content).length, 0));
+  const files = ['a.js', 'b.js', 'c.js', 'd.js', 'e.js'];
+  const replies = [...files.map(f => call('rd', { path: f })), call('rd', { path: 'a.js' }), call('rd', { path: 'a.js' }), call('rd', { path: 'a.js' }), 'Done.'];
+  const model = fakeClient(replies, { limit: 20000, tokens });
+  const r = await runAgent({ name: 'a', tools: ['rd'], maxRounds: 12 }, 'go', { model, ...base, filesOf, execute: exec, onEvent: (e) => events.push(e) });
+  const room = events.filter(e => e.type === 'shrunk' && e.reason === 'room').map(e => e.path);
+  assert.ok(room.length >= 1, 'something was cut for room');
+  assert.equal(room[0], 'a.js', 'the oldest read goes first');
+  const last = model.sent.at(-1).map(m => m.content).join('\n');
+  assert.ok(last.includes(body('a.js')), 'the newest read (a.js again) stays whole');
+  assert.ok(!last.includes(body('b.js')), 'an older one is cut');
+  assert.match(last, /a\.js: \d+ chars read here, cut to make room/);
+  assert.equal(r.ended, 'answer', 'reading a.js four times after its copies were cut is no repeat');
+});
+
+test('a run that fits cuts nothing', async () => {
+  const filesOf = (name, args) => ({ reads: name === 'rd' ? args.path : null, writes: null });
+  const events = [];
+  const model = fakeClient([call('rd', { path: 'a.js' }), call('rd', { path: 'b.js' }), 'Done.'], { limit: 1000000, tokens: (msgs) => msgs.reduce((n, m) => n + String(m.content).length, 0) });
+  await runAgent({ name: 'a', tools: ['rd'] }, 'go', { model, ...base, filesOf, execute: async () => JSON.stringify({ content: 'x'.repeat(5000) }), onEvent: (e) => events.push(e) });
+  assert.equal(events.filter(e => e.type === 'shrunk').length, 0);
+});
+
 test('filesOfCall: source tools declare what they read and write, paths normalized', async () => {
   const { filesOfCall, loadPlugins } = await import('../src/tools/index.js');
   await loadPlugins();

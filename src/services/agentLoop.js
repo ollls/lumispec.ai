@@ -50,7 +50,9 @@ export const MAX_RESULT_CHARS = 40000;
 const MAX_REPAIR_ROUNDS = 3;
 const MAX_SAME_TOOL_REPEATS = 3;
 const MAX_PARALLEL_TOOLS = 4;
-export const STALE_COPY_MIN_CHARS = 2000;   // a file's copy in the history worth replacing once it is out of date
+export const STALE_COPY_MIN_CHARS = 2000;
+export const ROOM_TRIM_AT = 0.65;     // share of the window at which reads of unchanged files are cut for room
+const ROOM_KEEP_READS = 3;            // the newest reads stay whole   // a file's copy in the history worth replacing once it is out of date
 const CTX_WIND_DOWN = 0.8;
 // An agent's own tool list never holds this name. Only a coordinator — an agent with a team —
 // gets the tool, from its team (not its tool list), and only one level deep: a team member's
@@ -410,6 +412,28 @@ export async function runAgent(agentDef, task, opts = {}) {
     });
   }
 
+  // Room, not staleness: past ROOM_TRIM_AT of the window, the oldest reads still whole (files the
+  // agent has not changed since — changed ones are already cut) become one line each, keeping the
+  // newest ROOM_KEEP_READS. Reading such a file again is not a repeat. Nothing is cut in a run that
+  // fits. 2026-12-12 (mdcheck run 24): a local Coder carried 38K chars of files it read only for
+  // reference (16K of another option's tests, 14K of a module it never touched) into the wind-down.
+  function trimReadsForRoom() {
+    const whole = copies.filter(c => c.kind === 'read' && !c.done);
+    const cut = whole.slice(0, Math.max(0, whole.length - ROOM_KEEP_READS));
+    let n = 0;
+    for (const c of cut) {
+      const m = messages[c.msg];
+      const at = typeof m?.content === 'string' && c.texts.find(t => m.content.includes(t));
+      if (!at) { c.done = true; continue; }
+      m.content = m.content.replace(at, () => `Tool "${c.name}" result: {"note":"${c.path}: ${c.chars} chars read here, cut to make room — read it again if you need it"}`);
+      c.done = true;
+      n++;
+      for (const [sig, path] of Object.entries(readPath)) if (path === c.path) delete sigCounts[sig];
+      emit({ type: 'shrunk', path: c.path, kind: 'read', chars: c.chars, reason: 'room' });
+    }
+    return n > 0;
+  }
+
   async function runCalls(calls) {
     const results = await Promise.all(calls.map(async (tc) => {
       const call = toolUses.length + calls.indexOf(tc);
@@ -435,6 +459,9 @@ export async function runAgent(agentDef, task, opts = {}) {
     } else {
       for (let round = 0; round < agent.maxRounds; round++) {
         promptTokens = await model.countTokens(messages);
+        if (!windDown && promptTokens > limit * ROOM_TRIM_AT && trimReadsForRoom()) {
+          promptTokens = await model.countTokens(messages);
+        }
         if (!windDown && promptTokens > limit * CTX_WIND_DOWN) {
           windDown = true;
           const fit = await fitToolResultsToContext(messages, { count: (m) => model.countTokens(m), target: limit * 0.9, trimOld: trimOldToolResults });

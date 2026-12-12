@@ -199,7 +199,10 @@ test('the presets: Planner and Tester for other agents only, Coder Solo for the 
   assert.match(by('planner').prompt, /Commit it as soon as it is written/);
   assert.match(by('planner').prompt, /Where it touches the code \(not requirements\)/);
   assert.doesNotMatch(by('planner').prompt, /8,000/, 'the file is not cut, and neither is it capped');
-  assert.match(by('lead').prompt, /never point it at the spec file/);
+  assert.match(by('lead').prompt, /Never point it at the spec file/);
+  assert.match(by('lead').prompt, /a "Read:" line and a "Facts:" list/);
+  assert.match(by('lead').prompt, /code and a new test file of more than a few tests are two parts/);
+  assert.match(by('coder').prompt, /read another file only when a fact you need is missing/);
   assert.equal(by('planner').workspace, 'auto', 'its spec is committed into the project, so every Coder and Tester copy has it');
   assert.match(by('planner').prompt, /plans\/<name>\.md/);
   assert.match(by('planner').prompt, /decisions, never how you reached them/);
