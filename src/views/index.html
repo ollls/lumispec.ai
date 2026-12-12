@@ -183,18 +183,28 @@
           </svg>
         </button>
       </div>
+      <!-- Plugins panel (app.js) -->
+      <div class="relative flex items-center">
+        <button id="plugins-toggle" class="text-zinc-600 hover:text-zinc-400 transition-colors flex items-center" title="Plugins — turn plugin groups on and off, and set them up" aria-label="Plugins">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 8.5h4a2.5 2.5 0 0 1 5 0h4v4a2.5 2.5 0 0 1 0 5V21H4v-4a2.5 2.5 0 0 0 0-5z"/>
+          </svg>
+        </button>
+      </div>
+      <!-- Prompts menu (app.js) -->
+      <div class="relative flex items-center">
+        <button id="prompts-toggle" class="text-zinc-600 hover:text-zinc-400 transition-colors flex items-center" title="Prompts — saved prompts, click one to load it into the input" aria-label="Prompts">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5 7l5 5-5 5M12.5 17.5H19"/>
+          </svg>
+        </button>
+        <div id="prompts-dropdown" class="hidden absolute top-full left-0 mt-2 bg-zinc-800 border border-zinc-700 rounded-lg shadow-lg z-50 max-h-[80vh] overflow-y-auto slim-scrollbar" style="width:max-content;min-width:12rem;max-width:32rem">
+          <div id="prompt-list" class="py-1"></div>
+        </div>
+      </div>
     </div>
       <!-- Menus start 32px after the status row (header gap 16 + margin 16); the free space sits between the menus and the right-aligned Context group -->
       <div class="flex items-center gap-6" style="margin-left:16px">
-        <div class="relative flex items-center">
-          <button id="plugins-toggle" class="text-indigo-400 hover:text-indigo-300 transition-colors text-xs" title="Enable/disable plugin groups">Plugins</button>
-        </div>
-        <div class="relative flex items-center">
-          <button id="prompts-toggle" class="text-indigo-400 hover:text-indigo-300 transition-colors text-xs" title="Saved prompts — click to load into input">Prompts</button>
-          <div id="prompts-dropdown" class="hidden absolute top-full left-0 mt-2 bg-zinc-800 border border-zinc-700 rounded-lg shadow-lg z-50 max-h-[80vh] overflow-y-auto slim-scrollbar" style="width:max-content;min-width:12rem;max-width:32rem">
-            <div id="prompt-list" class="py-1"></div>
-          </div>
-        </div>
         <div class="relative flex items-center">
           <button id="sessions-toggle" class="text-indigo-400 hover:text-indigo-300 transition-colors text-xs" title="Init prompts per session color — auto-sent on new chat">Sessions</button>
           <div id="sessions-dropdown" class="hidden absolute top-full left-0 mt-2 bg-zinc-800 border border-zinc-700 rounded-lg shadow-lg z-50 max-h-[80vh] overflow-y-auto slim-scrollbar" style="width:max-content;min-width:12rem;max-width:32rem">
