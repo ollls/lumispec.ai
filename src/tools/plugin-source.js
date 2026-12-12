@@ -250,11 +250,23 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         if (!config.sourceDir) return { error: 'SOURCE_DIR not configured in .env' };
         const sourceRoot = resolve(config.sourceDir);
 
+        // A folder given to "read" (or a path of "tree", ".", "/") is a tree of it, not an error:
+        // agents read "src", "test/" and "tree" on 2026-12-11 and each call failed (EISDIR /
+        // File not found) — four or so of every agent's calls in a run.
+        let folderNote = null;
+        if (action === 'read' && filePath?.trim()) {
+          const p = filePath.trim();
+          const full = resolve(sourceRoot, p);
+          const st = full.startsWith(sourceRoot) ? await stat(full).catch(() => null) : null;
+          if (st?.isDirectory()) { action = 'tree'; folderNote = `"${p}" is a folder: here are its files. Read one with its full path.`; }
+          else if (!st && /^(tree|\.\/?|\/)$/.test(p)) { action = 'tree'; filePath = ''; folderNote = 'Listed the project\'s files: "tree" is an action, not a path.'; }
+        }
+
         switch (action) {
           case 'tree': {
             const { execSync } = await import('child_process');
             // Optional subdirectory: lets the model walk a large repository one folder at a time
-            const subdir = (filePath || '').trim().replace(/^\.\/|\/$/g, '');
+            const subdir = (filePath || '').trim().replace(/^\.\/?$|^\/$/, '').replace(/^\.\/|\/$/g, '');
             const treeRoot = subdir ? resolve(sourceRoot, subdir) : sourceRoot;
             if (!treeRoot.startsWith(sourceRoot)) return { error: 'Path escapes source directory' };
             try {
@@ -263,7 +275,8 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
                 { cwd: treeRoot, encoding: 'utf-8', timeout: 5000 }
               );
               const files = output.trim().split('\n').filter(Boolean).map(f => subdir ? `${subdir}/${f.replace(/^\.\//, '')}` : f);
-              return summarizeTree(files, { root: sourceRoot, subdir });
+              const out = summarizeTree(files, { root: sourceRoot, subdir });
+              return folderNote ? { ...out, note: out.note ? `${folderNote} ${out.note}` : folderNote } : out;
             } catch (err) {
               if (err.code === 'ENOENT' || /No such file/.test(err.message)) return { error: `Directory not found: ${subdir}` };
               return { error: err.message };
