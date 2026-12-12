@@ -404,6 +404,8 @@ async function runSingle(agent, task, context, d, opts) {
       ? `Its work came into the project: ${brought.files.length} file(s), ${brought.commits} commit(s)${brought.into ? ` on ${brought.into}` : ''}.`
       : brought.error || (brought.nothing ? 'It changed nothing in the project.' : 'Nothing it changed was applied to the project.') });
   }
+  // What its workspace brought into the project, on the record (the chat's turn summary reads it).
+  if (record && brought) record.brought = { applied: !!brought.applied, files: brought.files?.length || 0, commits: brought.commits || 0, nothing: !!brought.nothing, dropped: brought.dropped || 0, error: brought.error ? true : undefined };
   await d.track.finishRun(record, out);
   const runId = record?.id ?? null;
   const toolUses = out.toolUses || [];

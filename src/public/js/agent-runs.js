@@ -174,7 +174,117 @@
     setInterval(() => { for (const v of runs.values()) if (v.status === 'running') draw(v); }, 1000);
   }
 
-  const api = { reduce, lines, fmt, running };
+  // ── After the turn: a summary of its agents, kept under the answer ──────────────────────────
+  // The live blocks above go when the turn ends (the answer is re-rendered from the server); this
+  // draws one compact tree from the run records instead, on every render of a stored answer.
+
+  const ENDED = { rounds: 'ran out of rounds', 'ctx-budget': 'ran out of room', 'repeat-limit': 'repeated a call too often', 'repair-limit': 'calls could not be read', error: 'error', aborted: 'stopped' };
+
+  /** One line of the summary for a run (pure). */
+  function summaryText(r, { usualModel = null } = {}) {
+    const finished = r.ended === 'answer' || r.ended === 'no-tools';
+    const icon = r.status === 'running' ? '⏳' : r.status === 'stopped' ? '■' : r.status === 'failed' ? '✗' : finished ? '✓' : '⚠';
+    const stage = r.stage === 'before' ? 'before: ' : r.stage === 'after' ? 'after: ' : '';
+    const ws = r.workspace?.name ? ` (${r.workspace.name})` : '';
+    const label = r.model?.label || r.model?.name || '';
+    const model = label && label !== usualModel ? ` · ${label}` : '';   // only a model that differs from most of the turn's
+    const parts = [`${icon} ${stage}${r.agent}${ws}${model}`];
+    if (r.rounds != null) parts.push(`${r.rounds} round${r.rounds === 1 ? '' : 's'}`);
+    if (r.status !== 'running') parts.push(fmt(r.durationMs ?? r.elapsedMs));
+    if (!finished && r.status === 'done' && ENDED[r.ended]) parts.push(ENDED[r.ended]);
+    if (r.failedCalls) parts.push(`${r.failedCalls} failed call${r.failedCalls === 1 ? '' : 's'}`);
+    const b = r.brought;
+    if (b) parts.push(b.error ? 'not applied (conflict)' : b.applied ? `${b.files} file${b.files === 1 ? '' : 's'} into the project` : b.nothing && !b.dropped ? 'no changes' : 'nothing applied');
+    return parts.join(' · ');
+  }
+
+  /**
+   * The rows of a turn's summary (pure): each top-level run, then under it its Before, the members
+   * it called (in start order, each with its own members), then its After.
+   */
+  function summaryRows(list) {
+    const byParent = new Map();
+    const ids = new Set(list.map(r => r.id));
+    for (const r of list) {
+      const key = r.parentRunId && ids.has(r.parentRunId) ? r.parentRunId : null;
+      if (!byParent.has(key)) byParent.set(key, []);
+      byParent.get(key).push(r);
+    }
+    const order = (r) => (r.stage === 'before' ? 0 : r.stage === 'after' ? 2 : 1);
+    // The model most of the turn's runs used goes unnamed; any other is named on its line.
+    const counts = new Map();
+    for (const r of list) { const l = r.model?.label || r.model?.name || ''; if (l) counts.set(l, (counts.get(l) || 0) + 1); }
+    const usualModel = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+    const rows = [];
+    const walk = (key, depth) => {
+      const kids = (byParent.get(key) || []).slice().sort((a, b) => order(a) - order(b) || String(a.startedAt).localeCompare(String(b.startedAt)));
+      for (const r of kids) { rows.push({ depth, text: summaryText(r, { usualModel }), runId: r.id, tone: r.status === 'failed' ? 'warn' : 'ok' }); walk(r.id, depth + 1); }
+    };
+    walk(null, 0);
+    return rows;
+  }
+
+  /** The runs of one turn: started at or after `from`, before `to` (ISO strings; pure). */
+  function runsOfTurn(list, from, to) {
+    return list.filter(r => r.startedAt && (!from || r.startedAt >= from) && (!to || r.startedAt < to));
+  }
+
+  /** Head line: how many agents ran and how long, first start to last end (pure). */
+  function summaryHead(list) {
+    const start = Math.min(...list.map(r => Date.parse(r.startedAt)));
+    const end = Math.max(...list.map(r => Date.parse(r.startedAt) + (r.durationMs ?? r.elapsedMs ?? 0)));
+    return `Agents — ${list.length} run${list.length === 1 ? '' : 's'} · ${fmt(end - start)}`;
+  }
+
+  let summaryToken = 0;
+  /** Draws the summary under each stored answer that called an agent (app.js renderMessages). */
+  async function drawSummaries(convId, messages) {
+    if (!convId || typeof document === 'undefined') return;
+    const turns = [];
+    messages.forEach((m, i) => {
+      const tu = typeof m.content === 'object' ? m.content?.toolUses : null;
+      if (m.role === 'assistant' && Array.isArray(tu) && tu.some(t => t.name === 'agent')) turns.push({ i, from: m.sentAt, to: messages[i + 1]?.sentAt });
+    });
+    if (!turns.length) return;
+    const token = ++summaryToken;
+    const days = new Set();
+    for (const t of turns) for (const iso of [t.from, t.to]) if (iso) { days.add(iso.slice(0, 10)); days.add(new Date(Date.parse(iso) + 864e5).toISOString().slice(0, 10)); }
+    let list;
+    try {
+      const res = await fetch(`/api/agents/runs?conversation=${encodeURIComponent(convId)}&days=${[...days].join(',')}`);
+      list = res.ok ? await res.json() : [];
+    } catch { return; }
+    if (token !== summaryToken) return;          // a newer render took over
+    for (const t of turns) {
+      const mine = runsOfTurn(list, t.from, t.to);
+      if (!mine.length) continue;
+      const wrapper = document.querySelector(`#response-area [data-msg-index="${t.i}"]`);
+      const bubble = wrapper?.querySelector(':scope > div');
+      if (!bubble || bubble.querySelector('.agent-run-summary')) continue;
+      const box = document.createElement('details');
+      box.className = 'agent-run-summary';
+      box.open = true;
+      box.style.cssText = 'margin:8px 0 2px;padding:6px 10px;border-left:2px solid #6366f1;background:rgba(99,102,241,0.06);border-radius:4px;font-size:12px;line-height:1.55;font-family:ui-monospace,monospace;';
+      const head = document.createElement('summary');
+      head.textContent = summaryHead(mine);
+      head.style.cssText = 'cursor:pointer;color:#d4d4d8;';
+      box.appendChild(head);
+      for (const row of summaryRows(mine)) {
+        const line = document.createElement('div');
+        line.textContent = row.text;
+        line.title = 'Open this run in the Agents panel';
+        line.style.cssText = `padding-left:${0.6 + row.depth * 1.4}em;color:${row.tone === 'warn' ? TONE.warn : TONE.ok};cursor:pointer;white-space:pre-wrap;`;
+        line.addEventListener('click', () => window.AgentsPanel?.openRun?.(row.runId));
+        box.appendChild(line);
+      }
+      // Under the answer, above its Print / Troubleshoot row (app.js appendMessage).
+      const row = bubble.lastElementChild;
+      if (row && row.querySelector('button') && !row.querySelector('span, p, pre')) bubble.insertBefore(box, row);
+      else bubble.appendChild(box);
+    }
+  }
+
+  const api = { reduce, lines, fmt, running, summaryText, summaryRows, runsOfTurn, summaryHead, drawSummaries };
   if (typeof window !== 'undefined') {
     window.AgentRuns = api;
     if (typeof document !== 'undefined' && !window.__agentRunsNoConnect) connect();

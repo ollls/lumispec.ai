@@ -1519,6 +1519,9 @@ function renderMessages(messages) {
     const taskRun = typeof msg.content === 'object' ? msg.content.taskRun : undefined;
     appendMessage(msg.role, text, images, { reasoning, toolUses, taskRun, msgIndex: i });
   }
+  // Agents (agent-runs.js): a summary of each turn's agent runs under its answer — the live blocks
+  // are gone once the turn is re-rendered from the server.
+  window.AgentRuns?.drawSummaries?.(state.currentConversationId, messages);
 }
 
 async function regenerateFrom(wrapper, overrideText) {

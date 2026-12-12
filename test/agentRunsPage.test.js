@@ -79,3 +79,40 @@ test('a Before or After run is headed "Lead → Tester (after)", a Before even b
   const v = reduce(map, { runId: 'run-t', conversationId: 'c1', agent: 'Tester', parentRunId: 'run-lead', stage: 'after', stageOf: 'Lead', event: { type: 'start', t: 0, model: { label: 'Claude' } } }, 2000);
   assert.equal(lines(v, 5000)[0].text, '⏳ Agent Lead → Tester (after) · Claude · round 1 · 3s');
 });
+
+// After the turn: the summary kept under the answer (drawSummaries draws these rows).
+const R = (o) => ({ status: 'done', ended: 'answer', rounds: 3, durationMs: 40_000, model: { kind: 'llama', label: 'llama.cpp' }, ...o });
+
+test('the turn summary: Before, the coordinator\'s members in start order, After, each with its outcome', () => {
+  const { summaryRows, summaryHead, runsOfTurn } = load();
+  const lead = R({ id: 'L', agent: 'Lead Claude', startedAt: '2026-12-12T03:33:48Z', rounds: 13, durationMs: 330_000, model: { kind: 'claude', label: 'Claude' } });
+  const list = [
+    R({ id: 'T', agent: 'Tester', parentRunId: 'L', stage: 'after', startedAt: '2026-12-12T03:39:19Z', rounds: 23, durationMs: 169_000 }),
+    R({ id: 'C2', agent: 'Coder', parentRunId: 'L', startedAt: '2026-12-12T03:34:25.500Z', workspace: { name: 'coder-2' }, brought: { applied: true, files: 2, commits: 1 } }),
+    R({ id: 'C1', agent: 'Coder', parentRunId: 'L', startedAt: '2026-12-12T03:34:25.000Z', workspace: { name: 'coder-1' }, status: 'done', ended: 'rounds', brought: { applied: false, nothing: true, dropped: 1 } }),
+    lead,
+    R({ id: 'P', agent: 'Planner', parentRunId: 'L', stage: 'before', startedAt: '2026-12-12T03:33:10Z', failedCalls: 1 }),
+    R({ id: 'old', agent: 'Coder', startedAt: '2026-12-12T03:00:00Z' }),
+  ];
+  const mine = runsOfTurn(list, '2026-12-12T03:32:41Z', '2026-12-12T03:50:00Z');
+  assert.equal(mine.length, 5, 'a run of an earlier turn is left out');
+  const rows = summaryRows(mine);
+  assert.deepEqual(JSON.parse(JSON.stringify(rows.map(r => [r.depth, r.text]))), [
+    [0, '✓ Lead Claude · Claude · 13 rounds · 5m 30s'],
+    [1, '✓ before: Planner · 3 rounds · 40s · 1 failed call'],
+    [1, '⚠ Coder (coder-1) · 3 rounds · 40s · ran out of rounds · nothing applied'],
+    [1, '✓ Coder (coder-2) · 3 rounds · 40s · 2 files into the project'],
+    [1, '✓ after: Tester · 23 rounds · 2m 49s'],
+  ]);
+  assert.equal(rows[0].runId, 'L');
+  assert.equal(summaryHead(mine), 'Agents — 5 runs · 8m 58s');   // 03:33:10 → Tester's end 03:42:08
+});
+
+test('the turn summary: failed, stopped and conflicting runs say so', () => {
+  const { summaryText } = load();
+  assert.equal(summaryText(R({ agent: 'Coder', status: 'failed', ended: 'error' }), { usualModel: 'llama.cpp' }), '✗ Coder · 3 rounds · 40s');
+  assert.equal(summaryText(R({ agent: 'Coder', status: 'stopped', ended: 'aborted' }), { usualModel: 'llama.cpp' }), '■ Coder · 3 rounds · 40s');
+  assert.equal(summaryText(R({ agent: 'Coder', brought: { applied: false, error: true } }), { usualModel: 'llama.cpp' }), '✓ Coder · 3 rounds · 40s · not applied (conflict)');
+  assert.equal(summaryText(R({ agent: 'Coder', brought: { applied: false, nothing: true, dropped: 0 } }), { usualModel: 'llama.cpp' }), '✓ Coder · 3 rounds · 40s · no changes');
+  assert.equal(summaryText(R({ agent: 'Coder' }), { usualModel: 'Claude' }), '✓ Coder · llama.cpp · 3 rounds · 40s', 'a model unlike most of the turn\'s is named');
+});

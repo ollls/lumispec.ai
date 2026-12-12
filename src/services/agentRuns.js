@@ -13,7 +13,7 @@
  *   survives a restart. The `agent` tool's result carries the runId, tying the answer to its run.
  */
 import { EventEmitter } from 'events';
-import { appendFile, mkdir } from 'fs/promises';
+import { appendFile, mkdir, readFile, stat } from 'fs/promises';
 import { randomBytes } from 'crypto';
 import { resolve, dirname, join } from 'path';
 import { fileURLToPath } from 'url';
@@ -158,6 +158,57 @@ export function listRuns({ conversationId, running = false, limit = KEEP_FINISHE
     .filter(r => (!conversationId || r.conversationId === conversationId) && (!running || r.status === 'running'))
     .slice(0, limit)
     .map(r => { const { events, answer, ...rest } = publicRun(r); return { ...rest, events: running ? events.map(({ result, ...e }) => e) : undefined }; });
+}
+
+/** The UTC day a run started, read from its id (newRunId: base-36 milliseconds); null if not one. */
+export function dateOfRunId(id) {
+  const m = /^run-([0-9a-z]+)-/.exec(String(id || ''));
+  const ms = m ? parseInt(m[1], 36) : NaN;
+  return Number.isFinite(ms) && ms > 0 ? new Date(ms).toISOString().slice(0, 10) : null;
+}
+
+// One day's run log, parsed, kept while the file is unchanged (the chat reads it on each redraw).
+const logCache = new Map();
+async function loggedRuns(day, logDir) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return [];
+  const file = join(logDir, `agent-runs_${day}.jsonl`);
+  let mtimeMs;
+  try { ({ mtimeMs } = await stat(file)); } catch { return []; }
+  const hit = logCache.get(file);
+  if (hit && hit.mtimeMs === mtimeMs) return hit.runs;
+  const out = [];
+  for (const line of (await readFile(file, 'utf-8')).split('\n')) {
+    if (!line.trim()) continue;
+    try { out.push(JSON.parse(line)); } catch {}
+  }
+  logCache.set(file, { mtimeMs, runs: out });
+  return out;
+}
+
+/**
+ * A conversation's runs: those still in memory plus those in the run logs of the given UTC days, so
+ * the chat's summary of a turn's agents survives a restart and the memory's 50-run limit. Newest
+ * first, without events or answers (memory wins over the log for the same id).
+ */
+export async function findRuns({ conversationId, days = [] }, { logDir = RUN_LOG_DIR } = {}) {
+  const seen = new Map(listRuns({ conversationId, limit: Infinity }).map(r => [r.id, r]));
+  for (const day of [...new Set(days)].slice(0, 31)) {
+    for (const r of await loggedRuns(day, logDir)) {
+      if (r.conversationId !== conversationId || seen.has(r.id)) continue;
+      const { events, answer, ...rest } = r;
+      seen.set(r.id, rest);
+    }
+  }
+  return [...seen.values()].sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)));
+}
+
+/** One run with its events: from memory, else from the log of the day its id names. */
+export async function findRun(id, { logDir = RUN_LOG_DIR } = {}) {
+  const live = getRun(id);
+  if (live) return live;
+  const day = dateOfRunId(id);
+  if (!day) return null;
+  return (await loggedRuns(day, logDir)).find(r => r.id === id) || null;
 }
 
 /** fn({ runId, conversationId, agent, event }) for every event of every run → unsubscribe(). */

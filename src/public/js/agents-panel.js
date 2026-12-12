@@ -1045,6 +1045,13 @@
     render();
     setRunsPolling();
   }
+  /** Opens the panel on one run in the Runs tab (the chat's agent summary links here). */
+  async function openRun(id) {
+    st.tab = 'runs'; st.runId = id; st.run = null;
+    await open();
+    panel.querySelector('.ap-run.on')?.scrollIntoView({ block: 'nearest' });
+  }
+  helpers.openRun = openRun;
   function close() {
     panel.classList.add('ap-hidden');
     clearInterval(runsTimer); runsTimer = null;

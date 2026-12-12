@@ -8,7 +8,7 @@ import { join } from 'path';
 import express from 'express';
 import {
   startRun, recordEvent, finishRun, getRun, listRuns, subscribe, outcomeOf,
-  _resetRunsForTests, KEEP_FINISHED, RESULT_CHARS,
+  _resetRunsForTests, KEEP_FINISHED, RESULT_CHARS, findRuns, findRun, dateOfRunId, newRunId,
 } from '../src/services/agentRuns.js';
 import { createAgentRouter } from '../src/routes/agents.js';
 import { createAgent } from '../src/services/agents.js';
@@ -137,4 +137,28 @@ test('an agent called "Events" gets an id that is not a route', () => {
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('a conversation\'s runs survive a restart: read back from the run log of their day', async () => {
+  const t0 = Date.parse('2026-12-12T03:34:00Z');
+  const lead = startRun({ id: newRunId(t0), conversationId: 'conv-x', agent: 'Lead', model }, t0);
+  const coder = startRun({ id: newRunId(t0 + 5), conversationId: 'conv-x', agent: 'Coder', model, parentRunId: lead.id }, t0 + 5);
+  coder.brought = { applied: true, files: 1, commits: 1, nothing: false, dropped: 0 };
+  await finishRun(coder, { text: 'ok', rounds: 2, ended: 'answer' }, { now: t0 + 60_000, logDir });
+  await finishRun(lead, { text: 'all done', rounds: 4, ended: 'answer' }, { now: t0 + 90_000, logDir });
+  startRun({ conversationId: 'other', agent: 'Coder', model }, t0);
+  assert.equal(dateOfRunId(lead.id), '2026-12-12');
+  assert.equal(dateOfRunId('nonsense'), null);
+
+  _resetRunsForTests();                          // the app restarted: nothing in memory
+  assert.deepEqual(listRuns({ conversationId: 'conv-x' }), []);
+  const back = await findRuns({ conversationId: 'conv-x', days: ['2026-12-12', '../etc'] }, { logDir });
+  assert.deepEqual(back.map(r => r.agent), ['Coder', 'Lead'], 'newest first, that conversation only');
+  assert.deepEqual(back[0].brought, coder.brought);
+  assert.equal(back[0].parentRunId, lead.id);
+  assert.equal(back[0].events, undefined, 'no events or answers in the list');
+  assert.equal(back[1].answer, undefined);
+  const one = await findRun(lead.id, { logDir });
+  assert.equal(one.answer, 'all done', 'one run from the log comes whole');
+  assert.equal(await findRun('run-zzzz-000000', { logDir }), null);
 });

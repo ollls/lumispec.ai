@@ -36,7 +36,7 @@ import { toolCatalog, describeTools } from '../tools/index.js';
 import { normalizeAgent, buildAgentPrompt } from '../services/agentLoop.js';
 import { agentLine, resolveTeam } from '../tools/plugin-agents.js';
 import { clientFor, backendOptions } from '../services/models/index.js';
-import { subscribe as subscribeRuns, listRuns, getRun } from '../services/agentRuns.js';
+import { subscribe as subscribeRuns, listRuns, getRun, findRuns, findRun } from '../services/agentRuns.js';
 import { ensureWorktree } from '../services/worktrees.js';
 import config from '../config.js';
 
@@ -65,7 +65,7 @@ export function createAgentRouter(opts = {}) {
     root = AGENTS_ROOT,
     tools = () => toolCatalog(),
     models = () => modelOptions(),
-    runs = { subscribe: subscribeRuns, listRuns, getRun },
+    runs = { subscribe: subscribeRuns, listRuns, getRun, findRuns, findRun },
     heartbeatMs = 25000,
     // Re-read each model's /props (at most once a minute, 3 s) so canThink() is current. Injected
     // models (tests) get no refresh.
@@ -181,13 +181,17 @@ export function createAgentRouter(opts = {}) {
     res.json({ draft, dropped, suggested, errors: v.errors, warnings: v.warnings, runId, by });
   });
 
-  router.get('/runs', (req, res) => {
+  router.get('/runs', async (req, res) => {
+    // ?conversation=ID&days=YYYY-MM-DD,… also reads those days' run logs (the chat's turn summaries).
+    if (req.query.conversation && req.query.days) {
+      return res.json(await runs.findRuns({ conversationId: String(req.query.conversation), days: String(req.query.days).split(',') }));
+    }
     res.json(runs.listRuns({ conversationId: req.query.conversation || undefined, running: req.query.running === '1' }));
   });
 
-  router.get('/runs/:runId', (req, res) => {
-    const run = runs.getRun(req.params.runId);
-    if (!run) return res.status(404).json({ error: `No run "${req.params.runId}" (only the last runs are kept in memory; older ones are in logs/agent-runs_*.jsonl).` });
+  router.get('/runs/:runId', async (req, res) => {
+    const run = await runs.findRun(req.params.runId);
+    if (!run) return res.status(404).json({ error: `No run "${req.params.runId}" (not in memory, nor in the run log of its day).` });
     res.json(run);
   });
 

@@ -148,7 +148,7 @@ function realDeps(work, { agent = CODER, events = [], started = [] } = {}) {
     // The folder its tools work in: its own project, else the caller's (projectRoot()).
     run: async (def, task, o) => { const r = await work({ ...def, project: def.project || o.context.projectDir || '' }, task); return { text: 'done', toolUses: [], rounds: 1, ended: 'answer', missing: [], ...r }; },
     watch: () => ({ signal: new AbortController().signal, done() {} }),
-    track: { startRun: (x) => { started.push(x); return { id: `run-${started.length}` }; }, recordEvent: (rec, e) => events.push(e), async finishRun() {} },
+    track: { startRun: (x) => { started.push(x); return (x.record = { id: `run-${started.length}` }); }, recordEvent: (rec, e) => events.push(e), async finishRun() {} },
     resolveModel: () => ({ kind: 'llama' }),
     workspaces: { prepare: (a, f) => prepareWorkspace(a, f, on), close: closeWorkspace },
   };
@@ -178,6 +178,7 @@ test('a run works in a workspace of its own and, when it ends, its work is in th
   assert.match(out._markdown, /2 files changed in the project/);
   assert.match(events.at(-1).text, /came into the project: 2 file/);
   assert.equal(started[0].workspace.provider, 'git', 'the run record keeps where it worked');
+  assert.deepEqual(started[0].record.brought, { applied: true, files: 2, commits: 2, nothing: false, dropped: 0, error: undefined }, 'and what it brought in (the chat\'s agent summary)');
   assert.equal(projectSection(normalizeAgent({ name: 'Coder', prompt: 'p', tools: [], project: seen[0].project })).includes('workspace'), false);
 });
 
