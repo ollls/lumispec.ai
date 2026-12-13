@@ -14,6 +14,9 @@ Typical uses:
   Claude chat with a free local agent for bulk work.
 - **Work in parallel.** On a llama-server with several slots, two agents asked in one round run at
   the same time.
+- **Get software built.** A *Lead* agent splits a coding request, has copies of *Coder* build the
+  parts side by side, and runs the tests; *Planner* writes the spec first and *Tester* checks the
+  result (see **Templates** below).
 
 Design notes, decisions and measurements: [`AGENTS.MD`](../AGENTS.MD) at the repository root.
 
@@ -58,11 +61,11 @@ like and **Create agent**.
 | **What it does** | One or two sentences. **The chat reads this** to decide when to call the agent (≤ 500). |
 | **Use it when** / **Not for** | Short lists of request types (≤ 150 each). Also read by the chat; they keep it from calling the agent for the wrong thing. |
 | **Model** | *Main* follows whatever model the chat uses; *llama.cpp* always runs on your local server; *Claude* always runs on Claude (its task, prompt and tool results go to Anthropic). |
-| **Tool rounds** | How many times it may call tools before it must answer (1–20, default 8). |
+| **Tool rounds** | How many times it may call tools before it must answer (1–140, default 8; the templates use 80). |
 | **Answer length** | The most the chat gets back (500–40,000 characters, default 8,000). A longer answer is cut at the last full line, and the chat is told. |
 | **Tell the agent its limits** | On (default): its prompt states the rounds and answer length, so it plans its calls and keeps its answer short enough. Off: the limits still apply, it just is not told. |
 | **Think** | Lets the model reason before it answers: slower, better at planning several calls. Off suits fetching, extracting and reformatting. Greyed out when the model cannot switch it (see below). |
-| **Tools** | Tick what it may use. Tools of plugins that are off are folded away. "Open access" tools (`run_python`, `source_*` commands) can do anything your account can. |
+| **Tools** | Tick what it may use. Tools of plugins that are off are folded away. "Open access" tools (`run_python`, `agent_source_run`) can do anything your account can. Agents run shell commands with `agent_source_run`, never `source_run` (an agent file that lists `source_run` is read as `agent_source_run`). |
 | **Prompt** | Its own instructions, in three boxes — **Role**, **How to work**, **What to return** — or as **Free text** (switching keeps what you typed). |
 
 **Preview prompt** shows exactly what the agent will read (its prompt plus the app's own sections)
@@ -118,26 +121,20 @@ the chat with what the team did. For example *Lead* (on Claude) with *Coder* and
 - Approvals read *Agent "Lead › Coder" asks…*. In the live block and the Runs tab a member's run sits
   under its coordinator's. Stop ends them all.
 - **Main** for a member still means the chat's model, not the coordinator's.
-- Members work in the app's project folder unless they have one of their own (next section).
 
-### Project folders: agents that change files side by side
+### Where agents work: the project folder
 
-**Project folder** on an agent points its source tools and `run_python` at another folder, for that
-agent only — the chat and your other agents stay where they are. **Test command** is what its
-`source_test` runs there (blank = `SOURCE_TEST`). A member with no folder works where its
-coordinator does.
-
-**Make a git worktree for it** (on a saved agent) does it for you: it adds a folder next to the
-project, `<project>-<agent id>`, on a new branch `agent/<agent id>` from the last commit, links
-`node_modules`, and saves the folder on the agent. Two coders with a worktree each can work at the
-same time without seeing each other's half-done edits. When the work is good, merge its branch in
-your project (`git merge agent/coder`); remove the folder with `git worktree remove`. The app never
-merges, pushes or removes anything. Not in the new folder: changes you have not committed, and files
-git ignores (`.env`, `data/`).
+An agent has no folder of its own. Every agent works in the project the chat works in — the folder
+the **Project** button sets — or, with a workspace (below), in a copy of it made for that run.
+`source_test` runs that folder's test command, also set on the **Project** button (else
+`SOURCE_TEST` for the `.env` folder, else one worked out from the folder: `npm test`, pytest or
+unittest, cargo, go, make). The chat is told the project folder, and told never to write folders,
+`cd` or "working directory" into a task.
 
 Inside its folder an agent commits on the branch the folder is on. It cannot create or switch
-branches, make or remove worktrees, run `git init`, or point git at another folder (`-C`) — through
-`source_git` or through a shell command — so its work is always on `agent/<agent id>` for you to merge.
+branches, make or remove worktrees, run `git init`, point git at another folder (`-C`), `cd` out of
+its folder (except to `/tmp`), or change anything under `.lumispec` — through `source_git`,
+`agent_source_run` or the file tools. These are checks on the command text, not a sandbox.
 
 ### Duplicate
 
@@ -149,36 +146,40 @@ How the chat chooses: it never reads an agent's prompt. It picks from one line p
 two agents it cannot tell apart, which is why a copy starts off, and why the list warns ("the chat
 cannot tell it from …") when two agents that are on share the same What it does or Use when. Give
 the copy a line of its own — e.g. Use when "I ask for a quick prototype" — or switch the original
-off if the copy replaces it. Duplicating a built-in agent is the way to make your own variant while
-keeping the shipped one as it is.
+off if the copy replaces it. Duplicating an agent made from a template is the way to make your own
+variant while keeping the template's version as it is; the copy is plain (no template mark, no
+Reset to template).
 
-### Built-in agents: Lead, Coder Solo, and their helpers
+### Templates: Lead, Coder Solo, and their helpers
 
-The list always has five **built-in agents** that come with the app, ready to use:
+The app ships five **templates**. They are never offered to the chat by themselves: **Set up agents
+for this project** (or **Add from templates** in a project that has some agents) copies the ones you
+tick into the project.
 
-| Agent | Does | The chat can call it |
+| Template | Does | The chat can call it |
 |---|---|---|
-| **Lead** | splits a request into parts, briefs copies of Coder in one round, runs the tests, sends fixes. **Planner** runs before it, **Tester** after it | yes |
+| **Lead** | splits a request into parts, briefs copies of Coder in one round, runs the tests, sends fixes. Changes no files itself (tools: `source_read`, `source_test`). **Planner** runs before it, **Tester** after it. Brings Coder, Planner and Tester with it | yes |
 | **Coder Solo** | a one-part coding job straight from the request: code and tests, run and committed. **Tester** runs after it | yes |
-| **Coder** | builds one part Lead briefs it on; each run in a workspace of its own | no — Lead calls it |
-| **Planner** | turns the request into numbered, testable requirements and writes them to `plans/<name>.md` in the project and commits it at once (so every Coder and Tester copy has it), ending with facts about the code the request touches; answers with that path and one line per requirement. Writes no code. Lead and Tester read the spec; Coders get only Lead's briefs. With Unattended off it may stop and ask you first | no — runs before Lead |
+| **Coder** | builds one part Lead briefs it on, runs its own test file and commits; no shell command tool. Each run in a workspace of its own | no — Lead calls it |
+| **Planner** | turns the request into numbered, testable requirements, writes them to `plans/<name>.md` in the project and commits it at once, ending with facts about the code the request touches; answers with that path and one line per requirement. Writes no code. Lead and Tester read the spec; Coders get only Lead's briefs. With Unattended off it may stop and ask you first | no — runs before Lead |
 | **Tester** | checks the finished change against the request alone: acceptance tests, the program tried from outside; its tests stay in the project, failing ones too | no — runs after Lead and Coder Solo |
 
-They are marked with a hammer-and-wrench icon and cannot be deleted. Nothing needs changing beyond
-Lead's project folder. You may still edit them like any agent; the editor then lists what you
-changed as small **↺** buttons — click one to put that field back as shipped, then Save — and
-**Reset to default** puts everything back at once. **Show the shipped version** shows the original.
-Your project folder, test command and On switch are yours: they never count as a change and a
-reset leaves them alone.
+All five run on **Main** with Think off and up to 80 tool rounds. An agent made from a template is
+marked with a hammer-and-wrench icon and is the project's: edit it, lower its rounds, delete it.
+The editor lists the fields that differ from the template as small **↺** buttons — click one to put
+that field back, then Save — and **Reset to template** puts everything back at once (your On switch
+stays). **Show the template** shows the original. A newer app version does not change your project's
+copies; reset one to pick up the new template.
 
-To use them: turn on **Workspaces** (so the copies of Coder work side by side), set Lead's **Project folder** to the
-project you want built (a git repository with at least one commit), and ask the chat: "Ask Lead to
-build …". Coder has no folder of its own; it works where Lead sends it.
+To use them: turn on **Agents** and **Workspaces** (so the copies of Coder work side by side), point
+the **Project** button at the project you want built (a git repository with at least one commit),
+set up the agents there, and ask the chat: "Ask Lead to build …".
 
 ### Workspaces: copies of one agent working at the same time
 
-Instead of a Coder A and a Coder B with a folder each, make **one** Coder and set **Each run** (under
-Project folder) to **gets a workspace of its own — auto**. Every time it is called, the app makes a
+Instead of two coders taking turns in one folder, make **one** Coder and set **Each run** to
+**gets a workspace of its own — auto** (the Coder, Planner, Tester and Coder Solo templates come set
+that way). Every time it is called, the app makes a
 workspace for that run from the project folder before the run starts — on git, a worktree
 `<project>-coder-1` on branch `agent/coder-1`, the next run `coder-2`, and so on — so a coordinator can
 call Coder twice in one round and both copies work at once. A copy starts from the project as of
@@ -194,9 +195,10 @@ its last commit.
 - Its changes conflict with changes already in the project: the merge is undone (the project is
   never left half-merged), the workspace removed, and the caller is told which files conflicted —
   with the agent's answer, so it can send the part again on the project as it now is.
-- Your project has changes you have not committed: nothing is merged into them. The work is kept
-  on its branch (`agent/coder-1`) and the caller is told; commit your changes, then merge that
-  branch yourself.
+- Your project has uncommitted changes in a file the run changed too (or the merge would not be
+  clean next to them): nothing is merged. The work is kept on its branch (`agent/coder-1`) and the
+  caller is told; commit your changes, then merge that branch yourself. Uncommitted changes in other
+  files do not block the merge and are left as they were.
 
 Several runs that finish together are brought in one after the other. A fix is simply a new call:
 it starts from the project with the earlier work already in it. The agent and the chat are never
@@ -204,8 +206,9 @@ told about workspaces — the agent sees the folder it works in, the chat what c
 project. The Runs tab shows where each run worked and what came of it.
 
 **Plugins → Workspaces** shows the workspace providers — how a workspace is made and merged — with
-a switch each, and the workspaces that exist now (normally only those of runs still going; the ✕
-removes a leftover one whose work is merged). Git worktrees is the first; "auto" picks the first provider
+a switch each, and the current project's workspaces that exist now (normally only those of runs
+still going; the ✕ removes a leftover one whose work is merged). A kept branch that you have since
+merged is deleted by itself when the next workspace of that project is made. Git worktrees is the first; "auto" picks the first provider
 switched on that fits the folder (git needs a repository with at least one commit). When none fits,
 the runs of that agent take turns in the project folder. The Workspaces
 plugin needs Agents (turning it on turns Agents on).
@@ -228,9 +231,12 @@ the mailbox and llama-server checks ask even then. A run nobody watches wants bo
 
 - **While it runs**, the reply shows a live block: the agent, its model, the round, how long it has
   waited for a free slot, and each tool call with its outcome.
-- **Afterwards**, *Used agent* under the reply lists its rounds and tool calls. The answer itself
-  reaches you through the chat's reply.
-- **Runs tab** in the Agents panel: recent runs, newest first, with a timeline per run — rounds,
+- **Afterwards**, a summary stays under the reply: every agent run of the turn as a tree (Before,
+  the members a coordinator called, After) with rounds, time, failed calls and what a workspace
+  brought into the project; a line opens that run in the Runs tab. *Used agent* lists its tool
+  calls. The answer itself reaches you through the chat's reply.
+- **Runs tab** in the Agents panel: recent runs (also those of earlier days, read back from the
+  run logs), newest first, with a timeline per run — rounds,
   waits, tokens, speed, each tool call and its result. A dot on the panel icon shows an agent
   is running.
 - **Approvals** an agent's tools ask for (mail, memories, source writes) appear in the chat as
@@ -276,7 +282,10 @@ the log, and see [Choosing a slot layout](../README.md#-choosing-a-slot-layout-f
   no tools, so it never claims to have looked anything up.
 - **An agent whose tool's plugin is off, or whose model is not set up,** is not offered to the
   chat; the list says why.
-- **Agents cannot call agents.**
+- **One level of agents calling agents**: only a coordinator calls agents, and only its own team;
+  members call no one. Before and After agents are run by the app, not called.
+- **A project with no agents** is said so to the chat, which tells you instead of doing the
+  agent's work in its name; switching to such a project shows a note.
 - **Tool-call examples in an agent's prompt** use only its own tools.
 
 ## Files

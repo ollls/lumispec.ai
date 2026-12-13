@@ -890,7 +890,7 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         const wt = worktreeCommand(fullCmd);
         if (context.agent) {
           // An agent's folder and branch are set up by the app (Agents panel); it works inside them.
-          if (wt && wt !== 'list') return { error: `Blocked: agent "${context.agent}" cannot ${wt} worktrees. Worktrees are set up in the Agents panel ("Make a git worktree for it"); you work inside yours.` };
+          if (wt && wt !== 'list') return { error: `Blocked: agent "${context.agent}" cannot ${wt} worktrees. The app makes a workspace for a run when the agent needs one; you work inside the folder you were given.` };
           if (escapesFolder(fullCmd)) return { error: `Blocked: agent "${context.agent}" runs git only in its own folder (${sourceRoot}); -C, --git-dir and --work-tree are not allowed.` };
           const why = agentGitProblem(`git ${fullCmd}`);
           if (why) return { error: `Blocked: agent "${context.agent}" ${why}` };

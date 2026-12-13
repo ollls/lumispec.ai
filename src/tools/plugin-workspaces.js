@@ -68,7 +68,7 @@ const describeRow = (w) => [
 export default {
   group: GROUP,
   label: 'Workspaces',
-  description: 'Lets several runs of one agent work at the same time, each in a workspace of its own made from the project; when a run ends its work is brought into the project and the workspace removed, by itself. Which providers may be used is set here; each agent chooses off / auto / a provider in its Project folder settings.',
+  description: 'Lets several runs of one agent work at the same time, each in a workspace of its own made from the project; when a run ends its work is brought into the project and the workspace removed, by itself. Which providers may be used is set here; each agent chooses off / auto / a provider in its Each run setting.',
   dependencies: ['agents'],
   defaults: DEFAULTS,
   beforeCard: refresh,

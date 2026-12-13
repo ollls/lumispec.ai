@@ -177,7 +177,7 @@ A careful developer who builds what the request asks, in its own folder, and lea
   }),
   lead: Object.freeze({
     id: 'lead',
-    hint: 'Set its Project folder to the project you want built (blank = the app\'s own project folder). Planner turns the request into requirements before it, Tester checks the result after it. With the Workspaces plugin on, the copies of Coder it calls work side by side; with it off, one after the other.',
+    hint: 'It works in the project the Project button points at. Planner turns the request into requirements before it, Tester checks the result after it. With the Workspaces plugin on, the copies of Coder it calls work side by side; with it off, one after the other.',
     links: Object.freeze({ team: ['coder'], before: 'planner', after: 'tester' }),
     defaults: Object.freeze({
       name: 'Lead',

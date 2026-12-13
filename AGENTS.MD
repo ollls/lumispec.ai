@@ -1,37 +1,41 @@
 # Agents — design discussion (2026-12-08, resumed 2026-12-09)
 
-Status (2026-12-09): **steps 1–6 and 5b built.** The ModelClient migration (`modelclient.md`) is done
-(phases 0–4, 6); Agents resumed with step 3, the engine (`services/agentLoop.js`), step 4, the
-agent store with its REST routes, step 5, the `agent` tool (`tools/plugin-agents.js`), 5b, runs
-observable live, and step 6, the Agents panel. Next: step 7 (later work). See "Build plan" at the end.
-
-**Draft 2026-12-11, not built:** Before and After on every agent, with Planner / Tester / Coder Solo
-presets — see "Design 2026-12-11: Before and After" at the end (open points listed there).
+Status (2026-12-12, `dev4`): **built and in use.** Steps 1–6 and 5b (engine, store, `agent` tool,
+live runs, panel), app agents and Draft from description, teams (coordinators), Before and After,
+invisible workspaces, the Unattended switch, the coding templates, and agents per project. User
+guide: [`docs/AGENTS.md`](docs/AGENTS.md); release notes: [`releases/1.8.0.md`](releases/1.8.0.md).
 
 The sections below are the discussion in the order it happened; later decisions override
-earlier ones (marked *Superseded*). **Current state in short:**
+earlier ones (marked *Superseded* where noticed — when two sections disagree, the later one holds).
+**Current state in short:**
 
 - Agent = a delegate: to the main chat one tool, `agent { name, task }`; inside, its own
-  tool loop, prompt, context and allowed tools. Result = its final text, capped.
-- Engine: `src/services/agentLoop.js` (built 2026-12-09), written fresh (copies logic from
-  `processOneStep`, imports nothing from `routes/`). `taskProcessor.js` and the chat loop
-  in `conversations.js` are **not touched**. Model per agent: `clientFor(agent.target)`; the
-  agent's tools get that client as `context.model`.
+  tool loop, prompt, context and allowed tools. Result = its final text, capped (`resultChars`).
+- Engine: `src/services/agentLoop.js`, written fresh. `taskProcessor.js` and the chat loop in
+  `conversations.js` are **not touched**. Model per agent: `main` or a backend id →
+  `clientFor(target)`; the agent's tools get that client as `context.model`. Rounds 1–140
+  (`MAX_AGENT_ROUNDS`, a runaway guard), default 8; the templates use 80.
 - Isolation: allowed tools enforced in `executeTool()` (`tools/index.js`) from
-  `context.allowedTools`, set by the agent loop on the context it builds (no shared
-  storage; see "Decision 2026-12-09: the allow-list travels in `context`");
-  `run_python` / `source_run` = open access, accepted when selected explicitly.
-- Storage: `data/agents/<id>.md` — frontmatter `name`, `description` (the advertisement),
-  `tools`, `enabled`, `maxRounds`, `resultChars` (later `model`); body = the agent's prompt.
-- Main chat sees a `## Agents` block in `promptTail` (description + tool names).
+  `context.allowedTools`; `run_python` / `agent_source_run` = open access, accepted when selected
+  explicitly. Agents run commands with `agent_source_run` (agent-only), never `source_run`.
+- Storage: **in the project**, `<project>/.lumispec/agents/<id>.md` (frontmatter + prompt body),
+  read on each use for the current project (`config.sourceDir`, the Project button). Built-ins are
+  **templates** copied in by "Set up agents for this project". App agents (the Agent designer) stay
+  app-wide in `data/agents/`. See "Decision 2026-12-12: agents belong to the project" at the end.
+- No folder per agent: an agent works in the project folder, or in a workspace made from it per run
+  (`workspace: auto`), merged back and removed by the app when the run ends ("workspaces are
+  invisible"). The test command is the folder's (Project button / `SOURCE_TEST` / worked out).
+- Main chat sees a `## Agents` block in `promptTail`: one line per offered agent (name, What it
+  does, Use when, Not for, tools, model, what runs before and after it), or a note that the project
+  has none.
+- Agents calling agents: one level only — a coordinator (an agent with a `team`) calls its members;
+  members call no one. Before / After agents are run by the app around a call.
 - UI: an Agents plugin (on/off on the Plugins card, off by default) + a top-bar icon next to
-  the Llama Dashboard chip opening a full panel: list left, editor right.
-- First agent: the web researcher (`web_search`, `web_fetch`).
-- Later: agents calling agents (tools ∩ caller's, depth limit, no cycles), per-agent model
-  profiles, "create an agent" from chat.
+  the Llama Dashboard chip opening a full panel: Agents tab (list + editor), Runs tab. A Workspaces
+  plugin card (needs Agents) for the workspace providers.
 - **Agents are workflow architecture, not a research feature** (user, 2026-12-09; see the
-  section of that name). The researcher is only the first example; an agent may have no
-  tools at all and exist to reach another model or to do one simple job.
+  section of that name). An agent may have no tools at all and exist to reach another model or
+  to do one simple job.
 
 ## The idea (user)
 
@@ -489,7 +493,7 @@ Decided 2026-12-08: the panel. Opinion recorded:
   panel from the start avoids writing it twice. Same pattern as `llama-dashboard.js`:
   its own plain script, loaded after `app.js`.
 
-## Status
+## Status (2026-12-08 — see the top of this file for the current state)
 
 Settled: agent = delegate, not a persona switch · Plugins card holds only the on/off switch ·
 `taskProcessor.js` not touched at all · agents run in a new `services/agentLoop.js` ·
@@ -874,9 +878,9 @@ Test material kept: the five baseline questions (see "agents are workflow archit
 
 ---
 
-## Design 2026-12-11: Before and After (draft — not built)
+## Design 2026-12-11: Before and After (built 2026-12-11)
 
-Agreed in discussion on 2026-12-11; open points at the end. **Built so far: steps 1–5 (fields, store, validation, editor; the runner; what the agent and its caller are told; invisible workspaces; the Unattended switch and STOP).**
+Agreed in discussion on 2026-12-11; open points at the end, all decided. **Built: steps 1–5 (fields, store, validation, editor; the runner; what the agent and its caller are told; invisible workspaces; the Unattended switch and STOP), and the presets — since 2026-12-12 templates, see the last section.**
 
 ### Why
 

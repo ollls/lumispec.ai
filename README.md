@@ -39,7 +39,9 @@ launch scripts are under [Choosing & running your model](#-choosing--running-you
 
 ## 🤖 v1.8.0 — Agents
 
-- **Agents** *(new plugin, off by default)*. Assistants of your own that the chat hands one job to: each with its own instructions, a short list of tools and its own model (local or Claude). It works in a context of its own and gives back only its answer, so long pages never fill the chat. Make them in the new **Agents panel** (icon after the Llama Dashboard's) from five presets, watch each run live, and look back at every run in the **Runs tab**. Think can be switched per agent where the model allows it. On a llama-server with several slots, agents run next to the chat and next to each other. See [`docs/AGENTS.md`](docs/AGENTS.md).
+- **Agents** *(new plugin, off by default)*. Assistants of your own that the chat hands one job to: each with its own instructions, a short list of tools and its own model (local or Claude). It works in a context of its own and gives back only its answer, so long pages never fill the chat. Make them in the new **Agents panel** (icon after the Llama Dashboard's) from five presets or from a one-line description, watch each run live, and look back at every run in the **Runs tab**. Think can be switched per agent where the model allows it. On a llama-server with several slots, agents run next to the chat and next to each other. See [`docs/AGENTS.md`](docs/AGENTS.md).
+- **Agents belong to the project.** Each project keeps its agents in `.lumispec/agents/`, committed with it; the panel and the chat use the agents of the project the **Project** button points at. **Set up agents for this project** copies in ready-made templates: **Lead** (splits a coding request, has copies of **Coder** build the parts side by side, runs the tests), **Coder Solo** for one-part jobs, **Planner** (writes the spec first) and **Tester** (checks the result against the request).
+- **Teams, Before and After, workspaces.** An agent with a team is a coordinator that briefs its members; an agent can have another run before it and one after it; with **Workspaces** on, each run of a coding agent works in a git worktree of its own that the app merges back into the project when the run ends, and removes. The **Unattended** switch lets a run go through without stopping to ask you.
 - **One model client per backend** underneath: the chat, the pipeline, agents and tools use llama-server and Claude the same way. A Claude answer cut at its token limit now says so. See [`releases/1.8.0.md`](releases/1.8.0.md).
 
 ## 🧩 v1.7.2 — Qwen4 tool calls, AMD / ROCm on the dashboard
@@ -184,7 +186,7 @@ Everything else is as in v1.4.0:
 - 📌 **Pinned conversations** — survive server restarts; long sessions can be LLM-compacted into a structured summary.
 - 🔒 **100% local** — your data never leaves the machine. Optional Claude API backend if you want it.
 
-Full release notes: [`releases/1.7.2.md`](releases/1.7.2.md) (latest) · [`releases/1.7.1.md`](releases/1.7.1.md) · [`releases/1.7.0.md`](releases/1.7.0.md) · [`releases/1.6.5.b.md`](releases/1.6.5.b.md) · [`releases/1.6.5.a.md`](releases/1.6.5.a.md) · [`releases/1.6.5.md`](releases/1.6.5.md) · [`releases/1.6.4.md`](releases/1.6.4.md) · [`releases/1.6.3.md`](releases/1.6.3.md) · [`releases/1.6.2.md`](releases/1.6.2.md) · [`releases/1.6.1.md`](releases/1.6.1.md) · [`releases/1.6.0.md`](releases/1.6.0.md) · [`releases/1.5.8.md`](releases/1.5.8.md) · [`releases/1.5.7.md`](releases/1.5.7.md) · [`releases/1.5.6.md`](releases/1.5.6.md) · [`releases/1.5.5.md`](releases/1.5.5.md) · [`releases/1.5.4.md`](releases/1.5.4.md) · [`releases/1.5.3.md`](releases/1.5.3.md) · [`releases/1.5.2.md`](releases/1.5.2.md) · [`releases/1.5.1.md`](releases/1.5.1.md) · [`releases/1.5.0.md`](releases/1.5.0.md) · [`releases/1.4.2.md`](releases/1.4.2.md) · [`releases/1.4.1.md`](releases/1.4.1.md) · [`releases/1.4.0.md`](releases/1.4.0.md) · [`releases/1.3.0.md`](releases/1.3.0.md) · [`releases/1.2.0.md`](releases/1.2.0.md) · [`releases/1.1.0.md`](releases/1.1.0.md) · [`releases/1.0.0.md`](releases/1.0.0.md)
+Full release notes: [`releases/1.8.0.md`](releases/1.8.0.md) (latest) · [`releases/1.7.2.md`](releases/1.7.2.md) · [`releases/1.7.1.md`](releases/1.7.1.md) · [`releases/1.7.0.md`](releases/1.7.0.md) · [`releases/1.6.5.b.md`](releases/1.6.5.b.md) · [`releases/1.6.5.a.md`](releases/1.6.5.a.md) · [`releases/1.6.5.md`](releases/1.6.5.md) · [`releases/1.6.4.md`](releases/1.6.4.md) · [`releases/1.6.3.md`](releases/1.6.3.md) · [`releases/1.6.2.md`](releases/1.6.2.md) · [`releases/1.6.1.md`](releases/1.6.1.md) · [`releases/1.6.0.md`](releases/1.6.0.md) · [`releases/1.5.8.md`](releases/1.5.8.md) · [`releases/1.5.7.md`](releases/1.5.7.md) · [`releases/1.5.6.md`](releases/1.5.6.md) · [`releases/1.5.5.md`](releases/1.5.5.md) · [`releases/1.5.4.md`](releases/1.5.4.md) · [`releases/1.5.3.md`](releases/1.5.3.md) · [`releases/1.5.2.md`](releases/1.5.2.md) · [`releases/1.5.1.md`](releases/1.5.1.md) · [`releases/1.5.0.md`](releases/1.5.0.md) · [`releases/1.4.2.md`](releases/1.4.2.md) · [`releases/1.4.1.md`](releases/1.4.1.md) · [`releases/1.4.0.md`](releases/1.4.0.md) · [`releases/1.3.0.md`](releases/1.3.0.md) · [`releases/1.2.0.md`](releases/1.2.0.md) · [`releases/1.1.0.md`](releases/1.1.0.md) · [`releases/1.0.0.md`](releases/1.0.0.md)
 
 ---
 
@@ -465,7 +467,7 @@ PORT=3000
 
 ```bash
 SOURCE_DIR=/path/to/your/project
-SOURCE_TEST=npm test           # or pytest, cargo test, go test ./..., etc.
+SOURCE_TEST=npm test           # or pytest, cargo test, go test ./..., etc. (for SOURCE_DIR; other folders: the Project button)
 PYTHON_VENV=~/finance_venv     # optional: venv / uv / conda dir for run_python and source_run (unset = system python3)
 LOCATION=New York, NY          # default location for {$location}, weather, travel
 ```
@@ -623,9 +625,9 @@ The README is a launchpad. Detailed docs live under [`docs/`](docs/) and are mir
 | [`docs/BOOKS.md`](docs/BOOKS.md) | **Books** — add a folder, file or PDF as a book, open it, chat against it; Book only, sections, limits |
 | [`docs/MEMORY.md`](docs/MEMORY.md) | **Memories** — facts kept across conversations: saving, approval, colors, list size, files |
 | [`docs/MAIL.md`](docs/MAIL.md) | **Mail** — drafts that are never sent, reading, inbox and archive clean-up in approved batches; the app password, what is and is not verified |
-| [`docs/AGENTS.md`](docs/AGENTS.md) | **Agents** — make an agent, what the chat and the agent each see, Think per model, runs, slots, safeguards; design in [`AGENTS.MD`](AGENTS.MD) |
+| [`docs/AGENTS.md`](docs/AGENTS.md) | **Agents** — agents per project, templates (Lead, Coder, Planner, Tester, Coder Solo), teams, Before and After, workspaces, Unattended, what the chat and the agent each see, Think per model, runs, slots, safeguards; design in [`AGENTS.MD`](AGENTS.MD) |
 | [`docs/AMAZON_CART.md`](docs/AMAZON_CART.md) | **Amazon Cart** *(experimental)* — search, product, cart and add in your own Chrome; approvals, pacing, what it cannot do |
-| [`releases/1.8.0.md`](releases/1.8.0.md) | v1.8.0 release notes (latest) — Agents plugin and panel, Think per agent, agents on several slots; model clients for llama-server and Claude |
+| [`releases/1.8.0.md`](releases/1.8.0.md) | v1.8.0 release notes (latest) — Agents plugin and panel, agents per project, templates, teams, workspaces, Think per agent, agents on several slots; model clients for llama-server and Claude |
 | [`releases/1.7.2.md`](releases/1.7.2.md) | v1.7.2 release notes — tool calls in each model's own syntax (Qwen4), AMD / ROCm on the Llama Dashboard, long files read in parts, file addresses fetched directly |
 | [`releases/1.7.1.md`](releases/1.7.1.md) | v1.7.1 release notes — Mail: pictures of a letter shown in the chat; commands that reach the mailbox outside the Mail plugin always ask |
 | [`releases/1.7.0.md`](releases/1.7.0.md) | v1.7.0 release notes — Mail plugin (drafts, reading, inbox and archive clean-up), `llm_status`, llama-server stop guard, process-tree timeouts, hidden `.env` values (extension v0.10.0, reload required) |
@@ -669,10 +671,11 @@ npm run css:watch    # rebuild Tailwind on change (separate terminal)
 
 ## 🛡️ Safety defaults
 
-- **Confirmation required** for `run_python`, `run_command`, and any source-tool write (override with the **Autorun** checkbox per session)
+- **Confirmation required** for `run_python`, `source_run`, and any source-tool write (override with the **Autorun** checkbox per session)
+- **Always ask, even with Autorun**: a command or script that would stop llama-server or reach the mailbox outside the Mail plugin, saving a mail draft, moving mail to Trash, saving or forgetting a memory, adding to the Amazon cart, reading one of your open tabs (unless switched off on the card)
 - **Always confirm** for `git push`, `git pull`, `git fetch`, and `source_project` switching — even with Autorun on
 - **Always blocked**: `git reset --hard`, `git push --force`, `git clean -f`, `git rebase`
-- **Applets run in iframes, but are not isolated from the app.** They use `sandbox="allow-scripts allow-same-origin"` so they can load data from `/files/`; with both flags an applet's script has the app's own origin and can call the same local API the page can. Treat an applet as code the assistant wrote and you chose to run, the same as `run_python`. Proper isolation is planned (see `TODO.md`)
+- **Applets run in iframes, but are not isolated from the app.** They use `sandbox="allow-scripts allow-same-origin allow-modals"` so they can load data from `/files/` (and print); with both flags an applet's script has the app's own origin and can call the same local API the page can. Treat an applet as code the assistant wrote and you chose to run, the same as `run_python`. Proper isolation is planned (see `TODO.md`)
 - **Fabrication detector** built into the finance plugin — refuses to present option Greeks or strike data without first calling the real E\*TRADE chain endpoint
 
 ---
