@@ -98,6 +98,11 @@ export function modelFields(kind) {
   return spec ? ['id', 'name', 'kind', ...Object.keys(spec.fields), 'secret'] : ['id', 'name', 'kind', 'secret'];
 }
 
+/** The name the Add menu shows for a type (`llama.cpp`, `Claude`); null for an unknown type. */
+export function kindLabel(kind) {
+  return KINDS[kind]?.defaultName ?? null;
+}
+
 /** The settings of one type with their defaults: { field: default }. For the Add dialog. */
 export function kindDefaults(kind) {
   const spec = KINDS[kind];

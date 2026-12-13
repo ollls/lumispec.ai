@@ -283,6 +283,7 @@
   function open() {
     // one overlay at a time: close the Plugins panel through its own button (stops its poll)
     if (!pluginPanel.classList.contains('hidden')) document.getElementById('plugin-config-close')?.click();
+    window.ModelsPanel?.close();
     panel.classList.remove('ld-hidden');
     lastKey = '';
     render();

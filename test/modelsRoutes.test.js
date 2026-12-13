@@ -59,6 +59,7 @@ test('GET: entries with their known fields only, masked keys, the types and thei
   assert.equal(body.models[0].destination, 'http://localhost:8080');
   assert.deepEqual(body.kinds.map(k => k.kind), ['llama', 'claude']);
   assert.equal(body.kinds[1].defaults.model, 'claude-sonnet-5-5');
+  assert.deepEqual(body.kinds.map(k => [k.label, k.destination]), [['llama.cpp', 'http://localhost:8080'], ['Claude', 'https://api.anthropic.com']]);
   assert.equal(body.status.saved, false);
 });
 

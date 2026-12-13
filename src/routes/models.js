@@ -15,7 +15,7 @@
 // naming a stored key with another address runs without the key.
 import { Router } from 'express';
 import { modelStore, clientFor, clientForEntry, selectBackend } from '../services/models/index.js';
-import { normalizeModel, modelFields, kindDefaults, destinationOf, MODEL_KINDS } from '../services/models/store.js';
+import { normalizeModel, modelFields, kindDefaults, kindLabel, destinationOf, MODEL_KINDS } from '../services/models/store.js';
 
 /** An entry as the page may see it: its known fields, where it sends, its key's hint. */
 export function publicModel(entry, { active = null, keys = [] } = {}) {
@@ -50,7 +50,7 @@ export function createModelsRouter({ store = modelStore } = {}) {
       res.json({
         models: s.list().map(m => publicModel(m, { active, keys })),
         keys,
-        kinds: MODEL_KINDS.map(kind => ({ kind, defaults: kindDefaults(kind) })),
+        kinds: MODEL_KINDS.map(kind => ({ kind, label: kindLabel(kind), defaults: kindDefaults(kind), destination: destinationOf({ kind, ...kindDefaults(kind) }) })),
         status: s.status(),
       });
     } catch (err) { res.status(500).json({ error: err.message }); }

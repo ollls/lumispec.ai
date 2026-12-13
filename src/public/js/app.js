@@ -2842,8 +2842,15 @@ async function pollLLM() {
 function renderLLMDropdown() {
   llmDropdown.innerHTML = '';
   for (const b of llmBackends) {
-    if (!b.configured) continue;
     const item = document.createElement('button');
+    if (!b.configured) {
+      // In Models but not usable yet (no API key): opens the Models panel on it.
+      item.className = 'w-full text-left px-3 py-1.5 text-xs transition-colors text-zinc-500 hover:bg-zinc-700';
+      item.textContent = `${b.label} — set up…`;
+      item.addEventListener('click', () => { llmDropdown.classList.add('hidden'); window.ModelsPanel?.open(b.id); });
+      llmDropdown.appendChild(item);
+      continue;
+    }
     item.className = `w-full text-left px-3 py-1.5 text-xs transition-colors ${
       b.active
         ? 'text-indigo-400 bg-indigo-500/10'
@@ -2854,6 +2861,13 @@ function renderLLMDropdown() {
       item.addEventListener('click', () => switchLLMBackend(b.id));
     }
     llmDropdown.appendChild(item);
+  }
+  if (window.ModelsPanel) {
+    const manage = document.createElement('button');
+    manage.className = 'w-full text-left px-3 py-1.5 text-xs transition-colors text-zinc-400 hover:bg-zinc-700 border-t border-zinc-700 mt-1';
+    manage.textContent = 'Models…';
+    manage.addEventListener('click', () => { llmDropdown.classList.add('hidden'); window.ModelsPanel.open(); });
+    llmDropdown.appendChild(manage);
   }
 }
 

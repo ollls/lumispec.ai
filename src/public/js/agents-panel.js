@@ -1106,6 +1106,7 @@
     if (!pluginPanel.classList.contains('hidden')) document.getElementById('plugin-config-close')?.click();
     const dash = document.getElementById('llama-dash');
     if (dash && !dash.classList.contains('ld-hidden')) document.getElementById('llama-toggle')?.click();
+    window.ModelsPanel?.close();
     panel.classList.remove('ap-hidden');
     render();
     await loadAll();
