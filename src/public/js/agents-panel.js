@@ -608,8 +608,19 @@
   async function loadAll() {
     const [opts, list, plugins, project] = await Promise.all([api('/api/agents/options'), api('/api/agents'), api('/api/plugins'), api('/api/agents/project')]);
     if (opts.ok) st.options = opts.body;
+    const before = st.project?.project;
     if (project.ok) st.project = project.body;
     if (list.ok) st.agents = list.body;
+    // The open agent belongs to the project it was opened in: after a project switch (or once it is
+    // gone) close it, so the editor never shows — or saves — another project's agent.
+    const switched = before !== undefined && project.ok && st.project.project !== before;
+    const gone = list.ok && st.selected && st.selected !== 'new' && !st.agents.some(a => a.id === st.selected);
+    if ((switched && st.selected !== 'new') || gone) {
+      const name = st.form?.name;
+      st.selected = null; st.form = st.saved = null; st.pending = null; st.preview = null;
+      st.builtin = ''; st.builtinChanges = []; st.app = '';
+      if (switched && name) st.notice = { tone: 'warn', text: `The project changed: "${name}" belonged to ${before || 'no project'}, so it was closed.` };
+    }
     if (plugins.ok) st.pluginOn = !!plugins.body.find(g => g.group === 'agents')?.enabled;
   }
   async function loadRuns() {
@@ -939,7 +950,7 @@
       ${fieldNotes('prompt')}
       ${st.app ? '' : `<div class="ap-checkrow"><label class="ap-check"><input type="checkbox" data-field="enabled" ${f.enabled ? 'checked' : ''}> On — it may be called</label>${dests('enabled')}</div>`}
       <div class="ap-actions" id="ap-actions"></div>
-      ${isNew ? '' : '<div class="ap-hint">Saved as data/agents/' + esc(st.selected) + '.md — you can also edit that file by hand.</div>'}`;
+      ${isNew ? '' : '<div class="ap-hint">Saved as ' + esc(st.app ? 'data/agents/' : (st.project?.folder ? st.project.folder + '/' : '.lumispec/agents/')) + esc(st.selected) + '.md — you can also edit that file by hand.</div>'}`;
   }
 
   /** A built-in agent: what it is, what differs from the shipped default, the default itself. */
