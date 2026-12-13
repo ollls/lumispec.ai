@@ -8,7 +8,7 @@ import { join } from 'path';
 import express from 'express';
 import {
   validateAgent, renderAgentFile, parseAgentFile, runnableAgent, parseToolList, slugify,
-  listAgents, createAgent, updateAgent, deleteAgent, findAgent, NEW_AGENT_DEFAULTS, unavailableReason, needsToolsHint,
+  listAgents, createAgent, updateAgent, deleteAgent, findAgent, NEW_AGENT_DEFAULTS, unavailableReason, needsToolsHint, cannotRunReason,
 } from '../src/services/agents.js';
 import { createAgentRouter, modelOptions } from '../src/routes/agents.js';
 
@@ -94,9 +94,9 @@ test('Think: off by default, stored, passed to the run; the editor learns which 
   assert.deepEqual(opts.map(o => o.canThink), [true, true, false]);
 });
 
-test('runnableAgent: main has no target (the chat model at run time), a backend id becomes the target', () => {
+test('runnableAgent: main has no target (the chat model at run time), a Models id becomes the target', () => {
   assert.equal(runnableAgent({ ...RESEARCHER, model: 'main' }).target, undefined);
-  assert.deepEqual(runnableAgent({ ...RESEARCHER, model: 'claude' }).target, { kind: 'claude' });
+  assert.deepEqual(runnableAgent({ ...RESEARCHER, model: 'claude-opus' }).target, { id: 'claude-opus' });
   assert.deepEqual(parseToolList(' a, b ,a\nc'), ['a', 'b', 'c']);
   assert.equal(slugify('Web Researcher #2'), 'web-researcher-2');
 });
@@ -244,4 +244,42 @@ test('a no-tools agent whose prompt asks it to fetch or search is warned about â
   const withTool = validateAgent({ ...RESEARCHER, tools: ['web_search'], prompt: 'fetch cnn.com' }, ENV);
   assert.equal(withTool.warnings.some(x => x.field === 'prompt'), false);
   for (const t of ['look up the price', 'read https://x.org/a', 'open cnn.com', 'browse the web']) assert.ok(needsToolsHint(t), t);
+});
+
+test('validateAgent: a model saved before Models (`claude`) is stored as the entry id that answers to it', () => {
+  const models = [
+    { id: 'main', label: 'Main', configured: true },
+    { id: 'local', label: 'llama.cpp', configured: true, aliases: ['llama'] },
+    { id: 'claude-opus', label: 'Claude Opus', configured: true, aliases: ['claude'] },
+  ];
+  const v = validateAgent({ ...RESEARCHER, model: 'claude' }, { ...ENV, models });
+  assert.deepEqual(v.errors, []);
+  assert.equal(v.agent.model, 'claude-opus');
+  assert.equal(validateAgent({ ...RESEARCHER, model: 'llama' }, { ...ENV, models }).agent.model, 'local');
+  assert.equal(validateAgent({ ...RESEARCHER, model: 'claude-opus' }, { ...ENV, models }).agent.model, 'claude-opus');
+});
+
+test('validateAgent: a model this machine lacks keeps its value, is an error (cannot run), and says what to do', () => {
+  const v = validateAgent({ ...RESEARCHER, model: 'opus' }, ENV);
+  assert.equal(v.agent.model, 'opus', 'nothing is lost');
+  assert.match(v.errors[0].message, /"opus" is not in Models on this machine: pick another model, or add one with the id "opus"/);
+  assert.equal(cannotRunReason({ ...v.agent, enabled: true, errors: v.errors, warnings: v.warnings }), v.errors[0].message);
+});
+
+test('the real switch list: aliases come from Models, the first entry of each type answers to its name', async () => {
+  const { useTestModels, resetModels } = await import('./helpers/models.js');
+  const { modelStore, backendOptions, modelIdFor } = await import('../src/services/models/index.js');
+  try {
+    useTestModels();
+    modelStore().add({ kind: 'claude', name: 'Claude Opus', model: 'claude-opus-5-5', secret: 'anthropic' });
+    const opts = modelOptions();
+    assert.deepEqual(opts.map(o => [o.id, o.aliases]), [['main', undefined], ['llama', undefined], ['claude', undefined], ['claude-opus', undefined]],
+      'an entry with the type\'s own id needs no alias');
+    modelStore().setActive('claude-opus');
+    modelStore().remove('claude');
+    assert.deepEqual(backendOptions().map(o => [o.id, o.aliases]), [['llama', []], ['claude-opus', ['claude']]]);
+    assert.equal(modelIdFor('claude'), 'claude-opus');
+    assert.equal(modelIdFor('gpt'), null);
+    assert.equal(validateAgent({ ...RESEARCHER, model: 'claude' }, { ...ENV, models: modelOptions() }).agent.model, 'claude-opus');
+  } finally { resetModels(); }
 });

@@ -19,9 +19,23 @@ const CLIENTS = {
 };
 
 /**
+ * The id of the Models entry a stored model value names (an agent's `model:`), or null: the entry
+ * with that id, else — for a model type's name, what agents saved before Models (`llama`,
+ * `claude`) — the first entry of that type. Read from the store at call time.
+ */
+export function modelIdFor(value) {
+  const v = String(value ?? '');
+  if (!v) return null;
+  const all = modelStore().list();
+  if (all.some(m => m.id === v)) return v;
+  return all.find(m => m.kind === v)?.id ?? null;
+}
+
+/**
  * The Models entry one call goes to. `target`:
  *   none              → the model in use (the switch)
- *   'id' / { id }     → that entry; an id Models does not have is an error, never another model
+ *   'id' / { id }     → that entry (modelIdFor(): an old type name is the first entry of that
+ *                       type); one Models does not have is an error, never another model
  *   { kind }          → an entry with that id (agents name their model this way), else the first
  *                       entry of that type (`llama`, `claude`: the values agents had before Models);
  *                       none → that type's defaults, no key. Neither an id nor a type is an error:
@@ -37,7 +51,7 @@ export function resolveTarget(target) {
   const t = typeof target === 'string' ? { id: target } : (target || {});
   let entry;
   if (t.id) {
-    entry = store.get(t.id);
+    entry = store.get(modelIdFor(t.id));
     if (!entry) throw new Error(`There is no model "${t.id}" in Models.`);
   } else if (t.kind) {
     const all = store.list();
@@ -71,11 +85,19 @@ export function clientFor(target) {
 
 // ── The model switch ──
 
-/** Every model in Models, in its order, with its client: { id, client } — the switch's list. */
+/**
+ * Every model in Models, in its order, with its client: { id, client, aliases } — the switch's
+ * list. aliases: the old type names (modelIdFor()) that resolve to this entry, so an agent saved
+ * as `model: claude` finds its option without knowing about types.
+ */
 export function backendOptions() {
   const models = modelStore().list();
-  if (!models.length) return [{ id: 'llama', client: clientFor() }];
-  return models.map(m => ({ id: m.id, client: clientFor({ id: m.id }) }));
+  if (!models.length) return [{ id: 'llama', client: clientFor(), aliases: [] }];
+  return models.map(m => ({
+    id: m.id,
+    client: clientFor({ id: m.id }),
+    aliases: MODEL_KINDS.filter(k => k !== m.id && modelIdFor(k) === m.id),
+  }));
 }
 
 /**

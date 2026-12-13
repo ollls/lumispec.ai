@@ -176,7 +176,7 @@ test('REST draft: runs the designer on its own model, returns a checked draft, s
 
     await call('PATCH', '/agent-designer', { model: 'llama' });
     await call('POST', '/draft', { description: 'x' });
-    assert.deepEqual(seen.def.target, { kind: 'llama' }, 'the model picked for the designer');
+    assert.deepEqual(seen.def.target, { id: 'llama' }, 'the model picked for the designer');
   });
 });
 

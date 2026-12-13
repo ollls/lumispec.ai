@@ -872,7 +872,11 @@
     const o = st.options || { models: [], tools: [], limits: {} };
     const L = o.limits || {};
     const f = st.form;
-    const models = o.models.map(m => `<option value="${esc(m.id)}" ${m.id === f.model ? 'selected' : ''}>${esc(m.label)}${m.model && m.id !== 'main' ? ` — ${esc(m.model)}` : ''}${m.configured === false ? ' (not set up)' : ''}</option>`).join('');
+    // A model this machine's Models lacks (an agent committed elsewhere) stays shown and selected,
+    // marked, rather than the select falling silently on its first option (Main).
+    const missing = f.model && o.models.length && !o.models.some(m => m.id === f.model)
+      ? `<option value="${esc(f.model)}" selected>${esc(f.model)} — not in Models</option>` : '';
+    const models = missing + o.models.map(m => `<option value="${esc(m.id)}" ${m.id === f.model ? 'selected' : ''}>${esc(m.label)}${m.model && m.id !== 'main' ? ` — ${esc(m.model)}` : ''}${m.configured === false ? ' (not set up)' : ''}</option>`).join('');
     const chosen = o.models.find(m => m.id === f.model);
     const modelNote = chosen?.dataRecipient ? `<div class="ap-fieldwarn">This agent's task, prompt and tool results are sent to ${esc(chosen.dataRecipient)}.</div>` : '';
     const box = (g) => `<div class="ap-group"><h4>${esc(g.plugin)}</h4>${g.tools.map(t => `

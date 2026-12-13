@@ -24,7 +24,7 @@ const deps = (agents, run) => ({
   run,
   watch: () => ({ signal: new AbortController().signal, done() {} }),
   track: { startRun: () => ({ id: 'run-test' }), recordEvent() {}, async finishRun() {} },
-  resolveModel: (def, ctx) => (def.target ? { kind: def.target.kind } : ctx.model),
+  resolveModel: (def, ctx) => (def.target ? { id: def.target.id } : ctx.model),
 });
 
 test('agentsSection lists only agents that can run, with their tools and a non-main model', () => {
@@ -61,8 +61,8 @@ test('the tool runs the named agent with the turn\'s model for "main" and its ow
 
   const second = fakeRun();
   await runAgentTool({ name: 'Researcher', task: 't' }, { model }, deps([agent({ model: 'claude' })], second.run));
-  assert.deepEqual(second.calls[0].opts.model, { kind: 'claude' }, 'a backend id picks its own client');
-  assert.deepEqual(second.calls[0].def.target, { kind: 'claude' });
+  assert.deepEqual(second.calls[0].opts.model, { id: 'claude' }, 'a Models id picks its own client');
+  assert.deepEqual(second.calls[0].def.target, { id: 'claude' });
 });
 
 test('approvals reach the user through the caller, naming the agent', async () => {

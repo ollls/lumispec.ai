@@ -7,7 +7,8 @@
  *   description: Finds and reads web pages on a question and reports what they say, with sources.
  *   useWhen: questions that need several pages read and compared   (optional; the chat's routing hint)
  *   notFor: a single page the user named                          (optional)
- *   model: main                  (main = the chat's model at the time; else a backend id: llama, claude)
+ *   model: main                  (main = the chat's model at the time; else a Models entry id — `llama`,
+ *                                 `claude`, saved before Models, name the first entry of that type)
  *   tools: web_search, web_fetch (empty = no tools)
  *   maxRounds: 8
  *   resultChars: 8000
@@ -255,10 +256,14 @@ export function validateAgent(input = {}, { tools = [], models = [], others = []
   if (!prompt) err('prompt', "Write the agent's prompt: its instructions.");
   else if (prompt.length > MAX_PROMPT_CHARS) err('prompt', `A prompt has at most ${MAX_PROMPT_CHARS} characters.`);
 
-  const model = String(input.model ?? NEW_AGENT_DEFAULTS.model).trim() || MAIN_MODEL;
-  const choice = models.find(m => m.id === model);
-  if (!choice) err('model', `Unknown model "${model}". Choose one of: ${models.map(m => m.id).join(', ')}.`);
-  else if (choice.configured === false) warn('model', `${choice.label} is not configured, so this agent cannot run until it is.`);
+  // An id from Models, or a name an entry answers to (aliases: `claude` saved before Models); stored
+  // as the entry's id. One this machine's Models lacks (an agent committed elsewhere) keeps its
+  // value, so nothing is lost, and cannot run until another model is picked or the entry is added.
+  const asked = String(input.model ?? NEW_AGENT_DEFAULTS.model).trim() || MAIN_MODEL;
+  const choice = models.find(m => m.id === asked) || models.find(m => m.aliases?.includes(asked));
+  const model = choice ? choice.id : asked;
+  if (!choice) err('model', `The model "${asked}" is not in Models on this machine: pick another model, or add one with the id "${asked}" in the Models menu.`);
+  else if (choice.configured === false) warn('model', `${choice.label} is not set up (no API key), so this agent cannot run until it is: open the Models menu.`);
 
   const toolNames = liveTools(parseToolList(input.tools ?? NEW_AGENT_DEFAULTS.tools));
   if (toolNames.includes(AGENT_TOOL)) err('tools', 'An agent cannot call other agents.');
@@ -417,7 +422,7 @@ export function parseAgentFile(text, id) {
   };
 }
 
-/** What runAgent() takes. `model` main → no target (the chat's model when it runs). Pure. */
+/** What runAgent() takes. `model` main → no target (the chat's model when it runs), else { id }. Pure. */
 export function runnableAgent(a) {
   return {
     name: a.name,
@@ -427,7 +432,7 @@ export function runnableAgent(a) {
     resultChars: a.resultChars,
     tellLimits: a.tellLimits !== false,
     think: a.think === true,
-    target: a.model && a.model !== MAIN_MODEL ? { kind: a.model } : undefined,
+    target: a.model && a.model !== MAIN_MODEL ? { id: a.model } : undefined,
     team: a.team || [],     // ids / names; the `agent` tool resolves them into team.lines per run
     project: a.project || '',
     testCommand: a.testCommand || '',
@@ -435,7 +440,7 @@ export function runnableAgent(a) {
   };
 }
 
-/** The model choices: "main" (the chat's model when the agent runs), then every backend. */
+/** The model choices: "main" (the chat's model when the agent runs), then every Models entry. */
 export function modelOptions({ main = clientFor(), backends = backendOptions() } = {}) {
   const describe = (client) => ({
     label: client.backendLabel,
@@ -447,7 +452,7 @@ export function modelOptions({ main = clientFor(), backends = backendOptions() }
   });
   return [
     { id: MAIN_MODEL, ...describe(main), label: `Main — the chat's model (now ${main.backendLabel})`, configured: true },
-    ...backends.map(({ id, client }) => ({ id, ...describe(client) })),
+    ...backends.map(({ id, client, aliases }) => ({ id, ...describe(client), ...(aliases?.length ? { aliases } : {}) })),
   ];
 }
 

@@ -12,7 +12,7 @@ earlier ones (marked *Superseded* where noticed — when two sections disagree, 
 - Agent = a delegate: to the main chat one tool, `agent { name, task }`; inside, its own
   tool loop, prompt, context and allowed tools. Result = its final text, capped (`resultChars`).
 - Engine: `src/services/agentLoop.js`, written fresh. `taskProcessor.js` and the chat loop in
-  `conversations.js` are **not touched**. Model per agent: `main` or a backend id →
+  `conversations.js` are **not touched**. Model per agent: `main` or a Models entry id →
   `clientFor(target)`; the agent's tools get that client as `context.model`. Rounds 1–140
   (`MAX_AGENT_ROUNDS`, a runaway guard), default 8; the templates use 80.
 - Isolation: allowed tools enforced in `executeTool()` (`tools/index.js`) from
@@ -675,9 +675,14 @@ Then the ModelClient migration (`modelclient.md`, phases 0–4 and 6, done 2026-
    `services/agents.js`: one file per agent, `data/agents/<id>.md`, frontmatter `name`,
    `description`, `model`, `tools` (comma list), `maxRounds`, `resultChars`, `enabled`, `created`,
    `updated`; body = the prompt. The id is the file name, fixed at creation (a rename keeps it).
-   `model` is `main` (no target: the chat's model when the agent runs) or a backend id from the
-   model registry (`llama`, `claude` — not `local`: the ids come from `backendOptions()`, so an
-   OpenAI client appears with no change here); `runnableAgent()` turns it into `target: { kind }`.
+   `model` is `main` (no target: the chat's model when the agent runs) or the id of a Models entry
+   (`.models`, the ids come from `backendOptions()`); `runnableAgent()` turns it into `target: { id }`.
+   2026-12-13 (Models): `llama` / `claude`, the values saved before, are aliases of the first entry of
+   that type (`modelIdFor()`, an option's `aliases`) and are saved as that entry's id on the next
+   save. An id this machine's Models lacks (an agent committed on another machine) keeps its value,
+   is an error ("not in Models on this machine"), so the agent cannot run, and the editor shows it
+   as a selected "not in Models" option rather than falling on Main. Never another model instead:
+   a hosted model in place of a local one would send the task somewhere the author did not choose.
    `validateAgent()` (pure): **errors refuse a save** — name (1–40, letters/digits/space `-_.`,
    unique ignoring case), description (1–500, one line), prompt (1–20,000), model unknown, a tool
    that exists nowhere, `agent` as a tool, limits out of range; **warnings are stored and shown** —
@@ -705,7 +710,7 @@ Then the ModelClient migration (`modelclient.md`, phases 0–4 and 6, done 2026-
      prompt is unchanged. Rules in it: only when the task fits, the agent sees only `task`, check
      its answer, independent agents may run in one round.
    - **Model `main`** = `context.model`, the client answering this turn (not the switch's current
-     value); a backend id → `clientFor({ kind })`.
+     value); a Models id → `clientFor({ id })`.
    - **Approvals**: the caller's `confirmFn`, text prefixed `Agent "<name>" asks:` (an editable
      prompt's `intro` too); Autorun passed on unchanged, so tools that always ask still ask.
    - **Stop**: `watchTurnCancel(conversationId)` in `tools/index.js` — `cancelConfirmation()` runs
