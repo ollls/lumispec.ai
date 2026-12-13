@@ -33,6 +33,13 @@
 | `/api/agents/preview` | POST | What an agent will see, from unsaved editor fields: its system prompt as a run builds it and the line the chat reads (`{ prompt, chars, chatLine, missing, errors }`); nothing stored |
 | `/api/agents/draft` | POST | Draft from description: runs the Agent designer (an app agent) on `{ description }` → `{ draft, dropped, suggested, errors, warnings, runId, by }`; nothing stored |
 | `/api/agents/events` | GET | Server-sent events: every agent run's progress live (a `snapshot` of running runs first) |
+| `/api/models` | GET | The Models menu (`.models`, 2026-12-13): `{ models, keys, kinds, status }`. Each model shows its known fields only, `destination`, `keyHint` (masked), `keyUsable`, `configured`, `active`; `keys` are `{ name, hint, added, sentTo, usedBy }`. **No answer carries a key's value** |
+| `/api/models` | POST | Add: `{ model: { kind, name?, …settings, secret? }, apiKey?, keyName? }` → 201 `{ model }`. `secret` names a stored key — refused (400) unless that key was given for this model's destination (`sentTo`); a typed `apiKey` is stored (or reused if the same value) and gets this destination |
+| `/api/models/:id` | PATCH | Change name/settings (id and type are fixed) → `{ model, keyDetached }`: a new address drops the key unless it is typed again |
+| `/api/models/:id` | DELETE | → `{ orphanedKey }` (a key no model uses now; kept until removed). 409 for the model in use |
+| `/api/models/:id/activate` | POST | Use this model (same as the LLM menu) → `{ backend, label }` |
+| `/api/models/test` | POST | `{ id?, model?, apiKey? }`: settings not saved yet (over a saved model's, if `id`) → `{ ok, model, models, error }` (`models` = what the server/account offers: llama `/v1/models`, Anthropic `GET /v1/models`). Nothing is written; a stored key is sent only to its own destinations |
+| `/api/models/keys/:name` | PUT/DELETE | A new value for a stored key (keeps `sentTo`) → `{ key }` / remove a key no model uses (409 if in use) |
 | `/api/agents/runs` | GET | Recent agent runs, newest first (`?conversation=ID`, `?running=1`); `/runs/:runId` one run with its events and clipped tool results |
 | `/api/agents/:id/duplicate` | POST | A copy of the agent: same settings and prompt, "<name> copy", switched off (never a built-in or app agent) → 201 the copy |
 | `/api/agents/project` | GET | The current project, its agents folder (`.lumispec/agents`), whether it exists and is a git repo, how many agents, the templates |
@@ -68,6 +75,11 @@
 | `/api/tasks/:id` | PATCH/DELETE | Update/delete task |
 | `/api/tasks/reorder` | PUT | Reorder tasks |
 
+
+Errors from `/api/models`: 400 bad input, 404 no such model/key, 409 the model in use, a key in use, or a
+`.models` the app cannot read in full (fix it by hand; writes are refused so nothing is lost).
+Why `sentTo`: applets run on the app's origin and can call these routes; without it, an entry pointing
+at any address could name the stored Anthropic key and receive it.
 
 ## SSE Event Types
 The `/api/conversations/:id/messages` endpoint streams these SSE events:

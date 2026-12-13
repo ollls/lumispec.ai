@@ -17,9 +17,12 @@
 //   - written atomically with mode 0600; on load a file other users can read is set back to 0600
 //   - in .gitignore; keys are never put in process.env (tool subprocesses would inherit them)
 //   - model entries name a key, never hold one; SecretStore never lists a value (secretStore.js)
-//   - an entry whose URL changes loses its key unless the same edit types the key's value again:
-//     applets share the app's origin, and an edit that only moved the URL (naming the key costs
-//     nothing) could otherwise send the key elsewhere
+//   - a key is sent only where it was given for: each key keeps `sentTo`, the destinations (API
+//     origins) it was typed for. An entry may name a stored key only when it sends to one of them;
+//     typing the value again adds its destination. Applets share the app's origin: without this, a
+//     new llama-server entry at their own address naming the `anthropic` key would receive it, or
+//     an edit that only moved an entry's URL. A key pasted into the file by hand gets the
+//     destinations of the entries that name it (a hand edit is the user's).
 //   - a file the app cannot read in full (bad JSON, an invalid entry) is never overwritten
 //
 // Ids are fixed when a model is added (agents name them in files committed to projects); the name
@@ -43,10 +46,25 @@ export const RESERVED_IDS = ['main'];
 
 const int = (def, { min = 0, max = 100_000_000 } = {}) => ({ type: 'int', def, min, max });
 
+/** An error with the HTTP status a route answers it with (400 by default). */
+export class ModelStoreError extends Error {
+  constructor(message, status = 400) { super(message); this.status = status; }
+}
+const fail = (message, status) => { throw new ModelStoreError(message, status); };
+
+/** `http://h:8080/v1` → `http://h:8080`; null when it is not an address. Pure. */
+export function originOf(url) {
+  try { return new URL(url).origin; } catch { return null; }
+}
+
+// The Anthropic API (claude.js API_URL): where a Claude entry's key goes.
+const ANTHROPIC_ORIGIN = 'https://api.anthropic.com';
+
 const KINDS = {
   llama: {
     defaultName: 'llama.cpp',
     secretName: 'llama',          // llama-server --api-key, if the server asks for one
+    destination: (e) => originOf(e.url),
     fields: {
       url: { type: 'url', def: 'http://localhost:8080' },
       maxCompletionTokens: int(24576),            // per-answer cap; 0 = none (was LLAMA_MAX_COMPLETION_TOKENS)
@@ -56,6 +74,7 @@ const KINDS = {
   claude: {
     defaultName: 'Claude',
     secretName: 'anthropic',
+    destination: () => ANTHROPIC_ORIGIN,
     fields: {
       model: { type: 'string', def: 'claude-sonnet-5-5' },
       maxTokens: int(8192, { min: 1 }),
@@ -67,6 +86,17 @@ const KINDS = {
 
 /** The model types, in the order the Add menu offers them. */
 export const MODEL_KINDS = Object.keys(KINDS);
+
+/** Where an entry's requests — and so its key — go: an origin. Pure. */
+export function destinationOf(entry) {
+  return KINDS[entry?.kind]?.destination(entry) ?? null;
+}
+
+/** The fields an entry of this type has (id, name, kind, its settings, secret): what a route may show. */
+export function modelFields(kind) {
+  const spec = KINDS[kind];
+  return spec ? ['id', 'name', 'kind', ...Object.keys(spec.fields), 'secret'] : ['id', 'name', 'kind', 'secret'];
+}
 
 /** The settings of one type with their defaults: { field: default }. For the Add dialog. */
 export function kindDefaults(kind) {
@@ -189,7 +219,11 @@ export function parseModelsData(text) {
         checkSecretName(name);
         // A bare string is accepted too: a key pasted by hand as "name": "sk-…".
         const extra = s && typeof s === 'object' && !Array.isArray(s) ? s : {};
-        secrets[name] = { ...extra, value: checkSecretValue(typeof s === 'string' ? s : extra.value) };
+        const sentTo = Array.isArray(extra.sentTo)
+          ? [...new Set(extra.sentTo.map(originOf).filter(Boolean))]
+          // None recorded (pasted by hand): where the entries that name it send — the user's choice.
+          : [...new Set(models.filter(m => m.secret === name).map(destinationOf).filter(Boolean))];
+        secrets[name] = { ...extra, value: checkSecretValue(typeof s === 'string' ? s : extra.value), sentTo };
       } catch (err) {
         problems.push(`secrets.${name}: ${err.message}`);
       }
@@ -235,7 +269,7 @@ export function migrateFromEnv(env) {
   }));
   const apiKey = val('CLAUDE_API_KEY');
   if (apiKey || val('CLAUDE_MODEL')) {
-    if (apiKey) data.secrets[KINDS.claude.secretName] = { value: checkSecretValue(apiKey) };
+    if (apiKey) data.secrets[KINDS.claude.secretName] = { value: checkSecretValue(apiKey), sentTo: [ANTHROPIC_ORIGIN] };
     data.models.push(normalizeModel({
       id: 'claude', kind: 'claude',
       model: val('CLAUDE_MODEL'), maxTokens: val('CLAUDE_MAX_TOKENS'), maxContext: val('CLAUDE_MAX_CONTEXT'),
@@ -407,35 +441,45 @@ export class ModelStore {
   #write(fn) {
     const current = this.#read();
     if (this.problems.length) {
-      throw new Error(`.models has a part the app cannot read, and saving would lose it — fix the file by hand first: ${this.problems[0]}`);
+      fail(`.models has a part the app cannot read, and saving would lose it — fix the file by hand first: ${this.problems[0]}`, 409);
     }
     const next = structuredClone(current);
     fn(next);
     const checked = parseModelsData(serializeModelsData(next));
-    if (checked.problems.length) throw new Error(checked.problems[0]);
+    if (checked.problems.length) fail(checked.problems[0]);
     this.#save(checked.data);
     return this.data;
   }
 
   #find(data, id) {
     const m = data.models.find(x => x.id === id);
-    if (!m) throw new Error(`There is no model "${id}".`);
+    if (!m) fail(`There is no model "${id}".`, 404);
     return m;
   }
 
-  /** The key a new or edited entry will use: an existing one by name, or `apiKey` stored as a key. */
-  #keyFor(data, kind, { secret, apiKey, secretName }) {
+  /**
+   * The key an entry sending to `dest` will use: `apiKey` typed (stored, or the stored key with
+   * that value; either way `dest` joins its sentTo), or a stored one named — only if it was given
+   * for `dest`. undefined = not said; null = none.
+   */
+  #keyFor(data, kind, dest, { secret, apiKey, secretName }) {
     if (apiKey !== undefined && apiKey !== null && apiKey !== '') {
       const value = checkSecretValue(apiKey);
       const same = Object.entries(data.secrets).find(([, s]) => s.value === value);
-      if (same && !secretName) return same[0];                 // the same key pasted again: reuse it
-      const name = secretName ? checkSecretName(secretName) : freeSecretName(KINDS[kind].secretName, Object.keys(data.secrets));
-      data.secrets[name] = { value, added: this.now().toISOString().slice(0, 10) };
+      const name = same && !secretName ? same[0]                  // the same key pasted again: reuse it
+        : secretName ? checkSecretName(secretName) : freeSecretName(KINDS[kind].secretName, Object.keys(data.secrets));
+      const was = data.secrets[name];
+      const sentTo = [...new Set([...(was && was.value === value ? was.sentTo || [] : []), dest].filter(Boolean))];
+      data.secrets[name] = { value, added: was?.value === value ? was.added : this.now().toISOString().slice(0, 10), sentTo };
       return name;
     }
     if (secret === undefined) return undefined;
     if (secret === null || secret === '') return null;
-    if (!Object.hasOwn(data.secrets, secret)) throw new Error(`There is no key named "${secret}".`);
+    const stored = data.secrets[secret];
+    if (!stored) fail(`There is no key named "${secret}".`, 404);
+    if (!stored.sentTo?.includes(dest)) {
+      fail(`The key "${secret}" was given for ${stored.sentTo?.length ? stored.sentTo.join(', ') : 'no address yet'}, not ${dest || 'this model'}: type the key again to use it here.`);
+    }
     return secret;
   }
 
@@ -462,7 +506,7 @@ export class ModelStore {
   credentialsFor(id) {
     const model = id ? this.get(id) : this.active();
     if (!model) return null;
-    return { model, apiKey: this.secrets.get(model.secret) };
+    return { model, apiKey: this.secrets.getFor(model.secret, destinationOf(model)) };
   }
 
   // ── Changing ──
@@ -483,10 +527,11 @@ export class ModelStore {
     let id;
     this.#write(data => {
       const kind = String(input?.kind ?? '');
-      if (!KINDS[kind]) throw new Error(`Unknown model type "${kind}" (known: ${MODEL_KINDS.join(', ')}).`);
+      if (!KINDS[kind]) fail(`Unknown model type "${kind}" (known: ${MODEL_KINDS.join(', ')}).`);
       id = newModelId(input.name || KINDS[kind].defaultName, data.models.map(m => m.id), kind);
-      const secret = this.#keyFor(data, kind, { secret: input.secret, apiKey, secretName });
-      data.models.push(normalizeModel({ ...input, id, kind, secret: secret ?? null }));
+      const entry = normalizeModel({ ...input, id, kind, secret: null });
+      const secret = this.#keyFor(data, kind, destinationOf(entry), { secret: input.secret, apiKey, secretName });
+      data.models.push({ ...entry, secret: secret ?? null });
       if (!data.active) data.active = id;
     });
     return { model: this.get(id) };
@@ -500,14 +545,17 @@ export class ModelStore {
     let keyDetached = false;
     this.#write(data => {
       const current = this.#find(data, id);
-      if (patch.id !== undefined && patch.id !== id) throw new Error('A model\'s id cannot change: add a new model instead.');
-      if (patch.kind !== undefined && patch.kind !== current.kind) throw new Error('A model\'s type cannot change: add a new model instead.');
-      const next = normalizeModel({ ...current, ...patch, id, kind: current.kind });
-      const key = this.#keyFor(data, current.kind, { secret: patch.secret, apiKey, secretName });
+      if (patch.id !== undefined && patch.id !== id) fail('A model\'s id cannot change: add a new model instead.');
+      if (patch.kind !== undefined && patch.kind !== current.kind) fail('A model\'s type cannot change: add a new model instead.');
+      const next = normalizeModel({ ...current, ...patch, id, kind: current.kind, secret: current.secret });
+      const dest = destinationOf(next);
+      // The form sends its key back unchanged: that is not naming it anew.
+      const named = patch.secret !== undefined && patch.secret !== current.secret ? patch.secret : undefined;
+      const key = this.#keyFor(data, current.kind, dest, { secret: named, apiKey, secretName });
       if (key !== undefined) next.secret = key;
-      // A new address keeps a key only when its value is typed again: naming the key is not
-      // enough, since any page on the app's origin (an applet) can name it without knowing it.
-      if (next.url !== current.url && next.secret && !apiKey) { next.secret = null; keyDetached = true; }
+      // A new address keeps the key only when it was given for that address too (typed again):
+      // naming it is not enough, since any page on the app's origin (an applet) can name it.
+      else if (next.secret && !data.secrets[next.secret]?.sentTo?.includes(dest)) { next.secret = null; keyDetached = true; }
       data.models[data.models.indexOf(current)] = next;
     });
     return { model: this.get(id), keyDetached };
@@ -521,7 +569,7 @@ export class ModelStore {
     let orphanedKey = null;
     this.#write(data => {
       const m = this.#find(data, id);
-      if (data.active === id) throw new Error(`${m.name} is the model in use: switch to another model first.`);
+      if (data.active === id) fail(`${m.name} is the model in use: switch to another model first.`, 409);
       data.models = data.models.filter(x => x.id !== id);
       if (m.secret && !data.models.some(x => x.secret === m.secret)) orphanedKey = m.secret;
     });

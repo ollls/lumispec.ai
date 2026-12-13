@@ -260,6 +260,20 @@ export class LlamaClient extends ModelClient {
     return this.model || '';
   }
 
+  /** What the server has loaded (/v1/models: one model, or several behind a router). */
+  async availableModels({ fetchImpl = fetch } = {}) {
+    let res;
+    try {
+      res = await fetchImpl(`${this.url}/v1/models`, { headers: this.headers(), signal: AbortSignal.timeout(5000) });
+    } catch (err) {
+      throw describeLlamaFetchError(err, this.url);
+    }
+    if (res.status === 401 || res.status === 403) throw new Error(`llama-server at ${this.url} refused the key (${res.status}): it was started with --api-key; give that key.`);
+    if (!res.ok) throw new Error(`llama-server at ${this.url} answered ${res.status}.`);
+    const json = await res.json().catch(() => null);
+    return (json?.data || []).map(m => m.id).filter(Boolean);
+  }
+
   // ── Health ──
 
   configured() { return !!this.url; }

@@ -69,6 +69,12 @@ export class ModelClient {
   /** Size of a prompt in tokens. Default: the character estimate; a type that can count exactly overrides it. */
   async countTokens(messages) { return estimateTokens(messages); }
 
+  /**
+   * The models this server or account offers, by id — for the Models dialog's Test and its model
+   * list. Throws with the reason in words (a refused key, an unreachable server). opts: { fetchImpl }.
+   */
+  async availableModels(_opts) { return []; }
+
   /** Whether the model reads images. opts (tests): { now, fetchImpl }. */
   async seesImages(_opts) { return false; }
 

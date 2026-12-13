@@ -6,7 +6,7 @@
 // (llama-server on localhost:8080): importing the app — every test does — never reads or writes
 // `.models` and never migrates `.env`. Tests install their own with useModelStore().
 
-import { ModelStore } from './store.js';
+import { ModelStore, destinationOf } from './store.js';
 
 let store = new ModelStore({ file: null });
 
@@ -48,7 +48,7 @@ export function llamaServers() {
 export function llamaFetch(path, init = {}) {
   const server = llamaServer();
   if (!server) return Promise.reject(new Error('Models has no llama-server.'));
-  const key = store.secrets.get(server.secret);
+  const key = store.secrets.getFor(server.secret, destinationOf(server));
   const headers = key ? { ...init.headers, Authorization: `Bearer ${key}` } : init.headers;
   return fetch(`${server.url}${path}`, { ...init, headers });
 }

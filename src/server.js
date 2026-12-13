@@ -22,6 +22,7 @@ import taskProcessorRoutes from './routes/taskProcessor.js';
 import pluginRoutes from './routes/plugins.js';
 import llamaRoutes from './routes/llama.js';
 import agentRoutes, { closeEventStreams } from './routes/agents.js';
+import modelRoutes from './routes/models.js';
 import { retireAppWideAgents } from './services/agents.js';
 import slots from './services/slots.js';
 import browserBridge from './services/browserBridge.js';
@@ -75,6 +76,7 @@ app.use('/api/conversations', taskProcessorRoutes);
 app.use('/api/plugins', pluginRoutes);
 app.use('/api/llama', llamaRoutes);
 app.use('/api/agents', agentRoutes);
+app.use('/api/models', modelRoutes);
 
 // Serve project directory files (follows source_project switches)
 app.use('/files', (req, res, next) => {

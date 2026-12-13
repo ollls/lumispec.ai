@@ -2,7 +2,7 @@
 // (store.js, the Models menu); this is the only place that turns one into a client
 // (modelclient.md, "Rule: never ask which model it is").
 import { modelStore } from './current.js';
-import { normalizeModel, MODEL_KINDS } from './store.js';
+import { normalizeModel, destinationOf, MODEL_KINDS } from './store.js';
 import { LlamaClient } from './llama.js';
 import { ClaudeClient } from './claude.js';
 
@@ -76,11 +76,19 @@ const clients = new Map();
 export function clientFor(target) {
   const entry = resolveTarget(target);
   const key = JSON.stringify(entry);
-  if (!clients.has(key)) {
-    const secret = entry.secret;
-    clients.set(key, CLIENTS[entry.kind](entry, () => modelStore().secrets.get(secret)));
-  }
+  if (!clients.has(key)) clients.set(key, clientForEntry(entry));
   return clients.get(key);
+}
+
+/**
+ * A new client for an entry as given (not cached): the Models dialog's Test on settings not saved
+ * yet. apiKey: a key typed in the dialog; else the entry's stored key, read on each request and
+ * only for the entry's destination (store.js `sentTo`) — never to an address it was not given for.
+ */
+export function clientForEntry(entry, { apiKey } = {}) {
+  const dest = destinationOf(entry);
+  const key = apiKey ? () => apiKey : () => modelStore().secrets.getFor(entry.secret, dest);
+  return CLIENTS[entry.kind](entry, key);
 }
 
 // ── The model switch ──

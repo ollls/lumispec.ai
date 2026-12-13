@@ -292,9 +292,9 @@ test('setActive and remove: the active model cannot be removed; a key left unuse
   assert.equal(s.credentialsFor('nope'), null);
 });
 
-test('secrets: set replaces a value, a key in use cannot be removed', () => {
+test('secrets: set replaces a value (keeping where it may go), a key in use cannot be removed', () => {
   const s = store(dir());
-  s.secrets.set('anthropic', KEY);
+  s.secrets.set('anthropic', KEY, { sentTo: ['https://api.anthropic.com'] });
   s.add({ kind: 'claude', secret: 'anthropic' });
   assert.equal(s.secrets.set('anthropic', KEY2).hint, 'sk-ant-…c3d4');
   assert.equal(s.credentialsFor('claude').apiKey, KEY2);
@@ -324,4 +324,41 @@ test('in memory (file: null): no file is read or written, nothing is migrated', 
   const seeded = new ModelStore({ file: null, data: { active: 'x', models: [{ id: 'x', kind: 'llama', url: 'http://h:1' }], secrets: {} } });
   assert.equal(seeded.active().url, 'http://h:1');
   assert.throws(() => new ModelStore({ file: null, data: { models: [{ id: 'x', kind: 'gpt' }] } }).list(), /Unknown model type/);
+});
+
+test('a key goes only where it was given for: a new entry at another address cannot name it', () => {
+  const d = dir();
+  const s = store(d);
+  s.add({ kind: 'claude', name: 'Sonnet' }, { apiKey: KEY });
+  assert.deepEqual(s.secrets.list()[0].sentTo, ['https://api.anthropic.com']);
+  // Another Claude entry may share it (same destination) — the dialog's "use the stored key".
+  assert.equal(s.add({ kind: 'claude', name: 'Opus', secret: 'anthropic' }).model.secret, 'anthropic');
+  // What an applet on the app's origin could try: a llama-server at its own address, naming the key.
+  const before = readFileSync(join(d, '.models'), 'utf-8');
+  assert.throws(() => s.add({ kind: 'llama', name: 'Evil', url: 'http://evil.example:8080', secret: 'anthropic' }),
+    (err) => err.status === 400 && /given for https:\/\/api.anthropic.com, not http:\/\/evil.example:8080: type the key again/.test(err.message));
+  assert.equal(readFileSync(join(d, '.models'), 'utf-8'), before, 'nothing written');
+  // Typing the value is the user giving it for that address: allowed, and recorded.
+  const { model } = s.add({ kind: 'llama', name: 'Proxy', url: 'http://proxy.example:8080' }, { apiKey: KEY });
+  assert.equal(model.secret, 'anthropic', 'the same value: the stored key, not a second copy');
+  assert.deepEqual(s.secrets.list()[0].sentTo, ['https://api.anthropic.com', 'http://proxy.example:8080']);
+  // And the send-time check: the value comes out only for a destination it was given for.
+  assert.equal(s.secrets.getFor('anthropic', 'https://api.anthropic.com'), KEY);
+  assert.equal(s.secrets.getFor('anthropic', 'http://evil.example:8080'), null);
+});
+
+test('a key pasted by hand goes where the entries naming it send; errors carry a status', () => {
+  const d = dir();
+  const s = store(d);
+  s.update('llama', { name: 'Local' });
+  const data = readJson(d);
+  data.models.push({ id: 'opus', kind: 'claude', secret: 'pasted' });
+  data.secrets.pasted = KEY;
+  handEdit(d, data);
+  assert.deepEqual(s.secrets.list().find(k => k.name === 'pasted').sentTo, ['https://api.anthropic.com']);
+  assert.equal(s.credentialsFor('opus').apiKey, KEY);
+  assert.throws(() => s.update('nope', {}), (e) => e.status === 404);
+  assert.throws(() => s.remove('llama'), (e) => e.status === 409, 'the model in use');
+  assert.throws(() => s.secrets.remove('pasted'), (e) => e.status === 409, 'a key in use');
+  assert.throws(() => s.add({ kind: 'gpt' }), (e) => e.status === 400);
 });

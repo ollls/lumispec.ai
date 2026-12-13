@@ -50,32 +50,48 @@ export function freeSecretName(base, taken) {
 export class SecretStore {
   constructor(host) { this.host = host; }
 
-  /** Every key: { name, hint, added, usedBy: [model ids] } — never the value. */
+  /** Every key: { name, hint, added, sentTo, usedBy: [model ids] } — never the value. */
   list() {
     const data = this.host.read();
     return Object.entries(data.secrets).map(([name, s]) => ({
       name,
       hint: maskSecret(s.value),
       added: s.added || null,
+      sentTo: [...(s.sentTo || [])],
       usedBy: data.models.filter(m => m.secret === name).map(m => m.id),
     }));
   }
 
   has(name) { return Object.hasOwn(this.host.read().secrets, name); }
 
-  /** The value, for the model client that sends it; null when there is no such key. */
+  /** The value, whatever it is for; null when there is no such key. Prefer getFor(). */
   get(name) {
     if (!name) return null;
     const s = this.host.read().secrets[name];
     return s ? s.value : null;
   }
 
-  /** Store a key under `name` (new, or replacing the value). → its listing entry. */
-  set(name, value, { now = new Date() } = {}) {
+  /**
+   * The value for a request to `destination` (an origin) — null unless the key was given for it
+   * (`sentTo`). What a model client sends: checked again at send time, whatever the store allowed.
+   */
+  getFor(name, destination) {
+    if (!name || !destination) return null;
+    const s = this.host.read().secrets[name];
+    return s && s.sentTo?.includes(destination) ? s.value : null;
+  }
+
+  /**
+   * Store a key under `name`: a new value for a stored key keeps where it may go (sentTo); a new
+   * key goes nowhere until a model's form types it for its address (`sentTo` here: tests, migration).
+   * → its listing entry.
+   */
+  set(name, value, { now = new Date(), sentTo } = {}) {
     const n = checkSecretName(name);
     const v = checkSecretValue(value);
     this.host.write(data => {
-      data.secrets[n] = { value: v, added: now.toISOString().slice(0, 10) };
+      const was = data.secrets[n];
+      data.secrets[n] = { value: v, added: now.toISOString().slice(0, 10), sentTo: sentTo ?? was?.sentTo ?? [] };
     });
     return this.list().find(s => s.name === n);
   }
@@ -83,9 +99,9 @@ export class SecretStore {
   /** Remove a key no model uses; a key in use is refused, naming the models. */
   remove(name) {
     const data = this.host.read();
-    if (!Object.hasOwn(data.secrets, name)) throw new Error(`There is no key named "${name}".`);
+    if (!Object.hasOwn(data.secrets, name)) throw Object.assign(new Error(`There is no key named "${name}".`), { status: 404 });
     const users = data.models.filter(m => m.secret === name).map(m => m.name || m.id);
-    if (users.length) throw new Error(`The key "${name}" is used by ${users.join(', ')}: give ${users.length > 1 ? 'them' : 'it'} another key or remove ${users.length > 1 ? 'them' : 'it'} first.`);
+    if (users.length) throw Object.assign(new Error(`The key "${name}" is used by ${users.join(', ')}: give ${users.length > 1 ? 'them' : 'it'} another key or remove ${users.length > 1 ? 'them' : 'it'} first.`), { status: 409 });
     this.host.write(d => { delete d.secrets[name]; });
   }
 }

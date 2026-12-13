@@ -3,6 +3,7 @@ import { ModelClient, networkFailure } from './ModelClient.js';
 import { kindDefaults } from './store.js';
 
 const API_URL = 'https://api.anthropic.com/v1/messages';
+const MODELS_URL = 'https://api.anthropic.com/v1/models';   // the same origin as store.js ANTHROPIC_ORIGIN
 
 /** A request that never reached Anthropic, in words; anything else passes through. */
 export function describeClaudeFetchError(err) {
@@ -181,6 +182,32 @@ export class ClaudeClient extends ModelClient {
   }
 
   async modelName() { return this.model; }
+
+  /**
+   * The Claude models this key may use (GET /v1/models, newest first; pages of 100, at most 5).
+   * Nothing is generated or billed. Throws in words: no key, a refused key, no connection.
+   */
+  async availableModels({ fetchImpl = fetch } = {}) {
+    if (!this.key()) throw new Error('No API key: type one to list the models it can use.');
+    const ids = [];
+    let after = null;
+    for (let page = 0; page < 5; page++) {
+      const url = `${MODELS_URL}?limit=100${after ? `&after_id=${encodeURIComponent(after)}` : ''}`;
+      let res;
+      try {
+        res = await fetchImpl(url, { headers: this.headers(), signal: AbortSignal.timeout(8000) });
+      } catch (err) {
+        throw describeClaudeFetchError(err);
+      }
+      if (res.status === 401 || res.status === 403) throw new Error(`Anthropic refused the API key (${res.status}): check it, or create a new one in the Claude Console.`);
+      if (!res.ok) throw new Error(`Anthropic answered ${res.status} when asked for the models.`);
+      const json = await res.json();
+      ids.push(...(json.data || []).map(m => m.id).filter(Boolean));
+      if (!json.has_more || !json.last_id) break;
+      after = json.last_id;
+    }
+    return ids;
+  }
 
   configured() { return !!this.key(); }
 

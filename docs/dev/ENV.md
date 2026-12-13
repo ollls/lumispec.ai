@@ -47,7 +47,7 @@ watch: the llama-server in use, else the first one), `index.js` (`clientFor()`).
 { "version": 1, "active": "llama",
   "models": [ { "id": "llama", "name": "llama.cpp", "kind": "llama", "url": "http://localhost:8080", "maxCompletionTokens": 24576, "maxContext": 131072, "secret": null },
               { "id": "claude", "name": "Claude", "kind": "claude", "model": "claude-sonnet-5-5", "maxTokens": 8192, "maxContext": 200000, "promptCache": true, "secret": "anthropic" } ],
-  "secrets": { "anthropic": { "value": "sk-ant-…", "added": "2026-12-13" } } }
+  "secrets": { "anthropic": { "value": "sk-ant-…", "added": "2026-12-13", "sentTo": ["https://api.anthropic.com"] } } }
 ```
 
 - **Migration**: at the first start without `.models`, `LLAMA_URL`, `LLAMA_MAX_CONTEXT`,
@@ -61,8 +61,14 @@ watch: the llama-server in use, else the first one), `index.js` (`clientFor()`).
   resolves to the entry with that id, else the first of that type.
 - **Keys**: entries name a key in `secrets`; a key is stored once and shared (Sonnet and Opus).
   Never in `process.env` (tool subprocesses inherit it), never in a listing (masked `sk-ant-…a1b2`).
-  An entry whose `url` changes loses its key unless the same edit types the key again; a per-call
-  `{ url }` override drops it too. A llama entry's key goes as `Authorization: Bearer` (`--api-key`).
+  A key goes only to the destinations it was typed for (`sentTo`, origins; 2026-12-13): an entry may
+  name a stored key only if it sends to one of them, and clients read it with `secrets.getFor(name,
+  destination)`, checked again at send time. Why: applets share the app's origin and can call
+  `/api/models`; without it, a llama entry at any address naming `anthropic` would receive the key.
+  Typing the value adds the destination; an entry whose `url` changes loses its key unless typed
+  again; a per-call `{ url }` override drops it too. A key pasted into the file by hand gets the
+  destinations of the entries that name it. A llama entry's key goes as `Authorization: Bearer`.
+  Routes: `/api/models` (`docs/dev/API.md`).
 - **A file the app cannot read in full** (bad JSON, an unknown type, a bad value) is shown as far as it
   can be read and never written over: saving is refused until it is fixed by hand.
 - llama fields: `url`; `maxCompletionTokens` — per-answer cap on generated tokens (reasoning + content)
