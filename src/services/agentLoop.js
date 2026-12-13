@@ -47,8 +47,8 @@ export const AGENT_DEFAULTS = Object.freeze({
 // The ceiling of an agent's own maxRounds: a guard against a runaway agent, not a budget. 20 → 40
 // on 2026-12-10 (a coordinator whose members needed second runs used 20 up); 40 → 80 on 2026-12-12
 // (mdcheck: Coder set to 38 and still out of rounds in run 28; the trims let a run go on far longer
-// than its window alone would); 80 → 100 the same day at the user's decision (run 29: a Coder used 49 of 50).
-export const MAX_AGENT_ROUNDS = 100;
+// than its window alone would); 80 → 100 the same day at the user's decision (run 29: a Coder used 49 of 50); 100 → 140 the same day, just in case (run 31: a local Coder answered in round 77 of 80).
+export const MAX_AGENT_ROUNDS = 140;
 export const MIN_RESULT_CHARS = 500;
 export const MAX_RESULT_CHARS = 40000;
 const MAX_REPAIR_ROUNDS = 3;
