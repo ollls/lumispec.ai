@@ -362,3 +362,12 @@ test('a key pasted by hand goes where the entries naming it send; errors carry a
   assert.throws(() => s.secrets.remove('pasted'), (e) => e.status === 409, 'a key in use');
   assert.throws(() => s.add({ kind: 'gpt' }), (e) => e.status === 400);
 });
+
+test('add: an id can be asked for (an agent from another machine names it); taken or bad ids are refused', () => {
+  const s = store(dir());
+  assert.equal(s.add({ kind: 'claude', name: 'Opus', id: 'claude-opus' }).model.id, 'claude-opus');
+  assert.equal(s.add({ kind: 'claude', name: 'Opus' }).model.id, 'opus', 'no id: from the name');
+  assert.throws(() => s.add({ kind: 'claude', id: 'claude-opus' }), (e) => e.status === 409 && /already a model with the id "claude-opus"/.test(e.message));
+  assert.throws(() => s.add({ kind: 'claude', id: 'Bad Id' }), (e) => e.status === 400 && /cannot be a model id/.test(e.message));
+  assert.throws(() => s.add({ kind: 'claude', id: 'main' }), (e) => e.status === 400 && /reserved/.test(e.message));
+});

@@ -34,7 +34,7 @@
 | `/api/agents/draft` | POST | Draft from description: runs the Agent designer (an app agent) on `{ description }` → `{ draft, dropped, suggested, errors, warnings, runId, by }`; nothing stored |
 | `/api/agents/events` | GET | Server-sent events: every agent run's progress live (a `snapshot` of running runs first) |
 | `/api/models` | GET | The Models menu (`.models`, 2026-12-13): `{ models, keys, kinds, status }`. Each model shows its known fields only, `destination`, `keyHint` (masked), `keyUsable`, `configured`, `active`; `keys` are `{ name, hint, added, sentTo, usedBy }`. **No answer carries a key's value** |
-| `/api/models` | POST | Add: `{ model: { kind, name?, …settings, secret? }, apiKey?, keyName? }` → 201 `{ model }`. `secret` names a stored key — refused (400) unless that key was given for this model's destination (`sentTo`); a typed `apiKey` is stored (or reused if the same value) and gets this destination |
+| `/api/models` | POST | Add: `{ model: { kind, name?, id?, …settings, secret? }, apiKey?, keyName? }` → 201 `{ model }` (`id`: one an agent asks for, else made from the name; 409 if taken). `secret` names a stored key — refused (400) unless that key was given for this model's destination (`sentTo`); a typed `apiKey` is stored (or reused if the same value) and gets this destination |
 | `/api/models/:id` | PATCH | Change name/settings (id and type are fixed) → `{ model, keyDetached }`: a new address drops the key unless it is typed again |
 | `/api/models/:id` | DELETE | → `{ orphanedKey }` (a key no model uses now; kept until removed). 409 for the model in use |
 | `/api/models/:id/activate` | POST | Use this model (same as the LLM menu) → `{ backend, label }` |

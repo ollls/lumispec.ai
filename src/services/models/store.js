@@ -533,7 +533,13 @@ export class ModelStore {
     this.#write(data => {
       const kind = String(input?.kind ?? '');
       if (!KINDS[kind]) fail(`Unknown model type "${kind}" (known: ${MODEL_KINDS.join(', ')}).`);
-      id = newModelId(input.name || KINDS[kind].defaultName, data.models.map(m => m.id), kind);
+      // An id asked for (an agent from another machine names it), else one made from the name.
+      const asked = typeof input.id === 'string' && input.id.trim() ? input.id.trim() : null;
+      if (asked) {
+        try { checkModelId(asked); } catch (err) { fail(err.message); }
+        if (data.models.some(m => m.id === asked)) fail(`There is already a model with the id "${asked}".`, 409);
+      }
+      id = asked || newModelId(input.name || KINDS[kind].defaultName, data.models.map(m => m.id), kind);
       const entry = normalizeModel({ ...input, id, kind, secret: null });
       const secret = this.#keyFor(data, kind, destinationOf(entry), { secret: input.secret, apiKey, secretName });
       data.models.push({ ...entry, secret: secret ?? null });

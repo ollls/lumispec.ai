@@ -42,6 +42,8 @@ launch scripts are under [Choosing & running your model](#-choosing--running-you
 - **Agents** *(new plugin, off by default)*. Assistants of your own that the chat hands one job to: each with its own instructions, a short list of tools and its own model (local or Claude). It works in a context of its own and gives back only its answer, so long pages never fill the chat. Make them in the new **Agents panel** (icon after the Llama Dashboard's) from five presets or from a one-line description, watch each run live, and look back at every run in the **Runs tab**. Think can be switched per agent where the model allows it. On a llama-server with several slots, agents run next to the chat and next to each other. See [`docs/AGENTS.md`](docs/AGENTS.md).
 - **Agents belong to the project.** Each project keeps its agents in `.lumispec/agents/`, committed with it; the panel and the chat use the agents of the project the **Project** button points at. **Set up agents for this project** copies in ready-made templates: **Lead** (splits a coding request, has copies of **Coder** build the parts side by side, runs the tests), **Coder Solo** for one-part jobs, **Planner** (writes the spec first) and **Tester** (checks the result against the request).
 - **Teams, Before and After, workspaces.** An agent with a team is a coordinator that briefs its members; an agent can have another run before it and one after it; with **Workspaces** on, each run of a coding agent works in a git worktree of its own that the app merges back into the project when the run ends, and removes. The **Unattended** switch lets a run go through without stopping to ask you.
+- **Models menu** *(new icon in the top bar)*. Set up as many models as you like: llama-servers on other ports or machines, Claude Sonnet next to Claude Opus. Add, edit, **Test** (lists the models a server or key offers), switch and remove them; the LLM menu lists them all. API keys are typed once, kept in `.models` (only you can read it; git ignores it) and never shown again. On the first start, the model settings and `CLAUDE_API_KEY` in your `.env` move there by themselves. See [First start: models and API keys](#-first-start-models-and-api-keys).
+- **Local only by default.** The server now listens on 127.0.0.1, refuses requests that come from other websites in your browser, and accepts only the extension on its Browser Search connection. `HOST=0.0.0.0` opens it to the network.
 - **One model client per backend** underneath: the chat, the pipeline, agents and tools use llama-server and Claude the same way. A Claude answer cut at its token limit now says so. See [`releases/1.8.0.md`](releases/1.8.0.md).
 
 ## 🧩 v1.7.2 — Qwen4 tool calls, AMD / ROCm on the dashboard
@@ -200,7 +202,7 @@ npm install
 npm run css:build              # build Tailwind once
 
 # 2. Configure
-cp .env.example .env           # then edit — see "Configuration" below
+cp .env.example .env           # optional extras — see "Configuration" below; models are set in the app
 
 # 3. Start your LLM server (separate terminal — see "Choosing & running your model")
 ./llama.cpp/build/bin/llama-server \
@@ -211,18 +213,30 @@ cp .env.example .env           # then edit — see "Configuration" below
   --port 8080
 
 # 4. Run the workbench
-npm start                      # → http://localhost:3000
+npm start                      # → http://localhost:3000, then open Models (see below)
 ```
 
-**Requirements:** Node.js 20+, a running llama.cpp server (or set `LLM_BACKEND=claude` and supply a key), and an NVIDIA GPU, or an AMD GPU with ROCm, if you want fast local inference. Tested daily on an RTX 5090 with Qwen3.8-27B (dense, Q6) — first with 4 slots sharing a 64K window, now with one slot and a 112K window (see the slot layouts at the top).
+**Requirements:** Node.js 20+, a running llama.cpp server (or a Claude API key, entered in the Models menu), and an NVIDIA GPU, or an AMD GPU with ROCm, if you want fast local inference. Tested daily on an RTX 5090 with Qwen3.8-27B (dense, Q6) — first with 4 slots sharing a 64K window, now with one slot and a 112K window (see the slot layouts at the top).
 
 Smaller GPUs work too — drop to an 8B model and a smaller `--ctx-size`; see the next section for the full launch scripts and what each flag buys you.
+
+### 🔑 First start: models and API keys
+
+Models are not set in `.env`. Open the app and click the **Models** icon in the top bar (three stacked layers):
+
+- **llama.cpp** is there already, pointing at `http://localhost:8080`. If your llama-server listens elsewhere, change **Address**, press **Test** (it should answer with the model's name), then **Save**.
+- **Claude**: **+ Claude**, paste your API key from the [Claude Console](https://platform.claude.com/), press **Test** — it lists the models your key can use; click one to pick it — then **Save**. **Use this model** (or the LLM menu) switches the app to it.
+- **More of either**: a second llama-server on another port or machine, or Claude Opus next to Sonnet — **+ llama.cpp** / **+ Claude** again. A second Claude model reuses the stored key: choose it under **API key**.
+
+Everything is saved in `.models` in the app folder: a JSON file only your user can read, ignored by git. Keys are typed once and never shown again — only their last four characters. A key is sent only to the address it was typed for: change a model's address and the key comes off until you type it again, so nothing (an applet, a tool) can quietly redirect it elsewhere. The assistant's file tools show `.models` with the keys hidden and cannot change it (a shell command it runs could still read it, and asks you first unless Autorun is on). You can edit `.models` by hand (the app re-reads it); if it cannot be read in full, the Models panel says why and saves nothing until it is fixed.
+
+**Upgrading from an older version:** on the first start, `LLAMA_URL`, `LLAMA_MAX_CONTEXT`, `LLAMA_MAX_COMPLETION_TOKENS`, `CLAUDE_API_KEY`, `CLAUDE_MODEL`, `CLAUDE_MAX_TOKENS`, `CLAUDE_MAX_CONTEXT`, `CLAUDE_PROMPT_CACHE` and `LLM_BACKEND` move from `.env` into `.models` (the terminal says which), and those lines are removed from `.env`. Nothing else in `.env` changes. Your other keys (search, mail) still live in `.env`: make it readable by you only with `chmod 600 .env`.
 
 ---
 
 ## 🧠 Choosing & running your model
 
-Any llama.cpp-compatible GGUF works. The three launch scripts below are the ones actually used to develop this app on an RTX 5090 (32 GB); copy one into a file, `chmod +x`, and run it in a separate terminal before `npm start`. The server defaults to `http://localhost:8080`, matching the default `LLAMA_URL`.
+Any llama.cpp-compatible GGUF works. The three launch scripts below are the ones actually used to develop this app on an RTX 5090 (32 GB); copy one into a file, `chmod +x`, and run it in a separate terminal before `npm start`. The server defaults to `http://localhost:8080`, the address of the default llama.cpp entry in the Models menu.
 
 ### ✅ Qwen3.8-27B (recommended — this is what we run)
 
@@ -454,13 +468,13 @@ More in [`docs/HELP.md`](docs/HELP.md).
 
 ## ⚙️ Configuration
 
-All settings go in `.env`. Only the LLM URL is required — everything else is optional and unlocks more features.
+Models and their API keys are set in the **Models** menu (see [First start](#-first-start-models-and-api-keys)). Everything else goes in `.env`, and all of it is optional: each part unlocks more features.
 
 ### Minimum
 
 ```bash
-LLAMA_URL=http://localhost:8080
 PORT=3000
+# HOST=127.0.0.1   # default: this machine only. HOST=0.0.0.0 opens it to the network — there is no login
 ```
 
 ### Add code-development tools
@@ -676,6 +690,8 @@ npm run css:watch    # rebuild Tailwind on change (separate terminal)
 - **Always confirm** for `git push`, `git pull`, `git fetch`, and `source_project` switching — even with Autorun on
 - **Always blocked**: `git reset --hard`, `git push --force`, `git clean -f`, `git rebase`
 - **Applets run in iframes, but are not isolated from the app.** They use `sandbox="allow-scripts allow-same-origin allow-modals"` so they can load data from `/files/` (and print); with both flags an applet's script has the app's own origin and can call the same local API the page can. Treat an applet as code the assistant wrote and you chose to run, the same as `run_python`. Proper isolation is planned (see `TODO.md`)
+- **Local only**: the server listens on 127.0.0.1, refuses requests addressed to any other name (DNS rebinding) and changes sent from other websites' pages, and its Browser Search socket accepts only the extension. There is no login: `HOST=0.0.0.0` opens it to anyone who can reach the port
+- **API keys** live in `.models` (mode 600, git-ignored), are never shown or returned by the app after you type them, go only to the address they were typed for, are hidden from the assistant's file tools and are masked in the server's log
 - **Fabrication detector** built into the finance plugin — refuses to present option Greeks or strike data without first calling the real E\*TRADE chain endpoint
 
 ---

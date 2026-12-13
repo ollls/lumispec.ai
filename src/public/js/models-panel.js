@@ -93,7 +93,7 @@
   const st = {
     data: null,         // GET /api/models
     sel: null,          // selected model id, or null with a new-model form
-    form: null,         // { kind, name, fields: {}, secret, apiKey }
+    form: null,         // { kind, name, id (new models only), fields: {}, secret, apiKey }
     base: '',           // the form as loaded, to tell unsaved changes
     pending: null,      // { id } or { kind }: where to go once unsaved changes are kept or dropped
     test: null,         // { busy } | { ok, model, models, error }
@@ -162,9 +162,14 @@
     const taken = new Set(st.data.models.map(m => m.name));
     let name = info.label, n = 2;
     while (taken.has(name)) name = `${info.label} ${n++}`;
-    setForm({ kind, name, fields: { ...info.defaults }, secret: '', apiKey: '' });
+    setForm({ kind, name, id: '', fields: { ...info.defaults }, secret: '', apiKey: '' });
     render();
     panel.querySelector('[data-f="name"]')?.select();
+  }
+
+  /** The id the server will make from a name (store.js newModelId, without the -2 for a taken one). */
+  function idFrom(name) {
+    return String(name || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 36).replace(/-+$/, '') || 'model';
   }
 
   /** Where the form's model sends its requests (and its key): its address, else the type's. */
@@ -177,7 +182,7 @@
   function payload() {
     const f = st.form;
     const model = { name: f.name.trim(), ...f.fields, secret: f.secret || null };
-    if (st.sel === null) model.kind = f.kind;
+    if (st.sel === null) { model.kind = f.kind; if (f.id?.trim()) model.id = f.id.trim(); }
     return { model, apiKey: f.apiKey.trim() || undefined };
   }
 
@@ -365,6 +370,7 @@
     return `<div class="mp-card">
       <h3><span>${title}</span>${idLine}</h3>
       <div class="mp-row"><label class="mp-l">Name</label><div><input type="text" data-f="name" value="${esc(f.name)}"><div class="mp-hint">What the LLM menu shows.</div></div></div>
+      ${saved ? '' : `<div class="mp-row"><label class="mp-l">Id</label><div><input type="text" data-f="id" spellcheck="false" autocomplete="off" placeholder="${esc(idFrom(f.name))}" value="${esc(f.id || '')}"><div class="mp-hint">How agents name this model; it cannot change later. Leave it empty to use the one shown, or type the id an agent asks for ("not in Models").</div></div></div>`}
       ${rows}
       ${keyRow()}
       ${testBox()}
@@ -472,6 +478,7 @@
     const t = e.target;
     if (!st.form) return;
     if (t.dataset.f === 'name') st.form.name = t.value;
+    else if (t.dataset.f === 'id') st.form.id = t.value;
     else if (t.dataset.f === 'apiKey') st.form.apiKey = t.value;
     else if (t.dataset.field) {
       const def = kindOf(st.form.kind)?.defaults[t.dataset.field];

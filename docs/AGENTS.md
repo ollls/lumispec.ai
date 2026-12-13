@@ -60,7 +60,7 @@ like and **Create agent**.
 | **Name** | How you and the chat refer to it (≤ 40 characters). |
 | **What it does** | One or two sentences. **The chat reads this** to decide when to call the agent (≤ 500). |
 | **Use it when** / **Not for** | Short lists of request types (≤ 150 each). Also read by the chat; they keep it from calling the agent for the wrong thing. |
-| **Model** | *Main* follows whatever model the chat uses; *llama.cpp* always runs on your local server; *Claude* always runs on Claude (its task, prompt and tool results go to Anthropic). |
+| **Model** | *Main* follows whatever model the chat uses; otherwise one of your models from the **Models** menu, by name — a local llama-server, or a Claude model (its task, prompt and tool results go to Anthropic). An agent shared in a project names a model that may not exist on another machine: the panel shows it as "not in Models", and adding a model with that id in Models (or picking another) fixes it. |
 | **Tool rounds** | How many times it may call tools before it must answer (1–140, default 8; the templates use 80). |
 | **Answer length** | The most the chat gets back (500–40,000 characters, default 8,000). A longer answer is cut at the last full line, and the chat is told. |
 | **Tell the agent its limits** | On (default): its prompt states the rounds and answer length, so it plans its calls and keeps its answer short enough. Off: the limits still apply, it just is not told. |

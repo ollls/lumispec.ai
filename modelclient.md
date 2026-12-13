@@ -1,6 +1,10 @@
 # ModelClient — migration plan
 
-Status: phases 0–4 and 6 (and 1b) done 2026-12-09; phase 5 (OpenAI client) not started. Decided 2026-12-09 (user): the Agents work is
+Status: phases 0–4 and 6 (and 1b) done 2026-12-09; phase 5 (OpenAI client) not started. Since
+2026-12-13 the models and their keys come from `.models` (the Models menu), not `.env`: see
+[Models store](#models-store-models-2026-12-13) — the `LLAMA_*` / `CLAUDE_*` names below are history.
+
+Decided 2026-12-09 (user): the Agents work is
 paused after its step 1, and ModelClient is built **now, before Agents resumes** — not with the
 OpenAI work as first planned — and with **no compromises**: abstract the model away as far as
 it goes, so that when Agents resumes the client is everywhere and the agent loop is written on
@@ -22,8 +26,9 @@ this plan, phase 6 included, is in scope now.
   whole migration.
 - **Tests:** `npm test` — 431 passing at the start, 459 after phase 0, 468 after phase 1, 470 after 1b, 475 after phase 2, 479 after phase 3, 481 after phase 4, 481 after phase 6. No server or llama needed.
 - **Live checks** need the app (`npm run dev`, port 3000) and llama-server (port 8080, currently
-  Qwen4-35B-A3B, tool format `xml`). Claude needs `CLAUDE_API_KEY` in `.env`; the backend is
-  switched at runtime with `POST /api/health/llm { backend }`.
+  Qwen4-35B-A3B, tool format `xml`). Claude needs a Claude entry with a key in the Models menu;
+  the model is switched at runtime with `POST /api/health/llm { backend: <entry id> }` or
+  `POST /api/models/<id>/activate`.
 - **Dev-server quirk:** every source edit restarts the app, and the old process waits up to
   90 s for open connections; the Browser Search extension's WebSocket keeps it waiting the full
   90 s. The app is unreachable for that time after each edit — not a crash.
@@ -353,8 +358,11 @@ Planned scope:
   already OpenAI's), `countTokens()` with OpenAI's tokenizer or an estimate, `contextLimit()`
   per model, `toolFormat()` = `json` (prompt-based protocol, as for Claude), `promptRules()`
   if the model drifts into its native function-call syntax, `remote = true`.
-- Config: `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_MAX_TOKENS`, `OPENAI_MAX_CONTEXT`.
-- Appears in the health switch and as an agent model choice with no other code change.
+- Config (since 2026-12-13): a `KINDS.openai` entry in `models/store.js` — `defaultName`,
+  `secretName`, `destination` (the API origin the key may go to), `fields` with defaults
+  (`model`, `maxTokens`, `maxContext`) — and `CLIENTS.openai` in `models/index.js`. Not `.env`.
+- Appears in the Models panel (+ OpenAI, its fields drawn from the defaults), the LLM menu, the
+  health switch and as an agent model choice with no other code change.
 
 ### Phase 6 — callers hold a client directly; free functions retired (in scope now)
 
@@ -394,6 +402,33 @@ retired once nothing uses them.
 - **Then the loops**: the chat loop, then the pipeline (`taskProcessor.js` included, decided 2026-12-09).
 - **Retire** `streamChatCompletion`, `collectChatCompletion`, `countPromptTokens`,
   `modelSeesImages`, `parseSSEChunks`, `resolveTarget` when `grep` finds no caller.
+
+## Models store (`.models`, 2026-12-13)
+
+Why: `.env` held one model per type, so a second llama-server or Opus next to Sonnet could not
+be set up. User reference: README → First start; files and rules: `docs/dev/ENV.md` → Models;
+routes: `docs/dev/API.md` (`/api/models`); panel: `docs/dev/APP_FEATURES.md` → Models panel.
+
+- **Data**: `{ version, active, models: [{ id, name, kind, …fields, secret }], secrets: { name:
+  { value, added, sentTo } } }`. `store.js` (`ModelStore`: read on change, atomic 0600 write,
+  validation, `.env` migration), `secretStore.js` (`SecretStore`, masking, scrubbing),
+  `current.js` (the app's store; `llamaServer()`, the watched llama-server; `scrubKeys()`).
+- **Ids** are fixed (agents name them in committed files); `name` is free. Migrated entries are
+  `llama` / `claude`, so old agent values still resolve.
+- **`clientFor(target)`**: none → the active entry; `'id'` / `{ id }` → that entry (unknown = error);
+  `{ kind }` → the entry with that id, else the first of that type, else the type's defaults with
+  no key; `{ url }` / `{ model }` overrides (another URL drops the key). Cached by the entry's JSON,
+  so an edit gives a new client; the key is read per request.
+- **Keys go only to their destinations**: a client reads its key with
+  `secrets.getFor(name, destinationOf(entry))`, which answers null unless the key's `sentTo` holds
+  that origin. The store refuses an entry naming a key for another destination, and drops an
+  entry's key when its address changes, unless the key is typed again (which adds the origin).
+  Why: applets share the app's origin and can call `/api/models`.
+- **New client methods**: `availableModels()` (llama `/v1/models`; Claude `GET /v1/models`, paged by
+  `after_id`), used by the panel's Test; `headers()` (Bearer for llama-server's `--api-key`,
+  `x-api-key` for Claude); `watched` on `LlamaClient` (is this the server slots/dashboard follow).
+- Tests: `test/modelStore.test.js`, `test/modelsRoutes.test.js`, `test/slots.test.js`,
+  `test/llamaDashboardWatch.test.js`; other tests set up models with `test/helpers/models.js`.
 
 ## Risks
 
