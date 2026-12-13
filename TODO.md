@@ -189,3 +189,38 @@ around it. Removes the copying entirely.
 - [ ] Say in the `## Agents` block, for those agents only, that the user already sees the answer;
       the chat still works from it when the request asks for more than the list.
 - [ ] Decide together with the reference entry above: both are about not re-typing an agent's text.
+
+## Agents: an edit returns the file as it is now, instead of "read it again"
+
+Added 2026-12-12 (dev4). Not urgent: run 31 passed as is; decide if edit-heavy runs keep coming out slow.
+
+**Problem.** After an agent's own successful `source_edit` / `source_write`, `shrinkStaleCopies()`
+(`src/services/agentLoop.js`) replaces every earlier copy of that file in its context with "changed
+later in this run — read it again", and puts nothing in their place. The agent then spends rounds
+finding its place again. mdcheck run 31, Coder 1 (local Qwen4-35B, 77 of 80 rounds, 460 s): 13 reads
+of README.md (324 lines, 14 KB) around 5 edits — one whole read cut by the room trim, then bursts of
+3–5 windowed reads (`offset` / `limit` 30–80 lines) after each edit to find the next spot, one edit
+written from memory that failed (#56), and three windows at the end to check its work. `src/cli.js`
+and `src/help.js` went the same way. Nobody else touched the files: its own edit made its own copy
+stale.
+
+**Idea (B).** A successful edit or write by an agent returns the whole file as it is now (≤ 15,000
+chars, numbered lines), and the older copies are shrunk as today — one current copy, always the
+newest thing in context, so the room trim (oldest first) leaves it alone. Larger file: the region
+around the change plus a note that the rest needs a read. Agents only (a flag the agent loop sets);
+the chat's `source_edit` unchanged. Not chosen: rewriting the old read in place (A) — the history
+would show text the agent only wrote later, and a small model may redo an edit it thinks is missing.
+
+**What it buys.** Not tokens: the file is processed once either way (~4K tokens for README, 1–2 s of
+prompt processing). It saves the *generation* of each read call — on that run ~6 s a round, ~20
+rounds, about 2 of 7½ minutes (~25%) on edit-heavy local work; little on Claude, nothing on tests.
+Cost: a copy processed even when unused (last edit before a commit), and one more branch in the edit
+result and in the stale-copy code.
+
+**Against.** The user's preference for a few simple rules over more logic; rounds are only a number
+(ceiling now 140). Cheaper alternatives if it is ever wanted:
+- [ ] edit result shows ~10 lines around the change with their new line numbers (helps the final
+      check and the next edit nearby, not a second spot 100 lines away);
+- [ ] `source_edit { edits: [{ old_string, new_string }, …] }`, all or nothing — fewer edit rounds;
+- [ ] Lead's template: docs (README, help) are a part of their own when they need more than a line or
+      two (run 31: Coder 1 got code + help + README and used 77 rounds, Coder 2 only tests, 24).
