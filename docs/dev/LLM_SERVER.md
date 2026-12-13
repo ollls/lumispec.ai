@@ -35,7 +35,7 @@ VRAM** below for the measurements.
 Notes that matter for the code:
 - **`--ctx-size`** is the source of truth for the context budget. Both tool loops read the live
   slot's `n_ctx` via the model client's `contextLimit({ slotId })` (llama → `slots.getSlotContextSize()`) and wind down at 80% (~51K tokens at 64000, ~92K
-  at 114688) — see **Context Budget** below. `LLAMA_MAX_CONTEXT` in `.env` is only the fallback when
+  at 114688) — see **Context Budget** below. the llama entry's `maxContext` in `.models` is only the fallback when
   slots are unreachable, and must not exceed the real window or the wind-down never fires.
 - **`--cache-type-k/v q8_0`** (quantized KV cache) is what fits these windows next to a Q6 27B. It
   requires `--flash-attn on`, so keep that explicit rather than relying on `auto`.

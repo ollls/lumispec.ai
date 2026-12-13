@@ -33,7 +33,12 @@ export function openModelStore(opts = {}) {
 export function llamaServer() {
   const active = store.active();
   if (active?.kind === 'llama') return active;
-  return store.list().find(m => m.kind === 'llama') || null;
+  return llamaServers()[0] || null;
+}
+
+/** Every llama-server in Models (entries), in order: the stop guard protects them all. */
+export function llamaServers() {
+  return store.list().filter(m => m.kind === 'llama');
 }
 
 /**

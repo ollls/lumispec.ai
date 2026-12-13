@@ -20,7 +20,7 @@ import { existsSync } from 'fs';
 import { dirname, join, basename } from 'path';
 import { release as osRelease } from 'os';
 import { clientFor } from './models/index.js';
-import { llamaServer, llamaFetch } from './models/current.js';
+import { llamaServer, llamaServers, llamaFetch } from './models/current.js';
 import slots from './slots.js';
 
 // ── Pure parsers ─────────────────────────────────────
@@ -316,15 +316,25 @@ const run = (cmd, args, { timeout = 4000, cwd } = {}) => new Promise((resolve) =
   });
 });
 
+// Every reading describes the watched llama-server (models/current.js llamaServer()): when another
+// one is watched (a switch between two llama-servers, an edited address) they are all dropped, so
+// the panel never shows one server's process, GPU or model under another's address.
 const cache = new Map();   // key → { at, value, pending }
+let cacheUrl;
+function followServer() {
+  const url = llamaServer()?.url ?? null;
+  if (url !== cacheUrl) { cache.clear(); cacheUrl = url; }
+}
 async function cached(key, ttlMs, fn, force = false) {
+  followServer();
   const hit = cache.get(key);
   if (hit && !force && Date.now() - hit.at < ttlMs) return hit.value;
   if (hit?.pending) return hit.pending;
   const pending = (async () => {
     let value;
+    const url = cacheUrl;
     try { value = await fn(); } catch (e) { value = { error: e.message }; }
-    cache.set(key, { at: Date.now(), value });
+    if (llamaServer()?.url === url) cache.set(key, { at: Date.now(), value });   // not kept for a server watched since
     return value;
   })();
   cache.set(key, { ...(hit || { at: 0, value: null }), pending });
@@ -345,13 +355,16 @@ export function isLocalHost(hostname) {
 }
 
 async function collectServer() {
+  const watched = llamaServer();
   const [props, models] = await Promise.all([
     getJson('/props').catch(() => null),
     getJson('/v1/models').catch(() => null),
   ]);
   if (!props) return { reachable: false };
-  const watched = llamaServer();
-  if (watched) clientFor({ id: watched.id }).noteProps(props);   // the tool-call format follows the model this server has loaded
+  // The tool-call format follows the model this server has loaded: noted on the server asked (taken
+  // before the request), never on whichever is watched when the answer arrives — another server's
+  // chat template would flip that server's prompt.
+  if (watched) clientFor({ id: watched.id }).noteProps(props);
   const meta = models?.data?.[0]?.meta || {};
   const bi = parseBuildInfo(props.build_info);
   return {
@@ -387,13 +400,11 @@ function collectSlots() {
   }));
 }
 
-// The process of the watched llama-server (models/current.js llamaServer()), when it runs on this machine.
-async function collectProcess() {
-  const url = llamaUrl();
-  if (!url || !isLocalHost(url.hostname) || process.platform !== 'linux') return null;
-  const wantPort = url.port || (url.protocol === 'https:' ? '443' : '80');
+/** Every llama-server process on this machine (Linux; [] elsewhere): { pid, argv, flags, port }. */
+export async function llamaServerProcesses() {
+  if (process.platform !== 'linux') return [];
   let pids;
-  try { pids = (await readdir('/proc')).filter(n => /^\d+$/.test(n)); } catch { return null; }
+  try { pids = (await readdir('/proc')).filter(n => /^\d+$/.test(n)); } catch { return []; }
   const found = [];
   for (const pid of pids) {
     try {
@@ -404,7 +415,19 @@ async function collectProcess() {
       found.push({ pid: Number(pid), argv, flags, port: flagValue(flags, '--port') || '8080' });
     } catch { /* gone, or not ours */ }
   }
-  const proc = found.find(p => p.port === wantPort) || (found.length === 1 ? found[0] : null);
+  return found;
+}
+
+// The process of the watched llama-server (models/current.js llamaServer()), when it runs on this machine.
+async function collectProcess() {
+  const url = llamaUrl();
+  if (!url || !isLocalHost(url.hostname) || process.platform !== 'linux') return null;
+  const wantPort = url.port || (url.protocol === 'https:' ? '443' : '80');
+  const found = await llamaServerProcesses();
+  // No process on the port: the only llama-server running is taken for it (a port set some other
+  // way than --port) — but only while Models has one llama-server here, else it may be the other.
+  const localServers = llamaServers().filter(m => { try { return isLocalHost(new URL(m.url).hostname); } catch { return false; } });
+  const proc = found.find(p => p.port === wantPort) || (found.length === 1 && localServers.length <= 1 ? found[0] : null);
   if (!proc) return null;
   const [exe, cwd, ps] = await Promise.all([
     readlink(`/proc/${proc.pid}/exe`).catch(() => null),

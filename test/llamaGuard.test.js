@@ -100,3 +100,25 @@ test('scriptsNamedIn reads a file only when the command runs it (package.json in
     assert.equal(await findMailboxAccess('ls -la; cat package.json', { cwd: dir }), null);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test('every llama-server is protected: all their pids and ports, not only the watched one', () => {
+  const two = { pids: [7134, 8200], ports: ['8080', '8081'] };
+  for (const cmd of ['kill 8200', 'fuser -k 8081/tcp', 'kill $(lsof -t -i :8081)', 'kill -9 7134']) {
+    assert.ok(stopsLlamaServer(cmd, two), cmd);
+  }
+  for (const cmd of ['kill 8201', 'fuser -k 8082/tcp']) assert.equal(stopsLlamaServer(cmd, two), null, cmd);
+  assert.ok(stopsLlamaServer('fuser -k 8080/tcp', { port: '8080' }), 'one port, as before');
+});
+
+test('llamaServerIdentity: the ports of every llama-server in Models', async () => {
+  const { llamaServerIdentity } = await import('../src/services/llamaGuard.js');
+  const { useTestModels, resetModels } = await import('./helpers/models.js');
+  const { modelStore } = await import('../src/services/models/index.js');
+  try {
+    useTestModels({ active: 'claude' });
+    modelStore().add({ kind: 'llama', name: 'Second', url: 'http://localhost:8081' });
+    const id = await llamaServerIdentity();
+    assert.ok(id.ports.includes('8080') && id.ports.includes('8081'), JSON.stringify(id.ports));
+    assert.ok(Array.isArray(id.pids));
+  } finally { resetModels(); }
+});

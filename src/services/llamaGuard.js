@@ -20,14 +20,16 @@ const esc = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**
  * @param {string} text  a command line, a shell script or Python source
- * @param {{ pids?: number[], port?: number|string }} [server]  the running llama-server, when known
+ * @param {{ pids?: number[], port?: number|string, ports?: (number|string)[] }} [server]  the
+ *   running llama-servers, when known (llamaServerIdentity(); `port` for one)
  * @returns {string|null}  the offending line (trimmed, ≤ 200 chars), or null
  */
-export function stopsLlamaServer(text, { pids = [], port = null } = {}) {
+export function stopsLlamaServer(text, { pids = [], port = null, ports = [] } = {}) {
   const lines = String(text || '').split('\n');
   const show = l => l.trim().slice(0, 200);
   const pidRes = pids.filter(Boolean).map(p => new RegExp(`(?:^|[^\\w.])${esc(p)}(?![\\w.])`));
-  const portRe = port ? new RegExp(`(?:lsof|fuser|ss|netstat)\\b[^\\n]*\\b${esc(port)}\\b|\\b${esc(port)}/tcp\\b`) : null;
+  const portList = [...new Set([port, ...ports].filter(Boolean).map(String))];
+  const portRe = portList.length ? new RegExp(`(?:lsof|fuser|ss|netstat)\\b[^\\n]*\\b(?:${portList.map(esc).join('|')})\\b|\\b(?:${portList.map(esc).join('|')})/tcp\\b`) : null;
   let pidLookup = null;
   let firstKill = null;
   for (const line of lines) {
@@ -108,16 +110,23 @@ export async function scriptsNamedIn(command, cwd) {
   return out;
 }
 
-/** The running server's pid and port, from what the Llama Dashboard already knows. Never throws. */
+/**
+ * Every llama-server the app may be running on: the pids of all llama-server processes on this
+ * machine, and the ports of every llama-server in Models plus those the processes listen on. Not
+ * only the watched one (2026-12-13, Models): an agent may run on a second server while the chat
+ * is on the first. Never throws.
+ */
 export async function llamaServerIdentity() {
   try {
-    const [{ getDashboard }, { llamaServer }] = await Promise.all([import('./llamaDashboard.js'), import('./models/current.js')]);
-    const dash = await getDashboard();
-    let port = null;
-    try { port = new URL(llamaServer()?.url).port || null; } catch { /* no llama-server in Models */ }
-    return { pids: dash.process?.pid ? [dash.process.pid] : [], port };
+    const [{ llamaServerProcesses }, { llamaServers }] = await Promise.all([import('./llamaDashboard.js'), import('./models/current.js')]);
+    const procs = await llamaServerProcesses();
+    const ports = new Set(procs.map(p => p.port));
+    for (const m of llamaServers()) {
+      try { const u = new URL(m.url); ports.add(u.port || (u.protocol === 'https:' ? '443' : '80')); } catch { /* not an address */ }
+    }
+    return { pids: procs.map(p => p.pid), ports: [...ports] };
   } catch {
-    return { pids: [], port: null };
+    return { pids: [], ports: [] };
   }
 }
 
