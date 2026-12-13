@@ -12,7 +12,7 @@ import { detectTestCommand, pytestAvailable, noTestCommandMessage } from '../ser
 import { saveCurrent, testFor } from '../services/projects.js';
 import { findLlamaStop, llamaStopWarning, LLAMA_STOP_DENIED } from '../services/llamaGuard.js';
 import { findMailboxAccess, mailboxWarning, MAILBOX_DENIED } from '../services/mailGuard.js';
-import { isSecretFile, redactEnv, grepRedacted, REDACTION_NOTE } from '../services/secretFiles.js';
+import { isSecretFile, isModelsFile, redactSecretFile, redactionNote, grepRedacted } from '../services/secretFiles.js';
 import { fixPythonBooleans, tagLineCount, extractAddedLines, detectUncitedClaims, validateCitations, isToolGroupEnabled } from './index.js';
 import { agentsNoteFor } from '../services/projectAgents.js';
 
@@ -244,6 +244,12 @@ export function switchProject(dir) {
 // ── source_edit helpers ────────────────────────────────
 const fileEditLocks = new Map();
 
+/**
+ * `.models` holds the API keys and where each may be sent (`sentTo`): an edit through the tools —
+ * under Autorun, without a prompt — could send a key anywhere. Models change in the Models menu.
+ */
+const MODELS_WRITE_REFUSED = '.models (models and API keys) is not changed with the source tools: the user changes models and keys in the Models menu.';
+
 async function withFileLock(filePath, fn) {
   const prev = fileEditLocks.get(filePath) || Promise.resolve();
   const current = prev.then(fn, fn);
@@ -459,9 +465,9 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
             try {
               let content = await readFile(full, 'utf-8');
               const secret = isSecretFile(full);
-              if (secret) content = redactEnv(content);
+              if (secret) content = redactSecretFile(full, content);
               const part = { path: filePath, ...readSlice(content, { offset, limit }) };
-              if (secret) part.note = part.note ? `${REDACTION_NOTE} ${part.note}` : REDACTION_NOTE;
+              if (secret) part.note = part.note ? `${redactionNote(full)} ${part.note}` : redactionNote(full);
               return part;
             } catch (err) {
               if (err.code === 'ENOENT') {
@@ -497,7 +503,7 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
                 try { secretLines.push(...grepRedacted(f, await readFile(resolve(sourceRoot, f), 'utf-8'), pattern)); } catch { /* unreadable: skip */ }
               }
               if (!files.length && secretFiles.length) {
-                return { pattern, glob: globStr || null, filesSearched: secretFiles.length, matchCount: secretLines.length, matches: secretLines.slice(0, 50), note: REDACTION_NOTE };
+                return { pattern, glob: globStr || null, filesSearched: secretFiles.length, matchCount: secretLines.length, matches: secretLines.slice(0, 50), note: redactionNote(secretFiles[0]) };
               }
               if (!files.length) {
                 return {
@@ -538,7 +544,7 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
               }
               const base = { pattern, glob: globStr || null, filesSearched: matched.length, matchCount: lines.length };
               if (scoped.path) base.path = scoped.path;
-              if (secretFiles.length) base.note = REDACTION_NOTE;
+              if (secretFiles.length) base.note = redactionNote(secretFiles[0]);
               if (overflowed) {
                 base.matchCount = `${lines.length}+`;
                 base.warning = `output exceeded ${MAX_OUT / 1024 / 1024}MB; matchCount is a lower bound. Narrow the pattern or add a glob.`;
@@ -584,6 +590,7 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         const sourceRoot = resolve(projectRoot(context));
         const full = resolve(sourceRoot, filePath);
         if (!full.startsWith(sourceRoot)) return { error: 'Path escapes source directory' };
+        if (isModelsFile(full)) return { error: MODELS_WRITE_REFUSED };
 
         // Notes go back in as the leading comment, so the file re-saves through the same split.
         const content = renderTemplateFile(tpl);
@@ -635,6 +642,7 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         const full = resolvePath(sourceRoot, filePath);
         if (!full.startsWith(sourceRoot)) return { error: 'Path escapes source directory' };
         { const lp = agentLumispecProblem(full, sourceRoot, context); if (lp) return { error: lp }; }
+        if (isModelsFile(full)) return { error: MODELS_WRITE_REFUSED };
 
         if (filePath.endsWith('.py')) content = fixPythonBooleans(content);
 
@@ -692,6 +700,7 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         const full = resolve(sourceRoot, filePath);
         if (!full.startsWith(sourceRoot)) return { error: 'Path escapes source directory' };
         { const lp = agentLumispecProblem(full, sourceRoot, context); if (lp) return { error: lp }; }
+        if (isModelsFile(full)) return { error: MODELS_WRITE_REFUSED };
 
         // CREATE mode
         if (!oldStr) {
@@ -828,6 +837,7 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         const full = resolve(sourceRoot, filePath);
         if (!full.startsWith(sourceRoot)) return { error: 'Path escapes source directory' };
         { const lp = agentLumispecProblem(full, sourceRoot, context); if (lp) return { error: lp }; }
+        if (isModelsFile(full)) return { error: MODELS_WRITE_REFUSED };
 
         let fileStats;
         try {

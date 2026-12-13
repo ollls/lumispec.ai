@@ -32,6 +32,7 @@
 import { WebSocketServer } from 'ws';
 import { randomUUID } from 'node:crypto';
 import config from '../config.js';
+import { webSocketOriginAllowed } from './localGuard.js';
 
 const PATH = '/ws/browser';
 const HEARTBEAT_MS = 30000;
@@ -73,6 +74,11 @@ class BrowserBridge {
         // Loopback only: anything that can reach this socket can drive the user's browser.
         const addr = req.socket.remoteAddress || '';
         if (!LOOPBACK.has(addr)) return done(false, 403, 'Loopback connections only');
+        // A web page in the user's browser connects from loopback too: only the extension may.
+        if (!webSocketOriginAllowed(req.headers.origin)) {
+          console.warn(`[browser-bridge] refused a connection from ${req.headers.origin}`);
+          return done(false, 403, 'Only the Browser Search extension may connect');
+        }
         const token = config.browserSearch.token;
         if (token) {
           const url = new URL(req.url, 'http://localhost');

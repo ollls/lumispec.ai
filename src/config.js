@@ -14,6 +14,8 @@ dotenvConfig();
 
 export default {
   port: parseInt(process.env.PORT || '3000', 10),
+  // Where the server listens: loopback only unless HOST says otherwise (services/localGuard.js).
+  host: process.env.HOST?.trim() || '127.0.0.1',
   // The models (llama-server addresses, Claude models, their keys and limits) are not here: they are
   // in `.models`, edited in the Models menu (services/models/store.js). 2026-12-13: LLAMA_URL,
   // LLAMA_MAX_*, CLAUDE_* and LLM_BACKEND are moved there from .env once, at the first start.

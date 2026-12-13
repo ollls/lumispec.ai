@@ -9,7 +9,7 @@ import { ClaudeClient } from './claude.js';
 export { ModelClient, promptText, estimateTokens, networkFailure } from './ModelClient.js';
 export { LlamaClient, describeLlamaFetchError } from './llama.js';
 export { ClaudeClient, describeClaudeFetchError, finishReasonOf } from './claude.js';
-export { modelStore, useModelStore, openModelStore, llamaServer } from './current.js';
+export { modelStore, useModelStore, openModelStore, llamaServer, scrubKeys } from './current.js';
 
 // One constructor per model type: the entry's settings in, a client out. The key is read from the
 // store on each request, so a replaced key is used at once; the entry names it, never holds it.

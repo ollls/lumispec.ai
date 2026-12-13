@@ -28,10 +28,15 @@ import slots from './services/slots.js';
 import browserBridge from './services/browserBridge.js';
 import { getImage } from './services/toolImages.js';
 import { loadPlugins } from './services/tools.js';
-import { clientFor, openModelStore } from './services/models/index.js';
+import { clientFor, openModelStore, scrubKeys } from './services/models/index.js';
+import { installLogScrub } from './services/logScrub.js';
+import { localGuard, isLoopbackName } from './services/localGuard.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
+
+// No API key in the terminal or a saved log, whatever prints it (services/logScrub.js).
+installLogScrub(scrubKeys);
 
 // The models and their keys: `.models` (the Models menu), or — on the first start after the update
 // — the LLAMA_* / CLAUDE_* / LLM_BACKEND lines of .env, moved there once. Before anything answers.
@@ -47,6 +52,9 @@ try {
 
 const app = express();
 
+// Loopback names only, and no state change from another site (services/localGuard.js): first, so it
+// covers the pages, the API and the applets alike.
+app.use(localGuard({ bindHost: config.host }));
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true }));
 app.use(express.static(join(__dirname, 'public')));
@@ -237,8 +245,9 @@ const modelAtStart = clientFor();
 const toolFormatAtStart = await modelAtStart.refreshToolFormat({ force: true });
 console.log(`[tools] tool-call format: ${toolFormatAtStart} (${modelAtStart.toolFormatInfo().source})`);
 
-const server = app.listen(config.port, () => {
-  console.log(`LLM Workbench running at http://localhost:${config.port}`);
+const server = app.listen(config.port, config.host, () => {
+  if (isLoopbackName(config.host)) console.log(`LLM Workbench running at http://localhost:${config.port}`);
+  else console.warn(`LLM Workbench running at http://${config.host}:${config.port} — HOST opens it to the network: anyone who reaches this port can run commands, read files and use the API keys in .models through it. There is no login.`);
   slots.startPolling();
 });
 

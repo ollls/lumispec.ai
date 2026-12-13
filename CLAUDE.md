@@ -51,6 +51,9 @@ in `data/pinned/`.
 - **Models and API keys live in `.models`** (`src/services/models/store.js`), not `.env`: read them
   through `clientFor()` / `modelStore()`. No route or listing returns a key's value (only the masked
   hint); a key never goes into `process.env`; an entry's URL change drops its key unless retyped.
+  A key is sent only to its `sentTo` destinations (`secrets.getFor()`, never `get()` in a client).
+- **The server is local-only** (`services/localGuard.js`, mounted first in `server.js`): binds `HOST`
+  (127.0.0.1), refuses non-loopback `Host` and cross-site changes. Mount new routes after it.
 - **Approvals Autorun never bypasses**: `source_project`, mail drafts/trash/undo, memory save/forget,
   Amazon add, tab reads, stopping llama-server, reaching the mailbox outside the `mail` tool. Any new
   outward-facing or destructive action goes through `context.confirmFn`.

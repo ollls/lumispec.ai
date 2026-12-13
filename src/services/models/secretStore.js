@@ -24,6 +24,21 @@ export function maskSecret(value) {
   return `${prefix}…${v.slice(-4)}`;
 }
 
+const ANTHROPIC_KEY = /sk-ant-[A-Za-z0-9_-]{8,}/g;
+
+/**
+ * `text` with each of `values` (the stored keys) and anything shaped like an Anthropic key
+ * replaced by its masked hint: for logs, which may print a request or an error. Values under 8
+ * characters are left alone (they would match ordinary words). Pure.
+ */
+export function scrubSecrets(text, values = []) {
+  let out = String(text ?? '');
+  for (const v of values) {
+    if (typeof v === 'string' && v.length >= 8 && out.includes(v)) out = out.split(v).join(maskSecret(v));
+  }
+  return out.replace(ANTHROPIC_KEY, (k) => maskSecret(k));
+}
+
 /** A key name a user can type and a model entry can refer to. Throws with the reason. Pure. */
 export function checkSecretName(name) {
   const n = String(name ?? '').trim();

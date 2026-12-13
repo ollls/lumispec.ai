@@ -64,7 +64,9 @@ src/
     runFlags.js            # Flags of a turn the loops do not carry (Unattended): noteRunFlags middleware on the two turn routes, isUnattended(conversationId)
     shellRun.js            # runShell(): tool commands in their own process group, timeout ends the whole tree
     toolFormat.js          # tool-call syntax the prompt asks for (json | xml) from the model's chat template; prompt section, repair/reminder texts (pure parts tested)
-    secretFiles.js         # .env detection + value redaction for source_read (pure, tested)
+    secretFiles.js         # .env / .models detection + value redaction for source_read (pure, tested)
+    localGuard.js          # loopback Host + cross-site Origin checks, extension-only WebSocket (pure, tested)
+    logScrub.js            # console wrapper: stored API keys masked in every log line
     frontmatter.js         # parseFrontmatter / enforceFrontmatterFields, shared by wiki and Books
     obsidian.js            # Obsidian export: vault registry lookup, pure renderNote(), atomic exportConversation()
     prompts.js             # Prompt library persistence (data/prompts.json)

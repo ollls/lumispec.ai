@@ -7,6 +7,7 @@
 // `.models` and never migrates `.env`. Tests install their own with useModelStore().
 
 import { ModelStore, destinationOf } from './store.js';
+import { scrubSecrets } from './secretStore.js';
 
 let store = new ModelStore({ file: null });
 
@@ -15,6 +16,13 @@ export const modelStore = () => store;
 
 /** Use `s` from now on (tests; openModelStore()). */
 export function useModelStore(s) { store = s; return s; }
+
+/** `text` without the stored keys' values (and anything shaped like an Anthropic key): for logs. */
+export function scrubKeys(text) {
+  let values = [];
+  try { values = store.secrets.list().map(k => store.secrets.get(k.name)); } catch { /* a broken file: the pattern still applies */ }
+  return scrubSecrets(text, values);
+}
 
 /**
  * Open `.models` (server startup): the file, or the settings `.env` had (migrated, once), or the
