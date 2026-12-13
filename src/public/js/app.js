@@ -5643,6 +5643,7 @@ saveCompactBtn.addEventListener('click', async () => {
         pop.id = 'project-popover';
         pop.style.cssText = 'position:fixed;z-index:60;width:440px;padding:12px;background:#18181b;border:1px solid #3f3f46;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.5);font-size:12px;color:#e4e4e7;';
         pop.innerHTML = `
+          <button data-k="close" title="Close (Esc)" aria-label="Close" style="position:absolute;top:6px;right:8px;color:#71717a;font-size:16px;line-height:1;padding:2px 4px">×</button>
           <label style="display:block;color:#a1a1aa;margin-bottom:3px">Project folder</label>
           <div style="display:flex;gap:6px;margin-bottom:10px">
             <input data-k="dir" type="text" value="${esc(state.sourceDir)}" style="flex:1;background:#09090b;border:1px solid #3f3f46;border-radius:4px;padding:4px 6px;color:#e4e4e7">
@@ -5673,16 +5674,28 @@ saveCompactBtn.addEventListener('click', async () => {
         $('switch').addEventListener('click', async () => {
           const dir = $('dir').value.trim();
           if (!dir) return fail('Enter a folder.');
-          try { const d = await post('/api/config/source-dir', { path: dir }); showProject(d.current, d.project); flash(); openPop(); if (d.agentsNote) showToast(d.agentsNote, false, 9000); }
+          // Done: close and say so (reopening it looked as if nothing had happened). A folder with no
+          // test command found says that too, since that line is no longer on screen.
+          try {
+            const d = await post('/api/config/source-dir', { path: dir }); showProject(d.current, d.project); flash(); closePop();
+            const t = d.project?.test || {};
+            const head = `Project: ${state.sourceDir}${t.command ? ` · tests: ${t.command}` : ' · no test command found — set one with this button'}`;
+            showToast(d.agentsNote ? `${head}. No agents yet — set them up in the Agents panel.` : head, false, d.agentsNote ? 9000 : 6000);
+          }
           catch (e) { fail(e.message); }
         });
         $('save').addEventListener('click', async () => {
-          try { const d = await post('/api/config/project-test', { test: $('test').value }); showProject(d.sourceDir, d.project); flash(); openPop(); }
+          try {
+            const d = await post('/api/config/project-test', { test: $('test').value }); showProject(d.sourceDir, d.project); flash(); closePop();
+            const t = d.project?.test || {};
+            showToast(t.command ? `Tests: ${t.command} (${TEST_SOURCE[t.source] || t.source})` : 'No test command for this folder', false, 5000);
+          }
           catch (e) { fail(e.message); }
         });
         $('dir').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('switch').click(); });
         $('test').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('save').click(); });
         pop.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePop(); });
+        $('close').addEventListener('click', closePop);
         document.addEventListener('mousedown', outside, true);
       };
       projBtn.addEventListener('click', () => (pop ? closePop() : openPop()));
