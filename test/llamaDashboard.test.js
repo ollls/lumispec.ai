@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import config from '../src/config.js';
+import { LLAMA_URL } from './helpers/models.js';
 import {
   parseBuildInfo, parseCmdline, flagsFromArgv, flagValue, parsePrometheus, parseNvidiaSmi,
   parseXidLines, isRelevantCommit, summarizeCommits, githubRepoOf, speedOf, summarizeSpeed,
@@ -188,9 +188,27 @@ test('runtimeSummary: server down, nothing measured, Claude backend', () => {
 });
 
 test('answeringOf: compares the client\'s server address with the dashboard\'s, never a kind name', () => {
-  const llamaHere = { kind: 'llama', label: 'llama.cpp', model: null, remote: false, dataRecipient: null, serverUrl: config.llama.baseUrl };
+  const llamaHere = { kind: 'llama', label: 'llama.cpp', model: null, remote: false, dataRecipient: null, serverUrl: LLAMA_URL };   // the app's default model: llama-server here
   assert.deepEqual(answeringOf(llamaHere), { kind: 'llama', label: 'llama.cpp', model: null, remote: false, recipient: null, local: true });
   assert.equal(answeringOf({ ...llamaHere, serverUrl: 'http://gpu2:8080' }).local, false);
   const hosted = { kind: 'claude', label: 'Claude · m', model: 'm', remote: true, dataRecipient: 'Anthropic', serverUrl: null };
   assert.deepEqual(answeringOf(hosted), { kind: 'claude', label: 'Claude · m', model: 'm', remote: true, recipient: 'Anthropic', local: false });
+});
+
+test('answeringOf: the watched server follows Models — the model in use, else the first llama-server', async () => {
+  const { useTestModels, resetModels } = await import('./helpers/models.js');
+  const { modelStore, clientFor } = await import('../src/services/models/index.js');
+  try {
+    useTestModels({ active: 'claude' });
+    modelStore().add({ kind: 'llama', name: 'Big box', url: 'http://gpu2:8080' });
+    assert.equal(answeringOf(clientFor({ id: 'llama' })).local, true, 'Claude in use: the first llama-server is watched');
+    assert.equal(answeringOf(clientFor({ id: 'big-box' })).local, false);
+    modelStore().setActive('big-box');
+    assert.equal(answeringOf(clientFor()).local, true, 'the llama-server in use is the watched one');
+    assert.equal(answeringOf(clientFor({ id: 'llama' })).local, false);
+    modelStore().setActive('claude');
+    modelStore().remove('big-box');
+    modelStore().remove('llama');
+    assert.equal(answeringOf(clientFor()).local, false, 'no llama-server in Models: nothing is local');
+  } finally { resetModels(); }
 });

@@ -4,20 +4,7 @@
 
 ## Environment Variables (via .env, required)
 - `PORT` — server port (default: 3000)
-- `LLAMA_URL` — llama-server base URL (default: `http://localhost:8080`)
-- `LLAMA_MAX_COMPLETION_TOKENS` — per-answer cap on generated tokens (reasoning + content) sent as
-  `max_tokens` on every streaming completion (default: 24576 — a 16K reasoning budget plus an 8K
-  answer; `0` disables). Without it one answer could run to the context wall: on 2026-11-07 a round
-  generated ~30K tokens over 3.5 minutes before its first tool call. A round that hits the cap
-  finishes with `"length"`; the model client's `hitCompletionCap(usage)` (`services/models/`) tells both loops to label
-  the cut "per-answer limit" instead of "context limit", naming the model's own setting (Claude: `CLAUDE_MAX_TOKENS`,
-  whose `max_tokens` stop now arrives as `"length"` too — before 2026-12-09 a Claude answer cut there ended with no notice)
 - `TOOL_CALL_FORMAT` — `auto` (default: read from the loaded model's chat template), `json` or `xml`; see **Tool Call Format**
-- `CLAUDE_MAX_CONTEXT` — the context budget on the Claude backend (default 200000): both tool loops wind down at 80% of it. Below the models' own window (1M on current ones) on purpose: it bounds what one long tool run sends, and pays for, per round
-- `CLAUDE_PROMPT_CACHE` — `0` turns off Anthropic prompt caching on the Claude backend (default on). `withPromptCache()` (`services/models/claude.js`, applied in `ClaudeClient.body()`, so chat, pipeline, agents and `complete()` all get it) puts two breakpoints on every request: a top-level `cache_control` (the whole prompt, which the next tool-loop round begins with) and one on the system prompt (shared by every turn of a chat and every run of an agent; a new turn never shares the previous turn's last block, since tool rounds are not replayed). A cache read costs a tenth of the input price, a write 1.25x. `claudeUsage()` keeps `prompt_tokens` = the whole prompt (`input_tokens` alone is only the uncached tail) and adds `cache: { read, written }`. Measured 2026-12-11 on Sonnet 5.5 through `ClaudeClient`: three rounds of a simulated loop read 0 / 3,060 / 6,097 of 3,064 / 6,101 / 9,138 prompt tokens (the third streamed); with the top-level breakpoint alone, three questions over one 6.8K system prompt never read it. Why: a Lead run on Claude billed 137K input tokens over 10 rounds for a prompt that ended at 21K. Tests: `test/claudePromptCache.test.js`
-- `LLAMA_MAX_CONTEXT` — fallback max context tokens (default: 131072). Only used when `/slots` is
-  unreachable; the live slot `n_ctx` wins otherwise. Keep it at or below llama-server's
-  `--ctx-size` — a value above the true window makes the tool loop skip its wind-down
 - `MAX_PREV_RESULT_CHARS` — chars of the previous step's output a task-pipeline step receives
   (default: 32000). Absolute, not derived from `n_ctx` — raising `--ctx-size` does not raise it.
   A subtask group's outputs are joined **before** the cap applies (head cut, not a window), so a
@@ -44,6 +31,60 @@
 - `TERMINAL` — terminal program `/api/terminal` opens in the project folder (empty = the button answers 400)
 - `ROUTE_LOG` — `1` writes per-round records to `logs/routes_YYYY-MM-DD.jsonl` (see Output monitoring in TOOLS.md)
 - `TEMPLATE_AUTO_REVIEW` — `0` turns off the background LLM review on template save
-- `CLAUDE_API_KEY` / `CLAUDE_MODEL` — Claude backend (default model `claude-sonnet-5-5`)
 - `CHROME_PATH` — Chrome/Chromium for the Puppeteer fetch tier of `plugin-web.js`
-- `LLM_BACKEND` — `llama` (default) or `claude`: the backend at startup
+
+## Models (`.models`, not `.env`)
+
+Since 2026-12-13 the models are entries in **`.models`** (JSON, app folder, mode 0600, gitignored),
+edited in the Models menu or by hand (re-read when the file changes; no restart). Why: `.env` held one
+model per type, so a second llama-server or Sonnet next to Opus could not be configured.
+Code: `src/services/models/store.js` (file, validation, migration), `secretStore.js` (keys),
+`current.js` (the app's store; `llamaServer()`, the server the slot monitor / dashboard / stop guard
+watch: the llama-server in use, else the first one), `index.js` (`clientFor()`). Tests:
+`test/modelStore.test.js`; other tests install models with `test/helpers/models.js`, never a file.
+
+```json
+{ "version": 1, "active": "llama",
+  "models": [ { "id": "llama", "name": "llama.cpp", "kind": "llama", "url": "http://localhost:8080", "maxCompletionTokens": 24576, "maxContext": 131072, "secret": null },
+              { "id": "claude", "name": "Claude", "kind": "claude", "model": "claude-sonnet-5-5", "maxTokens": 8192, "maxContext": 200000, "promptCache": true, "secret": "anthropic" } ],
+  "secrets": { "anthropic": { "value": "sk-ant-…", "added": "2026-12-13" } } }
+```
+
+- **Migration**: at the first start without `.models`, `LLAMA_URL`, `LLAMA_MAX_CONTEXT`,
+  `LLAMA_MAX_COMPLETION_TOKENS`, `CLAUDE_API_KEY`, `CLAUDE_MODEL`, `CLAUDE_MAX_TOKENS`,
+  `CLAUDE_MAX_CONTEXT`, `CLAUDE_PROMPT_CACHE` and `LLM_BACKEND` become entries `llama` / `claude`
+  (the ids agents used) and the active model; `.models` is written first, then those lines are
+  removed from `.env` (checked: every other variable unchanged) and from `process.env`. Without any
+  of them and without `.models`: one unsaved entry, llama-server on `http://localhost:8080`.
+- **Ids** are fixed (agents name them in committed files); `name` is what menus show. A target
+  `{ id }` that Models lacks is an error, never another model. `{ kind }` (the old agent values)
+  resolves to the entry with that id, else the first of that type.
+- **Keys**: entries name a key in `secrets`; a key is stored once and shared (Sonnet and Opus).
+  Never in `process.env` (tool subprocesses inherit it), never in a listing (masked `sk-ant-…a1b2`).
+  An entry whose `url` changes loses its key unless the same edit types the key again; a per-call
+  `{ url }` override drops it too. A llama entry's key goes as `Authorization: Bearer` (`--api-key`).
+- **A file the app cannot read in full** (bad JSON, an unknown type, a bad value) is shown as far as it
+  can be read and never written over: saving is refused until it is fixed by hand.
+- llama fields: `url`; `maxCompletionTokens` — per-answer cap on generated tokens (reasoning + content)
+  sent as `max_tokens` on every streaming completion (default 24576 — a 16K reasoning budget plus an
+  8K answer; `0` disables). Without it one answer could run to the context wall: on 2026-11-07 a round
+  generated ~30K tokens over 3.5 minutes before its first tool call. A round that hits the cap
+  finishes with `"length"`; the client's `hitCompletionCap(usage)` tells both loops to label the cut
+  "per-answer limit" instead of "context limit", naming the model's own setting (Claude's `max_tokens`
+  stop arrives as `"length"` too — before 2026-12-09 a Claude answer cut there ended with no notice);
+  `maxContext` — fallback window (default 131072), used only when `/slots` is unreachable or for a
+  server the slot monitor does not watch; keep it at or below llama-server's `--ctx-size` — a value
+  above the true window makes the tool loop skip its wind-down.
+- Claude fields: `model`; `maxTokens` (default 8192); `maxContext` — the context budget (default
+  200000): both tool loops wind down at 80% of it. Below the models' own window (1M on current ones)
+  on purpose: it bounds what one long tool run sends, and pays for, per round; `promptCache` (default
+  true) — `withPromptCache()` (`services/models/claude.js`, applied in `ClaudeClient.body()`, so chat,
+  pipeline, agents and `complete()` all get it) puts two breakpoints on every request: a top-level
+  `cache_control` (the whole prompt, which the next tool-loop round begins with) and one on the system
+  prompt (shared by every turn of a chat and every run of an agent; a new turn never shares the previous
+  turn's last block, since tool rounds are not replayed). A cache read costs a tenth of the input price,
+  a write 1.25x. `claudeUsage()` keeps `prompt_tokens` = the whole prompt and adds `cache: { read, written }`.
+  Measured 2026-12-11 on Sonnet 5.5: three rounds of a simulated loop read 0 / 3,060 / 6,097 of 3,064 /
+  6,101 / 9,138 prompt tokens; with the top-level breakpoint alone, three questions over one 6.8K system
+  prompt never read it. Why: a Lead run on Claude billed 137K input tokens over 10 rounds for a prompt
+  that ended at 21K. Tests: `test/claudePromptCache.test.js`

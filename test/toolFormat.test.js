@@ -9,6 +9,7 @@ import {
 } from '../src/services/toolFormat.js';
 import { noteProps, refreshToolFormat, toolFormat, toolFormatInfo, _resetToolFormatForTests } from './helpers/selectedModel.js';
 import { parseToolCalls, getSystemPrompt } from '../src/tools/index.js';
+import { useTestModels, selectModel, resetModels } from './helpers/models.js';
 
 // The tool-call syntax the prompt asks for follows the loaded model's chat template
 // (2026-12-06: Qwen4 wrote <function=…> calls against a JSON-only prompt and nothing ran).
@@ -16,14 +17,14 @@ import { parseToolCalls, getSystemPrompt } from '../src/tools/index.js';
 const QWEN4 = readFileSync(new URL('./fixtures/chat-templates/qwen4-35b-a3b.jinja', import.meta.url), 'utf8');
 const HERMES = readFileSync(new URL('./fixtures/chat-templates/hermes-json-excerpt.jinja', import.meta.url), 'utf8');
 
-const saved = { backend: config.llm.backend, fmt: config.toolCallFormat };
+const saved = { fmt: config.toolCallFormat };
 beforeEach(() => {
+  useTestModels({ active: 'llama' });
   _resetToolFormatForTests();
-  config.llm.backend = 'llama';
   config.toolCallFormat = 'auto';
 });
 after(() => {
-  config.llm.backend = saved.backend;
+  resetModels();
   config.toolCallFormat = saved.fmt;
   _resetToolFormatForTests();
 });
@@ -73,7 +74,7 @@ test('TOOL_CALL_FORMAT forces a format; the Claude backend is always json', asyn
   assert.equal(forcedFormat(), null);
   config.toolCallFormat = 'auto';
   noteProps({ chat_template: QWEN4 });
-  config.llm.backend = 'claude';
+  selectModel('claude');
   const calls = [];
   assert.equal(await refreshToolFormat({ fetchImpl: propsFetch({ chat_template: QWEN4 }, calls) }), 'json');
   assert.equal(calls.length, 0);

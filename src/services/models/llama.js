@@ -1,6 +1,8 @@
-// llama-server (llama.cpp), OpenAI-compatible /v1/chat/completions. One client per server URL.
+// llama-server (llama.cpp), OpenAI-compatible /v1/chat/completions. One client per Models entry.
 import config from '../../config.js';
 import slots from '../slots.js';
+import { llamaServer } from './current.js';
+import { kindDefaults } from './store.js';
 import { recordTimings } from '../llamaDashboard.js';
 import { ModelClient, promptText, networkFailure } from './ModelClient.js';
 
@@ -46,12 +48,31 @@ export function forcedFormat(value = config.toolCallFormat) {
   return TOOL_FORMATS.includes(v) ? v : null;
 }
 
+const DEFAULTS = kindDefaults('llama');
+
 export class LlamaClient extends ModelClient {
-  constructor({ url }) {
+  /**
+   * The settings of one Models entry (services/models/store.js). apiKey: a string, or a function
+   * read on each request (the store's key, so a replaced key is used at once); sent as
+   * `Authorization: Bearer` when the server was started with --api-key. name: the entry's name.
+   */
+  constructor({ url = DEFAULTS.url, maxCompletionTokens = DEFAULTS.maxCompletionTokens, maxContext = DEFAULTS.maxContext, apiKey = '', name = 'llama.cpp' } = {}) {
     super();
     this.url = url;
+    this.settings = { maxCompletionTokens, maxContext };
+    this.key = typeof apiKey === 'function' ? apiKey : () => apiKey;
+    this.name = name;
     this.resetProps();
   }
+
+  /** Headers every request to the server carries: the key, when there is one. */
+  headers(extra = {}) {
+    const key = this.key();
+    return key ? { ...extra, Authorization: `Bearer ${key}` } : extra;
+  }
+
+  /** Is this the server the slot monitor polls (the slots and their windows are its)? */
+  get watched() { return this.url === llamaServer()?.url; }
 
   /**
    * What this server's /props said, kept per client (one per URL). One request answers the
@@ -70,13 +91,13 @@ export class LlamaClient extends ModelClient {
 
   get kind() { return 'llama'; }
   get serverUrl() { return this.url; }
-  get backendLabel() { return 'llama.cpp'; }
+  get backendLabel() { return this.name; }
   get label() { return this.model ? `llama.cpp · ${this.model}` : 'llama.cpp'; }
-  get maxCompletionTokens() { return config.llama.maxCompletionTokens; }
-  get maxCompletionTokensSetting() { return 'LLAMA_MAX_COMPLETION_TOKENS'; }
+  get maxCompletionTokens() { return this.settings.maxCompletionTokens; }
+  get maxCompletionTokensSetting() { return `${this.name} → Max answer tokens`; }
 
-  fetch(path, init) {
-    return fetch(`${this.url}${path}`, init)
+  fetch(path, init = {}) {
+    return fetch(`${this.url}${path}`, { ...init, headers: this.headers(init.headers) })
       .catch(err => { throw describeLlamaFetchError(err, this.url); });
   }
 
@@ -89,7 +110,7 @@ export class LlamaClient extends ModelClient {
     // RAM prompt cache restored the conversation either way. See CLAUDE.md "Slots, window and VRAM".
     if (slotId != null) body.id_slot = slotId;
     // Bound one answer (reasoning + content). Without it a runaway generation ends only at the
-    // context wall; with it, finish_reason "length" arrives after LLAMA_MAX_COMPLETION_TOKENS.
+    // context wall; with it, finish_reason "length" arrives after the entry's maxCompletionTokens.
     if (this.maxCompletionTokens > 0) body.max_tokens = this.maxCompletionTokens;
 
     const res = await this.fetch('/v1/chat/completions', {
@@ -157,7 +178,7 @@ export class LlamaClient extends ModelClient {
     try {
       const res = await fetch(`${this.url}/tokenize`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.headers({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ content: text }),
       });
       if (!res.ok) return fallback;
@@ -194,7 +215,7 @@ export class LlamaClient extends ModelClient {
   /** Ask /props once (3 s). True when it answered. */
   async readProps({ now = Date.now(), fetchImpl = fetch } = {}) {
     try {
-      const res = await fetchImpl(`${this.url}/props`, { signal: AbortSignal.timeout(3000) });
+      const res = await fetchImpl(`${this.url}/props`, { headers: this.headers(), signal: AbortSignal.timeout(3000) });
       const props = await res.json();
       if (!props || typeof props !== 'object') return false;
       this.noteProps(props, now);
@@ -246,7 +267,7 @@ export class LlamaClient extends ModelClient {
   /** llama-server's own /health (3 s): ok once the model is loaded. */
   async ping({ fetchImpl = fetch } = {}) {
     try {
-      const res = await fetchImpl(`${this.url}/health`, { signal: AbortSignal.timeout(3000) });
+      const res = await fetchImpl(`${this.url}/health`, { headers: this.headers(), signal: AbortSignal.timeout(3000) });
       return res.ok;
     } catch {
       return false;
@@ -255,21 +276,21 @@ export class LlamaClient extends ModelClient {
 
   // ── Window ──
 
-  /**
-   * The slot's window (`n_ctx`, from the slot monitor), else the smallest slot on offer, else
-   * LLAMA_MAX_CONTEXT. The slot monitor polls the configured server only; a client for another
-   * URL gets LLAMA_MAX_CONTEXT until slots are tracked per server.
-   */
-  /** Slots busy / total from the slot poll (this app's server only), for "waiting for a free slot". */
+  /** Slots busy / total from the slot poll (the watched server only), for "waiting for a free slot". */
   serverLoad() {
-    if (this.url !== config.llama.baseUrl) return null;
+    if (!this.watched) return null;
     const list = slots.getCachedSlots() || [];
     if (!list.length) return null;
     return { busy: list.filter(s => s.is_processing).length, total: list.length };
   }
 
+  /**
+   * The slot's window (`n_ctx`, from the slot monitor), else the smallest slot on offer, else the
+   * entry's maxContext. The slot monitor polls the watched server only (current.js llamaServer());
+   * a client for another server gets its maxContext until slots are tracked per server.
+   */
   contextLimit({ slotId } = {}) {
-    if (this.url !== config.llama.baseUrl) return config.llama.maxContextTokens;
+    if (!this.watched) return this.settings.maxContext;
     return slots.getSlotContextSize(slotId);
   }
 }

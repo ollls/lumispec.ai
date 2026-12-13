@@ -5,9 +5,13 @@
 //
 // Some pins record quirks, not intentions (marked "quirk"): they are kept so a phase that changes
 // one does it on purpose, with this file edited in the same commit.
-import { test, afterEach } from 'node:test';
+//
+// 2026-12-13 (Models): the settings that came from config.llama / config.claude / config.llm now come
+// from Models entries (test/helpers/models.js); every request, header and wording pinned is unchanged.
+import { test, beforeEach, afterEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import config from '../src/config.js';
+import { useTestModels, selectModel, editModel, resetModels, LLAMA_URL, TEST_KEY } from './helpers/models.js';
 import {
   streamChatCompletion, collectChatCompletion, parseSSEChunks, countPromptTokens,
   modelSeesImages, toolFormat, _resetToolFormatForTests,
@@ -16,22 +20,14 @@ import { describeLlamaFetchError } from '../src/services/models/llama.js';
 
 const saved = {
   fetch: globalThis.fetch,
-  backend: config.llm.backend,
-  llamaCap: config.llama.maxCompletionTokens,
-  claudeMax: config.claude.maxTokens,
-  claudeKey: config.claude.apiKey,
-  claudeModel: config.claude.model,
   toolCallFormat: config.toolCallFormat,
 };
+beforeEach(() => { useTestModels(); });
 afterEach(() => {
   globalThis.fetch = saved.fetch;
-  config.llm.backend = saved.backend;
-  config.llama.maxCompletionTokens = saved.llamaCap;
-  config.claude.maxTokens = saved.claudeMax;
-  config.claude.apiKey = saved.claudeKey;
-  config.claude.model = saved.claudeModel;
   config.toolCallFormat = saved.toolCallFormat;
 });
+after(resetModels);
 
 /** Records every request (url, method, headers, parsed body, signal) and answers `reply()`. */
 function stubFetch(reply = () => json({})) {
@@ -60,7 +56,7 @@ function streamed(pieces) {
 async function collect(iter) { const out = []; for await (const c of iter) out.push(c); return out; }
 
 const CLAUDE_URL = 'https://api.anthropic.com/v1/messages';
-const llamaUrl = (p) => `${config.llama.baseUrl}${p}`;
+const llamaUrl = (p) => `${LLAMA_URL}${p}`;
 
 // A conversation with everything the Claude path rewrites: a system message, two user messages
 // in a row (merged), retained reasoning (dropped), a data-URL image (converted) and a non-data
@@ -80,8 +76,8 @@ const RICH = [
 // ── llama-server: streaming ──────────────────────────────
 
 test('llama stream: URL, method, headers and body; slot and cap included', async () => {
-  config.llm.backend = 'llama';
-  config.llama.maxCompletionTokens = 24576;
+  selectModel('llama');
+  editModel('llama', { maxCompletionTokens: 24576 });
   const calls = stubFetch();
   const signal = new AbortController().signal;
   const r = await streamChatCompletion(RICH, { slotId: 2, signal });
@@ -98,8 +94,8 @@ test('llama stream: URL, method, headers and body; slot and cap included', async
 });
 
 test('llama stream: slot 0 is sent; no slot and a 0 cap leave both out', async () => {
-  config.llm.backend = 'llama';
-  config.llama.maxCompletionTokens = 0;
+  selectModel('llama');
+  editModel('llama', { maxCompletionTokens: 0 });
   const calls = stubFetch();
   await streamChatCompletion(RICH, { slotId: 0 });
   await streamChatCompletion(RICH);
@@ -110,15 +106,15 @@ test('llama stream: slot 0 is sent; no slot and a 0 cap leave both out', async (
 });
 
 test('llama stream: an HTTP error throws with status and body text', async () => {
-  config.llm.backend = 'llama';
+  selectModel('llama');
   stubFetch(() => new Response('{"error":"exceed_context_size_error"}', { status: 400 }));
   await assert.rejects(streamChatCompletion(RICH), { message: 'llama-server 400: {"error":"exceed_context_size_error"}' });
 });
 
 test('llama stream and collect: a refused connection is described in words', async () => {
-  config.llm.backend = 'llama';
+  selectModel('llama');
   globalThis.fetch = async () => { const e = new TypeError('fetch failed'); e.cause = { code: 'ECONNREFUSED' }; throw e; };
-  const expected = `llama-server is not reachable at ${config.llama.baseUrl} (nothing is listening there: the server is not running, or was stopped during this turn, ECONNREFUSED). Start it again and resend.`;
+  const expected = `llama-server is not reachable at ${LLAMA_URL} (nothing is listening there: the server is not running, or was stopped during this turn, ECONNREFUSED). Start it again and resend.`;
   await assert.rejects(streamChatCompletion(RICH), { message: expected });
   await assert.rejects(collectChatCompletion(RICH), { message: expected });
 });
@@ -126,8 +122,8 @@ test('llama stream and collect: a refused connection is described in words', asy
 // ── llama-server: non-streaming ──────────────────────────
 
 test('llama collect: body has thinking off; maxTokens, slot and temperature only when given', async () => {
-  config.llm.backend = 'llama';
-  config.llama.maxCompletionTokens = 24576;   // not applied to collect
+  selectModel('llama');
+  editModel('llama', { maxCompletionTokens: 24576 });   // not applied to collect
   const calls = stubFetch(() => json({ choices: [{ message: { content: 'hi' } }] }));
   await collectChatCompletion(RICH, { slotId: 1, maxTokens: 300, temperature: 0.1 });
   await collectChatCompletion(RICH);
@@ -144,7 +140,7 @@ test('llama collect: body has thinking off; maxTokens, slot and temperature only
 });
 
 test('llama collect: content and usage from timings, from usage, or none', async () => {
-  config.llm.backend = 'llama';
+  selectModel('llama');
   const replies = [
     json({ choices: [{ message: { content: 'A' } }], timings: { prompt_n: 10, predicted_n: 5, predicted_per_second: 50 } }),
     json({ choices: [{ message: { content: 'B' } }], usage: { prompt_tokens: 7, completion_tokens: 3 } }),
@@ -159,7 +155,7 @@ test('llama collect: content and usage from timings, from usage, or none', async
 });
 
 test('llama collect: an HTTP error throws with status and body text', async () => {
-  config.llm.backend = 'llama';
+  selectModel('llama');
   stubFetch(() => new Response('busy', { status: 503 }));
   await assert.rejects(collectChatCompletion(RICH), { message: 'llama-server 503: busy' });
 });
@@ -175,13 +171,11 @@ const CLAUDE_PREPARED = [
     { type: 'image_url', image_url: { url: 'https://example.com/x.png' } },
   ] },
 ];
-const claudeHeaders = () => ({ 'Content-Type': 'application/json', 'x-api-key': config.claude.apiKey, 'anthropic-version': '2023-06-01' });
+const claudeHeaders = () => ({ 'Content-Type': 'application/json', 'x-api-key': TEST_KEY, 'anthropic-version': '2023-06-01' });
 
 test('Claude stream: system split, roles merged, reasoning dropped, data images converted', async () => {
-  config.llm.backend = 'claude';
-  config.claude.apiKey = 'sk-test';
-  config.claude.model = 'claude-sonnet-5-5';
-  config.claude.maxTokens = 8192;
+  selectModel('claude');
+  editModel('claude', { model: 'claude-sonnet-5-5', maxTokens: 8192 });
   const calls = stubFetch();
   const signal = new AbortController().signal;
   const r = await streamChatCompletion(RICH, { slotId: 3, signal });
@@ -199,7 +193,7 @@ test('Claude stream: system split, roles merged, reasoning dropped, data images 
 });
 
 test('Claude stream: no system message → no system field; an HTTP error throws', async () => {
-  config.llm.backend = 'claude';
+  selectModel('claude');
   const calls = stubFetch();
   await streamChatCompletion([{ role: 'user', content: 'x' }]);
   assert.equal('system' in calls[0].body, false);
@@ -208,7 +202,7 @@ test('Claude stream: no system message → no system field; an HTTP error throws
 });
 
 test('Claude stream and collect: a network failure is described in words', async () => {
-  config.llm.backend = 'claude';
+  selectModel('claude');
   globalThis.fetch = async () => { const e = new TypeError('fetch failed'); e.cause = { code: 'ENOTFOUND' }; throw e; };
   const expected = 'Claude API is not reachable at api.anthropic.com (the host name does not resolve, ENOTFOUND). Check the internet connection and resend.';
   await assert.rejects(streamChatCompletion(RICH), { message: expected });
@@ -221,10 +215,8 @@ test('Claude stream and collect: a network failure is described in words', async
 // ── Claude: non-streaming ────────────────────────────────
 
 test('Claude collect: maxTokens overrides CLAUDE_MAX_TOKENS; slot and temperature are never sent (current models reject temperature)', async () => {
-  config.llm.backend = 'claude';
-  config.claude.apiKey = 'sk-test';
-  config.claude.model = 'claude-sonnet-5-5';
-  config.claude.maxTokens = 8192;
+  selectModel('claude');
+  editModel('claude', { model: 'claude-sonnet-5-5', maxTokens: 8192 });
   const calls = stubFetch(() => json({ content: [{ type: 'text', text: 'ok' }] }));
   await collectChatCompletion(RICH, { slotId: 1, maxTokens: 300, temperature: 0.1 });
   await collectChatCompletion(RICH);
@@ -235,7 +227,7 @@ test('Claude collect: maxTokens overrides CLAUDE_MAX_TOKENS; slot and temperatur
 });
 
 test('Claude collect: first text block and normalized usage', async () => {
-  config.llm.backend = 'claude';
+  selectModel('claude');
   const replies = [
     json({ content: [{ type: 'thinking', thinking: 'x' }, { type: 'text', text: 'T1' }, { type: 'text', text: 'T2' }], usage: { input_tokens: 12, output_tokens: 4 } }),
     json({ content: [] }),
@@ -248,7 +240,7 @@ test('Claude collect: first text block and normalized usage', async () => {
 });
 
 test('Claude collect: an HTTP error throws with status and body text', async () => {
-  config.llm.backend = 'claude';
+  selectModel('claude');
   stubFetch(() => new Response('bad key', { status: 401 }));
   await assert.rejects(collectChatCompletion(RICH), { message: 'Claude API 401: bad key' });
 });
@@ -335,7 +327,7 @@ const OVERHEAD = 4 * 4 + 2 * 800;
 const FALLBACK = Math.ceil(COUNT_TEXT.length / 3.5) + OVERHEAD;
 
 test('countPromptTokens llama: /tokenize over the joined text, plus template and image overhead', async () => {
-  config.llm.backend = 'llama';
+  selectModel('llama');
   const calls = stubFetch(() => json({ tokens: new Array(10).fill(1) }));
   assert.equal(await countPromptTokens(COUNT_MSGS), 10 + OVERHEAD);
   assert.equal(calls[0].url, llamaUrl('/tokenize'));
@@ -345,7 +337,7 @@ test('countPromptTokens llama: /tokenize over the joined text, plus template and
 });
 
 test('countPromptTokens llama: HTTP error, network error, no tokens and empty tokens → estimate', async () => {
-  config.llm.backend = 'llama';
+  selectModel('llama');
   stubFetch(() => new Response('x', { status: 500 }));
   assert.equal(await countPromptTokens(COUNT_MSGS), FALLBACK);
   globalThis.fetch = async () => { throw new TypeError('fetch failed'); };
@@ -357,7 +349,7 @@ test('countPromptTokens llama: HTTP error, network error, no tokens and empty to
 });
 
 test('countPromptTokens Claude: the estimate, with no request', async () => {
-  config.llm.backend = 'claude';
+  selectModel('claude');
   const calls = stubFetch(() => json({ tokens: [1] }));
   assert.equal(await countPromptTokens(COUNT_MSGS), FALLBACK);
   assert.equal(calls.length, 0);
@@ -366,7 +358,7 @@ test('countPromptTokens Claude: the estimate, with no request', async () => {
 // ── Vision and the shared /props reading ─────────────────
 
 test('modelSeesImages llama: /props once a minute; unreachable is no; the reading also sets the tool format', async () => {
-  config.llm.backend = 'llama';
+  selectModel('llama');
   config.toolCallFormat = 'auto';
   _resetToolFormatForTests();
   const T = 5e12;   // far from any other test's clock
@@ -390,7 +382,7 @@ test('modelSeesImages llama: /props once a minute; unreachable is no; the readin
 });
 
 test('modelSeesImages Claude: yes, with no request and the cache untouched', async () => {
-  config.llm.backend = 'claude';
+  selectModel('claude');
   let asked = 0;
   assert.equal(await modelSeesImages({ now: 9e12, fetchImpl: async () => { asked++; return json({}); } }), true);
   assert.equal(asked, 0);

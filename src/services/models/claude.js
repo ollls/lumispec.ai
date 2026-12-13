@@ -1,6 +1,6 @@
-// Claude through the Anthropic Messages API. One client per model.
-import config from '../../config.js';
+// Claude through the Anthropic Messages API. One client per Models entry.
 import { ModelClient, networkFailure } from './ModelClient.js';
+import { kindDefaults } from './store.js';
 
 const API_URL = 'https://api.anthropic.com/v1/messages';
 
@@ -61,7 +61,7 @@ export function thinkingParam(model, thinking) {
 // prompt — the same for every turn of a chat and every run of an agent — gets a breakpoint of its own.
 // Measured 2026-12-11, Sonnet 5.5: with the top-level one only, three questions over the same 6.8K
 // system prompt each wrote the cache and none read it.
-export function withPromptCache(body, enabled = config.claude.promptCache) {
+export function withPromptCache(body, enabled = true) {
   if (!enabled) return body;
   const out = { ...body, cache_control: { type: 'ephemeral' } };
   if (typeof body.system === 'string' && body.system) {
@@ -83,19 +83,32 @@ export function claudeUsage(u, outputTokens = u?.output_tokens || 0) {
   return usage;
 }
 
+const DEFAULTS = kindDefaults('claude');
+
 export class ClaudeClient extends ModelClient {
-  constructor({ model }) {
+  /**
+   * The settings of one Models entry (services/models/store.js). apiKey: a string, or a function
+   * read on each request (the store's key, so a replaced key is used at once). name: the entry's.
+   */
+  constructor({ model = DEFAULTS.model, apiKey = '', maxTokens = DEFAULTS.maxTokens, maxContext = DEFAULTS.maxContext, promptCache = DEFAULTS.promptCache, name = 'Claude' } = {}) {
     super();
     this.model = model;
+    this.key = typeof apiKey === 'function' ? apiKey : () => apiKey;
+    this.settings = { maxTokens, maxContext, promptCache };
+    this.name = name;
+  }
+
+  headers() {
+    return { 'Content-Type': 'application/json', 'x-api-key': this.key() || '', 'anthropic-version': '2023-06-01' };
   }
 
   get kind() { return 'claude'; }
   get label() { return `Claude · ${this.model}`; }
   get remote() { return true; }
   get dataRecipient() { return 'Anthropic'; }
-  get backendLabel() { return 'Claude'; }
-  get maxCompletionTokens() { return config.claude.maxTokens; }
-  get maxCompletionTokensSetting() { return 'CLAUDE_MAX_TOKENS'; }
+  get backendLabel() { return this.name; }
+  get maxCompletionTokens() { return this.settings.maxTokens; }
+  get maxCompletionTokensSetting() { return `${this.name} → Max answer tokens`; }
 
   /** The request body shared by stream and complete: system split out, roles merged, images converted. */
   body(messages, { maxTokens, stream, thinking }) {
@@ -109,17 +122,13 @@ export class ClaudeClient extends ModelClient {
     if (system) body.system = system;
     const t = thinkingParam(this.model, thinking);
     if (t) body.thinking = t;
-    return withPromptCache(body);
+    return withPromptCache(body, this.settings.promptCache);
   }
 
   async post(body, signal) {
     const res = await fetch(API_URL, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': config.claude.apiKey,
-        'anthropic-version': '2023-06-01',
-      },
+      headers: this.headers(),
       body: JSON.stringify(body),
       signal,
     }).catch(err => { throw describeClaudeFetchError(err); });
@@ -132,7 +141,7 @@ export class ClaudeClient extends ModelClient {
 
   // slotId is llama's; Claude has no slots.
   async request(messages, { signal, thinking } = {}) {
-    return this.post(this.body(messages, { maxTokens: config.claude.maxTokens, stream: true, thinking }), signal);
+    return this.post(this.body(messages, { maxTokens: this.settings.maxTokens, stream: true, thinking }), signal);
   }
 
   /** Switchable both ways on the models THINKING gives an "off" for. */
@@ -147,7 +156,7 @@ export class ClaudeClient extends ModelClient {
   // Haiku 5.5 for any non-default value), so the low temperatures that Books, the wiki and
   // decompose ask of llama-server would turn into 400s here.
   async complete(messages, { signal, maxTokens } = {}) {
-    const res = await this.post(this.body(messages, { maxTokens: maxTokens || config.claude.maxTokens, stream: false }), signal);
+    const res = await this.post(this.body(messages, { maxTokens: maxTokens || this.settings.maxTokens, stream: false }), signal);
     const json = await res.json();
     const textBlock = json.content?.find(b => b.type === 'text');
     const content = textBlock?.text || '';
@@ -159,8 +168,8 @@ export class ClaudeClient extends ModelClient {
 
   async seesImages() { return true; }
 
-  /** CLAUDE_MAX_CONTEXT (default 200,000): a budget the app chooses, below the model's own window. */
-  contextLimit() { return config.claude.maxContext; }
+  /** The entry's maxContext (default 200,000): a budget the app chooses, below the model's own window. */
+  contextLimit() { return this.settings.maxContext; }
 
   // Tool calls: the prompt-based JSON protocol (base class toolFormat()).
   toolFormatInfo() { return { format: 'json', source: 'Claude backend' }; }
@@ -173,7 +182,7 @@ export class ClaudeClient extends ModelClient {
 
   async modelName() { return this.model; }
 
-  configured() { return !!config.claude.apiKey; }
+  configured() { return !!this.key(); }
 
   /**
    * An empty request (no messages, 1 token, 5 s): the API answers 400 for the empty request when
@@ -183,11 +192,7 @@ export class ClaudeClient extends ModelClient {
     try {
       const res = await fetchImpl(API_URL, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-api-key': config.claude.apiKey,
-          'anthropic-version': '2023-06-01',
-        },
+        headers: this.headers(),
         body: JSON.stringify({ model: this.model, max_tokens: 1, messages: [] }),
         signal: AbortSignal.timeout(5000),
       });

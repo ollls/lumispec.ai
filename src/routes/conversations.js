@@ -363,7 +363,7 @@ router.post('/:id/messages', async (req, res) => {
     // returns 200 with finish_reason "length" and an empty message, which surfaced as a blank
     // bubble (2026-08-25: 17 rounds, 18 tool results, prompt 63999 of 64000, answer lost).
     // MAX_TOOL_ROUNDS bounds rounds; this bounds tokens.
-    const ctxLimit = model.contextLimit({ slotId });   // the model's window: llama slot n_ctx, Claude CLAUDE_MAX_CONTEXT
+    const ctxLimit = model.contextLimit({ slotId });   // the model's window: llama slot n_ctx, Claude its maxContext (Models)
     const CTX_WIND_DOWN = 0.8;      // start winding down at 80% of the slot
     let promptTokens = 0;           // true size of the prompt for the round about to run
     let lastFinishReason = null;    // "length" means the answer was cut off by the context wall
@@ -829,10 +829,10 @@ router.post('/:id/messages', async (req, res) => {
     // A "length" finish means the model ran out of context mid-sentence. Say so rather than
     // handing back a paragraph that just stops.
     if (finalContent && lastFinishReason === 'length') {
-      // The cap and its setting are the model's own (llama: LLAMA_MAX_COMPLETION_TOKENS, Claude: CLAUDE_MAX_TOKENS).
+      // The cap and its setting are the model's own (its Max answer tokens in Models).
       if (model.hitCompletionCap(lastUsage)) {
         console.warn(`[tool-loop] answer truncated at the per-answer cap (${lastUsage.completion_tokens} generated, ${model.maxCompletionTokensSetting}=${model.maxCompletionTokens})`);
-        finalContent += `\n\n---\n⚠ **Answer cut off at the per-answer limit** (${lastUsage.completion_tokens} tokens generated, cap ${model.maxCompletionTokens}). Ask for the rest, or raise \`${model.maxCompletionTokensSetting}\` in \`.env\`.`;
+        finalContent += `\n\n---\n⚠ **Answer cut off at the per-answer limit** (${lastUsage.completion_tokens} tokens generated, cap ${model.maxCompletionTokens}). Ask for the rest, or raise \`${model.maxCompletionTokensSetting}\` in the Models menu.`;
       } else {
         console.warn(`[tool-loop] answer truncated at the context limit (${promptTokens}/${ctxLimit} tokens)`);
         finalContent += `\n\n---\n⚠ **Answer cut off at the context limit** (${promptTokens} of ${ctxLimit} tokens). Ask a narrower follow-up or start a fresh conversation to get the rest.`;

@@ -27,10 +27,22 @@ import slots from './services/slots.js';
 import browserBridge from './services/browserBridge.js';
 import { getImage } from './services/toolImages.js';
 import { loadPlugins } from './services/tools.js';
-import { clientFor } from './services/models/index.js';
+import { clientFor, openModelStore } from './services/models/index.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
+
+// The models and their keys: `.models` (the Models menu), or — on the first start after the update
+// — the LLAMA_* / CLAUDE_* / LLM_BACKEND lines of .env, moved there once. Before anything answers.
+try {
+  const models = openModelStore().status();
+  if (models.migratedFrom.length) console.log(`[models] moved ${models.migratedFrom.join(', ')} from .env to .models`);
+  else if (!models.saved) console.log('[models] no .models yet: llama-server on http://localhost:8080 until one is set up in the Models menu');
+  for (const w of models.warnings) console.warn(`[models] ${w}`);
+  for (const p of models.problems) console.error(`[models] ${p} — the Models menu will not save until .models is fixed by hand`);
+} catch (err) {
+  console.error(`[models] .models could not be opened (${err.message}); running on the defaults`);
+}
 
 const app = express();
 

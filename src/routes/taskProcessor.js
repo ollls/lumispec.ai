@@ -428,7 +428,7 @@ CRITICAL RULES:
   // Context budget — same wall as the chat loop (see conversations.js), with a sharper failure
   // mode: a step that runs out of room returns nothing, and its output IS the next step's only
   // context, so an unguarded overflow poisons everything downstream.
-  const ctxLimit = model.contextLimit({ slotId });   // the model's window: llama slot n_ctx, Claude CLAUDE_MAX_CONTEXT
+  const ctxLimit = model.contextLimit({ slotId });   // the model's window: llama slot n_ctx, Claude its maxContext (Models)
   const CTX_WIND_DOWN = 0.8;
   let promptTokens = 0;
   let lastFinishReason = null;
@@ -644,7 +644,7 @@ CRITICAL RULES:
     // A "length" finish means the step ran out of context mid-sentence. Downstream steps read
     // this output as fact, so mark the seam rather than passing a sentence that just stops.
     if (finalContent && lastFinishReason === 'length') {
-      // The cap and its setting are the model's own (llama: LLAMA_MAX_COMPLETION_TOKENS, Claude: CLAUDE_MAX_TOKENS).
+      // The cap and its setting are the model's own (its Max answer tokens in Models).
       if (model.hitCompletionCap(lastUsage)) {
         console.warn(`[task-processor] ${stepLabel}: output truncated at the per-answer cap (${lastUsage.completion_tokens} generated, ${model.maxCompletionTokensSetting}=${model.maxCompletionTokens})`);
         finalContent += `\n\n---\n⚠ **Step output cut off at the per-answer limit** (${lastUsage.completion_tokens} tokens generated, cap ${model.maxCompletionTokens}). Anything the step had left to say is missing from this output.`;

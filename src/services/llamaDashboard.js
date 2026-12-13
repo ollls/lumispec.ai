@@ -20,7 +20,7 @@ import { existsSync } from 'fs';
 import { dirname, join, basename } from 'path';
 import { release as osRelease } from 'os';
 import { clientFor } from './models/index.js';
-import config from '../config.js';
+import { llamaServer, llamaFetch } from './models/current.js';
 import slots from './slots.js';
 
 // ── Pure parsers ─────────────────────────────────────
@@ -332,13 +332,13 @@ async function cached(key, ttlMs, fn, force = false) {
 }
 
 async function getJson(path, timeoutMs = 3000) {
-  const res = await fetch(`${config.llama.baseUrl}${path}`, { signal: AbortSignal.timeout(timeoutMs) });
+  const res = await llamaFetch(path, { signal: AbortSignal.timeout(timeoutMs) });
   if (!res.ok) throw new Error(`${path} ${res.status}`);
   return res.json();
 }
 
 function llamaUrl() {
-  try { return new URL(config.llama.baseUrl); } catch { return null; }
+  try { return new URL(llamaServer()?.url); } catch { return null; }
 }
 export function isLocalHost(hostname) {
   return ['localhost', '127.0.0.1', '::1', '[::1]', '0.0.0.0'].includes(String(hostname || '').toLowerCase());
@@ -350,7 +350,8 @@ async function collectServer() {
     getJson('/v1/models').catch(() => null),
   ]);
   if (!props) return { reachable: false };
-  clientFor({ kind: 'llama', url: config.llama.baseUrl }).noteProps(props);   // the tool-call format follows the model this server has loaded
+  const watched = llamaServer();
+  if (watched) clientFor({ id: watched.id }).noteProps(props);   // the tool-call format follows the model this server has loaded
   const meta = models?.data?.[0]?.meta || {};
   const bi = parseBuildInfo(props.build_info);
   return {
@@ -386,7 +387,7 @@ function collectSlots() {
   }));
 }
 
-// The llama-server process behind LLAMA_URL, when it runs on this machine.
+// The process of the watched llama-server (models/current.js llamaServer()), when it runs on this machine.
 async function collectProcess() {
   const url = llamaUrl();
   if (!url || !isLocalHost(url.hostname) || process.platform !== 'linux') return null;
@@ -512,7 +513,7 @@ async function collectXid() {
 }
 
 async function collectMetrics() {
-  const res = await fetch(`${config.llama.baseUrl}/metrics`, { signal: AbortSignal.timeout(3000) });
+  const res = await llamaFetch('/metrics', { signal: AbortSignal.timeout(3000) });
   if (!res.ok) return null;
   const { values, labeled } = parsePrometheus(await res.text());
   const drafted = values.spec_decode_num_draft_tokens_total || 0;
@@ -658,7 +659,7 @@ export async function getDashboard({ checkUpdates = false, model = clientFor() }
     at: new Date().toISOString(),
     backend: model.kind,          // display only
     answering: answeringOf(model),
-    url: config.llama.baseUrl,
+    url: llamaServer()?.url ?? null,
     local,
     platform: process.platform,
     server, process: proc, slots: collectSlots(), gpu, xid: shownXid, metrics, speed, checkout, updates,
@@ -678,7 +679,7 @@ export function answeringOf(model) {
     model: model.model || null,
     remote: model.remote,
     recipient: model.dataRecipient,
-    local: model.serverUrl === config.llama.baseUrl,
+    local: !!model.serverUrl && model.serverUrl === llamaServer()?.url,
   };
 }
 

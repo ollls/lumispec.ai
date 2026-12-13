@@ -111,10 +111,10 @@ export async function scriptsNamedIn(command, cwd) {
 /** The running server's pid and port, from what the Llama Dashboard already knows. Never throws. */
 export async function llamaServerIdentity() {
   try {
-    const [{ getDashboard }, { default: config }] = await Promise.all([import('./llamaDashboard.js'), import('../config.js')]);
+    const [{ getDashboard }, { llamaServer }] = await Promise.all([import('./llamaDashboard.js'), import('./models/current.js')]);
     const dash = await getDashboard();
     let port = null;
-    try { port = new URL(config.llama.baseUrl).port || null; } catch { /* malformed URL */ }
+    try { port = new URL(llamaServer()?.url).port || null; } catch { /* no llama-server in Models */ }
     return { pids: dash.process?.pid ? [dash.process.pid] : [], port };
   } catch {
     return { pids: [], port: null };

@@ -25,7 +25,7 @@ export class ModelClient {
   get serverUrl() { return null; }
   /** Generated tokens one answer may use (reasoning + content); 0 = no cap. */
   get maxCompletionTokens() { return 0; }
-  /** The .env setting that sets maxCompletionTokens, named in the "cut off" notice. */
+  /** Where maxCompletionTokens is set (the Models entry's field), named in the "cut off" notice. */
   get maxCompletionTokensSetting() { return ''; }
 
   /**

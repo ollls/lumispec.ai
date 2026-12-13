@@ -1,62 +1,96 @@
-// Which model client a call goes to, and the backend switch. The only place in the app that reads or
-// writes config.llm.backend (modelclient.md, "Rule: never ask which model it is").
-import config from '../../config.js';
+// Which model client a call goes to, and the model switch. The models are the entries of `.models`
+// (store.js, the Models menu); this is the only place that turns one into a client
+// (modelclient.md, "Rule: never ask which model it is").
+import { modelStore } from './current.js';
+import { normalizeModel, MODEL_KINDS } from './store.js';
 import { LlamaClient } from './llama.js';
 import { ClaudeClient } from './claude.js';
 
 export { ModelClient, promptText, estimateTokens, networkFailure } from './ModelClient.js';
 export { LlamaClient, describeLlamaFetchError } from './llama.js';
 export { ClaudeClient, describeClaudeFetchError, finishReasonOf } from './claude.js';
+export { modelStore, useModelStore, openModelStore, llamaServer } from './current.js';
+
+// One constructor per model type: the entry's settings in, a client out. The key is read from the
+// store on each request, so a replaced key is used at once; the entry names it, never holds it.
+const CLIENTS = {
+  llama: (e, apiKey) => new LlamaClient({ url: e.url, maxCompletionTokens: e.maxCompletionTokens, maxContext: e.maxContext, apiKey, name: e.name }),
+  claude: (e, apiKey) => new ClaudeClient({ model: e.model, maxTokens: e.maxTokens, maxContext: e.maxContext, promptCache: e.promptCache, apiKey, name: e.name }),
+};
 
 /**
- * The model one call goes to. `target` = { kind: 'llama' | 'claude', model?, url? }; without one
- * it is the model the user selected for the app (`config.llm.backend`, `config.claude.model`,
- * `config.llama.baseUrl`), read at call time so the runtime backend switch takes effect at once.
- * Any kind other than 'claude' is llama-server, as it always was. Pure apart from reading config.
+ * The Models entry one call goes to. `target`:
+ *   none              → the model in use (the switch)
+ *   'id' / { id }     → that entry; an id Models does not have is an error, never another model
+ *   { kind }          → an entry with that id (agents name their model this way), else the first
+ *                       entry of that type (`llama`, `claude`: the values agents had before Models);
+ *                       none → that type's defaults, no key. Neither an id nor a type is an error:
+ *                       before Models it meant llama-server, which would now run an agent set to a
+ *                       model this machine lacks (`opus` in a cloned project) on another one.
+ *   + { model, url }  → that entry with another Claude model / server address, for this call. A
+ *                       different address drops the key: it is never sent to a server it was not
+ *                       given for.
+ * Read at call time, so a switch or an edit in Models takes effect at once. Pure apart from the store.
  */
 export function resolveTarget(target) {
-  const kind = target?.kind || config.llm.backend;
-  return kind === 'claude'
-    ? { kind, model: target?.model || config.claude.model }
-    : { kind };
+  const store = modelStore();
+  const t = typeof target === 'string' ? { id: target } : (target || {});
+  let entry;
+  if (t.id) {
+    entry = store.get(t.id);
+    if (!entry) throw new Error(`There is no model "${t.id}" in Models.`);
+  } else if (t.kind) {
+    const all = store.list();
+    entry = all.find(m => m.id === t.kind);
+    if (!entry) {
+      if (!MODEL_KINDS.includes(t.kind)) throw new Error(`There is no model "${t.kind}" in Models.`);
+      entry = all.find(m => m.kind === t.kind) || normalizeModel({ id: t.kind, kind: t.kind });
+    }
+  } else {
+    entry = store.active() || normalizeModel({ id: 'llama', kind: 'llama' });
+  }
+  if (t.model && 'model' in entry) entry = { ...entry, model: t.model };
+  if (t.url && t.url !== entry.url) entry = { ...entry, url: t.url, secret: null };
+  return entry;
 }
 
-// One instance per server URL / Claude model, so per-server readings (/props) are kept per server.
+// One client per entry as it is now (settings included): an edit gives a new client, an unchanged
+// entry the same one, so per-server readings (/props) are kept.
 const clients = new Map();
 
-/** The client for `target` (none = the selected model). Cached by kind + url / model. */
+/** The client for `target` (none = the model in use). */
 export function clientFor(target) {
-  const t = resolveTarget(target);
-  if (t.kind === 'claude') {
-    const key = `claude ${t.model}`;
-    if (!clients.has(key)) clients.set(key, new ClaudeClient({ model: t.model }));
-    return clients.get(key);
+  const entry = resolveTarget(target);
+  const key = JSON.stringify(entry);
+  if (!clients.has(key)) {
+    const secret = entry.secret;
+    clients.set(key, CLIENTS[entry.kind](entry, () => modelStore().secrets.get(secret)));
   }
-  const url = target?.url || config.llama.baseUrl;
-  const key = `llama ${url}`;
-  if (!clients.has(key)) clients.set(key, new LlamaClient({ url }));
   return clients.get(key);
 }
 
-// ── The backend switch ──
+// ── The model switch ──
 
-// The model types the user can select for the app, in the switch's order. A new type is added here.
-const BACKENDS = ['llama', 'claude'];
-
-/** One client per selectable backend (the selected URL / model of each), for the switch's list. */
+/** Every model in Models, in its order, with its client: { id, client } — the switch's list. */
 export function backendOptions() {
-  return BACKENDS.map(kind => ({ id: kind, client: clientFor({ kind }) }));
+  const models = modelStore().list();
+  if (!models.length) return [{ id: 'llama', client: clientFor() }];
+  return models.map(m => ({ id: m.id, client: clientFor({ id: m.id }) }));
 }
 
 /**
- * Select the model the app uses (POST /api/health/llm). The only writer of config.llm.backend.
- * → { backend, label } or { error, status: 400 } for an unknown or unconfigured backend.
+ * Make `id` the model the app uses (POST /api/health/llm); saved in `.models`.
+ * → { backend, label } or { error, status } (400: unknown or not set up; 409: .models cannot be written).
  */
 export function selectBackend(id) {
   const option = backendOptions().find(o => o.id === id);
   if (!option) return { error: `Unknown backend: ${id}`, status: 400 };
   if (!option.client.configured()) return { error: `${option.client.backendLabel} requires configuration`, status: 400 };
-  config.llm.backend = id;
+  try {
+    modelStore().setActive(id);
+  } catch (err) {
+    return { error: err.message, status: 409 };
+  }
   return { backend: id, label: option.client.backendLabel };
 }
 

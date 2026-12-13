@@ -11,9 +11,10 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import config from '../src/config.js';
 import { getSystemPrompt } from '../src/tools/index.js';
+import { useTestModels, resetModels } from './helpers/models.js';
 
-const saved = { backend: config.llm.backend, location: config.location };
-after(() => { config.llm.backend = saved.backend; config.location = saved.location; });
+const saved = { location: config.location };
+after(() => { resetModels(); config.location = saved.location; });
 
 // The machine's time zone and the .env location are the only inputs that differ between machines.
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -27,7 +28,7 @@ const CASES = [
 
 for (const { backend, format } of CASES) {
   test(`system prompt unchanged: ${backend} · ${format}`, () => {
-    config.llm.backend = backend;
+    useTestModels({ active: backend });
     config.location = 'Testville, CA';
     const got = normalize(getSystemPrompt({ toolFormat: format }));
     const file = new URL(`./fixtures/system-prompt/${backend}-${format}.txt`, import.meta.url);
@@ -37,7 +38,7 @@ for (const { backend, format } of CASES) {
 }
 
 test('system prompt: the default format is the one detected (json before any reading)', () => {
-  config.llm.backend = 'llama';
+  useTestModels({ active: 'llama' });
   config.location = 'Testville, CA';
   assert.equal(getSystemPrompt(), getSystemPrompt({ toolFormat: 'json' }));
 });

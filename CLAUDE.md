@@ -47,7 +47,10 @@ in `data/pinned/`.
   goes in a plugin `promptTail`. When changing prompt text, keep default output byte-identical unless
   the change is intended (`test/systemPromptSnapshot.test.js`).
 - **Context budget** comes from the live slot's `n_ctx` (`model.contextLimit()`); loops wind down at
-  80%. `LLAMA_MAX_CONTEXT` is only a fallback and must not exceed `--ctx-size`.
+  80%. A llama entry's `maxContext` (`.models`) is only a fallback and must not exceed `--ctx-size`.
+- **Models and API keys live in `.models`** (`src/services/models/store.js`), not `.env`: read them
+  through `clientFor()` / `modelStore()`. No route or listing returns a key's value (only the masked
+  hint); a key never goes into `process.env`; an entry's URL change drops its key unless retyped.
 - **Approvals Autorun never bypasses**: `source_project`, mail drafts/trash/undo, memory save/forget,
   Amazon add, tab reads, stopping llama-server, reaching the mailbox outside the `mail` tool. Any new
   outward-facing or destructive action goes through `context.confirmFn`.

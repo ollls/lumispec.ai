@@ -1,4 +1,4 @@
-import config from '../config.js';
+import { llamaServer, llamaFetch } from './models/current.js';
 
 // Bidirectional maps: conversationId <-> slotId
 const conversationSlotMap = new Map();  // convId → slotId
@@ -11,7 +11,7 @@ let slotsTimer = null;
 
 async function fetchSlots() {
   try {
-    const res = await fetch(`${config.llama.baseUrl}/slots`);
+    const res = await llamaFetch('/slots');
     if (!res.ok) throw new Error(`slots ${res.status}`);
     cachedSlots = await res.json();
     return cachedSlots;
@@ -22,7 +22,7 @@ async function fetchSlots() {
 
 async function checkHealth() {
   try {
-    const res = await fetch(`${config.llama.baseUrl}/health`);
+    const res = await llamaFetch('/health');
     healthStatus = await res.json();
     return healthStatus;
   } catch {
@@ -88,7 +88,7 @@ function getSlotContextSize(slotId) {
   const slot = cachedSlots.find(s => s.id === slotId);
   if (slot?.n_ctx) return slot.n_ctx;
   const sizes = cachedSlots.map(s => s.n_ctx).filter(Boolean);
-  return sizes.length ? Math.min(...sizes) : config.llama.maxContextTokens;
+  return sizes.length ? Math.min(...sizes) : (llamaServer()?.maxContext ?? 131072);
 }
 
 function getSlotForConversation(convId) {

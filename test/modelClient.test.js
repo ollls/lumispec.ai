@@ -1,53 +1,61 @@
 // services/models/ (modelclient.md, phase 1): clientFor() and what each client knows about its
 // own model type. The request/response details are pinned in test/llmCharacterization.test.js
 // through the free functions, which delegate here. fetch is stubbed.
-import { test, afterEach } from 'node:test';
+import { test, beforeEach, afterEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import config from '../src/config.js';
+import { useTestModels, selectModel, editModel, resetModels, LLAMA_URL } from './helpers/models.js';
 import { toolFormat, toolFormatInfo, noteProps } from './helpers/selectedModel.js';
 import {
-  clientFor, _resetClientsForTests, backendOptions, selectBackend, ModelClient, LlamaClient, ClaudeClient, estimateTokens, promptText, networkFailure,
+  clientFor, backendOptions, selectBackend, modelStore, ModelClient, LlamaClient, ClaudeClient, estimateTokens, promptText, networkFailure,
 } from '../src/services/models/index.js';
 import { thinkingParam } from '../src/services/models/claude.js';
 
-const saved = {
-  fetch: globalThis.fetch, backend: config.llm.backend, model: config.claude.model,
-  llamaCap: config.llama.maxCompletionTokens, claudeMax: config.claude.maxTokens,
-  claudeContext: config.claude.maxContext, toolCallFormat: config.toolCallFormat,
-  claudeKey: config.claude.apiKey,
-};
+const saved = { fetch: globalThis.fetch, toolCallFormat: config.toolCallFormat };
+beforeEach(() => { useTestModels(); });
 afterEach(() => {
   globalThis.fetch = saved.fetch;
-  config.llm.backend = saved.backend;
-  config.claude.model = saved.model;
-  config.llama.maxCompletionTokens = saved.llamaCap;
-  config.claude.maxTokens = saved.claudeMax;
-  config.claude.maxContext = saved.claudeContext;
   config.toolCallFormat = saved.toolCallFormat;
-  config.claude.apiKey = saved.claudeKey;
-  _resetClientsForTests();
 });
+after(resetModels);
 
 const sse = (text) => new Response(new ReadableStream({
   start(c) { c.enqueue(new TextEncoder().encode(text)); c.close(); },
 }), { status: 200 });
 async function collect(iter) { const out = []; for await (const c of iter) out.push(c); return out; }
 
-test('clientFor: no target follows the backend switch at call time', () => {
-  config.llm.backend = 'llama';
+test('clientFor: no target follows the model switch at call time', () => {
+  selectModel('llama');
   assert.ok(clientFor() instanceof LlamaClient);
-  config.llm.backend = 'claude';
+  selectModel('claude');
   assert.ok(clientFor() instanceof ClaudeClient);
-  assert.equal(clientFor().model, config.claude.model);
-  config.claude.model = 'claude-haiku-5-5';
-  assert.equal(clientFor().model, 'claude-haiku-5-5', 'a changed CLAUDE_MODEL is followed too');
+  assert.equal(clientFor().model, 'claude-sonnet-5-5');
+  editModel('claude', { model: 'claude-haiku-5-5' });
+  assert.equal(clientFor().model, 'claude-haiku-5-5', 'an edit in Models (sonnet → haiku) is followed too');
 });
 
-test('clientFor: one cached instance per llama URL and per Claude model', () => {
-  config.llm.backend = 'llama';
+test('clientFor: the entry\'s settings, name and key reach its client', () => {
+  modelStore().add({ kind: 'claude', name: 'Claude Opus', model: 'claude-opus-5-5', maxTokens: 16000, maxContext: 500000, promptCache: false, secret: 'anthropic' });
+  const opus = clientFor('claude-opus');
+  assert.deepEqual([opus.model, opus.backendLabel, opus.maxCompletionTokens, opus.contextLimit(), opus.configured()],
+    ['claude-opus-5-5', 'Claude Opus', 16000, 500000, true]);
+  assert.equal('cache_control' in opus.body([{ role: 'user', content: 'x' }], { maxTokens: 1, stream: false }), false, 'promptCache: false');
+  const second = modelStore().add({ kind: 'llama', name: 'GPU box', url: 'http://gpu2:8080', maxCompletionTokens: 0 }).model;
+  const box = clientFor(second.id);
+  assert.deepEqual([box.url, box.backendLabel, box.maxCompletionTokens], ['http://gpu2:8080', 'GPU box', 0]);
+  assert.notEqual(box, clientFor('llama'), 'two llama-servers, two clients');
+});
+
+test('clientFor: one cached instance per entry as it is; an edit gives a new one', () => {
+  selectModel('llama');
   assert.equal(clientFor(), clientFor());
   assert.equal(clientFor(), clientFor({ kind: 'llama' }));
-  assert.equal(clientFor().url, config.llama.baseUrl);
+  assert.equal(clientFor(), clientFor('llama'));
+  assert.equal(clientFor().url, LLAMA_URL);
+  const before = clientFor();
+  editModel('llama', { maxContext: 4096 });
+  assert.notEqual(clientFor(), before);
+  assert.equal(clientFor().contextLimit({ slotId: 0 }) > 0, true);
   const other = clientFor({ kind: 'llama', url: 'http://gpu2:8080' });
   assert.notEqual(other, clientFor());
   assert.equal(other.url, 'http://gpu2:8080');
@@ -57,24 +65,26 @@ test('clientFor: one cached instance per llama URL and per Claude model', () => 
   assert.notEqual(opus, clientFor({ kind: 'claude', model: 'claude-haiku-5-5' }));
 });
 
-test('clientFor: an unknown kind is llama-server, as before', () => {
-  assert.ok(clientFor({ kind: 'something' }) instanceof LlamaClient);
+test('clientFor: an agent\'s model value is an entry id or a type; anything else is an error, never another model', () => {
+  modelStore().add({ kind: 'claude', name: 'Opus', model: 'claude-opus-5-5', secret: 'anthropic' });
+  assert.equal(clientFor({ kind: 'opus' }).model, 'claude-opus-5-5', 'an entry id (what the agent editor now offers)');
+  assert.ok(clientFor({ kind: 'claude' }) instanceof ClaudeClient, 'a type (what agents saved before Models)');
+  // Before Models an unknown value meant llama-server; now it would be the wrong model, maybe local for hosted or the reverse.
+  assert.throws(() => clientFor({ kind: 'something' }), /no model "something" in Models/);
 });
 
 test('kind, label, remote and per-answer cap belong to each client', () => {
-  config.llama.maxCompletionTokens = 24576;
-  config.claude.maxTokens = 8192;
   const llama = clientFor({ kind: 'llama' });
   const claude = clientFor({ kind: 'claude', model: 'claude-sonnet-5-5' });
   assert.deepEqual([llama.kind, llama.label, llama.remote, llama.maxCompletionTokens, llama.maxCompletionTokensSetting],
-    ['llama', 'llama.cpp', false, 24576, 'LLAMA_MAX_COMPLETION_TOKENS']);
+    ['llama', 'llama.cpp', false, 24576, 'llama.cpp → Max answer tokens']);
   assert.deepEqual([claude.kind, claude.label, claude.remote, claude.maxCompletionTokens, claude.maxCompletionTokensSetting],
-    ['claude', 'Claude · claude-sonnet-5-5', true, 8192, 'CLAUDE_MAX_TOKENS']);
+    ['claude', 'Claude · claude-sonnet-5-5', true, 8192, 'Claude → Max answer tokens']);
   assert.equal(llama.hitCompletionCap({ completion_tokens: 24576 }), true);
   assert.equal(claude.hitCompletionCap({ completion_tokens: 8192 }), true);
   assert.equal(claude.hitCompletionCap({ completion_tokens: 8191 }), false);
-  config.llama.maxCompletionTokens = 0;
-  assert.equal(llama.hitCompletionCap({ completion_tokens: 1e6 }), false, '0 disables the cap');
+  editModel('llama', { maxCompletionTokens: 0 });
+  assert.equal(clientFor({ kind: 'llama' }).hitCompletionCap({ completion_tokens: 1e6 }), false, '0 disables the cap');
 });
 
 test('stream(): request and parse in one, llama', async () => {
@@ -159,28 +169,28 @@ test('a /props body that is not an object reads as no vision and changes no form
 
 test('toolFormat.js delegates: target, selected backend, dashboard readings go to the configured server', () => {
   config.toolCallFormat = 'auto';
-  config.llm.backend = 'llama';
+  selectModel('llama');
   noteProps({ chat_template: XML_TEMPLATE }, 5);
   assert.equal(clientFor().toolFormat(), 'xml');
   assert.equal(toolFormat(), 'xml');
   assert.equal(toolFormat({ kind: 'claude' }), 'json');
   assert.deepEqual(toolFormatInfo(), { format: 'xml', source: 'chat template' });
-  config.llm.backend = 'claude';
+  selectModel('claude');
   assert.deepEqual(toolFormatInfo(), { format: 'json', source: 'Claude backend' });
   assert.equal(clientFor({ kind: 'llama', url: 'http://elsewhere:1' }).toolFormat(), 'json', 'another server has its own reading');
 });
 
-test('contextLimit: Claude = CLAUDE_MAX_CONTEXT; llama = slot window, LLAMA_MAX_CONTEXT for an unpolled server', () => {
-  config.claude.maxContext = 123_000;
+test('contextLimit: Claude = its maxContext; llama = slot window, else its maxContext', () => {
+  editModel('claude', { maxContext: 123_000 });
   assert.equal(clientFor({ kind: 'claude', model: 'm' }).contextLimit({ slotId: 0 }), 123_000);
-  // No slots polled in tests: the slot monitor's own fallback, LLAMA_MAX_CONTEXT.
-  assert.equal(clientFor({ kind: 'llama' }).contextLimit({ slotId: 0 }), config.llama.maxContextTokens);
-  assert.equal(clientFor({ kind: 'llama', url: 'http://gpu2:8080' }).contextLimit({ slotId: 0 }), config.llama.maxContextTokens);
+  // No slots polled in tests: the slot monitor's own fallback, the watched server's maxContext.
+  editModel('llama', { maxContext: 65_000 });
+  assert.equal(clientFor({ kind: 'llama' }).contextLimit({ slotId: 0 }), 65_000);
+  assert.equal(clientFor({ kind: 'llama', url: 'http://gpu2:8080' }).contextLimit({ slotId: 0 }), 65_000, 'an unwatched server: its own maxContext');
 });
 
 test('backend switch: the list, configured, and selection with the route\'s errors', () => {
-  config.llm.backend = 'llama';
-  config.claude.apiKey = '';
+  useTestModels({ key: '' });
   const opts = backendOptions();
   assert.deepEqual(opts.map(o => [o.id, o.client.backendLabel, o.client.configured()]),
     [['llama', 'llama.cpp', true], ['claude', 'Claude', false]]);
@@ -188,10 +198,10 @@ test('backend switch: the list, configured, and selection with the route\'s erro
   assert.deepEqual(selectBackend('gpt'), { error: 'Unknown backend: gpt', status: 400 });
   assert.deepEqual(selectBackend(undefined), { error: 'Unknown backend: undefined', status: 400 });
   assert.deepEqual(selectBackend('claude'), { error: 'Claude requires configuration', status: 400 });
-  assert.equal(config.llm.backend, 'llama', 'a refused switch changes nothing');
-  config.claude.apiKey = 'sk-test';
+  assert.equal(modelStore().active().id, 'llama', 'a refused switch changes nothing');
+  modelStore().update('claude', {}, { apiKey: 'sk-test' });
   assert.deepEqual(selectBackend('claude'), { backend: 'claude', label: 'Claude' });
-  assert.equal(config.llm.backend, 'claude');
+  assert.equal(modelStore().active().id, 'claude', 'saved in Models');
   assert.equal(clientFor(), backendOptions()[1].client);
   assert.deepEqual(selectBackend('llama'), { backend: 'llama', label: 'llama.cpp' });
 });
@@ -204,7 +214,6 @@ test('ping: llama /health; Claude an empty request where only 401/403 mean no; n
   assert.equal(await llama.ping({ fetchImpl: answer(503) }), false, 'loading the model');
   assert.equal(await llama.ping({ fetchImpl: async () => { throw new TypeError('fetch failed'); } }), false);
   assert.deepEqual(seen[0], { url: 'http://h:1/health', body: null, timeout: true });
-  config.claude.apiKey = 'sk-test';
   const claude = clientFor({ kind: 'claude', model: 'claude-haiku-5-5' });
   seen.length = 0;
   assert.equal(await claude.ping({ fetchImpl: answer(400) }), true, 'the empty request is refused, the key is accepted');
@@ -274,7 +283,6 @@ test('Claude thinking: switched per model; the setting each model accepts; nothi
     assert.deepEqual(thinkingParam(model, true), w.can || w.always ? { type: 'adaptive', display: 'summarized' } : undefined, model);
     assert.equal(thinkingParam(model, undefined), undefined, `${model}: chat and pipeline send nothing`);
   }
-  config.claude.apiKey = 'k';
   const bodies = [];
   globalThis.fetch = async (_url, init) => { bodies.push(JSON.parse(init.body)); return new Response('', { status: 200 }); };
   const c = new ClaudeClient({ model: 'claude-sonnet-5-5' });
