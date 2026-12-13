@@ -1,6 +1,6 @@
-// Per-agent project folders (dev3): an agent's `project` makes its source tools and run_python work
-// in that folder for its calls only, and POST /api/agents/:id/worktree makes that folder a git
-// worktree of the project on its own branch (services/worktrees.js).
+// Agents and their folder: an agent has none of its own (2026-12-12) — it works in context.projectDir,
+// the caller's project or a workspace of it. These tests cover that context, the agent git rules and
+// the retired project / testCommand fields.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, mkdirSync, lstatSync } from 'fs';
