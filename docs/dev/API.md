@@ -1,0 +1,97 @@
+# HTTP API and SSE events
+
+> Developer reference moved out of CLAUDE.md on 2026-12-13. Detail, history and measurements; CLAUDE.md keeps only the rules and pointers.
+
+## API Routes
+| Route | Method | Description |
+|---|---|---|
+| `/api/conversations` | GET | List conversation summaries |
+| `/api/conversations` | POST | Create conversation |
+| `/api/conversations/:id` | GET | Get conversation with messages |
+| `/api/conversations/:id` | PATCH | Update title (trimmed, one line, 120 chars; 400 when empty) |
+| `/api/conversations/:id` | DELETE | Delete conversation + release slot |
+| `/api/conversations/:id/messages` | POST | Send message, streams SSE response |
+| `/api/conversations/:id/pin` | POST | Pin conversation (persist to disk) |
+| `/api/conversations/:id/unpin` | POST | Unpin conversation (remove from disk) |
+| `/api/conversations/:id/compact` | POST | LLM summarizes conversation, replaces messages with summary |
+| `/api/conversations/:id/obsidian` | POST | Save conversation to the Obsidian vault (manual, pinned or not); body `{ color? }`; 400 plugin off, 409 no vault |
+| `/api/conversations/:id/confirm` | POST | Approve/deny a pending confirmation (`{ approved, values?, revise? }`) |
+| `/api/conversations/:id/refine` | POST | LLM-powered prompt refinement from reasoning trace |
+| `/api/conversations/:id/decompose` | POST | Taskmaster: LLM decomposes prompt into task list |
+| `/api/conversations/:id/tasks` | POST | Execute task pipeline (SSE streaming) |
+| `/api/conversations/:id/task-review` | POST | Continue or retry a paused pipeline step |
+| `/api/slots` | GET | Slot status enriched with conversation mapping |
+| `/api/slots/pin` | POST | Pin conversation to slot |
+| `/api/slots/unpin` | POST | Unpin conversation from slot |
+| `/api/health` | GET | llama-server health proxy |
+| `/api/health/internet` | GET | Internet connectivity check (1.1.1.1) |
+| `/api/health/search` | GET/POST | Search engine availability check / switch engine |
+| `/api/health/liteapi` | GET | LiteAPI key validation |
+| `/api/health/browser-engines` | POST | Live check of the Browser Search engines through the extension (opens hidden tabs); body `{ engines?, query?, pages? }` → one row per engine with `status` ok / drift / blocked / empty / unreachable |
+| `/api/agents` | GET/POST | List agents (no prompt; `errors` / `warnings` per agent) / create one (missing fields take the form defaults; 400 with `errors: [{ field, message }]`) |
+| `/api/agents/options` | GET | Agent editor data: model choices (`main` + every backend, `configured`, `dataRecipient`), every tool of every plugin with `available`, defaults, limits |
+| `/api/agents/preview` | POST | What an agent will see, from unsaved editor fields: its system prompt as a run builds it and the line the chat reads (`{ prompt, chars, chatLine, missing, errors }`); nothing stored |
+| `/api/agents/draft` | POST | Draft from description: runs the Agent designer (an app agent) on `{ description }` → `{ draft, dropped, suggested, errors, warnings, runId, by }`; nothing stored |
+| `/api/agents/events` | GET | Server-sent events: every agent run's progress live (a `snapshot` of running runs first) |
+| `/api/agents/runs` | GET | Recent agent runs, newest first (`?conversation=ID`, `?running=1`); `/runs/:runId` one run with its events and clipped tool results |
+| `/api/agents/:id/duplicate` | POST | A copy of the agent: same settings and prompt, "<name> copy", switched off (never a built-in or app agent) → 201 the copy |
+| `/api/agents/project` | GET | The current project, its agents folder (`.lumispec/agents`), whether it exists and is a git repo, how many agents, the templates |
+| `/api/agents/setup` | POST | "Set up agents for this project": body `{ kinds?, gitignore? }` — the chosen templates plus the ones they name, never over an agent of that kind; `gitignore` adds `.lumispec/agents/` to the project's .gitignore; nothing committed → 201 `{ root, written, skipped, added, gitignored, agents }` |
+| `/api/agents/:id/reset` | POST | Reset to template: every template field of an agent made from one back; its On switch kept |
+| `/api/agents/:id` | GET/PATCH/DELETE | One agent in full / change any fields (renaming keeps the file) / remove its file (an agent made from a template too; an app agent is written again from its default: `{ reset: true, agent }`) |
+| `/api/llama/dashboard` | GET | Llama Dashboard data: server, process, slots, GPU, Xid events, speed, checkout, updates, alerts |
+| `/api/llama/check-updates` | POST | Ask GitHub again how far the llama.cpp checkout is behind (at most once a minute), awaited |
+| `/api/llama/speed/reset` | POST | Clear the recorded per-answer speed samples |
+| `/api/etrade/status` | GET | E*TRADE auth status |
+| `/api/etrade/auth` | GET/POST | Start/complete OAuth flow |
+| `/api/etrade/disconnect` | POST | Clear E*TRADE tokens |
+| `/api/prompts` | GET/POST | List/create prompts (titles auto-generated by LLM) |
+| `/api/prompts/:id` | PATCH/DELETE | Update/delete prompt |
+| `/api/prompts/reorder` | PUT | Reorder prompts |
+| `/api/sessions` | GET/POST | List/upsert session prompts (one per color, LLM titles) |
+| `/api/sessions/:id` | PATCH/DELETE | Update title/text / delete session prompt |
+| `/api/sessions/reorder` | PUT | Reorder sessions |
+| `/api/templates` | GET/POST | List / save template (POST returns at once with `review.status: 'pending'`; the LLM review runs in the background — `review: false` in the body skips it) |
+| `/api/templates/:id` | GET/PATCH/DELETE | Full template incl. `review` state (polled after save) / update name / delete |
+| `/api/templates/:id/optimize` | POST | Run the LLM review again on demand (⚡ button), awaited |
+| `/api/templates/reorder` | PUT | Reorder templates |
+| `/files/*` | GET | Serve project directory files (SOURCE_DIR) |
+| `/api/config` | GET | Public config (location) |
+| `/api/tool-image/:file` | GET | A picture a tool handed to the chat (Mail's `picture`): memory only, random token, 404 after two hours or a restart |
+| `/api/plugins` | GET | List configurable plugin groups |
+| `/api/plugins/:group/toggle` | POST | Hot-load/unload a plugin group |
+| `/api/plugins/:group/list/delete` | POST | Delete one row of a plugin's card list, body `{ id }` (Memories: forget that memory) |
+| `/api/plugins/:group/action/:id` | POST | Run a plugin card helper button (e.g. `browser` → `open-extensions`, `open-folder`) |
+| `/api/tools` | GET | List tools with enabled status |
+| `/api/tools/:name/toggle` | POST | Enable/disable a tool |
+| `/api/tasks` | GET/POST | List/create tasks (saved task lists) |
+| `/api/tasks/:id` | PATCH/DELETE | Update/delete task |
+| `/api/tasks/reorder` | PUT | Reorder tasks |
+
+
+## SSE Event Types
+The `/api/conversations/:id/messages` endpoint streams these SSE events:
+- `{reasoning}` — reasoning/thinking tokens (Qwen3 `reasoning_content`)
+- `{tool_content}` — streamed content during tool rounds (user sees progress)
+- `{tool_use}` — completed tool call with name and result
+- `{tool_status}` — status message for slow operations (e.g. booking)
+- `{confirm_command}` — action awaiting user approval (source_run, run_python, mail, memory, …)
+- `{content}` — final answer content
+- `{usage}` — token usage stats
+- `{error}` — error message
+- `[DONE]` — stream complete
+
+
+## Routes not in the table above (found in code 2026-12-13)
+| Route | Method | Description |
+|---|---|---|
+| `/api/compacts` | GET/POST | Saved compacts (Save Compact button): list / upsert (LLM title) |
+| `/api/compacts/:id` | PATCH/DELETE | Update / delete a compact |
+| `/api/compacts/reorder` | PUT | Reorder compacts |
+| `/api/plugins/status` | GET | Plugin card live status |
+| `/api/files` | GET | List project files (`?match=` keyword, case-insensitive) |
+| `/api/file` | GET | Read a file by `?path=` |
+| `/api/yahoo` | GET | Yahoo price history proxy (`?symbol=| `/api/yahoo` | GET | Yahoo quote proxy |range=`) |
+| `/api/config/project-test` | POST | Set the test command of a project folder (Project button) |
+| `/api/config/source-dir` | POST | Switch the project folder (Project button) |
+| `/api/terminal` | POST | Open the `TERMINAL` (.env) in the project folder |
