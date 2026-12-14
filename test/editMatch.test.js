@@ -8,6 +8,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { noMatchHelp, unescapeOnce, looksEscapedTwice } from '../src/services/editMatch.js';
 import { executeTool, loadPlugins } from '../src/tools/index.js';
+import agentsPlugin from '../src/tools/plugin-agents.js';
 
 const HELP = [
   'const help = `',
@@ -83,7 +84,15 @@ test('source_edit answers with it, and the file is untouched', async () => {
   const root = mkdtempSync(join(tmpdir(), 'editmatch-'));
   writeFileSync(join(root, 'r.js'), REPORT);
   await loadPlugins();
-  const r = JSON.parse(await executeTool('source_edit', { path: 'r.js', old_string: '  if (k > 0) {', new_string: 'x' }, { projectDir: root, autorun: true, confirmFn: async () => true }));
+  // The chat's own call: Agents only, if it is on in this machine's settings, would withhold it.
+  // Off in memory for this call (nothing saved), then the saved setting again.
+  await agentsPlugin.configChanged({ agentsOnly: false });
+  let r;
+  try {
+    r = JSON.parse(await executeTool('source_edit', { path: 'r.js', old_string: '  if (k > 0) {', new_string: 'x' }, { projectDir: root, autorun: true, confirmFn: async () => true }));
+  } finally {
+    await agentsPlugin.beforeCard();
+  }
   assert.equal(r.error, 'No match found for old_string');
   assert.equal(r.differs.line, 6);
   assert.equal(readFileSync(join(root, 'r.js'), 'utf-8'), REPORT);
