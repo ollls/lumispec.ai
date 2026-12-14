@@ -41,6 +41,27 @@ export function formatExample(format) {
  * The message a loop sends after a round whose tool calls could not be read.
  * kind: 'bare-json' (a JSON call with no tag) | 'malformed-tag' (a tag the parser could not read).
  */
+/**
+ * A tool call cut off by the per-answer token limit (finish 'length'), not written wrong: say so,
+ * and how to fit — a large file in parts. `tokens`: the answer's output tokens, when known; `tools`:
+ * the agent's tool names (the parts advice only for one that can write and edit). Pure.
+ * 2026-12-13 (abc1): Planner on Claude wrote a whole spec in one source_write, hit max_tokens
+ * (18,192) mid-file, and was told its <invoke> syntax "does not execute here".
+ */
+export function truncatedCallMessage({ tokens = null, tools = [] } = {}) {
+  const at = tokens ? ` (${Number(tokens).toLocaleString('en-US')} tokens)` : '';
+  const parts = tools.includes('source_write') && tools.includes('source_edit')
+    ? ' Write a large file in parts, one part per answer: source_write the first part, then add each next part with source_edit — old_string: the last lines the file has now, new_string: those same lines followed by the next part.'
+    : ' Split the work into smaller calls.';
+  return `Your answer was cut off at the per-answer limit${at} in the middle of a tool call. The call did not run: nothing was written or changed. Its format was fine; it was too long.${parts} Keep each answer well under the limit, and keep your reasoning before a large call short.`;
+}
+
+/** The kept copy of a cut-off answer: its start and a note, not thousands of tokens that never ran. Pure. */
+export function truncatedCallStub(content, keep = 600) {
+  const s = String(content ?? '');
+  return s.length <= keep ? s : `${s.slice(0, keep)}\n[… cut off at the per-answer limit; this call did not run]`;
+}
+
 export function repairMessage(format, kind, content = '') {
   const example = formatExample(format);
   if (kind === 'bare-json') {

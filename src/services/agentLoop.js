@@ -34,6 +34,7 @@ import {
 } from '../tools/index.js';
 import {
   toolProtocolSection, agentToolProtocolSection, toolRulesReminder, toolFinalReminder, toolReminder, repairMessage,
+  truncatedCallMessage, truncatedCallStub,
   stripToolCallBlocks,
 } from './toolFormat.js';
 import { fitToolResultsToContext, trimOldToolResults } from './toolResultLimits.js';
@@ -629,9 +630,14 @@ export async function runAgent(agentDef, task, opts = {}) {
           break;
         }
         if (hasTag || bareJson) {
-          route(round, result, 'repair', bareJson ? 'bare-json' : 'malformed-tag', fixes, calls);
-          messages.push({ role: 'assistant', content: result.content });
-          messages.push({ role: 'user', content: repairMessage(fmt, bareJson ? 'bare-json' : 'malformed-tag', result.content) });
+          // Cut off by the per-answer limit: the call was too long, not written wrong. Say so, and
+          // keep only the start of it (the rest never ran and would fill the window).
+          const cut = result.finish === 'length';
+          route(round, result, 'repair', cut ? 'truncated-call' : bareJson ? 'bare-json' : 'malformed-tag', fixes, calls);
+          messages.push({ role: 'assistant', content: cut ? truncatedCallStub(result.content) : result.content });
+          messages.push({ role: 'user', content: cut
+            ? truncatedCallMessage({ tokens: result.usage?.completion_tokens, tools: agent.tools })
+            : repairMessage(fmt, bareJson ? 'bare-json' : 'malformed-tag', result.content) });
           continue;
         }
         // An answer with nothing in it: one nudge to do the task, then it counts as no answer

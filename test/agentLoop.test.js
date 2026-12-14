@@ -523,3 +523,30 @@ test('running the tests again after a write is no repeat; without a write it sti
   r = await runAgent({ name: 'c', tools: GIT_TOOLS }, 'go', { model, ...base, filesOf: gitFiles, execute: gitExec() });
   assert.equal(r.ended, 'repeat-limit');
 });
+
+// 2026-12-13 (abc1): Planner on Claude hit max_tokens mid source_write and was told its syntax was wrong.
+test('a tool call cut off by the per-answer limit: told it was too long, to write in parts; the stub, not the whole answer, stays', async () => {
+  const { truncatedCallMessage } = await import('../src/services/toolFormat.js');
+  const big = `<invoke name="source_write">\n<parameter name="path">plans/spec.md</parameter>\n<parameter name="content"># Spec\n${'x'.repeat(5000)}`;
+  const model = fakeClient([{ content: big, finish: 'length', completion: 18192 }, call('source_write', { path: 'plans/spec.md', content: '# Spec' }), 'Done.']);
+  const r = await runAgent({ name: 'Planner', tools: ['source_write', 'source_edit'] }, 'go', { model, ...base, execute: async () => '{"ok":true}' });
+  assert.equal(r.ended, 'answer');
+  const sent = model.sent[1];
+  const told = sent.at(-1).content;
+  assert.match(told, /cut off at the per-answer limit \(18,192 tokens\) in the middle of a tool call/);
+  assert.match(told, /did not run: nothing was written/);
+  assert.match(told, /source_write the first part, then add each next part with source_edit/);
+  assert.doesNotMatch(told, /does not execute here|malformed/);
+  const kept = sent.at(-2);
+  assert.equal(kept.role, 'assistant');
+  assert.ok(kept.content.length < 800, 'only the start of the cut-off call is kept');
+  assert.match(kept.content, /this call did not run/);
+  assert.match(truncatedCallMessage({ tools: ['web_fetch'] }), /Split the work into smaller calls/);
+  assert.doesNotMatch(truncatedCallMessage({ tools: ['web_fetch'] }), /source_edit/);
+});
+
+test('a malformed call that was not cut off still gets the format repair', async () => {
+  const model = fakeClient([{ content: '<tool_call>{"name": "t", "arguments": {', finish: 'stop' }, 'Done.']);
+  await runAgent({ name: 'a', tools: ['t'] }, 'go', { model, ...base, execute: async () => '{"ok":true}' });
+  assert.doesNotMatch(model.sent[1].at(-1).content, /per-answer limit/);
+});
