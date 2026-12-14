@@ -161,6 +161,7 @@ test('agentKillProblem: kills by name, pattern or port are refused; kills by a P
     "ps aux | grep kvstore | awk '{print $2}' | xargs kill", 'pgrep kvstore | xargs -r kill -9', 'fuser -k 18080/tcp', 'kill -9 -1',
     'os.system("pkill -9 -f kvstore")', 'subprocess.run(["pkill", "-f", "kvstore"])',
     'grep -q x f || pkill -f kvstore', 'echo stopping; pkill -f kvstore',   // a kill after a search is still a kill
+    'for p in $(pgrep -f test); do kill $p; done', 'PIDS=$(pgrep -f kvstore); kill -9 $PIDS', 'P=`pidof kvstore` && kill $P',   // through a variable
     'pkill -f /home/ols/abc1/kvstore',                     // the real project, not its own folder
     'pkill -f /home/ols/abc1-tester-1-other/kvstore',      // a sibling folder that only starts the same
   ]) assert.match(agentKillProblem(c, F) || '', /cannot stop processes by name, pattern or port/, c);

@@ -202,6 +202,11 @@ export function agentKillProblem(command, folder) {
     if (!textOnly(m.index) && !(m[1] === 'pgrep' && ownPath(m[2]))) return why(`kill $(${m[1]}${m[2].trimEnd()})`);
   }
   if (hit(/\bxargs\b[^;&\n]*?\bkill\b/g)) return why('… | xargs kill');
+  // PIDs looked up by name and killed through a variable or a loop: PIDS=$(pgrep -f test); kill $PIDS,
+  // for p in $(pgrep -f test); do kill $p; done. Allowed when each one's working folder is checked
+  // (/proc/$p/cwd, the leftovers idiom below) or the lookup names a path inside its own folder.
+  const lookup = [...cmd.matchAll(new RegExp(`(?:\\$\\(|\\x60)\\s*(pgrep|pidof|lsof|fuser)\\b([^)\\x60]*)`, 'g'))].find(x => !textOnly(x.index) && !(x[1] === 'pgrep' && ownPath(x[2])));
+  if (lookup && hit(new RegExp(`${B}kill\\s`, 'g')) && !/\/proc\/\$\{?\w+\}?\/cwd/.test(cmd)) return why(`$(${lookup[1]}${lookup[2].trimEnd()}) … kill`);
   if (hit(new RegExp(`${B}fuser\\b[^;&|\\n]*\\s-\\w*k`, 'g'))) return why('fuser -k');
   if (hit(new RegExp(`${B}kill\\s+(?:-\\S+\\s+)+-1(?=$|[\\s;&|)\\x60])`, 'g'))) return why('kill -1');
   return null;
