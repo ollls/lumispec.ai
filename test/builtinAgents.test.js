@@ -31,10 +31,12 @@ test('ensureBuiltinAgents writes Coder, then Lead with Coder as its team; valid,
     assert.deepEqual(a.warnings, [], a.name);
   }
   assert.equal(unavailableReason(lead), null, 'Lead is offered to the chat');
+  assert.equal(unavailableReason(all.find(a => a.builtin === 'planner')), null, 'Planner is offered to the chat');
   assert.match(unavailableReason(coder), /offered only to its coordinator \(Lead\)/, 'Coder is for coordinators');
-  assert.match(agentsSection(all, ENV.models), /- Lead — .*team: Coder.*Planner runs before it and Tester after it/);
+  assert.match(agentsSection(all, ENV.models), /- Lead — .*team: Coder.*Tester runs after it/);
+  assert.match(agentsSection(all, ENV.models), /- Planner — .*Lead runs after it/);
   assert.match(agentsSection(all, ENV.models), /- Coder Solo — .*several calls can run at once.*Tester runs after it/);
-  assert.doesNotMatch(agentsSection(all, ENV.models), /- (Coder|Planner|Tester) —/);
+  assert.doesNotMatch(agentsSection(all, ENV.models), /- (Coder|Tester) —/);
   assert.doesNotMatch(agentsSection(all, ENV.models), /workspace/i, 'the chat is not told about workspaces');
   assert.match(readFileSync(join(root, 'lead.md'), 'utf-8'), /^builtin: lead$/m);
   ensureBuiltinAgents(ENV, root);
@@ -85,7 +87,7 @@ test('REST: listing writes nothing; setup writes the templates, they carry built
     assert.deepEqual((await (await fetch(url)).json()).filter(a => a.builtin), [], 'templates are never written by a listing');
     const status = await (await fetch(`${url}/project`)).json();
     assert.equal(status.count, 0);
-    assert.deepEqual(status.templates.map(t => t.kind), ['coder', 'planner', 'tester', 'coder-solo', 'lead']);
+    assert.deepEqual(status.templates.map(t => t.kind), ['coder', 'tester', 'lead', 'planner', 'coder-solo']);
     const setup = await fetch(`${url}/setup`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) });
     assert.equal(setup.status, 201);
     const list = await (await fetch(url)).json();
@@ -194,15 +196,18 @@ test('a Lead and Coder as shipped before workspaces became invisible move on; th
   assert.doesNotMatch(readFileSync(f, 'utf-8'), /workspace, /, 'rewritten without it');
 });
 
-test('the presets: Planner and Tester for other agents only, Coder Solo for the chat with Tester after it, Lead between Planner and Tester', () => {
+test('the presets: Planner for the chat with Lead after it (Replace), Lead with Tester after it, Coder Solo with Tester after it; Coder and Tester for other agents only; the coders Unattended', () => {
   const root = temp();
   const all = ensureBuiltinAgents(ENV, root);
   const by = (k) => all.find(a => a.builtin === k);
   assert.deepEqual(all.filter(a => a.builtin).map(a => a.id).sort(), ['coder', 'coder-solo', 'lead', 'planner', 'tester']);
-  assert.deepEqual([by('lead').team, by('lead').before, by('lead').after], [['coder'], 'planner', 'tester']);
+  assert.deepEqual([by('lead').team, by('lead').before, by('lead').after], [['coder'], '', 'tester']);
+  assert.deepEqual([by('planner').before, by('planner').after, by('planner').afterReplaces], ['', 'lead', true], 'Lead builds from the request and the spec; its answer comes back');
   assert.deepEqual([by('coder-solo').before, by('coder-solo').after], ['', 'tester']);
   assert.deepEqual([by('coder').before, by('coder').after], ['', ''], 'no Tester per briefed part');
-  for (const k of ['planner', 'tester', 'coder']) assert.equal(by(k).offeredTo, 'team', k);
+  for (const k of ['tester', 'coder']) assert.equal(by(k).offeredTo, 'team', k);
+  for (const k of ['planner', 'lead', 'coder-solo']) assert.equal(by(k).offeredTo, 'chat', k);
+  assert.deepEqual(['coder', 'coder-solo', 'planner', 'lead', 'tester'].map(k => by(k).unattended), [true, true, false, false, false], 'the coders never stop to ask');
   assert.deepEqual(by('planner').tools, ['source_read', 'source_write', 'source_git'], 'Planner reads, writes and commits its spec file');
   assert.equal(by('planner').maxRounds, 80, 'every template: 80 (copies may lower it)');
   assert.match(by('planner').prompt, /Commit it as soon as it is written/);
@@ -280,11 +285,12 @@ test('the user\'s own "Tester": the built-in is numbered and Lead and Coder Solo
   assert.deepEqual([t.id, t.name], ['tester-2', 'Tester 2']);
   assert.equal(all.find(a => a.builtin === 'lead').after, 'tester-2');
   assert.equal(all.find(a => a.builtin === 'coder-solo').after, 'tester-2');
-  updateAgent('lead', { after: '', before: '' }, ENV, root);
+  assert.match(updateAgent('lead', { before: 'planner' }, ENV, root).errors[0].message, /loop/i, 'Planner already runs Lead after it');
+  updateAgent('lead', { after: '', before: 'coder-solo' }, ENV, root);
   let now = listAgents(ENV, root);
   assert.deepEqual(changesFromBuiltin(now.find(a => a.id === 'lead'), now).sort(), ['after', 'before']);
   const { agent } = resetBuiltinAgent('lead', ENV, root);
-  assert.deepEqual([agent.before, agent.after], ['planner', 'tester-2']);
+  assert.deepEqual([agent.before, agent.after], ['', 'tester-2']);
 });
 
 test('installed Lead and Coder move to the step-6 defaults where untouched: Before / After set, Coder for coordinators; a changed prompt stays', async () => {
@@ -298,7 +304,7 @@ test('installed Lead and Coder move to the step-6 defaults where untouched: Befo
   ensureBuiltinAgents(ENV, root);
   const all = listAgents(ENV, root);
   const lead = all.find(a => a.id === 'lead');
-  assert.deepEqual([lead.before, lead.after], ['planner', 'tester']);
+  assert.deepEqual([lead.before, lead.after], ['', 'tester']);
   assert.equal(lead.notFor, BUILTINS.lead.defaults.notFor);
   assert.equal(lead.prompt, 'My own Lead prompt.', 'a prompt the user changed stays');
   assert.deepEqual(changesFromBuiltin(lead, all), ['prompt']);

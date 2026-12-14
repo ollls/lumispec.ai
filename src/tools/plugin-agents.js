@@ -27,7 +27,7 @@ import {
   listAgents, findAgent, runnableAgent, ensureBuiltinAgents, unavailableReason, cannotRunReason, inTeam, modelOptions, MAIN_MODEL,
 } from '../services/agents.js';
 import { runAgent, MAX_TEAM_CALLS } from '../services/agentLoop.js';
-import { afterTask, stagesOf, resolveStages, stagesCallerNote, asksToStop, stopQuestions } from '../services/agentStages.js';
+import { afterTask, stagesOf, resolveStages, stagesCallerNote } from '../services/agentStages.js';
 import { startRun, recordEvent, finishRun, newRunId } from '../services/agentRuns.js';
 import { clientFor } from '../services/models/index.js';
 import { toolCatalog, watchTurnCancel } from './index.js';
@@ -276,6 +276,7 @@ const MAX_STAGE_DEPTH = 6;
  * - the agent fails → A does not run; the caller gets the agent's error.
  * - A fails or (Replace on) answers nothing → the caller gets the agent's answer and A's failure.
  * - A answers nothing, Replace off → accepted, nothing appended.
+ * - any agent's STOP pauses that agent only, for the user's answers (runAgent): never the chain.
  * Each part keeps its own agent's answer limit. B and A run where the agent does (their own project
  * folder first), each with a run record under the agent's (`stage`).
  */
@@ -296,8 +297,10 @@ async function runStaged(agent, task, context, d, opts) {
   // when the agent does, with the task it really got.
   const def = runnableAgent(agent);
   def.stages = stagesOf(agent, B, A);   // what it is told about them (null when "Tell" is off)
-  // A Before agent is told whether anyone can answer questions (open point 2).
-  if (opts.stage === 'before') def.stopMode = context.unattended ? 'unattended' : 'attended';
+  // Every agent, wherever it runs, is told whether anyone can answer its questions: nobody when the
+  // turn is Unattended or the agent's own Unattended setting is on (2026-12-13; before, only a
+  // Before agent was told, and its STOP ended the call — now STOP is the agent loop's, see runAgent).
+  def.stopMode = context.unattended || agent.unattended === true ? 'unattended' : 'attended';
   const runId = B ? (d.track.newRunId?.() ?? null) : null;
   const stageCtx = (folder, testCommand) => ({ ...context, projectDir: folder || context.projectDir, testCommand: testCommand || context.testCommand, stageDepth: depth + 1 });
   const parts = [];
@@ -315,21 +318,6 @@ async function runStaged(agent, task, context, d, opts) {
     if (failure) {
       const id = await notRun(failure);
       return { error: `${tag}: ${failure} ${agent.name} did not run.`, agent: agent.name, runId: id, before: { agent: B.name, runId: rB.runId ?? null }, _markdown: parts.join('\n\n') };
-    }
-    // B asks to stop (its first line STOP), and someone can answer: the agent and its After do
-    // not run; the caller gets the questions. Unattended, a STOP is not honoured: B's answer goes on.
-    const questions = rB.stopped ? rB.answer : !context.unattended && asksToStop(rB.answer) ? (stopQuestions(rB.answer) || '(no questions written)') : null;
-    if (questions !== null) {
-      const id = await notRun(`${B.name} asked questions first`);
-      return {
-        agent: agent.name, runId: id,
-        stopped: { by: B.name, runId: rB.runId ?? null },
-        answer: questions,
-        note: `${B.name} needs answers before ${agent.name} can start, so ${agent.name} did not run. ${context.team
-          ? `Answer them from what you know and call ${agent.name} again with the request and the answers, or end your run and report the questions.`
-          : `Ask the user these questions, then call ${agent.name} again with the request and the answers.`}`,
-        _markdown: [...parts, `**${tag}** · did not run: ${B.name} asked questions first`].join('\n\n'),
-      };
     }
     xTask = agent.beforeReplaces ? rB.answer : `${task}\n\nFrom ${B.name}:\n${rB.answer}`;
   }
@@ -388,6 +376,16 @@ async function runSingle(agent, task, context, d, opts) {
         return ask(`${tag} asks: ${command}`, o);
       }
     : undefined;
+  // A STOP's questions go to the user in the approval dialog, with a box for the answers (runAgent's
+  // opts.ask). → the answers, or null for Skip / a time-out / no dialog: the agent then decides itself.
+  const askQuestions = typeof ask === 'function'
+    ? async (questions) => {
+        const r = await ask(`${tag} has questions before it goes on:\n\n${questions}`, {
+          edit: { intro: 'Answer what you can. Skip, and it decides itself and lists what it assumed.', approveLabel: 'Send answers', denyLabel: 'Skip — decide yourself', fields: [{ key: 'answers', label: 'Your answers', value: '', multiline: true }] },
+        });
+        return r?.approved ? String(r.values?.answers ?? '').trim() || null : null;
+      }
+    : null;
   // A workspace of its own for this run (src/workspaces/), made before it starts from its project
   // folder — else the caller's, else SOURCE_DIR — and closed by the machine when it ends: the work
   // brought into the project, the workspace removed. Invisible to the agent and its caller
@@ -421,6 +419,7 @@ async function runSingle(agent, task, context, d, opts) {
       model,
       signal: turn.signal,
       onEvent: (e) => d.track.recordEvent(record, e),
+      ask: askQuestions,
       ...(emptyAnswerOk ? { emptyAnswerOk: true } : {}),
     });
     out = await (queueKey ? oneAtATime(queueKey, go) : go());

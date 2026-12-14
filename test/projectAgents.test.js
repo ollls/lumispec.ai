@@ -38,19 +38,21 @@ test('the current project follows config.sourceDir (what source_project switches
 });
 
 test('setup: a template brings the templates it names; nothing written twice; nothing committed', () => {
-  assert.deepEqual(builtinKindsWith(['lead']), ['coder', 'planner', 'tester', 'lead']);
+  assert.deepEqual(builtinKindsWith(['lead']), ['coder', 'tester', 'lead']);
+  assert.deepEqual(builtinKindsWith(['planner']), ['coder', 'tester', 'lead', 'planner'], 'Planner brings Lead, which brings Coder and Tester');
   assert.deepEqual(builtinKindsWith(['coder']), ['coder']);
   const p = temp();
-  const out = setupProjectAgents({ kinds: ['lead'], env: ENV, project: p });
-  assert.deepEqual(out.written.map(w => w.kind), ['coder', 'planner', 'tester', 'lead']);
-  assert.deepEqual(out.added, ['coder', 'planner', 'tester']);
+  const out = setupProjectAgents({ kinds: ['planner'], env: ENV, project: p });
+  assert.deepEqual(out.written.map(w => w.kind), ['coder', 'tester', 'lead', 'planner']);
+  assert.deepEqual(out.added, ['coder', 'tester', 'lead']);
   const lead = out.agents.find(a => a.id === 'lead');
   assert.deepEqual(lead.team, ['coder']);
-  assert.equal(lead.before, 'planner');
+  assert.equal(lead.before, '');
   assert.equal(lead.after, 'tester');
+  assert.equal(out.agents.find(a => a.id === 'planner').after, 'lead');
   const again = setupProjectAgents({ kinds: ['lead', 'coder-solo'], env: ENV, project: p });
   assert.deepEqual(again.written.map(w => w.kind), ['coder-solo']);
-  assert.deepEqual(again.skipped, ['coder', 'planner', 'tester', 'lead']);
+  assert.deepEqual(again.skipped, ['coder', 'tester', 'lead']);
   assert.deepEqual(readdirSync(join(p, '.lumispec', 'agents')).sort(), ['coder-solo.md', 'coder.md', 'lead.md', 'planner.md', 'tester.md']);
   assert.match(setupProjectAgents({ kinds: ['wizard'], env: ENV, project: p }).error, /No template called "wizard"/);
   assert.match(setupProjectAgents({ kinds: [], env: ENV, project: p }).error, /at least one/);

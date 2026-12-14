@@ -378,3 +378,78 @@ test('an answer that says nothing ("...") gets one nudge to do the task; a secon
   r = await runAgent({ name: 'Tester', prompt: 'Check.', tools: ['source_write'] }, 'Check it.', { model, execute: async () => '{}', ...base, emptyAnswerOk: true });
   assert.deepEqual([r.text, r.error, model.sent.length], ['', undefined, 1], 'an After that may add nothing is left alone');
 });
+
+// ── STOP, the same for every agent (2026-12-13) ──
+
+test('STOP attended: the questions go to ask(), the answers come back to the same agent, and it goes on', async () => {
+  const { stopAnsweredNote } = await import('../src/services/agentLoop.js');
+  const model = fakeClient(['STOP\n1. Which locale?', 'Spec written: R1 uses en-US.']);
+  const asked = [];
+  const events = [];
+  const r = await runAgent({ name: 'Planner', prompt: 'Plan.', tools: ['source_write'], stopMode: 'attended' }, 'slugify', {
+    model, execute: async () => '{}', ...base, ask: async (q) => { asked.push(q); return 'en-US'; }, onEvent: (e) => events.push(e),
+  });
+  assert.deepEqual(asked, ['1. Which locale?']);
+  assert.equal(r.text, 'Spec written: R1 uses en-US.');
+  assert.equal(r.ended, 'answer');
+  assert.equal(r.error, undefined);
+  const last = model.sent[1].at(-1).content;
+  assert.ok(last.startsWith(stopAnsweredNote('en-US')), 'the answers, as a new message to the same agent');
+  assert.equal(model.sent[1].at(-2).content, 'STOP\n1. Which locale?', 'its own STOP stays in its history');
+  assert.deepEqual(events.filter(e => e.type === 'questions' || e.type === 'answers').map(e => [e.type, e.asked ?? e.answered]), [['questions', true], ['answers', true]]);
+});
+
+test('STOP skipped, unattended, or with no way to ask: the agent decides itself and goes on — never aborted', async () => {
+  const { STOP_UNANSWERED } = await import('../src/services/agentLoop.js');
+  const cases = [
+    { stopMode: 'attended', ask: async () => null, asks: 1 },          // the user pressed Skip / it timed out
+    { stopMode: 'attended', ask: async () => '   ', asks: 1 },         // an empty reply is no answer
+    { stopMode: 'unattended', ask: async () => 'never', asks: 0 },     // Unattended: nobody is asked
+    { stopMode: 'attended', ask: null, asks: 0 },                      // no dialog available
+  ];
+  for (const c of cases) {
+    const model = fakeClient(['STOP\nWhich?', 'Done; assumed en-US.']);
+    let n = 0;
+    const ask = c.ask && (async (q) => { n++; return c.ask(q); });
+    const r = await runAgent({ name: 'X', prompt: 'p', tools: ['source_write'], stopMode: c.stopMode }, 't', { model, execute: async () => '{}', ...base, ask });
+    assert.equal(n, c.asks, JSON.stringify(c));
+    assert.equal(r.text, 'Done; assumed en-US.');
+    assert.ok(model.sent[1].at(-1).content.startsWith(STOP_UNANSWERED));
+  }
+});
+
+test('STOP is capped per run, a STOP in the last round stands as the answer, and an empty STOP is not asked', async () => {
+  const { MAX_STOP_ASKS } = await import('../src/services/agentLoop.js');
+  let model = fakeClient(Array(MAX_STOP_ASKS + 1).fill('STOP\nAgain?'));
+  let n = 0;
+  let r = await runAgent({ name: 'X', prompt: 'p', tools: ['source_write'], stopMode: 'attended', maxRounds: 10 }, 't', { model, execute: async () => '{}', ...base, ask: async () => { n++; return 'a'; } });
+  assert.equal(n, MAX_STOP_ASKS);
+  assert.equal(r.text, 'STOP\nAgain?', 'past the cap the STOP is the answer');
+
+  model = fakeClient(['STOP\nWhich?']);
+  n = 0;
+  r = await runAgent({ name: 'X', prompt: 'p', tools: ['source_write'], stopMode: 'attended', maxRounds: 1 }, 't', { model, execute: async () => '{}', ...base, ask: async () => { n++; return 'a'; } });
+  assert.deepEqual([n, r.text], [0, 'STOP\nWhich?'], 'no round left to go on in');
+
+  model = fakeClient(['STOP', 'ok']);
+  n = 0;
+  r = await runAgent({ name: 'X', prompt: 'p', tools: ['source_write'], stopMode: 'attended' }, 't', { model, execute: async () => '{}', ...base, ask: async () => { n++; return 'a'; } });
+  assert.deepEqual([n, r.text], [0, 'ok'], 'no questions under it: told to decide');
+});
+
+test('STOP works the same for an agent with no tools', async () => {
+  const model = fakeClient(['STOP\nWhich tone?', 'Formal it is: Dear Sir…']);
+  const asked = [];
+  const r = await runAgent({ name: 'Writer', prompt: 'Write.', tools: [], stopMode: 'attended' }, 'a letter', { model, ...base, ask: async (q) => { asked.push(q); return 'formal'; } });
+  assert.deepEqual(asked, ['Which tone?']);
+  assert.equal(r.text, 'Formal it is: Dear Sir…');
+  assert.equal(r.ended, 'no-tools');
+});
+
+test('a turn stopped while the questions wait ends the run as stopped', async () => {
+  const ctl = new AbortController();
+  const model = fakeClient(['STOP\nWhich?', 'never sent']);
+  const r = await runAgent({ name: 'X', prompt: 'p', tools: ['source_write'], stopMode: 'attended' }, 't', { model, execute: async () => '{}', ...base, signal: ctl.signal, ask: async () => { ctl.abort(); return null; } });
+  assert.equal(r.ended, 'aborted');
+  assert.equal(model.sent.length, 1);
+});

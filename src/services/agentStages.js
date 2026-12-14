@@ -87,14 +87,16 @@ export function stagesCallerNote(stages) {
 }
 
 /**
- * A Before agent's stop mode (AGENTS.MD, open point 2): a fact about its own run, like "Your
- * limits". 'attended' — someone can answer: it may stop the call with a first line STOP and its
- * questions. 'unattended' (the Unattended switch) — nobody can: it decides and lists what it
- * assumed. Anything else: no section. Pure.
+ * Every agent's stop mode, wherever it sits in a chain (2026-12-13: STOP is handled by the agent
+ * loop for any agent, no longer by the runner for a Before agent only). A fact about its own run,
+ * like "Your limits". 'attended' — someone can answer: a first line STOP and its questions pause
+ * the agent, the user's answers come back to it and it goes on. 'unattended' (the Unattended switch,
+ * or the agent's own Unattended setting) — nobody can: it decides and lists what it assumed.
+ * Anything else: no section. Pure.
  */
 export function stopModeSection(mode) {
-  if (mode === 'attended') return '\n\n## Questions before the work starts\nIf something must be answered before the work can start, begin your answer with the line STOP, then ask your questions: nothing after you runs until they are answered. Otherwise answer as usual.';
-  if (mode === 'unattended') return '\n\n## Questions before the work starts\nNobody can answer questions during this run: decide, and list what you assumed.';
+  if (mode === 'attended') return '\n\n## Questions\nIf something must be answered before you can go on, begin your answer with the line STOP, then ask your questions: the user answers them, and you go on with your work. Otherwise answer as usual.';
+  if (mode === 'unattended') return '\n\n## Questions\nNobody can answer questions during this run: decide, and list what you assumed.';
   return '';
 }
 

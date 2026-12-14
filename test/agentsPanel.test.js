@@ -17,8 +17,8 @@ const plain = (x) => JSON.parse(JSON.stringify(x));
 
 test('a new agent\'s form starts from the defaults in Form mode; a saved one keeps its values and its prompt mode', () => {
   const defaults = { model: 'main', tools: [], maxRounds: 8, resultChars: 8000, tellLimits: true, think: false, enabled: true };
-  assert.deepEqual(plain(H.formFromAgent({}, defaults)), { name: '', description: '', useWhen: '', notFor: '', model: 'main', tools: [], maxRounds: 8, resultChars: 8000, tellLimits: true, think: false, enabled: true, team: [], offeredTo: 'chat', workspace: 'off', before: '', beforeReplaces: false, after: '', afterReplaces: false, tellBeforeAfter: true, promptMode: 'form', role: '', how: '', ret: '', prompt: '' });
-  const saved = { name: 'R', description: 'd', useWhen: 'u', notFor: 'n', model: 'claude', tools: ['web_fetch'], maxRounds: 3, resultChars: 2000, tellLimits: false, think: true, enabled: false, team: [], offeredTo: 'chat', workspace: 'off', before: '', beforeReplaces: false, after: '', afterReplaces: false, tellBeforeAfter: true, prompt: 'p' };
+  assert.deepEqual(plain(H.formFromAgent({}, defaults)), { name: '', description: '', useWhen: '', notFor: '', model: 'main', tools: [], maxRounds: 8, resultChars: 8000, tellLimits: true, think: false, unattended: false, enabled: true, team: [], offeredTo: 'chat', workspace: 'off', before: '', beforeReplaces: false, after: '', afterReplaces: false, tellBeforeAfter: true, promptMode: 'form', role: '', how: '', ret: '', prompt: '' });
+  const saved = { name: 'R', description: 'd', useWhen: 'u', notFor: 'n', model: 'claude', tools: ['web_fetch'], maxRounds: 3, resultChars: 2000, tellLimits: false, think: true, unattended: true, enabled: false, team: [], offeredTo: 'chat', workspace: 'off', before: '', beforeReplaces: false, after: '', afterReplaces: false, tellBeforeAfter: true, prompt: 'p' };
   const f = H.formFromAgent(saved, defaults);
   assert.equal(f.promptMode, 'free', 'text that is not made of the sections opens as free text');
   assert.equal(f.prompt, 'p');
@@ -30,7 +30,7 @@ test('a new agent\'s form starts from the defaults in Form mode; a saved one kee
 
 test('the REST body: trimmed text, numbers as numbers, a non-number left for the server to refuse', () => {
   const body = H.payloadFromForm({ name: ' R ', description: ' d ', useWhen: ' u ', notFor: '', model: 'main', tools: ['a'], maxRounds: '12', resultChars: 'lots', tellLimits: 0, think: 'yes', enabled: 1, promptMode: 'free', prompt: '  keep  ' });
-  assert.deepEqual(plain(body), { name: 'R', description: 'd', useWhen: 'u', notFor: '', model: 'main', tools: ['a'], maxRounds: 12, resultChars: 'lots', tellLimits: false, think: true, enabled: true, team: [], offeredTo: 'chat', workspace: 'off', before: '', beforeReplaces: false, after: '', afterReplaces: false, tellBeforeAfter: true, prompt: '  keep  ' });
+  assert.deepEqual(plain(body), { name: 'R', description: 'd', useWhen: 'u', notFor: '', model: 'main', tools: ['a'], maxRounds: 12, resultChars: 'lots', tellLimits: false, think: true, unattended: false, enabled: true, team: [], offeredTo: 'chat', workspace: 'off', before: '', beforeReplaces: false, after: '', afterReplaces: false, tellBeforeAfter: true, prompt: '  keep  ' });
 });
 
 test('Form ↔ free text: the parts round-trip; form → free keeps everything typed; free → form splits or keeps it under How to work', () => {
@@ -262,7 +262,8 @@ test('built-in links: kinds resolved to this install\'s ids; Before and After co
   const { BUILTINS } = await import('../src/services/builtinAgents.js');
   const agents = [{ id: 'coder', builtin: 'coder' }, { id: 'planner', builtin: 'planner' }, { id: 'tester-2', builtin: 'tester' }, { id: 'tester', name: 'Tester' }];
   const links = plain(H.resolveBuiltinLinks(BUILTINS.lead.links, agents));
-  assert.deepEqual(links, { team: ['coder'], before: 'planner', after: 'tester-2' }, 'the user\'s own "tester" is not the built-in');
+  assert.deepEqual(links, { team: ['coder'], before: '', after: 'tester-2' }, 'the user\'s own "tester" is not the built-in');
+  assert.deepEqual(plain(H.resolveBuiltinLinks(BUILTINS.planner.links, [...agents, { id: 'lead', builtin: 'lead' }])), { team: [], before: '', after: 'lead' });
   const d = BUILTINS.lead.defaults;
   const shipped = H.formFromAgent({ ...d, ...links });
   assert.deepEqual(plain(H.builtinFormChanges(shipped, d, links)), []);

@@ -6,15 +6,19 @@
  * the default, which it can show (GET /api/agents/options → builtins).
  *
  * Together they are the shape the Agents machinery is built for (AGENTS.MD, "Presets shipped"):
- * Lead (offered to the chat) has Planner before it and Tester after it, and hands parts to copies of
- * Coder (other agents only), each run in a workspace whose work the machine brings into the project;
- * Coder Solo takes a one-part job straight from the chat, with Tester after it. A spec's `links`
+ * Planner (offered to the chat) has Lead after it, Replace on: Lead builds from the request and
+ * Planner's answer, and its answer goes back instead of Planner's. Lead (offered to the chat too, for
+ * follow-ups) has Tester after it, and hands parts to copies of Coder (other agents only), each run
+ * in a workspace whose work the machine brings into the project; Coder Solo takes a one-part job
+ * straight from the chat, with Tester after it. Coder and Coder Solo are Unattended: they never stop
+ * to ask, they decide and list what they assumed (2026-12-13; until then Lead had Planner before it,
+ * and a Before agent got the task written for Lead — Planner, told "Implement …", wrote code). A spec's `links`
  * name fellow built-ins by kind (team, before, after); they are stored as those agents' ids
  * (builtinLinks()). Pure data.
  */
 
-// Linked ones first: Lead's team, Before and After, and Coder Solo's After, name their ids.
-export const BUILTIN_ORDER = ['coder', 'planner', 'tester', 'coder-solo', 'lead'];
+// Linked ones first: Lead's team and After, Planner's After and Coder Solo's After name their ids.
+export const BUILTIN_ORDER = ['coder', 'tester', 'lead', 'planner', 'coder-solo'];
 
 export const BUILTINS = Object.freeze({
   coder: Object.freeze({
@@ -31,6 +35,7 @@ export const BUILTINS = Object.freeze({
       resultChars: 6000,
       tellLimits: true,
       think: false,
+      unattended: true,
       enabled: true,
       offeredTo: 'team',
       workspace: 'auto',
@@ -57,12 +62,13 @@ A careful developer who changes code in its own folder and leaves it tested and 
   }),
   planner: Object.freeze({
     id: 'planner',
-    hint: 'Runs before Lead: turns the request into numbered requirements, writes them to plans/<name>.md in the project and answers with that path and a summary. Lead builds from the file, Tester checks against it. Writes no code. It commits the spec as soon as it is written; its workspace brings it into the project, so every Coder and Tester copy made afterwards has it. Not offered to the chat. With Unattended off it may stop the call to ask you first.',
+    hint: 'The start of new work in several parts: turns the request into numbered requirements, writes them to plans/<name>.md in the project and commits them; then Lead runs after it (Replace on) and builds from the file, and Tester checks against it. Writes no code. Its workspace brings the spec into the project, so every Coder and Tester copy made afterwards has it. With Unattended off it may stop to ask you first, then goes on with your answers.',
+    links: Object.freeze({ after: 'lead' }),
     defaults: Object.freeze({
       name: 'Planner',
       description: 'Turns a request into a spec: numbered, testable requirements with acceptance criteria, what was assumed, and open questions — what, never how. Writes the whole spec to plans/<name>.md in the project and answers with that path and one line per requirement: read the file for the full spec. Writes no code.',
-      useWhen: 'a request must be turned into requirements before anyone builds it',
-      notFor: 'writing or changing code; checking finished work',
+      useWhen: 'new work in several parts — files or modules written and tested in a project: it writes the spec, then Lead builds it',
+      notFor: 'a one-part job (ask Coder Solo); a fix or follow-up to work already built (ask Lead); questions about code',
       model: 'main',
       tools: ['source_read', 'source_write', 'source_git'],
       maxRounds: 80,
@@ -70,7 +76,8 @@ A careful developer who changes code in its own folder and leaves it tested and 
       tellLimits: true,
       think: false,
       enabled: true,
-      offeredTo: 'team',
+      afterReplaces: true,
+      offeredTo: 'chat',
       workspace: 'auto',
       prompt: `## Role
 A careful analyst who turns a request into a spec others can build from and test against.
@@ -151,6 +158,7 @@ An independent tester. You check that a change does what was asked — from the 
       resultChars: 6000,
       tellLimits: true,
       think: false,
+      unattended: true,
       enabled: true,
       offeredTo: 'chat',
       workspace: 'auto',
@@ -177,13 +185,13 @@ A careful developer who builds what the request asks, in its own folder, and lea
   }),
   lead: Object.freeze({
     id: 'lead',
-    hint: 'It works in the project the Project button points at. Planner turns the request into requirements before it, Tester checks the result after it. With the Workspaces plugin on, the copies of Coder it calls work side by side; with it off, one after the other.',
-    links: Object.freeze({ team: ['coder'], before: 'planner', after: 'tester' }),
+    hint: 'It works in the project the Project button points at. It runs after Planner on new work, and straight from the chat on follow-ups; Tester checks the result after it. With the Workspaces plugin on, the copies of Coder it calls work side by side; with it off, one after the other.',
+    links: Object.freeze({ team: ['coder'], after: 'tester' }),
     defaults: Object.freeze({
       name: 'Lead',
       description: 'Gets software built: splits a request into independent parts, has copies of Coder build them side by side, and runs the tests.',
-      useWhen: 'a request needs several files or parts written and tested in a project',
-      notFor: 'a one-file change (ask Coder Solo); questions about code',
+      useWhen: 'a fix or follow-up in several parts to work already built in the project',
+      notFor: 'new work (ask Planner: it writes the spec, then Lead builds it); a one-file change (ask Coder Solo); questions about code',
       model: 'main',
       tools: ['source_read', 'source_test'],
       maxRounds: 80,
@@ -217,7 +225,7 @@ A tech lead who gets code built by a team and answers for the result.
 });
 
 /** Fields a built-in agent's default sets — what "changed from the default" compares. Project, test command and On are the user's. */
-export const BUILTIN_FIELDS = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'offeredTo', 'workspace', 'team', 'before', 'after', 'beforeReplaces', 'afterReplaces', 'prompt'];
+export const BUILTIN_FIELDS = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'unattended', 'offeredTo', 'workspace', 'team', 'before', 'after', 'beforeReplaces', 'afterReplaces', 'prompt'];
 
 /** Fields that name other built-in agents (by kind in `links`, stored as their actual ids). */
 export const LINK_FIELDS = ['team', 'before', 'after'];
@@ -242,8 +250,8 @@ const norm = (v) => (Array.isArray(v) ? [...v].map(String).sort().join(',') : St
 /** The fields of a built-in agent that differ from its default (links compared by ids: builtinLinks()). Pure. */
 export function builtinChanges(agent, defaults, links = {}) {
   if (!defaults) return [];
-  const want = { beforeReplaces: false, afterReplaces: false, ...defaults, team: [], before: '', after: '', ...links };
-  const have = { beforeReplaces: false, afterReplaces: false, team: [], before: '', after: '', ...agent };   // a field not set is its empty value
+  const want = { beforeReplaces: false, afterReplaces: false, unattended: false, ...defaults, team: [], before: '', after: '', ...links };
+  const have = { beforeReplaces: false, afterReplaces: false, unattended: false, team: [], before: '', after: '', ...agent };   // a field not set is its empty value
   return BUILTIN_FIELDS.filter(f => f in want && norm(have[f]) !== norm(want[f]));
 }
 

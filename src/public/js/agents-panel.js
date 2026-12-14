@@ -11,7 +11,7 @@
   'use strict';
 
   // ── Pure helpers ────────────────────────────────────
-  const FIELDS = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'enabled', 'team', 'offeredTo', 'workspace', 'before', 'beforeReplaces', 'after', 'afterReplaces', 'tellBeforeAfter', 'prompt'];
+  const FIELDS = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'unattended', 'enabled', 'team', 'offeredTo', 'workspace', 'before', 'beforeReplaces', 'after', 'afterReplaces', 'tellBeforeAfter', 'prompt'];
   // Tools that can do anything the user's account can: marked in the picker.
   const OPEN_ACCESS = { run_python: 'runs any Python code', source_run: 'runs any shell command', agent_source_run: 'runs any shell command in its folder', source_write: 'writes files', source_edit: 'edits files', source_delete: 'deletes files', source_git: 'runs git' };
 
@@ -100,6 +100,7 @@
       resultChars: a.resultChars ?? defaults.resultChars ?? 8000,
       tellLimits: a.tellLimits ?? defaults.tellLimits ?? true,
       think: a.think ?? defaults.think ?? false,
+      unattended: a.unattended ?? defaults.unattended ?? false,
       enabled: a.enabled ?? defaults.enabled ?? true,
       team: [...(a.team ?? [])],                       // ids of the agents it may hand tasks to
       offeredTo: a.offeredTo === 'team' ? 'team' : 'chat',
@@ -138,7 +139,7 @@
     return {
       name: String(f.name).trim(), description: String(f.description).trim(),
       useWhen: String(f.useWhen ?? '').trim(), notFor: String(f.notFor ?? '').trim(), model: f.model,
-      tools: [...f.tools], maxRounds: num(f.maxRounds), resultChars: num(f.resultChars), tellLimits: !!f.tellLimits, think: !!f.think,
+      tools: [...f.tools], maxRounds: num(f.maxRounds), resultChars: num(f.resultChars), tellLimits: !!f.tellLimits, think: !!f.think, unattended: !!f.unattended,
       enabled: !!f.enabled, team: [...(f.team || [])], offeredTo: f.offeredTo === 'team' ? 'team' : 'chat',
       workspace: f.workspace || 'off',
       before: f.before || '', beforeReplaces: !!f.before && !!f.beforeReplaces, after: f.after || '', afterReplaces: !!f.after && !!f.afterReplaces,
@@ -155,8 +156,8 @@
 
   // The fields a built-in agent's shipped version sets (services/builtinAgents.js BUILTIN_FIELDS):
   // project folder, test command and On are the user's and never count as a change.
-  const BUILTIN_FIELDS = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'offeredTo', 'workspace', 'team', 'before', 'after', 'beforeReplaces', 'afterReplaces', 'prompt'];
-  const BUILTIN_LABELS = { name: 'name', description: 'what it does', useWhen: 'use when', notFor: 'not for', model: 'model', tools: 'tools', maxRounds: 'rounds', resultChars: 'answer size', tellLimits: 'tell limits', think: 'Think', offeredTo: 'offered to', workspace: 'each run', team: 'team', before: 'Before', after: 'After', beforeReplaces: 'Before replaces', afterReplaces: 'After replaces', prompt: 'prompt' };
+  const BUILTIN_FIELDS = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'unattended', 'offeredTo', 'workspace', 'team', 'before', 'after', 'beforeReplaces', 'afterReplaces', 'prompt'];
+  const BUILTIN_LABELS = { name: 'name', description: 'what it does', useWhen: 'use when', notFor: 'not for', model: 'model', tools: 'tools', maxRounds: 'rounds', resultChars: 'answer size', tellLimits: 'tell limits', think: 'Think', unattended: 'Unattended', offeredTo: 'offered to', workspace: 'each run', team: 'team', before: 'Before', after: 'After', beforeReplaces: 'Before replaces', afterReplaces: 'After replaces', prompt: 'prompt' };
 
   /**
    * A built-in's links (kinds in the shipped spec: { team: [kinds], before, after }) as the ids its
@@ -395,6 +396,7 @@
       ];
       case 'tellLimits': return [R('agent', told, told ? 'Adds a "Your limits" section to its prompt.' : 'No "Your limits" section. The limits are enforced anyway.')];
       case 'think': return [R('run', true, 'A model setting, not prompt text. Works only on models that can switch thinking.')];
+      case 'unattended': return [R('agent', true, f.unattended ? 'Its "Questions" section says nobody can answer: it decides and lists what it assumed.' : 'Its "Questions" section lets it begin an answer with STOP and ask you; it goes on with your answers.'), R('run', true, f.unattended ? 'A STOP is never shown to you: it is told to decide.' : 'A STOP opens a dialog for your answers (Skip = it decides), unless the turn is Unattended.')];
       case 'tools': {
         const own = (f.tools || []).length > 0;
         return [
@@ -929,6 +931,9 @@
       ${fieldNotes('tellLimits')}
       ${(() => { const t = thinkState(chosen, f.think); return `<div class="ap-checkrow"><label class="ap-check" style="${t.can ? '' : 'opacity:.55;cursor:default'}"><input type="checkbox" data-field="think" ${f.think || t.always ? 'checked' : ''} ${t.can || (f.think && !t.always) ? '' : 'disabled'}> Think — let the model reason before it answers</label>${dests('think')}</div><div class="ap-hint" data-think-note>${esc(t.note)}</div>`; })()}
       ${fieldNotes('think')}
+      <div class="ap-checkrow"><label class="ap-check"><input type="checkbox" data-field="unattended" ${f.unattended ? 'checked' : ''}> Unattended — never stop to ask questions</label>${dests('unattended')}</div>
+      <div class="ap-hint">On: it decides itself and lists what it assumed, even when the turn is attended. Off: it may begin an answer with STOP and its questions; you answer in a dialog (Skip = it decides) and it goes on. Never aborts the run.</div>
+      ${fieldNotes('unattended')}
       <label class="ap-l">Tools ${dests('tools')} <span class="ap-count" data-count="tools"></span></label>
       <div class="ap-hint">None = an agent that only writes (it can still run on another model). "Open access" tools can run anything your account can.</div>
       ${unknown.length ? `<div class="ap-fielderr">Not a tool any more: ${esc(unknown.join(', '))} — untick it below or it cannot be saved.</div>` : ''}

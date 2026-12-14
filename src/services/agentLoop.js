@@ -26,7 +26,7 @@
  *   CLAUDE.md "Slots, window and VRAM"). That is a speed question, never a correctness one.
  * - Several agents asked in one round run side by side; with fewer slots the server queues them.
  */
-import { stagesSection, stopModeSection } from './agentStages.js';
+import { stagesSection, stopModeSection, asksToStop, stopQuestions } from './agentStages.js';
 import { clientFor } from './models/index.js';
 import {
   describeTools, executeTool, getDatetimeStamp, parseToolCalls, detectArgFixes,
@@ -90,7 +90,8 @@ export function normalizeAgent(agent = {}) {
     team: agent.team?.lines ? { lines: String(agent.team.lines), maxCalls: clampInt(agent.team.maxCalls, 1, 50, MAX_TEAM_CALLS), workspaces: agent.team.workspaces === true } : null,
     // What runs before and after it, as it is told (services/agentStages.js stagesOf()); null = nothing to tell.
     stages: agent.stages?.before || agent.stages?.after ? agent.stages : null,
-    // Set by the runner on a Before agent's run only: 'attended' | 'unattended' (Unattended switch).
+    // Set by the runner on every run: 'attended' | 'unattended' (the Unattended switch, or the
+    // agent's own Unattended setting). Decides how a STOP answer is handled (runAgent's opts.ask).
     stopMode: ['attended', 'unattended'].includes(agent.stopMode) ? agent.stopMode : null,
   };
 }
@@ -107,6 +108,16 @@ export function normalizeAgent(agent = {}) {
 export const saysNothing = (text) => !/[\p{L}\p{N}]/u.test(String(text || ''));
 /** Sent once when a run's answer says nothing (2026-12-12: Coder Solo answered "..." in round 1, did no work, and its After ran on nothing). */
 export const EMPTY_ANSWER_NUDGE = 'Your answer was empty. Do the task now: use your tools as it needs, then write your answer — what you did, what you found, and what you could not do.';
+/**
+ * STOP, the same for every agent wherever it runs (2026-12-13; before, only a Before agent's STOP
+ * was honoured, by the runner, and it ended the whole call). An answer whose first line is STOP
+ * pauses the agent: attended, its questions go to the user (opts.ask); the answers come back as a
+ * new message and the agent goes on. No answer (Skip, time-out), unattended, or past the cap: it is
+ * told to decide and goes on. Nothing is aborted: stopping a run is the Stop button's job.
+ */
+export const MAX_STOP_ASKS = 3;
+export const stopAnsweredNote = (answers) => `The user answered your questions:\n${answers}\n\nGo on with your work now, as your instructions say.`;
+export const STOP_UNANSWERED = 'Nobody answered your questions. Decide each one yourself, list what you assumed in your answer, and go on with your work now.';
 export const CUT_SHORT_HONESTY = 'Your run is being cut short: report only what you actually did and saw. List what you did not finish, run or check — never report an unchecked requirement or a test you did not run as passing — and name any changes you did not commit.';
 
 /** What the coordinator reads about its team: how to call it, the rules, one line per member. Pure. */
@@ -257,7 +268,7 @@ export function agentToolResultText(name, result) {
 export async function runAgent(agentDef, task, opts = {}) {
   const agent = normalizeAgent(agentDef);
   const {
-    context = {}, signal, onEvent = () => {}, slotId = null, execute = executeTool, emptyAnswerOk = false,
+    context = {}, signal, onEvent = () => {}, slotId = null, execute = executeTool, emptyAnswerOk = false, ask = null,
     now = () => new Date(), log = logRouteDecision, describe = describeTools, filesOf = filesOfCall,
   } = opts;
   const model = opts.model || clientFor(agent.target);
@@ -312,6 +323,23 @@ export async function runAgent(agentDef, task, opts = {}) {
   let ended = null;
   let finalContent = '';
   let emptyNudged = false;
+  let stopAsks = 0;
+  // A STOP answer → the message the agent gets next, or null when it is not one to act on (no STOP,
+  // or past the cap: then it stands as the answer). Asks the user only when attended.
+  async function stopReply(content) {
+    if (!asksToStop(content) || stopAsks >= MAX_STOP_ASKS) return null;
+    stopAsks++;
+    const questions = stopQuestions(content);
+    const canAsk = agent.stopMode === 'attended' && typeof ask === 'function' && !!questions;
+    emit({ type: 'questions', questions, asked: canAsk });
+    let answers = null;
+    if (canAsk) {
+      try { answers = String((await ask(questions)) ?? '').trim() || null; } catch { answers = null; }
+      if (signal?.aborted) { const e = new Error('aborted'); e.name = 'AbortError'; throw e; }
+    }
+    emit({ type: 'answers', answered: !!answers });
+    return answers ? stopAnsweredNote(answers) : STOP_UNANSWERED;
+  }
   let forcedPrompt = `You have used all your tool rounds. Write your answer now from what you have. Do NOT call any tools. ${CUT_SHORT_HONESTY}`;
 
   async function streamRound() {
@@ -455,11 +483,21 @@ export async function runAgent(agentDef, task, opts = {}) {
 
   try {
     if (!hasTools) {
-      promptTokens = await model.countTokens(messages);
-      const result = await streamRound();
-      route(0, result, 'end', 'no-tools');
-      finalContent = result.content;
-      ended = 'no-tools';
+      for (let round = 0; ; round++) {
+        promptTokens = await model.countTokens(messages);
+        const result = await streamRound();
+        const reply = await stopReply(result.content);
+        if (reply) {
+          route(round, result, 'ask', 'stop-questions');
+          messages.push({ role: 'assistant', content: result.content });
+          messages.push({ role: 'user', content: reply });
+          continue;
+        }
+        route(round, result, 'end', 'no-tools');
+        finalContent = result.content;
+        ended = 'no-tools';
+        break;
+      }
     } else {
       for (let round = 0; round < agent.maxRounds; round++) {
         promptTokens = await model.countTokens(messages);
@@ -546,6 +584,15 @@ export async function runAgent(agentDef, task, opts = {}) {
           route(round, result, 'end', null, fixes, calls);
           ended = 'answer';
           break;   // finalContent stays empty: "The agent returned no answer."
+        }
+        // STOP with questions: the agent waits for the answers (or for "decide yourself") and goes on.
+        // Its last round has no room to go on in, so there a STOP stands as the answer.
+        const reply = round + 1 < agent.maxRounds ? await stopReply(result.content) : null;
+        if (reply) {
+          route(round, result, 'ask', 'stop-questions', fixes, calls);
+          messages.push({ role: 'assistant', content: result.content });
+          messages.push({ role: 'user', content: `${reply}\n\nRounds left: ${agent.maxRounds - round - 1}.` });
+          continue;
         }
         route(round, result, 'end', null, fixes, calls);
         finalContent = result.content;
