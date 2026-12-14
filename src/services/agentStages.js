@@ -54,8 +54,10 @@ export function resolveStages(agent, all = []) {
  * test file, called it the one its task named, wrote no tests and reported "all pass" over a bug.
  * Pure.
  */
+// The rules sentence (2026-12-14, abc1 #28): the chat's "no new test files" reached Tester in this
+// request, but "what it asks … is Lead's work, not yours" read as Lead's rule; Tester added one anyway.
 export function afterTask(name, task) {
-  return `${name} has finished the request below; its work is in your folder. The request was written for ${name}: what it asks ${name} to build, add, run or report is ${name}'s work, already done — not yours. Do your own work on it, as your instructions say.\n\n## The request ${name} was given\n${task}`;
+  return `${name} has finished the request below; its work is in your folder. The request was written for ${name}: what it asks ${name} to build, add, run or report is ${name}'s work, already done — not yours. But the rules it states (do not …, only …, fix X, not Y) apply to your work too. Do your own work on it, as your instructions say.\n\n## The request ${name} was given\n${task}`;
 }
 
 /** The agent's own section, after "Where your answer goes". '' when there is nothing to tell. Pure. */

@@ -237,6 +237,16 @@ test('the presets: Planner for the chat with Lead after it (Replace), Lead with 
   assert.match(by('tester').prompt, /Your folder is a copy: nothing you write is brought into the project/);
   assert.match(by('tester').prompt, /never the build file/);
   assert.doesNotMatch(by('tester').prompt, /your commit is already in the project/);
+  // step 2 (abc1 #1, #2, #14, #5)
+  const lead2 = by('lead').prompt;
+  assert.match(lead2, /go through the spec's acceptance criteria one by one .* A criterion with no test, or a failing one, is not done/, '#1');
+  assert.match(lead2, /Per acceptance criterion: the test that covers it, or "not covered"/, '#1 in the answer');
+  assert.ok(lead2.includes('grep the files the parts changed for TODO|FIXME|stub|not implemented|\\(void\\)'), '#2: Lead searches, Tester never reads the source');
+  assert.match(lead2, /under "Rules from the request:"\. Never reword one, and never overrule one with your own judgment/, '#14');
+  assert.match(lead2, /and a \.gitignore for its build output \(compiled programs, object files\)/, '#5');
+  for (const k of ['coder', 'coder-solo']) assert.match(by(k).prompt, /No stubs: every function does what its task says/, k);
+  assert.match(by('tester').prompt, /Its acceptance criteria are part of your check/);
+  assert.match(by('tester').prompt, /Per requirement and acceptance criterion: the test of yours that checks it — pass, fail, or not covered/);
   for (const k of ['lead', 'coder', 'coder-solo']) assert.match(by(k).prompt, /One passing run after your last change is enough/, `${k}: no reruns to be sure (abc1 #13)`);
   for (const k of ['tester', 'coder-solo', 'coder']) assert.ok(by(k).tools.includes('agent_source_run') && !by(k).tools.includes('source_run'), k);
   assert.match(by('lead').prompt, /You change nothing yourself/);

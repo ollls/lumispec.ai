@@ -27,7 +27,7 @@ change reaches them only when the agent is set up again from the template.
 
 ---
 
-## 1. "Done" was measured against the task, not the spec
+## 1. "Done" was measured against the task, not the spec — DONE 2026-12-14
 
 **Seen:** Lead and Tester both checked the five defects the chat passed on. Nobody went back to the
 plan's "Acceptance criteria", so its integration tests for a value over the cap (507), `GET /health`
@@ -39,7 +39,11 @@ and `GET /stats` were never written. Lead answered "YES — builds, all tests pa
 - Tester: always check the plan's acceptance criteria as well as the task it was given, and report
   each one as covered / not covered / failing.
 
-## 2. A stub passed every test
+**Done (2026-12-14, prompts):** as written. Lead goes through the acceptance criteria (the request's
+when there is no spec) before answering and returns a line per criterion; Tester's check includes
+the spec's criteria and its answer reports each as pass / fail / not covered.
+
+## 2. A stub passed every test — DONE 2026-12-14
 
 **Seen:** `persist_on_change` in `src/persist.c` threw its arguments away (`(void)key; (void)val; …`)
 and only flushed the file, so nothing was ever written to the WAL. It went unnoticed through the
@@ -50,6 +54,12 @@ reading the code.
 - Coder: no stubs. If a function is left unfinished, say so in the answer, by name.
 - Tester: search the source for no-op bodies (`(void)` on every parameter), `TODO`, `stub`,
   `not implemented`, and report each one.
+
+**Done (2026-12-14, prompts), with one change:** the search went to **Lead**, not Tester — Tester is
+told not to read the source of the change. Lead greps the changed files for
+`TODO|FIXME|stub|not implemented|\(void\)` before answering. Coder and Coder Solo: "No stubs: … a
+function you cannot finish fails loudly and is named in your answer". The reliable check is a
+Supervisor Layer 1 rule.
 
 ## 3. 80 rounds of timing changes
 
@@ -75,7 +85,7 @@ non-standard and the test no longer catches it.
 - Optional: when a workspace closes, flag changed assertion lines in test files in the result, so
   Lead sees them.
 
-## 5. Compiled files committed — DONE 2026-12-14 (the code part)
+## 5. Compiled files committed — DONE 2026-12-14
 
 **Seen:** "Work of X" commits run `git add -A`, so test binaries went into git: `test_acc`,
 `test_acc_noint`, `test_acc_unit`, `test_acc_unit_only`, `test_acceptance`, `test_acceptance_fixes`,
@@ -91,7 +101,8 @@ non-standard and the test no longer catches it.
 agents' own `git add -A`, where most abc1 binaries came from) but at the one choke point, just before
 the merge in `closeWorkspace`: files the branch *adds* whose first bytes are ELF / Mach-O / PE / a
 static library are taken out in one commit and named in the result. Tracked binaries, images,
-fixtures and scripts are left. Still to do: the `.gitignore` line in Lead's prompt (with step 2).
+fixtures and scripts are left. Lead's prompt: the build file's owner also writes a `.gitignore` for
+its build output (step 2).
 
 ## 6. Tester's files merge into the project — DONE 2026-12-14
 
@@ -264,7 +275,7 @@ edits count as changes. Lead, Coder and Coder Solo prompts say it too. One devia
 answer **still counts** toward the repeat limit — a model that calls it again after that note is
 looping, and the limit is what ends a loop; what it no longer costs is the test time.
 
-## 14. Lead's brief drops the chat's constraint
+## 14. Lead's brief drops the chat's constraint — DONE 2026-12-14
 
 **Seen:** for the CRC32 item the chat wrote "If the code produces a different value than
 0x3610A686, FIX THE CRC32 code". Lead's first brief said the implementation "is the textbook
@@ -274,6 +285,10 @@ output (f8815a5, 916949d). Lead caught it and fixed it on its second call.
 **Change:** Lead: copy the request's constraints ("do not…", "if X then fix Y, not Z") into the
 brief word for word, under a "Rules from the request" heading. The Supervisor's brief-vs-request
 check (Layer 2) covers it too.
+
+**Done (2026-12-14, Lead's prompt):** as written, plus "never overrule one with your own judgment: if
+you think a rule is wrong, follow it and say why in your answer" — the CRC32 case was Lead deciding
+the code was right.
 
 ## 15. Tester changes the build file — DONE 2026-12-14 (with #6)
 
@@ -446,6 +461,10 @@ wants it to stop on its own.
    instead of another round.
 5. **Tester gets the request's rules:** "no new test files" was in the chat's brief to Lead, not in
    Tester's brief. Lead's rules section (#14) is passed to the `after` agent too.
+   **Done differently (2026-12-14):** the After agent already gets the chat's request word for word
+   (`afterTask()`); the rule was there, but the framing "what it asks Lead to … is Lead's work, not
+   yours" made it read as Lead's. `afterTask()` now adds "But the rules it states (do not …, only …,
+   fix X, not Y) apply to your work too."
 
 **Done (2026-12-14):** parts 1 and 2. The Agents only line now says to report and stop when the
 items are done and verified, and to call again only for a named failure or contradiction (no
@@ -588,7 +607,7 @@ dev4) stopped work from being lost.
 
 **What to do first** (this order):
 1. ~~#28 stop rule + limit~~ (done), ~~#6 Tester does not write~~ (done) — the user should never have to press Stop.
-2. #1, #2, #14 prompt changes (spec criteria, no stubs, pass the request's rules on).
+2. ~~#1, #2, #14 prompt changes~~ (done; with #5's `.gitignore` line and the After rules sentence).
 3. ~~#12 Coder gets the run tool~~ (done); ~~#13 do not re-run unchanged tests~~ (done); ~~#23 keep the output's tail~~ (already in place).
 4. ~~#5~~, ~~#7~~, ~~#19~~ (done) small code changes (~~no binaries in commits~~, ~~no broad kills~~,
    ~~stop leftover processes~~).

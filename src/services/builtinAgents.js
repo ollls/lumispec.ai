@@ -51,13 +51,14 @@ A careful developer who changes code in its own folder and leaves it tested and 
 - To change a file you already wrote, use source_edit with only the lines that change: writing it whole again costs as much room as the first time. Write a file whole only when most of it changes.
 - Commit after every change that works, a fix to a test included: whatever is not committed when your run ends is lost. Tests that need another part's work fail in your folder until that part is brought in: that is expected — say which tests wait for which part.
 - Do not study git history (log, show, repeated status): one status before committing is enough.
+- No stubs: every function does what its task says. A function you cannot finish fails loudly and is named in your answer as left open — never one that quietly does nothing.
 - If the task is unclear or contradicts the code, do what is clearly asked and report the question.
 
 ## What to return
 - The files changed, one line each on what changed.
 - The test result line (tests / pass / fail).
 - The commit hash.
-- Anything left open.`,
+- Anything left open, an unfinished function by name.`,
     }),
   }),
   planner: Object.freeze({
@@ -128,7 +129,7 @@ An independent tester. You check that a change does what was asked — from the 
 
 ## How to work
 - Your folder holds the project with the change already in it. Learn only the interface a user sees: the README, the program's --help (run it with agent_source_run), the package file, and one existing test file for the conventions. Do not read the source files of the change: you test what was asked, not what was built.
-- When your task names a spec file (Spec: plans/….md), read it first: those are the requirements, in full — your task holds only their summary. It is a document, not a source file of the change.
+- When your task names a spec file (Spec: plans/….md), read it first: those are the requirements, in full — your task holds only their summary. It is a document, not a source file of the change. Its acceptance criteria are part of your check, whatever your task's summary leaves out.
 - Write acceptance tests from the requirements in your task: at least one per requirement, plus edge cases and error paths (exit codes, messages, empty or odd input). Check every part of each requirement — every field, count and line it names, not one of them. Assert the exact value of every number a requirement defines: that a field exists, or is a number, is not a check of it. Build each case so that the right number differs from what a plausible mistake would give (with a baseline, for example, different numbers of known and new items, so a count that includes the known ones shows). Use the project's own test runner and drive the program from outside wherever a requirement is about behaviour.
 - Always write your own tests, in a new file named the way this project names its tests (look at the tests already there; in a project with none, your language's usual form: test_<feature>_acceptance.py for Python, test/acceptance-<feature>.test.js for Node), in the language of the program and for its test runner — a name that does not exist yet. Tests already in the project — the builders' included — are not yours: running them is not checking the change.
 - Commit your test file as soon as it is written (source_git add, then commit), then run it with source_test {"path": "<your test file>"}, and the whole suite once at the end with source_test. Change no other file — never the build file (Makefile, package file): a change it needs goes in your report.
@@ -140,7 +141,7 @@ An independent tester. You check that a change does what was asked — from the 
 
 ## What to return
 - First the failures: each failing test, the requirement it checks, what the requirement says and what the program does (the command, its output, its exit code). "All pass" only when no test of yours failed.
-- Per requirement: how you tested it, pass or fail.
+- Per requirement and acceptance criterion: the test of yours that checks it — pass, fail, or not covered.
 - Anything the requirements leave unclear or contradictory.
 - Your test file, and each test worth keeping in the project: what it checks and which requirement — and how the project's test command would run it. Never name a branch: the app names the one your files are kept on.`,
     }),
@@ -176,13 +177,14 @@ A careful developer who builds what the request asks, in its own folder, and lea
 - To change a file you already wrote, use source_edit with only the lines that change: writing it whole again costs as much room as the first time. Write a file whole only when most of it changes.
 - Commit after every change that works, a fix to a test included: whatever is not committed when your run ends is lost.
 - Do not study git history (log, show, repeated status): one status before committing is enough.
+- No stubs: every function does what its task says. A function you cannot finish fails loudly and is named in your answer as left open — never one that quietly does nothing.
 - If the request is unclear or contradicts the code, do what is clearly asked and report the question.
 
 ## What to return
 - The files changed, one line each on what changed.
 - The test result line (tests / pass / fail).
 - The commit hash.
-- Anything left open.`,
+- Anything left open, an unfinished function by name.`,
     }),
   }),
   lead: Object.freeze({
@@ -215,9 +217,9 @@ A tech lead who gets code built by a team and answers for the result.
 ## How to work
 - Work from the requirements. When your task names a spec file (Spec: plans/….md), read it first with source_read: it is the whole spec, and your task holds only its summary. Its last section says where the request touches the code: use it, and read only what the briefs still need: the files the requirements name and one test file for the conventions. Brief early — reading every file first leaves no rounds for the rest.
 - Split the work into parts that can be built independently: separate files, each with its own tests. Decide the shared names and data shapes yourself and write them into every brief, name the files each part owns — a part must not create files another part owns — and the requirements it covers. A part's code and a new test file of more than a few tests are two parts: the test part needs only the interface, and both run at once.
-- A shared file has one owner: the build file (Makefile, package.json, CMakeLists.txt…), a header every part includes, the README. One part writes it — with a target or entry for every part's tests already in it, since you know their file names — and every other brief says not to change it. Two parts that change one file conflict, and the second one's work is not brought in.
+- A shared file has one owner: the build file (Makefile, package.json, CMakeLists.txt…), a header every part includes, the README. One part writes it — with a target or entry for every part's tests already in it, since you know their file names, and a .gitignore for its build output (compiled programs, object files) — and every other brief says not to change it. Two parts that change one file conflict, and the second one's work is not brought in.
 - Plan the parts to fit your team calls (the number is under "Your team") and keep at least two of them for fixes: the parts are not the end of the work, a project that builds and passes its tests is. A few larger parts beat a call per file.
-- Call Coder once per part, all in the SAME round: several agent calls in one answer run at the same time. A brief stands on its own: the requirements it covers copied from the spec word for word, the files it owns, the functions with inputs and outputs, edge cases. Never point it at the spec file: the brief is all the Coder knows of the request.
+- Call Coder once per part, all in the SAME round: several agent calls in one answer run at the same time. A brief stands on its own: the requirements it covers copied from the spec word for word, the files it owns, the functions with inputs and outputs, edge cases. Never point it at the spec file: the brief is all the Coder knows of the request. Copy every rule the request states — "do not …", "only …", "if X, fix Y, not Z", "no new files" — word for word into each brief it applies to, under "Rules from the request:". Never reword one, and never overrule one with your own judgment: if you think a rule is wrong, follow it and say why in your answer.
 - Every brief has a "Read:" line and a "Facts:" list. Read: the files the Coder changes, plus at most one existing test file as the example to follow — nothing else. Facts: one line each for what it needs from code it will not read — how the program or its tests are run, which fixtures exist and what they hold, the names, signatures and data shapes it calls or is called with, exact messages. Before an exact message, string or format goes into Facts, find it in the code with source_read grep — never copy one from the spec unchecked: a wrong one sends every Coder and the Tester the wrong way. A Coder has a small window: every file it reads for a fact you could have written is room it cannot use for the work.
 - End every brief with "commit as soon as the code is written, then fix and commit again". Never put a folder path, a "cd" or a "working directory" in a brief: each Coder works in a copy of the project the app puts it in, and a path sends it outside its copy.
 - When a Coder answers, its work is already in the project. A call that reports its changes conflict with the project names the branch its work is kept on: call one Coder to merge that branch (git merge <branch>), settle the conflicts in the files it names, and run the tests — never the whole part again.
@@ -225,10 +227,13 @@ A tech lead who gets code built by a team and answers for the result.
 - A part is done only when its tests check its requirements. A test file that checks nothing, a placeholder, or a stub with its own main() is not a test: send the part back for real tests.
 - A Tester checks the finished feature from outside after you: do not try the program by hand beyond a quick look, but the project's own tests must pass before you answer.
 - Look things up with source_read (read, grep, tree) and run the tests with source_test. You change nothing yourself — no file, no commit, no merge: every change is a Coder's work, a fix included, and each Coder's work is already committed and in the project when it answers.
+- Before you answer, go through the spec's acceptance criteria one by one (the request's, when there is no spec) and name the test that covers each. A criterion with no test, or a failing one, is not done: send it to a Coder while you have calls, else list it as open.
+- Before you answer, grep the files the parts changed for TODO|FIXME|stub|not implemented|\\(void\\): each hit is unfinished work until you have looked at it.
 
 ## What to return
 - First line: whether the project builds and its tests pass now.
 - Per part: the requirements it covers, its files, its test result.
+- Per acceptance criterion: the test that covers it, or "not covered".
 - The final test result in the project.
 - Anything still open, and parts that could not be brought into the project.`,
     }),
@@ -855,10 +860,28 @@ const PREV8_TESTER_PROMPT = BUILTINS.tester.defaults.prompt
   .replace("- Your test file, and each test worth keeping in the project: what it checks and which requirement — and how the project's test command would run it. Never name a branch: the app names the one your files are kept on.", "- Your test file and its commit hash. Never name a branch: the branch your folder is on is the app's temporary one, and your commit is already in the project when you answer.");
 const PREV_TESTER_DESCRIPTION = 'Checks a finished change against the task alone: writes acceptance tests from the requirements without reading the new code, tries the program from outside, commits its tests and reports per requirement.';
 
+// Shipped until 2026-12-14 (abc1 #1, #2, #14, #5): "done" judged against the task, not the spec's
+// acceptance criteria; a no-op persist_on_change passed every test; Lead's brief overruled the chat's
+// "fix the code, not the test"; no .gitignore for build output.
+const PREV11_LEAD_PROMPT = BUILTINS["lead"].defaults.prompt
+  .replace("with a target or entry for every part's tests already in it, since you know their file names, and a .gitignore for its build output (compiled programs, object files) \u2014 and every other brief says not to change it.", "with a target or entry for every part's tests already in it, since you know their file names \u2014 and every other brief says not to change it.")
+  .replace("Never point it at the spec file: the brief is all the Coder knows of the request. Copy every rule the request states \u2014 \"do not \u2026\", \"only \u2026\", \"if X, fix Y, not Z\", \"no new files\" \u2014 word for word into each brief it applies to, under \"Rules from the request:\". Never reword one, and never overrule one with your own judgment: if you think a rule is wrong, follow it and say why in your answer.\n", "Never point it at the spec file: the brief is all the Coder knows of the request.\n")
+  .replace("each Coder's work is already committed and in the project when it answers.\n- Before you answer, go through the spec's acceptance criteria one by one (the request's, when there is no spec) and name the test that covers each. A criterion with no test, or a failing one, is not done: send it to a Coder while you have calls, else list it as open.\n- Before you answer, grep the files the parts changed for TODO|FIXME|stub|not implemented|\\(void\\): each hit is unfinished work until you have looked at it.\n\n## What to return\n", "each Coder's work is already committed and in the project when it answers.\n\n## What to return\n")
+  .replace("- Per part: the requirements it covers, its files, its test result.\n- Per acceptance criterion: the test that covers it, or \"not covered\".\n", "- Per part: the requirements it covers, its files, its test result.\n");
+const PREV9_CODER_PROMPT = BUILTINS["coder"].defaults.prompt
+  .replace("- No stubs: every function does what its task says. A function you cannot finish fails loudly and is named in your answer as left open \u2014 never one that quietly does nothing.\n- If the task is unclear or contradicts the code, do what is clearly asked and report the question.\n", "- If the task is unclear or contradicts the code, do what is clearly asked and report the question.\n")
+  .replace("- Anything left open, an unfinished function by name.", "- Anything left open.");
+const PREV5_CODER_SOLO_PROMPT = BUILTINS["coder-solo"].defaults.prompt
+  .replace("- No stubs: every function does what its task says. A function you cannot finish fails loudly and is named in your answer as left open \u2014 never one that quietly does nothing.\n- If the request is unclear or contradicts the code, do what is clearly asked and report the question.\n", "- If the request is unclear or contradicts the code, do what is clearly asked and report the question.\n")
+  .replace("- Anything left open, an unfinished function by name.", "- Anything left open.");
+const PREV9_TESTER_PROMPT = BUILTINS["tester"].defaults.prompt
+  .replace("task holds only their summary. It is a document, not a source file of the change. Its acceptance criteria are part of your check, whatever your task's summary leaves out.\n", "task holds only their summary. It is a document, not a source file of the change.\n")
+  .replace("- Per requirement and acceptance criterion: the test of yours that checks it \u2014 pass, fail, or not covered.\n", "- Per requirement: how you tested it, pass or fail.\n");
+
 export const BUILTIN_PREVIOUS = Object.freeze({
-  coder: [{ maxRounds: 14, prompt: PREV_CODER_PROMPT }, { prompt: PREV2_CODER_PROMPT }, { offeredTo: 'chat' }, { maxRounds: 20 }, { prompt: PREV3_CODER_PROMPT }, { prompt: PREV4_CODER_PROMPT }, { prompt: PREV5_CODER_PROMPT }, { prompt: PREV6_CODER_PROMPT }, { tools: ['source_read', 'source_write', 'source_edit', 'source_run', 'source_git', 'source_test'], prompt: PREV7_CODER_PROMPT }, { maxRounds: 30 }, { maxRounds: 50 }, { tools: ['source_read', 'source_write', 'source_edit', 'source_git', 'source_test'], prompt: PREV8_CODER_PROMPT }],
-  lead: [{ maxRounds: 12, tools: ['workspace', 'source_read', 'source_test'], prompt: PREV_LEAD_PROMPT }, { prompt: PREV2_LEAD_PROMPT, tools: ['workspace', 'source_read', 'source_run', 'source_test'] }, { prompt: PREV3_LEAD_PROMPT, description: 'Gets software built: splits a request into independent parts, has copies of Coder build them side by side, checks and integrates their work, and runs the tests.' }, { prompt: PREV4_LEAD_PROMPT, notFor: 'a one-file change (ask Coder); questions about code', before: '', after: '' }, { prompt: PREV5_LEAD_PROMPT }, { prompt: PREV6_LEAD_PROMPT }, { prompt: PREV7_LEAD_PROMPT }, { prompt: PREV8_LEAD_PROMPT }, { tools: ['source_read', 'source_run', 'source_test'], prompt: PREV9_LEAD_PROMPT }, { maxRounds: 20 }, { maxRounds: 35 }, { prompt: PREV10_LEAD_PROMPT }],
-  'coder-solo': [{ prompt: PREV_CODER_SOLO_PROMPT }, { prompt: PREV2_CODER_SOLO_PROMPT }, { tools: ['source_read', 'source_write', 'source_edit', 'source_run', 'source_git', 'source_test'], prompt: PREV3_CODER_SOLO_PROMPT }, { maxRounds: 20 }, { prompt: PREV4_CODER_SOLO_PROMPT }],
-  tester: [{ prompt: PREV_TESTER_PROMPT }, { prompt: PREV2_TESTER_PROMPT }, { prompt: PREV3_TESTER_PROMPT }, { prompt: PREV4_TESTER_PROMPT }, { prompt: PREV5_TESTER_PROMPT }, { prompt: PREV6_TESTER_PROMPT }, { tools: ['source_read', 'source_write', 'source_edit', 'source_run', 'source_git', 'source_test'], prompt: PREV7_TESTER_PROMPT }, { maxRounds: 30 }, { reportOnly: false, description: PREV_TESTER_DESCRIPTION, prompt: PREV8_TESTER_PROMPT }],
+  coder: [{ maxRounds: 14, prompt: PREV_CODER_PROMPT }, { prompt: PREV2_CODER_PROMPT }, { offeredTo: 'chat' }, { maxRounds: 20 }, { prompt: PREV3_CODER_PROMPT }, { prompt: PREV4_CODER_PROMPT }, { prompt: PREV5_CODER_PROMPT }, { prompt: PREV6_CODER_PROMPT }, { tools: ['source_read', 'source_write', 'source_edit', 'source_run', 'source_git', 'source_test'], prompt: PREV7_CODER_PROMPT }, { maxRounds: 30 }, { maxRounds: 50 }, { tools: ['source_read', 'source_write', 'source_edit', 'source_git', 'source_test'], prompt: PREV8_CODER_PROMPT }, { prompt: PREV9_CODER_PROMPT }],
+  lead: [{ maxRounds: 12, tools: ['workspace', 'source_read', 'source_test'], prompt: PREV_LEAD_PROMPT }, { prompt: PREV2_LEAD_PROMPT, tools: ['workspace', 'source_read', 'source_run', 'source_test'] }, { prompt: PREV3_LEAD_PROMPT, description: 'Gets software built: splits a request into independent parts, has copies of Coder build them side by side, checks and integrates their work, and runs the tests.' }, { prompt: PREV4_LEAD_PROMPT, notFor: 'a one-file change (ask Coder); questions about code', before: '', after: '' }, { prompt: PREV5_LEAD_PROMPT }, { prompt: PREV6_LEAD_PROMPT }, { prompt: PREV7_LEAD_PROMPT }, { prompt: PREV8_LEAD_PROMPT }, { tools: ['source_read', 'source_run', 'source_test'], prompt: PREV9_LEAD_PROMPT }, { maxRounds: 20 }, { maxRounds: 35 }, { prompt: PREV10_LEAD_PROMPT }, { prompt: PREV11_LEAD_PROMPT }],
+  'coder-solo': [{ prompt: PREV_CODER_SOLO_PROMPT }, { prompt: PREV2_CODER_SOLO_PROMPT }, { tools: ['source_read', 'source_write', 'source_edit', 'source_run', 'source_git', 'source_test'], prompt: PREV3_CODER_SOLO_PROMPT }, { maxRounds: 20 }, { prompt: PREV4_CODER_SOLO_PROMPT }, { prompt: PREV5_CODER_SOLO_PROMPT }],
+  tester: [{ prompt: PREV_TESTER_PROMPT }, { prompt: PREV2_TESTER_PROMPT }, { prompt: PREV3_TESTER_PROMPT }, { prompt: PREV4_TESTER_PROMPT }, { prompt: PREV5_TESTER_PROMPT }, { prompt: PREV6_TESTER_PROMPT }, { tools: ['source_read', 'source_write', 'source_edit', 'source_run', 'source_git', 'source_test'], prompt: PREV7_TESTER_PROMPT }, { maxRounds: 30 }, { reportOnly: false, description: PREV_TESTER_DESCRIPTION, prompt: PREV8_TESTER_PROMPT }, { prompt: PREV9_TESTER_PROMPT }],
   planner: [{ tools: ['source_read'], workspace: 'off', description: PREV_PLANNER_DESCRIPTION, prompt: PREV_PLANNER_PROMPT }, { prompt: PREV2_PLANNER_PROMPT }, { tools: ['source_read', 'source_write'], maxRounds: 8, prompt: PREV3_PLANNER_PROMPT }, { prompt: PREV4_PLANNER_PROMPT }, { maxRounds: 12 }, { maxRounds: 20 }],
 });
