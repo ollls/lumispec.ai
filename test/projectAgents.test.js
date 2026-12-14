@@ -38,22 +38,23 @@ test('the current project follows config.sourceDir (what source_project switches
 });
 
 test('setup: a template brings the templates it names; nothing written twice; nothing committed', () => {
-  assert.deepEqual(builtinKindsWith(['lead']), ['coder', 'tester', 'lead']);
-  assert.deepEqual(builtinKindsWith(['planner']), ['coder', 'tester', 'lead', 'planner'], 'Planner brings Lead, which brings Coder and Tester');
+  assert.deepEqual(builtinKindsWith(['lead']), ['coder', 'closer', 'tester', 'lead'], 'Lead brings Coder and Tester, Tester brings Closer');
+  assert.deepEqual(builtinKindsWith(['planner']), ['coder', 'closer', 'tester', 'lead', 'planner'], 'Planner brings Lead, which brings Coder and Tester (and Closer)');
   assert.deepEqual(builtinKindsWith(['coder']), ['coder']);
   const p = temp();
   const out = setupProjectAgents({ kinds: ['planner'], env: ENV, project: p });
-  assert.deepEqual(out.written.map(w => w.kind), ['coder', 'tester', 'lead', 'planner']);
-  assert.deepEqual(out.added, ['coder', 'tester', 'lead']);
+  assert.deepEqual(out.written.map(w => w.kind), ['coder', 'closer', 'tester', 'lead', 'planner']);
+  assert.deepEqual(out.added, ['coder', 'closer', 'tester', 'lead']);
   const lead = out.agents.find(a => a.id === 'lead');
   assert.deepEqual(lead.team, ['coder']);
   assert.equal(lead.before, '');
   assert.equal(lead.after, 'tester');
   assert.equal(out.agents.find(a => a.id === 'planner').after, 'lead');
+  assert.deepEqual([out.agents.find(a => a.id === 'tester').after, out.agents.find(a => a.id === 'tester').afterReplaces], ['closer', true], 'Closer settles Tester\'s report');
   const again = setupProjectAgents({ kinds: ['lead', 'coder-solo'], env: ENV, project: p });
   assert.deepEqual(again.written.map(w => w.kind), ['coder-solo']);
-  assert.deepEqual(again.skipped, ['coder', 'tester', 'lead']);
-  assert.deepEqual(readdirSync(join(p, '.lumispec', 'agents')).sort(), ['coder-solo.md', 'coder.md', 'lead.md', 'planner.md', 'tester.md']);
+  assert.deepEqual(again.skipped, ['coder', 'closer', 'tester', 'lead']);
+  assert.deepEqual(readdirSync(join(p, '.lumispec', 'agents')).sort(), ['closer.md', 'coder-solo.md', 'coder.md', 'lead.md', 'planner.md', 'tester.md']);
   assert.match(setupProjectAgents({ kinds: ['wizard'], env: ENV, project: p }).error, /No template called "wizard"/);
   assert.match(setupProjectAgents({ kinds: [], env: ENV, project: p }).error, /at least one/);
 });
@@ -128,7 +129,7 @@ test('the chat sees the current project\'s agents only — never the designer, n
     pluginAgents.promptTail({});
     assert.ok(!existsSync(join(p, '.lumispec')), 'the chat\'s prompt writes nothing');
     setupProjectAgents({ kinds: ['coder-solo', 'tester'], env: ENV, project: p });
-    assert.match(pluginAgents.cardStatus().text, /of 2 agents/, 'the project\'s two, no designer');
+    assert.match(pluginAgents.cardStatus().text, /of 3 agents/, 'the project\'s three (Tester brings Closer), no designer');
   } finally { config.sourceDir = was; }
 });
 

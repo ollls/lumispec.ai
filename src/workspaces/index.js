@@ -160,6 +160,16 @@ export function keptCommitsText(commits, branch) {
 // How many report-only branches (report/…) a project keeps; older ones are deleted (#6).
 export const REPORT_BRANCHES_KEPT = 3;
 
+/**
+ * Delete all report branches of the agent `branch` (one of them) belongs to: the work they held is
+ * settled (Closer answered DONE). In the folder's turn, like a close. → { deleted } | { error }
+ */
+export async function dropReports({ folder, branch, providers = registeredProviders().map(r => r.provider) }) {
+  const provider = providers.find(p => typeof p.dropReports === 'function');
+  if (!provider) return { error: 'No workspace provider keeps report branches.' };
+  return inTurn(folder, () => provider.dropReports({ folder, branch }));
+}
+
 export async function closeWorkspace({ folder, workspace, ok, leftovers = true, agentName, reportOnly = false, providers = registeredProviders().map(r => r.provider) }) {
   const provider = providerOf(workspace, providers);
   if (!provider) return { applied: false, error: `The workspace provider "${workspace.provider}" is gone; nothing was applied.` };
@@ -179,9 +189,10 @@ export async function closeWorkspace({ folder, workspace, ok, leftovers = true, 
     const dropped = leftovers ? 0 : now?.uncommitted || 0;
     // Compiled files the branch adds stay out of the project (#5): in the abc1 run agents' `git add -A`
     // brought test programs into master. However they were committed — the leftovers commit above, the
-    // agent's own source_git or shell — they all pass here. A report-only run never merges: skipped.
+    // agent's own source_git or shell — they all pass here. A report branch too (2026-12-14): it is
+    // merged later by whoever brings its tests in (Closer, or a fix's Coder), and runb01's held binaries.
     let compiled = [];
-    if (now?.unmerged && !reportOnly && typeof provider.leaveOutCompiled === 'function') {
+    if (now?.unmerged && typeof provider.leaveOutCompiled === 'function') {
       const lo = await provider.leaveOutCompiled({ folder, workspace: now });
       if (lo.error) {
         await provider.discard({ folder, workspace: now, keepBranch: true });

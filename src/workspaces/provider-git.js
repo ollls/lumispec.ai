@@ -295,6 +295,24 @@ export function createGitProvider({ run = sh } = {}) {
       return { branch, deleted };
     },
 
+    /**
+     * Delete every report branch of the agent a report branch belongs to (`branch` names one:
+     * report/tester-20261214-185909 → all report/tester-<time> ones, not tester-2's). Used when the
+     * agent After a report-only one settles the work as DONE: what adds coverage is in the project,
+     * the rest is not wanted. → { deleted } | { error }
+     */
+    async dropReports({ folder, branch }) {
+      const m = new RegExp(`^${REPORT_PREFIX}(.+)-\\d{8}-\\d{6}(-\\d+)?$`).exec(String(branch || ''));
+      if (!m) return { error: `${branch} is not a report branch.` };
+      const root = await top(folder);
+      const agent = m[1];
+      const mine = (await run(root, ['for-each-ref', '--format=%(refname:short)', `refs/heads/${REPORT_PREFIX}`])).stdout
+        .split('\n').map(x => x.trim()).filter(b => b.startsWith(`${REPORT_PREFIX}${agent}-`) && /^\d{8}-\d{6}(-\d+)?$/.test(b.slice(REPORT_PREFIX.length + agent.length + 1)));
+      const deleted = [];
+      for (const b of mine) if ((await run(root, ['branch', '-D', b])).ok) deleted.push(b);
+      return { deleted };
+    },
+
     /** Remove a finished workspace: only when its work is merged and nothing is left uncommitted. */
     async release({ folder, workspace: w }) {
       const root = await top(folder);

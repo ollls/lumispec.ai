@@ -142,6 +142,15 @@ adding to the project … They are not in the project: they stay on a branch unt
 them in" (`PREV10_TESTER_PROMPT`). Not done: a "Bring in" button for the report branch in the agent
 bubble.
 
+**Closer (2026-12-14):** a new template that runs after Tester (Replace on) and ends every check with
+DONE or NOT DONE. DONE: it brings in only the Tester tests that add to the project's own (in runb01,
+four of five tests on the last branch repeated `test_persist_regression.c` and the restart tests in
+`acceptance_kvstore.c`), and the app deletes Tester's report branches — the project ends with only
+its main branch. NOT DONE: nothing comes in, the branch with the failing tests stays, and the fix's
+Coder merges it first, so the tests come in with their fix and the main branch never holds a failing
+test. Also found: the "not in the project" note never reached the chat in a Lead → Tester chain (a
+non-replacing After result carried only the answer); it does now.
+
 ## 7. Broad kill commands — DONE 2026-12-14
 
 **Seen:** Tester and Coders ran `pkill -f test`, `pkill -9 -f test`, `kill $(pgrep -f test)`

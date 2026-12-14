@@ -38,7 +38,8 @@ import { existsSync } from 'fs';
 import { join, dirname, resolve as resolvePath } from 'path';
 // Workspaces come from whichever workspace plugins registered providers (src/workspaces/index.js):
 // the agent's "Each run" setting names one (or auto), the registry finds it.
-import { resolveProvider, closeWorkspace, enabledProviderIds, WORKSPACE_OFF } from '../workspaces/index.js';
+import { resolveProvider, closeWorkspace, dropReports, enabledProviderIds, WORKSPACE_OFF } from '../workspaces/index.js';
+import { reportVerdict, reportNote } from '../services/reportVerdict.js';
 import { isUnattended } from '../services/runFlags.js';
 import { stopRunGroups, stopWorktreeProcesses, describeStopped } from '../services/leftovers.js';
 import conversations from '../services/conversations.js';
@@ -329,7 +330,7 @@ function toolDeps(deps) {
     leftovers: { stopRun: (id) => stopRunGroups(id), stopIn: (dir) => stopWorktreeProcesses(dir) },
     followUps: followUpCounter,
     followUpLimit: () => followUpsOf(cache.cfg.followUps),
-    workspaces: { prepare: prepareWorkspace, close: closeWorkspace },
+    workspaces: { prepare: prepareWorkspace, close: closeWorkspace, dropReports },
     ...deps,
   };
 }
@@ -398,7 +399,10 @@ async function runStaged(agent, task, context, d, opts) {
   if (!A || result.error) return result;
 
   // After: in the project the agent worked on (its work is already brought in), or its own folder.
-  const aTask = agent.afterReplaces ? `${xTask}\n\n${agent.name}'s answer:\n${result.answer}` : afterTask(agent.name, xTask);
+  // A report-only agent's branch goes to the After agent that replaces its answer (Closer): it
+  // settles what comes in from it.
+  const keptLine = agent.afterReplaces && result.kept ? `\n\n${agent.name}'s files are not in the project: they are on branch ${result.kept.branch} (${(result.kept.files || []).slice(0, 20).join(', ')}${(result.kept.files || []).length > 20 ? ', …' : ''}).` : '';
+  const aTask = agent.afterReplaces ? `${xTask}\n\n${agent.name}'s answer:\n${result.answer}${keptLine}` : afterTask(agent.name, xTask);
   const rA = await runStagePart(A, aTask, stageCtx(x.folder, x.testCommand), d, { stage: 'after', stageOf: agent.name, parentRunId: result.runId, path, label, emptyAnswerOk: !agent.afterReplaces });
   result._markdown = `${result._markdown}\n\n${rA._markdown}`;
   const aFailed = rA.error ? `${A.name} did not finish: ${rA.error.replace(/^Agent "[^"]*": /, '')}` : null;
@@ -407,13 +411,34 @@ async function runStaged(agent, task, context, d, opts) {
     if (why) { result.after = { agent: A.name, runId: rA.runId ?? null, error: `${why}. This is ${agent.name}'s own answer.` }; return result; }
     result.answer = rA.answer;
     result.replaced = { agent: A.name, runId: rA.runId ?? null };
+    if (result.kept) await settleReport(result, A, x.folder || context.projectDir, d);
     if (rA.after) result.after = rA.after;
     if (rA.replaced) result.replaced.replaced = rA.replaced;
     return result;
   }
   if (aFailed) result.after = { agent: A.name, runId: rA.runId ?? null, error: aFailed };
-  else if (String(rA.answer || '').trim()) result.after = { agent: A.name, runId: rA.runId ?? null, answer: rA.answer, ...(rA.after ? { after: rA.after } : {}), ...(rA.replaced ? { replaced: rA.replaced } : {}) };
+  else if (String(rA.answer || '').trim()) result.after = { agent: A.name, runId: rA.runId ?? null, answer: rA.answer, ...(rA.after ? { after: rA.after } : {}), ...(rA.replaced ? { replaced: rA.replaced } : {}), ...(rA.kept ? { kept: rA.kept } : {}), ...(rA.settled ? { settled: rA.settled } : {}) };
   return result;
+}
+
+/**
+ * The After agent that replaced a report-only agent's answer gave its verdict (reportVerdict):
+ * DONE — the agent's report branches are deleted, `kept` becomes `settled`; NOT DONE — the branch
+ * stays, its note says the failing tests come in only with their fix; no verdict — the branch stays
+ * for the user. Why (2026-12-14, runb01 run): three Tester branches were left over, two of them
+ * duplicating project tests, and the chat spent its last follow-up on one. Mutates `result`.
+ */
+async function settleReport(result, A, folder, d) {
+  const v = reportVerdict(result.answer);
+  const branch = result.kept.branch;
+  if (v === 'done') {
+    const dr = await d.workspaces.dropReports({ folder, branch }).catch(err => ({ error: err?.message || String(err) }));
+    if (dr.error) { result.kept = { ...result.kept, note: `${reportNote(null, result.agent, branch)} (${A.name} answered DONE, but the branch could not be deleted: ${dr.error})` }; return; }
+    delete result.kept;
+    result.settled = { by: A.name, deleted: dr.deleted, note: `DONE: ${A.name} brought into the project what adds to its tests; the report branches are deleted (${dr.deleted.join(', ') || 'none left'}).` };
+    return;
+  }
+  result.kept = { ...result.kept, note: reportNote(v, result.agent, branch) };
 }
 
 /** A Before or After run: an ordinary call of that agent (with its own Before and After), checked first. */
@@ -544,7 +569,7 @@ async function runSingle(agent, task, context, d, opts) {
   };
   if (brought?.applied) result.project = { changed: brought.files, commits: brought.commits };
   // Report only: what it wrote stays off the project, on a branch the caller can merge if a test is worth keeping.
-  if (brought?.reportOnly && brought.keptBranch) result.kept = { branch: brought.keptBranch, files: brought.files, commits: brought.commits, note: `NOT in the project: ${agent.name}'s files were not brought into it (report only). They are on branch ${brought.keptBranch} only, and its tests are not part of the project or its test count. Bringing them in is the user's decision: name the branch in your reply and ask. Do not send an agent to merge, copy or wire them in.` };
+  if (brought?.reportOnly && brought.keptBranch) result.kept = { branch: brought.keptBranch, files: brought.files, commits: brought.commits, note: reportNote(null, agent.name, brought.keptBranch) };
   if (workspace && !finished && !out.error) {
     const why = { rounds: 'ran out of rounds', 'ctx-budget': 'ran out of room', 'repeat-limit': 'repeated a call too often', 'repair-limit': 'kept writing calls that could not be read' }[out.ended] || 'did not finish';
     const kept = brought?.reportOnly ? (brought.keptBranch ? `what it had committed is kept on branch ${brought.keptBranch} (report only)` : 'it had committed nothing') : brought?.applied ? `only what it had committed was brought into the project (${brought.files.length} file${brought.files.length === 1 ? '' : 's'})` : 'it had committed nothing, so nothing was brought into the project';

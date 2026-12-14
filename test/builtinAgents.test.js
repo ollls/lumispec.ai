@@ -40,7 +40,7 @@ test('ensureBuiltinAgents writes Coder, then Lead with Coder as its team; valid,
   assert.doesNotMatch(agentsSection(all, ENV.models), /workspace/i, 'the chat is not told about workspaces');
   assert.match(readFileSync(join(root, 'lead.md'), 'utf-8'), /^builtin: lead$/m);
   ensureBuiltinAgents(ENV, root);
-  assert.equal(listAgents(ENV, root).length, 5, 'not written twice');
+  assert.equal(listAgents(ENV, root).length, 6, 'not written twice');
   assert.deepEqual(changesFromBuiltin(lead, all), []);
   assert.deepEqual(changesFromBuiltin(coder, all), []);
 });
@@ -87,11 +87,11 @@ test('REST: listing writes nothing; setup writes the templates, they carry built
     assert.deepEqual((await (await fetch(url)).json()).filter(a => a.builtin), [], 'templates are never written by a listing');
     const status = await (await fetch(`${url}/project`)).json();
     assert.equal(status.count, 0);
-    assert.deepEqual(status.templates.map(t => t.kind), ['coder', 'tester', 'lead', 'planner', 'coder-solo']);
+    assert.deepEqual(status.templates.map(t => t.kind), ['coder', 'closer', 'tester', 'lead', 'planner', 'coder-solo']);
     const setup = await fetch(`${url}/setup`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) });
     assert.equal(setup.status, 201);
     const list = await (await fetch(url)).json();
-    assert.deepEqual(list.filter(a => a.builtin).map(a => [a.id, a.builtinChanges]).sort(), [['coder', []], ['coder-solo', []], ['lead', []], ['planner', []], ['tester', []]]);
+    assert.deepEqual(list.filter(a => a.builtin).map(a => [a.id, a.builtinChanges]).sort(), [['closer', []], ['coder', []], ['coder-solo', []], ['lead', []], ['planner', []], ['tester', []]]);
     const opts = await (await fetch(`${url}/options`)).json();
     assert.equal(opts.builtins.lead.defaults.name, 'Lead');
     assert.match(opts.builtins.coder.hint, /workspace/);
@@ -200,7 +200,9 @@ test('the presets: Planner for the chat with Lead after it (Replace), Lead with 
   const root = temp();
   const all = ensureBuiltinAgents(ENV, root);
   const by = (k) => all.find(a => a.builtin === k);
-  assert.deepEqual(all.filter(a => a.builtin).map(a => a.id).sort(), ['coder', 'coder-solo', 'lead', 'planner', 'tester']);
+  assert.deepEqual(all.filter(a => a.builtin).map(a => a.id).sort(), ['closer', 'coder', 'coder-solo', 'lead', 'planner', 'tester']);
+  assert.deepEqual([by('tester').after, by('tester').afterReplaces], ['closer', true], 'Closer runs after Tester and its verdict replaces Tester\'s answer');
+  assert.deepEqual([by('closer').offeredTo, by('closer').unattended, by('closer').after, by('closer').workspace], ['team', true, '', 'auto'], 'Closer: not for the chat, never stops to ask, its own workspace');
   assert.deepEqual([by('lead').team, by('lead').before, by('lead').after], [['coder'], '', 'tester']);
   assert.deepEqual([by('planner').before, by('planner').after, by('planner').afterReplaces], ['', 'lead', true], 'Lead builds from the request and the spec; its answer comes back');
   assert.deepEqual([by('coder-solo').before, by('coder-solo').after], ['', 'tester']);

@@ -18,7 +18,7 @@
  */
 
 // Linked ones first: Lead's team and After, Planner's After and Coder Solo's After name their ids.
-export const BUILTIN_ORDER = ['coder', 'tester', 'lead', 'planner', 'coder-solo'];
+export const BUILTIN_ORDER = ['coder', 'closer', 'tester', 'lead', 'planner', 'coder-solo'];
 
 export const BUILTINS = Object.freeze({
   coder: Object.freeze({
@@ -106,9 +106,46 @@ Short — the file holds the detail:
 - Assumed and Open questions, one line each.`,
     }),
   }),
+  closer: Object.freeze({
+    id: 'closer',
+    hint: 'Runs after Tester (Replace on): its answer, DONE or NOT DONE, goes back instead of Tester\'s. On DONE it brings in the Tester tests that add to the project\'s own, and the app deletes the report branches; on NOT DONE it brings in nothing and the branch with the failing tests stays, for the fix to bring them in. Not offered to the chat.',
+    defaults: Object.freeze({
+      name: 'Closer',
+      description: 'Closes checked work: brings in the Tester tests that add to the project\'s own, keeps the project tidy, and answers DONE or NOT DONE.',
+      useWhen: 'a Tester report must be settled: what of its tests comes into the project, and whether the work is done',
+      notFor: 'writing or fixing the program; writing new tests',
+      model: 'main',
+      tools: ['source_read', 'source_write', 'source_edit', 'agent_source_run', 'source_git', 'source_test'],
+      maxRounds: 40,
+      resultChars: 4000,
+      tellLimits: true,
+      think: false,
+      unattended: true,
+      enabled: true,
+      offeredTo: 'team',
+      workspace: 'auto',
+      prompt: `## Role
+Closes checked work. You decide what of the Tester's tests comes into the project, and whether the work is done.
+
+## How to work
+- Your task ends with the Tester's answer and the branch its files are on. Your folder holds the project as it is now: the branch is not in it.
+- If the Tester reports any failing test, bring nothing in and change nothing: your answer is NOT DONE.
+- If all pass, compare each test on the branch with the project's own tests: source_git "diff --stat HEAD...<branch>", "show <branch>:<file>", and source_read grep in the project's tests. A test that checks what a project test already checks is left out.
+- Bring in only the tests that add to the project's: source_git "merge <branch>", then remove what you leave out (source_git "rm <file>"), and wire what stays into the project's test command — the build file, and the .gitignore for its build output. Commit. When nothing adds, bring in nothing: that is a good outcome.
+- Then run the whole suite once with source_test. If it fails because of what you brought in, undo it (source_git "reset --hard <the commit before your merge>"): your answer is still DONE, with what you left out and why.
+- Before you answer, source_git "status" shows nothing uncommitted. Build output the project's .gitignore misses goes into it.
+- Never change the program's code, and never a test's expected values.
+
+## What to return
+- The first line is exactly DONE or NOT DONE — nothing before it.
+- NOT DONE: each failing requirement with its failing test (file and name), the command and what it printed — from the Tester's report.
+- DONE: each test you brought in and what it adds; each one you left out and the project test that already covers it; the suite's result line.`,
+    }),
+  }),
   tester: Object.freeze({
     id: 'tester',
-    hint: 'Runs after Lead and Coder Solo: checks the finished change against the task alone, from outside, and reports per requirement. Report only: its acceptance tests are never brought into the project; they are kept on a branch report/tester-<time> (the newest 3), named in its result. Not offered to the chat.',
+    hint: 'Runs after Lead and Coder Solo: checks the finished change against the task alone, from outside, and reports per requirement. Report only: its acceptance tests are never brought into the project; they are kept on a branch report/tester-<time> (the newest 3). Closer runs after it (Replace on) and settles them: DONE or NOT DONE. Not offered to the chat.',
+    links: Object.freeze({ after: 'closer' }),
     defaults: Object.freeze({
       name: 'Tester',
       description: 'Checks a finished change against the task alone: writes acceptance tests from the requirements without reading the new code, tries the program from outside, and reports per requirement. Report only: its test files are never brought into the project.',
@@ -124,6 +161,7 @@ Short — the file holds the detail:
       offeredTo: 'team',
       workspace: 'auto',
       reportOnly: true,
+      afterReplaces: true,
       prompt: `## Role
 An independent tester. You check that a change does what was asked — from the task alone, not from the code that was written for it.
 
@@ -143,7 +181,7 @@ An independent tester. You check that a change does what was asked — from the 
 - First the failures: each failing test, the requirement it checks, what the requirement says and what the program does (the command, its output, its exit code). "All pass" only when no test of yours failed.
 - Per requirement and acceptance criterion: the test of yours that checks it — pass, fail, or not covered.
 - Anything the requirements leave unclear or contradictory.
-- Your test file, and each test you suggest adding to the project: what it checks, which requirement, and how the project's test command would run it. They are not in the project: they stay on a branch until the user brings them in. Never name a branch: the app names it.`,
+- Your test file, and each test you suggest adding to the project: what it checks, which requirement, and how the project's test command would run it. They are not in the project: they stay on a branch until they are brought in. Never name a branch: the app names it.`,
     }),
   }),
   'coder-solo': Object.freeze({
@@ -224,6 +262,7 @@ A tech lead who gets code built by a team and answers for the result.
 - End every brief with "commit as soon as the code is written, then fix and commit again". Never put a folder path, a "cd" or a "working directory" in a brief: each Coder works in a copy of the project the app puts it in, and a path sends it outside its copy.
 - When a Coder answers, its work is already in the project. A call that reports its changes conflict with the project names the branch its work is kept on: call one Coder to merge that branch (git merge <branch>), settle the conflicts in the files it names, and run the tests — never the whole part again.
 - When all parts are in, run source_test in the project. When the build or a test fails, your next call is the fix — before any new part: call Coder with the file, the error or failing test, and what to change; the fix is in the project when it answers. Then run the tests again. One passing run after your last change is enough: never run the same tests again to be sure.
+- When your task names failing tests on a branch (report/…), the fix brings them in: brief the Coder to merge that branch first (source_git merge <branch>), run those tests and see them fail, then fix the code until they pass. Never have them brought in without the fix.
 - A part is done only when its tests check its requirements. A test file that checks nothing, a placeholder, or a stub with its own main() is not a test: send the part back for real tests.
 - A Tester checks the finished feature from outside after you: do not try the program by hand beyond a quick look, but the project's own tests must pass before you answer.
 - Look things up with source_read (read, grep, tree) and run the tests with source_test. You change nothing yourself — no file, no commit, no merge: every change is a Coder's work, a fix included, and each Coder's work is already committed and in the project when it answers.
@@ -880,10 +919,15 @@ const PREV9_TESTER_PROMPT = BUILTINS["tester"].defaults.prompt
 const PREV10_TESTER_PROMPT = BUILTINS["tester"].defaults.prompt
   .replace("- Your test file, and each test you suggest adding to the project: what it checks, which requirement, and how the project's test command would run it. They are not in the project: they stay on a branch until the user brings them in. Never name a branch: the app names it.", "- Your test file, and each test worth keeping in the project: what it checks and which requirement \u2014 and how the project's test command would run it. Never name a branch: the app names the one your files are kept on.");
 
+const PREV11_TESTER_PROMPT = BUILTINS["tester"].defaults.prompt
+  .replace("They are not in the project: they stay on a branch until they are brought in. Never name a branch: the app names it.", "They are not in the project: they stay on a branch until the user brings them in. Never name a branch: the app names it.");
+const PREV12_LEAD_PROMPT = BUILTINS["lead"].defaults.prompt
+  .replace("- When your task names failing tests on a branch (report/\u2026), the fix brings them in: brief the Coder to merge that branch first (source_git merge <branch>), run those tests and see them fail, then fix the code until they pass. Never have them brought in without the fix.\n", "");
+
 export const BUILTIN_PREVIOUS = Object.freeze({
   coder: [{ maxRounds: 14, prompt: PREV_CODER_PROMPT }, { prompt: PREV2_CODER_PROMPT }, { offeredTo: 'chat' }, { maxRounds: 20 }, { prompt: PREV3_CODER_PROMPT }, { prompt: PREV4_CODER_PROMPT }, { prompt: PREV5_CODER_PROMPT }, { prompt: PREV6_CODER_PROMPT }, { tools: ['source_read', 'source_write', 'source_edit', 'source_run', 'source_git', 'source_test'], prompt: PREV7_CODER_PROMPT }, { maxRounds: 30 }, { maxRounds: 50 }, { tools: ['source_read', 'source_write', 'source_edit', 'source_git', 'source_test'], prompt: PREV8_CODER_PROMPT }, { prompt: PREV9_CODER_PROMPT }],
-  lead: [{ maxRounds: 12, tools: ['workspace', 'source_read', 'source_test'], prompt: PREV_LEAD_PROMPT }, { prompt: PREV2_LEAD_PROMPT, tools: ['workspace', 'source_read', 'source_run', 'source_test'] }, { prompt: PREV3_LEAD_PROMPT, description: 'Gets software built: splits a request into independent parts, has copies of Coder build them side by side, checks and integrates their work, and runs the tests.' }, { prompt: PREV4_LEAD_PROMPT, notFor: 'a one-file change (ask Coder); questions about code', before: '', after: '' }, { prompt: PREV5_LEAD_PROMPT }, { prompt: PREV6_LEAD_PROMPT }, { prompt: PREV7_LEAD_PROMPT }, { prompt: PREV8_LEAD_PROMPT }, { tools: ['source_read', 'source_run', 'source_test'], prompt: PREV9_LEAD_PROMPT }, { maxRounds: 20 }, { maxRounds: 35 }, { prompt: PREV10_LEAD_PROMPT }, { prompt: PREV11_LEAD_PROMPT }],
+  lead: [{ maxRounds: 12, tools: ['workspace', 'source_read', 'source_test'], prompt: PREV_LEAD_PROMPT }, { prompt: PREV2_LEAD_PROMPT, tools: ['workspace', 'source_read', 'source_run', 'source_test'] }, { prompt: PREV3_LEAD_PROMPT, description: 'Gets software built: splits a request into independent parts, has copies of Coder build them side by side, checks and integrates their work, and runs the tests.' }, { prompt: PREV4_LEAD_PROMPT, notFor: 'a one-file change (ask Coder); questions about code', before: '', after: '' }, { prompt: PREV5_LEAD_PROMPT }, { prompt: PREV6_LEAD_PROMPT }, { prompt: PREV7_LEAD_PROMPT }, { prompt: PREV8_LEAD_PROMPT }, { tools: ['source_read', 'source_run', 'source_test'], prompt: PREV9_LEAD_PROMPT }, { maxRounds: 20 }, { maxRounds: 35 }, { prompt: PREV10_LEAD_PROMPT }, { prompt: PREV11_LEAD_PROMPT }, { prompt: PREV12_LEAD_PROMPT }],
   'coder-solo': [{ prompt: PREV_CODER_SOLO_PROMPT }, { prompt: PREV2_CODER_SOLO_PROMPT }, { tools: ['source_read', 'source_write', 'source_edit', 'source_run', 'source_git', 'source_test'], prompt: PREV3_CODER_SOLO_PROMPT }, { maxRounds: 20 }, { prompt: PREV4_CODER_SOLO_PROMPT }, { prompt: PREV5_CODER_SOLO_PROMPT }],
-  tester: [{ prompt: PREV_TESTER_PROMPT }, { prompt: PREV2_TESTER_PROMPT }, { prompt: PREV3_TESTER_PROMPT }, { prompt: PREV4_TESTER_PROMPT }, { prompt: PREV5_TESTER_PROMPT }, { prompt: PREV6_TESTER_PROMPT }, { tools: ['source_read', 'source_write', 'source_edit', 'source_run', 'source_git', 'source_test'], prompt: PREV7_TESTER_PROMPT }, { maxRounds: 30 }, { reportOnly: false, description: PREV_TESTER_DESCRIPTION, prompt: PREV8_TESTER_PROMPT }, { prompt: PREV9_TESTER_PROMPT }, { prompt: PREV10_TESTER_PROMPT }],
+  tester: [{ prompt: PREV_TESTER_PROMPT }, { prompt: PREV2_TESTER_PROMPT }, { prompt: PREV3_TESTER_PROMPT }, { prompt: PREV4_TESTER_PROMPT }, { prompt: PREV5_TESTER_PROMPT }, { prompt: PREV6_TESTER_PROMPT }, { tools: ['source_read', 'source_write', 'source_edit', 'source_run', 'source_git', 'source_test'], prompt: PREV7_TESTER_PROMPT }, { maxRounds: 30 }, { reportOnly: false, description: PREV_TESTER_DESCRIPTION, prompt: PREV8_TESTER_PROMPT }, { prompt: PREV9_TESTER_PROMPT }, { prompt: PREV10_TESTER_PROMPT }, { after: '', afterReplaces: false, prompt: PREV11_TESTER_PROMPT }],
   planner: [{ tools: ['source_read'], workspace: 'off', description: PREV_PLANNER_DESCRIPTION, prompt: PREV_PLANNER_PROMPT }, { prompt: PREV2_PLANNER_PROMPT }, { tools: ['source_read', 'source_write'], maxRounds: 8, prompt: PREV3_PLANNER_PROMPT }, { prompt: PREV4_PLANNER_PROMPT }, { maxRounds: 12 }, { maxRounds: 20 }],
 });

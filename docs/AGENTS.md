@@ -216,10 +216,11 @@ tick into the project.
 | **Lead** | splits the work into parts, briefs copies of Coder in one round, runs the tests, sends fixes. Changes no files itself (tools: `source_read`, `source_test`). Reads Planner's spec when there is one; copies the request's rules into every brief word for word; before answering, names the test for each acceptance criterion and greps the changed files for stubs. **Tester** runs after it. Brings Coder and Tester with it | yes — for a fix or follow-up to work already built; after Planner for new work |
 | **Coder Solo** | a one-part coding job straight from the request: code and tests, run and committed. Unattended. **Tester** runs after it | yes |
 | **Coder** | builds one part Lead briefs it on, runs its own test file and commits; runs a command its brief names (another compiler, a build) with `agent_source_run`, never tries the program by hand. Unattended. Each run in a workspace of its own | no — Lead calls it |
-| **Tester** | checks the finished change against the request alone: acceptance tests, the program tried from outside. **Report only**: its files are never brought into the project — they are kept on a branch `report/tester-<time>` named in its result (the newest 3 are kept), and it proposes build changes in its report | no — runs after Lead and Coder Solo |
+| **Tester** | checks the finished change against the request alone: acceptance tests, the program tried from outside. **Report only**: its files are never brought into the project — they are kept on a branch `report/tester-<time>` (the newest 3 are kept), and it proposes build changes in its report. **Closer** runs after it. Brings Closer with it | no — runs after Lead and Coder Solo |
+| **Closer** | settles Tester's report; its answer replaces Tester's and starts **DONE** or **NOT DONE**. All pass: it brings in only the Tester tests that add to the project's own (wired into the test command, `.gitignore` for their build output), runs the suite, leaves the project tidy — and the app deletes Tester's report branches. Something fails: it brings in nothing, and the branch with the failing tests stays; the fix's Coder merges it first, so the tests come in with their fix and the project's tests always pass. Without Closer, Tester's branch is left for you to decide | no — runs after Tester |
 
-So new work goes **Planner → Lead (with its Coders) → Tester**; a fix to built work goes **Lead →
-Tester**; a small job goes **Coder Solo → Tester**. You do not have to name an agent: the chat picks
+So new work goes **Planner → Lead (with its Coders) → Tester → Closer**; a fix to built work goes
+**Lead → Tester → Closer**; a small job goes **Coder Solo → Tester → Closer**. You do not have to name an agent: the chat picks
 by what each one is for.
 
 All five run on **Main** with Think off and up to 80 tool rounds. An agent made from a template is
