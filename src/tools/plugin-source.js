@@ -167,6 +167,52 @@ export function agentGitProblem(command) {
   return null;
 }
 
+/**
+ * A kill in an agent's shell command that picks its targets by name, pattern or port instead of by a
+ * PID it started: `killall`, `pkill`, `kill $(pgrep|pidof|ps|lsof|fuser …)`, `… | xargs kill`,
+ * `fuser -k`, `kill … -1`. → the reason, or null. Allowed: `kill <pid>` / `$PID` / `$!` / `%job`, and
+ * `pkill -f` / `pgrep -f` with an absolute path inside its own folder. Text recognition, like
+ * agentGitProblem — not a sandbox. Why (2026-12-14, abc1 run, #7 in Improving_the_agents_Lumispec.md):
+ * Tester and Coders ran `pkill -f test`, `pkill -9 -f test`, `kill $(pgrep -f test)` and
+ * `pkill -9 -f kvstore` — any process with "test" or "kvstore" in its command line, which could be
+ * the dev server, llama-server, the user's own programs or another agent's server in its worktree.
+ */
+export function agentKillProblem(command, folder) {
+  const cmd = String(command || '');
+  const root = folder ? resolve(folder) : null;
+  const ownPath = (args) => {
+    if (!root || !/(^|\s)-\w*f\b/.test(args)) return false;              // only a full-command-line match (-f) on a path
+    const words = args.trim().split(/\s+/).filter(w => !w.startsWith('-'));
+    const pat = (words.at(-1) || '').replace(/^["']|["']$/g, '');
+    return pat.startsWith('/') && (pat === root || pat.startsWith(root + '/'));
+  };
+  const B = String.raw`(?:^|[\s;&|(\x60"'])`;   // a quote too: os.system("pkill …"), ['pkill', …]
+  // A match inside a command that only searches or prints text (grep -n pkill tests/*.c, a commit
+  // message, sed deleting the line) is not a kill: the first word of its segment decides.
+  const TEXT_ONLY = new Set(['grep', 'egrep', 'fgrep', 'rg', 'ag', 'git', 'echo', 'printf', 'sed', 'cat', 'head', 'tail', 'less', 'wc']);
+  const textOnly = (at) => {
+    const seg = cmd.slice(0, at).split(/;|&&|\|\||\||\n/).at(-1);
+    return TEXT_ONLY.has((seg.trim().split(/\s+/)[0] || '').replace(/^.*\//, ''));
+  };
+  const hit = (re) => [...cmd.matchAll(re)].find(m => !textOnly(m.index));
+  let m;
+  if (hit(new RegExp(`${B}killall(?=[\\s'"]|$)`, 'g'))) return why('killall');
+  for (m of cmd.matchAll(new RegExp(`${B}pkill(?=[\\s'"]|$)([^;&|\\n\\x60)]*)`, 'g'))) if (!textOnly(m.index) && !ownPath(m[1])) return why(`pkill${m[1].trimEnd()}`);
+  for (m of cmd.matchAll(new RegExp(`${B}kill\\b[^;&|\\n]*?(?:\\$\\(|\\x60)\\s*(pgrep|pidof|ps|lsof|fuser)\\b([^)\\x60]*)`, 'g'))) {
+    if (!textOnly(m.index) && !(m[1] === 'pgrep' && ownPath(m[2]))) return why(`kill $(${m[1]}${m[2].trimEnd()})`);
+  }
+  if (hit(/\bxargs\b[^;&\n]*?\bkill\b/g)) return why('… | xargs kill');
+  if (hit(new RegExp(`${B}fuser\\b[^;&|\\n]*\\s-\\w*k`, 'g'))) return why('fuser -k');
+  if (hit(new RegExp(`${B}kill\\s+(?:-\\S+\\s+)+-1(?=$|[\\s;&|)\\x60])`, 'g'))) return why('kill -1');
+  return null;
+
+  function why(what) {
+    return `cannot stop processes by name, pattern or port ("${what}"): that can stop processes that are not its own — another agent's server, the app, llama-server. `
+      + 'Stop what you start by its PID: start it with "./prog … >/dev/null 2>&1 & PID=$!" and end the same command with "kill $PID". '
+      + 'To stop your own leftovers from an earlier command: for p in $(pgrep -f <name>); do [ "$(readlink /proc/$p/cwd)" = "$PWD" ] && kill $p; done';
+  }
+}
+
 export const projectRoot = (context) => context?.projectDir || config.sourceDir;
 
 /**
@@ -966,7 +1012,7 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         if (!projectRoot(context)) return { error: 'SOURCE_DIR not configured in .env' };
         if (!command?.trim()) return { error: 'command is required' };
         if (context?.agent) {
-          const why = agentGitProblem(command) || agentCdProblem(command, projectRoot(context));
+          const why = agentGitProblem(command) || agentCdProblem(command, projectRoot(context)) || agentKillProblem(command, projectRoot(context));
           if (why) return { error: `Blocked: agent "${context.agent}" ${why}` };
         }
         // A `pip install` that cannot reach run_python's interpreter (venv without pip → system pip)

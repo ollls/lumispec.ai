@@ -111,7 +111,7 @@ the tests worth keeping. Bringing in only the test folder was rejected: most abc
 `tests/` and simply not run by `make test`. Also closes #15 and Tester's share of #5. Existing projects:
 **Reset to template** on Tester.
 
-## 7. Broad kill commands
+## 7. Broad kill commands — DONE 2026-12-14
 
 **Seen:** Tester and Coders ran `pkill -f test`, `pkill -9 -f test`, `kill $(pgrep -f test)`
 several times. A pattern that broad matches any process with "test" in its command line, which
@@ -120,6 +120,14 @@ could include the dev server, llama-server or the user's own programs. They surv
 **Change:** in the agents' command check (next to `agentGitProblem`), refuse `pkill`, `killall`
 and `kill $(pgrep -f …)` unless the pattern names the project's own binary or a path inside the
 workspace. Explain the refusal in the result, so the agent can use the PID it started. Add tests.
+
+**Done (2026-12-14, `agentKillProblem()` in `plugin-source.js`):** `agent_source_run` refuses
+`killall`, `pkill`, `kill $(pgrep|pidof|ps|lsof|fuser …)`, `xargs kill`, `fuser -k`, `kill -1`, also
+inside quotes (`os.system("pkill …")`); allows kills by PID and `pkill -f` on an absolute path inside
+its own folder; ignores the words in a grep/sed/git/echo segment. The refusal says how to stop what
+it started (`& PID=$!` … `kill $PID`) and its own leftovers (by `/proc/$p/cwd`). Replayed on the 73
+kill/pgrep commands in the abc1 tools log: 60 refused. Not covered: kills inside a program or test the
+agent runs — abc1's own `tests/test_integration.c` ran `pkill -9 -f kvstore` (see "Found later").
 
 ## 8. Tester chased a false 400
 
@@ -568,7 +576,7 @@ dev4) stopped work from being lost.
 1. ~~#28 stop rule + limit~~ (done), ~~#6 Tester does not write~~ (done) — the user should never have to press Stop.
 2. #1, #2, #14 prompt changes (spec criteria, no stubs, pass the request's rules on).
 3. ~~#12 Coder gets the run tool~~ (done); ~~#13 do not re-run unchanged tests~~ (done); ~~#23 keep the output's tail~~ (already in place).
-4. #5, #7, #19 small code changes (no binaries in "Work of" commits, no broad kills, stop leftover
+4. #5, ~~#7~~ (done), #19 small code changes (no binaries in "Work of" commits, ~~no broad kills~~, stop leftover
    processes).
 5. The Supervisor: Layer 1 checks, then Layer 2 on Claude.
 

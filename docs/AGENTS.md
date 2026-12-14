@@ -176,7 +176,10 @@ that run's result back, marked "not run again". The chat is told the project fol
 Inside its folder an agent commits on the branch the folder is on. It cannot create or switch
 branches, make or remove worktrees, run `git init`, point git at another folder (`-C`), `cd` out of
 its folder (except to `/tmp`), or change anything under `.lumispec` — through `source_git`,
-`agent_source_run` or the file tools. These are checks on the command text, not a sandbox.
+`agent_source_run` or the file tools. Nor can it stop processes by name, pattern or port (`pkill`,
+`killall`, `kill $(pgrep …)`, `xargs kill`, `fuser -k`): only by a PID it started, or `pkill -f` with
+a path inside its own folder — in the abc1 run agents ran `pkill -f test`, which could have stopped
+this app or llama-server. These are checks on the command text, not a sandbox.
 
 ### Duplicate
 

@@ -2,12 +2,12 @@
 // source_test { path }: one test file instead of the whole suite.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import config from '../src/config.js';
 import { loadPlugins, executeTool, getSystemPrompt } from '../src/tools/index.js';
-import plugin, { testFileCommand } from '../src/tools/plugin-source.js';
+import plugin, { testFileCommand, agentKillProblem } from '../src/tools/plugin-source.js';
 import { createAgent, listAgents, validateAgent, AGENT_TOOL_FOR } from '../src/services/agents.js';
 
 const temp = (p = 'asr-') => mkdtempSync(join(tmpdir(), p));
@@ -149,4 +149,40 @@ test('source_test in an agent run: an unchanged folder gets the last result back
   assert.equal((await st({}, { projectDir: root })).unchanged, undefined, 'the chat always runs it');
   assert.equal((await st({}, { projectDir: root })).unchanged, undefined);
   assert.equal(runs(), 6);
+});
+
+// #7 (abc1, 2026-12-14): `pkill -f test`, `pkill -9 -f kvstore`, `kill $(pgrep -f test)` — any process
+// whose command line holds the word, the dev server and llama-server included.
+test('agentKillProblem: kills by name, pattern or port are refused; kills by a PID it started, or by a path in its own folder, pass', () => {
+  const F = '/home/ols/abc1-tester-1';
+  for (const c of [
+    'pkill -f test', 'pkill -9 -f test', "pkill -9 -f 'kvstore'", 'pkill kvstore', 'killall kvstore',
+    'kill $(pgrep -f test)', 'kill `pgrep kvstore`', 'kill -9 $(pidof kvstore)', 'kill $(lsof -t -i:18080)',
+    "ps aux | grep kvstore | awk '{print $2}' | xargs kill", 'pgrep kvstore | xargs -r kill -9', 'fuser -k 18080/tcp', 'kill -9 -1',
+    'os.system("pkill -9 -f kvstore")', 'subprocess.run(["pkill", "-f", "kvstore"])',
+    'grep -q x f || pkill -f kvstore', 'echo stopping; pkill -f kvstore',   // a kill after a search is still a kill
+    'pkill -f /home/ols/abc1/kvstore',                     // the real project, not its own folder
+    'pkill -f /home/ols/abc1-tester-1-other/kvstore',      // a sibling folder that only starts the same
+  ]) assert.match(agentKillProblem(c, F) || '', /cannot stop processes by name, pattern or port/, c);
+  for (const c of [
+    './kvstore --port 1 >/dev/null 2>&1 & PID=$!; curl -s localhost:1/health; kill $PID',
+    'kill 1234', 'kill -9 %1', 'kill -HUP 1234', 'kill $(cat server.pid)',
+    'pkill -f /home/ols/abc1-tester-1/kvstore', 'kill $(pgrep -f "/home/ols/abc1-tester-1/kvstore")',
+    'for p in $(pgrep -f kvstore); do [ "$(readlink /proc/$p/cwd)" = "$PWD" ] && kill $p; done',
+    'make test && echo killall-done', 'git commit -m "kill stale servers in tests"', 'grep -n pkill tests/*.c',
+    "grep -rn 'pkill -9 -f' tests/", "sed -i '/pkill -9 -f kvstore/d' tests/test_integration.c", 'git commit -m "tests: no pkill"',
+  ]) assert.equal(agentKillProblem(c, F), null, c);
+  const msg = agentKillProblem('pkill -f test', F);
+  assert.match(msg, /"pkill -f test"/, 'names what it refused');
+  assert.match(msg, /PID=\$!.*kill \$PID/, 'says how to stop what it started');
+  assert.match(msg, /readlink \/proc\/\$p\/cwd/, 'and how to stop its own leftovers');
+});
+
+test('agent_source_run refuses a broad kill before running anything; the chat\'s source_run is unchanged', async () => {
+  const root = project();
+  const r = JSON.parse(await executeTool('agent_source_run', { command: 'touch ran.txt; pkill -f test' }, agentCtx(root)));
+  assert.match(r.error, /^Blocked: agent "Tester" cannot stop processes by name/);
+  assert.ok(!existsSync(join(root, 'ran.txt')), 'nothing ran');
+  const ok = JSON.parse(await executeTool('agent_source_run', { command: 'sleep 30 & PID=$!; kill $PID; echo stopped' }, agentCtx(root)));
+  assert.match(ok.stdout, /stopped/);
 });
