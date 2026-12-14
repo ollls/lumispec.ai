@@ -80,7 +80,7 @@ src/
   public/js/app.js         # Client-side: conversations, streaming, slots, images, applets, prompts, sessions UI
   public/js/llama-dashboard.js # Llama Dashboard panel (plain script, inline styles, loaded after app.js)
   public/js/agent-runs.js  # Agents' live progress: listens to /api/agents/events and draws each running agent in its turn's bubble (plain script after app.js, window.AgentRuns)
-  public/js/agents-panel.js # Agents panel (chip after the Llama Dashboard's): Agents tab = list + editor over /api/agents, Runs tab = recent runs and one run's timeline (plain script after agent-runs.js, window.AgentsPanel)
+  public/js/agents-panel.js # Agents panel (icon after the Models icon): Agents tab = list + editor over /api/agents, Runs tab = recent runs and one run's timeline (plain script after agent-runs.js, window.AgentsPanel)
   public/js/print.js       # Markdown printer: Print button on answers (hidden-frame print of the re-rendered markdown); plain script, window.Printer
   public/print.html        # /print.html?file=NAME — prints a markdown file of the project directory, a local file or pasted text
   public/js/troubleshoot.js # Troubleshoot prompt builder for any answer (turn report + conversation_read call); plain script, window.Troubleshoot

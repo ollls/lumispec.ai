@@ -26,7 +26,7 @@ Design notes, decisions and measurements: [`AGENTS.MD`](../AGENTS.MD) at the rep
 
 1. **Plugins** → **Agents** → switch it on (off by default). While it is off you can still create
    and edit agents; the chat just cannot call them.
-2. Open the **Agents panel**: the agents icon in the top bar, right after the Llama Dashboard
+2. Open the **Agents panel**: the agents icon in the top bar, right after the Models icon
    icon.
 
 ## Agents belong to a project
