@@ -107,7 +107,7 @@ Short — the file holds the detail:
   }),
   tester: Object.freeze({
     id: 'tester',
-    hint: 'Runs after Lead and Coder Solo: checks the finished change against the task alone, from outside, and leaves its acceptance tests in the project — failing ones too, as a record of what is still wrong. Not offered to the chat.',
+    hint: 'Runs after Lead and Coder Solo: checks the finished change against the task alone, from outside, and reports per requirement. Report only: its acceptance tests are never brought into the project; they are kept on a branch report/tester-<time> (the newest 3), named in its result. Not offered to the chat.',
     defaults: Object.freeze({
       name: 'Tester',
       description: 'Checks a finished change against the task alone: writes acceptance tests from the requirements without reading the new code, tries the program from outside, and reports per requirement. Report only: its test files are never brought into the project.',
