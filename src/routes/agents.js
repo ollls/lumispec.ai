@@ -24,7 +24,7 @@ import { Router } from 'express';
 import {
   APP_AGENTS_ROOT, projectAgentsRoot, setupProjectAgents, projectAgentsStatus, NEW_AGENT_DEFAULTS, LIMITS, modelOptions,
   listAgents, getAgent, createAgent, updateAgent, deleteAgent, validateAgent, runnableAgent, ensureAppAgent,
-  ensureBuiltinAgents, changesFromBuiltin, resetBuiltinAgent, duplicateAgent, AGENT_TOOL_FOR,
+  ensureBuiltinAgents, changesFromBuiltin, builtinOutdated, updateFromTemplate, resetBuiltinAgent, duplicateAgent, AGENT_TOOL_FOR,
 } from '../services/agents.js';
 import { BUILTINS } from '../services/builtinAgents.js';
 import { DESIGNER_DEFAULTS, MAX_DESCRIPTION_INPUT, designerTask, parseDesignerAnswer, draftFromAnswer } from '../services/agentDesigner.js';
@@ -112,7 +112,11 @@ export function createAgentRouter(opts = {}) {
   // Where agent `id` lives: the app folder for an app agent, else the project's.
   const rootOf = (id) => (appAgents().some(a => a.id === id) ? appRoot : projectRoot());
   // A built-in agent carries which fields differ from its default (the panel shows them).
-  const withBuiltin = (a, all) => (a.builtin ? { ...a, builtinChanges: changesFromBuiltin(a, all) } : a);
+  const withBuiltin = (a, all) => {
+    if (!a.builtin) return a;
+    const o = builtinOutdated(a, all);   // behind its template: fields never changed by the user, templates it now names (#17)
+    return { ...a, builtinChanges: changesFromBuiltin(a, all), builtinOutdated: o.fields, builtinMissing: o.missing };
+  };
 
   router.get('/', (_req, res) => {
     ensureAppAgents();
@@ -267,6 +271,16 @@ export function createAgentRouter(opts = {}) {
     const all = everyAgent();
     const back = all.find(a => a.id === req.params.id);
     res.json({ ok: true, reset: true, agent: back ? summary(withBuiltin(back, all)) : null });
+  });
+
+  // "Update from template": what the template changed since — fields the user never changed, templates it now names; the user's changes stay.
+  router.post('/:id/update', (req, res) => {
+    const root = rootOf(req.params.id);
+    const r = updateFromTemplate(req.params.id, env(), root);
+    if (r.error || r.errors) return fail(res, r.error ? r : { error: r.errors[0].message, status: 400 });
+    const all = everyAgent();
+    const back = all.find(a => a.id === req.params.id);
+    res.json({ ok: true, added: r.added, updated: r.updated, agent: back ? summary(withBuiltin(back, all)) : null });
   });
 
   router.delete('/:id', (req, res) => {

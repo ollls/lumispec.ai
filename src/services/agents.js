@@ -822,23 +822,69 @@ export function projectAgentsStatus(env = {}, project = config.sourceDir, root =
 }
 
 /**
- * A built-in agent written with an earlier default: each field that still holds an earlier shipped
- * value (BUILTIN_PREVIOUS) — so the user never changed it — moves to the current default. A field
- * the user changed is left alone. → true when the file was rewritten.
+ * The fields of a built-in agent that still hold an earlier shipped value (BUILTIN_PREVIOUS) — so the
+ * user never changed them — and the current default each moves to. A field whose old value is also
+ * the current one is not out of date. → { field: newValue }
  */
-function upgradeBuiltin(agent, kind, env, root, now) {
-  const links = builtinLinks(kind, listAgents(env, root));
+function outdatedFields(agent, kind, all) {
+  const links = builtinLinks(kind, all);
   const same = (x, y) => (Array.isArray(y)
     ? Array.isArray(x) && liveTools([...x]).sort().join(',') === liveTools([...y]).sort().join(',')   // retired tools were dropped on read
     : String(x ?? '').replace(/\r\n/g, '\n').trim() === String(y ?? '').replace(/\r\n/g, '\n').trim());
   const changes = {};
   for (const old of BUILTIN_PREVIOUS[kind] || []) {
     for (const [field, value] of Object.entries(old)) {
-      if (!(field in changes) && same(agent[field], value)) changes[field] = LINK_FIELDS.includes(field) ? links[field] : BUILTINS[kind].defaults[field];
+      if (field in changes || !same(agent[field], value)) continue;
+      const now = LINK_FIELDS.includes(field) ? links[field] : BUILTINS[kind].defaults[field];
+      if (!same(agent[field], now)) changes[field] = now;
     }
   }
+  return changes;
+}
+
+/** A built-in agent written with an earlier default: its out-of-date fields move to the current default. → true when rewritten. */
+function upgradeBuiltin(agent, kind, env, root, now) {
+  const changes = outdatedFields(agent, kind, listAgents(env, root));
   if (!Object.keys(changes).length) return false;
   return !!updateAgent(agent.id, changes, env, root, now).agent;
+}
+
+/**
+ * Is a project's agent made from a template behind it (#17 in Improving_the_agents_Lumispec.md)?
+ * `fields`: those still holding an earlier template's value — the user never changed them, so an
+ * update takes the new one; `missing`: templates the current one names (team, Before, After) that
+ * the project lacks (Tester → Closer). A field the user changed is never listed. Why: a template fix
+ * reached a project only on a hand "Reset to template", which also undoes the user's own changes;
+ * in the runb01 run three were needed in one day. → { fields: [name], missing: [kind] }
+ */
+export function builtinOutdated(agent, all = []) {
+  const kind = agent?.builtin;
+  if (!BUILTINS[kind]) return { fields: [], missing: [] };
+  const fields = Object.keys(outdatedFields(agent, kind, all));
+  const have = new Set(all.map(a => a.builtin).filter(Boolean));
+  const missing = builtinKindsWith([kind]).filter(k => k !== kind && !have.has(k));
+  return { fields, missing };
+}
+
+/**
+ * "Update from template": the templates it names that the project lacks are written first (so its
+ * links can name them), then its out-of-date fields move to the current template. The user's own
+ * changes stay — unlike Reset to template. Nothing is committed.
+ * → { agent, added: [kind], updated: [field] } | { error, status }
+ */
+export function updateFromTemplate(id, env = {}, root = projectAgentsRoot(), now = new Date()) {
+  const current = listAgents(env, root).find(a => a.id === id);
+  if (!BUILTINS[current?.builtin]) return { error: `"${id}" was not made from a template.`, status: 400 };
+  const { missing } = builtinOutdated(current, listAgents(env, root));
+  for (const kind of missing) writeBuiltin(kind, env, root, now);
+  const all = listAgents(env, root);
+  const agent = all.find(a => a.id === id);
+  const changes = outdatedFields(agent, agent.builtin, all);
+  if (Object.keys(changes).length) {
+    const out = updateAgent(id, changes, env, root, now);
+    if (!out.agent) return out;
+  }
+  return { agent: listAgents(env, root).find(a => a.id === id), added: missing, updated: Object.keys(changes) };
 }
 
 /** For a built-in agent: which fields differ from its default (team, Before, After against the fellow built-ins' ids). */

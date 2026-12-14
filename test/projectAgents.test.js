@@ -194,3 +194,36 @@ test('the old app-wide agents move to data/agents.old once; the app agents stay;
   assert.equal(readFileSync(join(`${root}.old`, 'coder.md'), 'utf-8'), 'an earlier one', 'never overwritten');
   assert.deepEqual(retireAppWideAgents(root), [], 'once');
 });
+
+// #17 (2026-12-14): a project's agent behind its template is shown, and updated without losing the user's changes.
+test('update from template: out-of-date fields and missing templates; the user\'s own changes stay', async () => {
+  const { builtinOutdated, updateFromTemplate, updateAgent } = await import('../src/services/agents.js');
+  const { BUILTINS, BUILTIN_PREVIOUS } = await import('../src/services/builtinAgents.js');
+  const p = temp();
+  setupProjectAgents({ kinds: ['tester'], env: ENV, project: p });
+  const root = projectAgentsRoot(p);
+  rmSync(join(root, 'closer.md'));
+  // A Tester written by the template before Closer, with one change of the user's own.
+  const old = BUILTIN_PREVIOUS.tester.at(-2).prompt;   // before the port line and the branch wording
+  assert.ok(updateAgent('tester', { prompt: old, after: '', afterReplaces: false, maxRounds: 55 }, ENV, root).agent);
+  const all = () => listAgents(ENV, root);
+  const t = () => all().find(a => a.id === 'tester');
+  const o = builtinOutdated(t(), all());
+  assert.deepEqual(o.fields.sort(), ['afterReplaces', 'prompt'], 'never changed by the user: behind the template');
+  assert.deepEqual(o.missing, ['closer'], 'the template now names Closer');
+  assert.ok(!o.fields.includes('maxRounds'), 'the user\'s change is not "out of date"');
+
+  const r = updateFromTemplate('tester', ENV, root);
+  assert.deepEqual(r.added, ['closer']);
+  assert.deepEqual(r.updated.sort(), ['after', 'afterReplaces', 'prompt']);
+  assert.equal(t().prompt, BUILTINS.tester.defaults.prompt);
+  assert.deepEqual([t().after, t().afterReplaces], ['closer', true], 'linked to the Closer it added');
+  assert.equal(t().maxRounds, 55, 'the user\'s change stays (Reset to template would undo it)');
+  assert.deepEqual(builtinOutdated(t(), all()), { fields: [], missing: [] }, 'up to date now');
+  assert.deepEqual(updateFromTemplate('tester', ENV, root), { agent: t(), added: [], updated: [] }, 'again: nothing to do');
+
+  // A prompt the user rewrote is never "out of date", whatever the template does.
+  updateAgent('tester', { prompt: 'My own tester prompt.' }, ENV, root);
+  assert.deepEqual(builtinOutdated(t(), all()).fields, []);
+  assert.match(updateFromTemplate('nobody', ENV, root).error, /was not made from a template/);
+});

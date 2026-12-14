@@ -634,7 +634,7 @@
     if ((switched && st.selected !== 'new') || gone) {
       const name = st.form?.name;
       st.selected = null; st.form = st.saved = null; st.pending = null; st.preview = null;
-      st.builtin = ''; st.builtinChanges = []; st.app = '';
+      st.builtin = ''; st.builtinChanges = []; st.builtinOutdated = []; st.builtinMissing = []; st.app = '';
       if (switched && name) st.notice = { tone: 'warn', text: `The project changed: "${name}" belonged to ${before || 'no project'}, so it was closed.` };
     }
     if (plugins.ok) st.pluginOn = !!plugins.body.find(g => g.group === 'agents')?.enabled;
@@ -652,7 +652,7 @@
     if (!force && dirty() && id !== st.selected) { st.pending = { id }; render(); return; }
     st.pending = null; st.deleteArmed = false; st.errors = {}; st.notice = null; st.modeNote = null; st.preset = null; st.preview = null;
     st.selected = id;
-    st.app = ''; st.feature = ''; st.builtin = ''; st.builtinChanges = []; st.showDefault = false;
+    st.app = ''; st.feature = ''; st.builtin = ''; st.builtinChanges = []; st.builtinOutdated = []; st.builtinMissing = []; st.showDefault = false;
     if (id === 'new') {
       st.form = formFromAgent({ name: '', description: '', prompt: '' }, st.options?.defaults);
       st.saved = formFromAgent({ name: '', description: '', prompt: '' }, st.options?.defaults);
@@ -663,7 +663,7 @@
       else {
         st.form = formFromAgent(r.body); st.saved = formFromAgent(r.body);
         st.app = r.body.app || ''; st.feature = r.body.feature || '';
-        st.builtin = r.body.builtin || ''; st.builtinChanges = r.body.builtinChanges || [];
+        st.builtin = r.body.builtin || ''; st.builtinChanges = r.body.builtinChanges || []; st.builtinOutdated = r.body.builtinOutdated || []; st.builtinMissing = r.body.builtinMissing || [];
         st.warnings = r.body.warnings || [];
         if (r.body.errors?.length) st.errors = errorsByField(r.body.errors);
       }
@@ -685,7 +685,7 @@
     }
     st.errors = {}; st.warnings = r.body.warnings || [];
     st.selected = r.body.id;
-    if (r.body.builtin) { const g = await api(`/api/agents/${encodeURIComponent(r.body.id)}`); st.builtinChanges = g.ok ? g.body.builtinChanges || [] : st.builtinChanges; }
+    if (r.body.builtin) { const g = await api(`/api/agents/${encodeURIComponent(r.body.id)}`); st.builtinChanges = g.ok ? g.body.builtinChanges || [] : st.builtinChanges; st.builtinOutdated = g.ok ? g.body.builtinOutdated || [] : st.builtinOutdated; st.builtinMissing = g.ok ? g.body.builtinMissing || [] : st.builtinMissing; }
     st.form = formFromAgent(r.body); st.saved = formFromAgent(r.body);
     st.notice = { tone: 'ok', text: isNew ? `Agent "${r.body.name}" created.` : 'Saved.' };
     await loadAll();
@@ -734,6 +734,17 @@
     await loadAll();
     await select(r.body.agent?.id || st.selected, { force: true });
     st.notice = { tone: 'ok', text: `"${r.body.agent?.name || ''}" is back to its template. Your On switch is as it was.` };
+    render();
+  }
+
+  /** "Update from template" (#17): fields the user never changed take the template's new version; missing templates it names are added. */
+  async function updateFromTemplate() {
+    const r = await api(`/api/agents/${encodeURIComponent(st.selected)}/update`, { method: 'POST' });
+    if (!r.ok) { st.notice = { tone: 'warn', text: r.body?.error || 'Update failed.' }; render(); return; }
+    await loadAll();
+    await select(r.body.agent?.id || st.selected, { force: true });
+    const what = [r.body.updated?.length ? `updated: ${r.body.updated.map(f => BUILTIN_LABELS[f] || f).join(', ')}` : '', r.body.added?.length ? `added: ${r.body.added.map(k => st.options?.builtins?.[k]?.defaults?.name || k).join(', ')}` : ''].filter(Boolean).join('; ');
+    st.notice = { tone: 'ok', text: `"${r.body.agent?.name || ''}" is up to date with its template (${what || 'nothing to change'}). Your own changes stay. Commit the project's .lumispec/agents files before the next run: an agent's work is not brought into a project with uncommitted changes.` };
     render();
   }
 
@@ -816,7 +827,7 @@
       return `<div class="ap-item ${a.id === st.selected ? 'on' : ''}" data-act="select" data-id="${esc(a.id)}">
         <div class="ap-name">${a.builtin ? `${toolsIcon(13)} ` : ''}${esc(a.name)}</div>
         <div class="ap-meta">${esc(model)} · ${a.tools.length ? `${a.tools.length} tool${a.tools.length === 1 ? '' : 's'}` : 'no tools'}${a.team?.length ? ` · leads ${esc(st.agents.filter(m => a.team.includes(m.id)).map(m => m.name).join(', ') || a.team.join(', '))}` : ''}</div>
-        <div class="ap-meta ${o.offered && !o.warn ? 'ap-ok' : o.team ? 'ap-dim' : a.enabled ? 'ap-warn' : 'ap-dim'}" title="${esc(o.tip || o.text)}">${o.offered ? '● ' : '○ '}${esc(o.text)}</div>${a.builtin ? `<div class="ap-meta ap-dim">${a.builtinChanges?.length ? `differs from template: ${esc(a.builtinChanges.map(f => BUILTIN_LABELS[f] || f).join(', '))}` : 'as the template'}</div>` : ''}</div>`;
+        <div class="ap-meta ${o.offered && !o.warn ? 'ap-ok' : o.team ? 'ap-dim' : a.enabled ? 'ap-warn' : 'ap-dim'}" title="${esc(o.tip || o.text)}">${o.offered ? '● ' : '○ '}${esc(o.text)}</div>${a.builtin ? (a.builtinOutdated?.length || a.builtinMissing?.length ? `<div class="ap-meta ap-warn" title="Open it and click Update from template: your own changes stay">template updated — open to update</div>` : `<div class="ap-meta ap-dim">${a.builtinChanges?.length ? `differs from template: ${esc(a.builtinChanges.map(f => BUILTIN_LABELS[f] || f).join(', '))}` : 'as the template'}</div>`) : ''}</div>`;
     };
     const appSection = appRows ? `<div class="ap-sec" title="Agents the app's own features run. They belong to the app, not to a project; the chat never calls them.">App agents<small>run by the app's features, never offered to the chat</small></div>${appRows}` : '';
     const P = st.project || {};
@@ -981,7 +992,8 @@
     const spec = st.options?.builtins?.[st.builtin];
     const d = spec?.defaults || {};
     const links = builtinLinksNow();
-    const ch = builtinFormChanges(st.form, spec?.defaults, links);
+    const behind = st.builtinOutdated || [], missing = st.builtinMissing || [];
+    const ch = builtinFormChanges(st.form, spec?.defaults, links).filter(f => !behind.includes(f));   // the user's own changes
     const nameOf = (id) => st.agents.find(a => a.id === id)?.name || id;
     const linkText = [links.team.length ? `team: ${links.team.map(nameOf).join(', ')}` : '', links.before ? `before: ${nameOf(links.before)}` : '', links.after ? `after: ${nameOf(links.after)}` : ''].filter(Boolean).map(t => `, ${t}`).join('');
     const chips = ch.map(f => `<button class="ap-btn" data-act="revertField" data-name="${esc(f)}" title="Put ${esc(BUILTIN_LABELS[f] || f)} back as the template has it (then Save)">↺ ${esc(BUILTIN_LABELS[f] || f)}</button>`).join(' ');
@@ -993,6 +1005,7 @@
         ? `Differs from the template in: ${chips} — click one to put it back, then Save. <b>Reset to template</b> (below) puts all of them back at once.`
         : 'As the template.'}
       <button class="ap-btn" data-act="showDefault">${st.showDefault ? 'Hide the template' : 'Show the template'}</button></div>
+      ${behind.length || missing.length ? `<div class="ap-banner warn" style="display:block;margin-top:6px"><b>The template has changed since this agent was written.</b> ${behind.length ? `Behind it: ${esc(behind.map(f => BUILTIN_LABELS[f] || f).join(', '))} — fields you never changed. ` : ''}${missing.length ? `It now works with ${esc(missing.map(k => st.options?.builtins?.[k]?.defaults?.name || k).join(', '))}, which this project does not have. ` : ''}<b>Update from template</b> takes the new version${missing.length ? ' and adds what is missing' : ''}; your own changes stay. <button class="ap-btn primary" data-act="updateTemplate">Update from template</button></div>` : ''}
       <div class="ap-hint" style="margin-top:4px">Your On switch is yours: it does not count as a change and a reset leaves it.</div>${def}</div>`;
   }
 
@@ -1200,6 +1213,7 @@
     if (act === 'revert') { st.form = formFromAgent(st.saved); st.errors = {}; return render(); }
     if (act === 'delete') return remove();
     if (act === 'reset') return resetToTemplate();
+    if (act === 'updateTemplate') return updateFromTemplate();
     if (act === 'setup-open') {
       const have = new Set(st.agents.filter(a => a.builtin && !a.app).map(a => a.builtin));
       st.setup = { kinds: new Set((st.project?.templates || []).map(x => x.kind).filter(k => !have.has(k))), gitignore: false };

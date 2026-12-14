@@ -18,7 +18,7 @@ or rare.**
 | Pri | # | What | Why this priority |
 |---|---|---|---|
 | ~~P1~~ DONE | 31 | **Tests with the code**: a code part and its test part in the same round; a test target that runs the test files that exist; tests through the real functions | runb01: tests came 30 min after the code and found 3 bugs at once; `make test` failed most of the run; a unit test skipped the broken path |
-| **P1** | 17 | **Stale agent copies**: the panel says when a project's agent is behind its template, with Reset next to it | every template fix today needed a hand reset in runb01 (3 times); without it fixes silently do not reach projects |
+| ~~P1~~ DONE | 17 | **Stale agent copies**: the panel says when a project's agent is behind its template, with Reset next to it | every template fix today needed a hand reset in runb01 (3 times); without it fixes silently do not reach projects |
 | **P1** | 9 | **Input limits in the spec**: Planner states what each input may contain (length, empty, separators) | abc1's silent key overwrite (`/a/x` vs `/a/y`); runb01's spec has the same gap |
 | **P1** | 20 | **A run timeline**: who called whom with which brief, each test result, commit, ending — in one view | today's live reading went wrong twice (log order); the Supervisor needs it as input |
 | **P1** | — | **Supervisor, Layer 1** (automatic checks), then Layer 2 | the goal: Lumispec finds these errors itself; needs #20 |
@@ -366,7 +366,7 @@ Lead's team has one member (Coder).
 
 **Change (small):** when the caller's team has exactly one agent, use it and say so in the result.
 
-## 17. Projects keep stale copies of the agents, silently
+## 17. Projects keep stale copies of the agents, silently — DONE 2026-12-14
 
 **Seen:** `~/abc1/.lumispec/agents/lead.md` still has `teamCalls: 12` and the old prompt after the
 template got 30 calls and the one-owner rule. Nothing tells the user the project's copy is behind.
@@ -375,6 +375,12 @@ template got 30 calls and the one-owner rule. Nothing tells the user the project
 version or hash stored in the file) and shows "template updated" with a diff and an "update from
 template" button that keeps the user's own edits where possible.
 
+
+**Done (2026-12-14):** the panel marks a template-made agent that is behind its template ("template
+updated — open to update"); the editor names the fields that are behind (only ones the user never
+changed, from the template history records) and templates it now names that the project lacks, and
+**Update from template** brings them in while keeping the user's own changes. Nothing is committed:
+the notice says to commit `.lumispec/agents`.
 ## 18. Parallel workspaces fight over fixed ports — DONE 2026-12-14
 
 **Seen:** the integration tests use fixed ports (18080, 18081, 18082, 19876). A Coder's and

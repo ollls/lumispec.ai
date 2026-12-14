@@ -228,7 +228,12 @@ marked with a hammer-and-wrench icon and is the project's: edit it, lower its ro
 The editor lists the fields that differ from the template as small **↺** buttons — click one to put
 that field back, then Save — and **Reset to template** puts everything back at once (your On switch
 stays). **Show the template** shows the original. A newer app version does not change your project's
-copies; reset one to pick up the new template.
+copies by itself: when a template has changed since an agent was written, its card says **template
+updated — open to update**, and the editor names what is behind (fields you never changed) and any
+template it now works with that the project lacks (Tester → Closer). **Update from template** takes the
+new version and adds what is missing — your own changes stay, unlike Reset. Commit the project's
+`.lumispec/agents` files afterwards: an agent's work is not brought into a project with uncommitted
+changes.
 
 To use them: turn on **Agents** and **Workspaces** (so the copies of Coder work side by side), point
 the **Project** button at the project you want built (a git repository with at least one commit),
