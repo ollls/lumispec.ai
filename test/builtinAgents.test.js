@@ -209,6 +209,11 @@ test('the presets: Planner for the chat with Lead after it (Replace), Lead with 
   for (const k of ['planner', 'lead', 'coder-solo']) assert.equal(by(k).offeredTo, 'chat', k);
   assert.deepEqual(['coder', 'coder-solo', 'planner', 'lead', 'tester'].map(k => by(k).unattended), [true, true, false, false, false], 'the coders never stop to ask');
   assert.equal(by('lead').teamCalls, 12, 'room to fix after the parts are built (abc run, 2026-12-13)');
+  const lp = by('lead').prompt;
+  assert.match(lp, /keep at least two of them for fixes/, 'Lead keeps calls for fixes');
+  assert.match(lp, /your next call is the fix — before any new part/, 'a broken build is fixed first');
+  assert.match(lp, /stub with its own main\(\) is not a test/, 'placeholder tests are sent back');
+  assert.match(lp, /First line: whether the project builds and its tests pass now/);
   assert.deepEqual(builtinChanges(by('lead'), BUILTINS.lead.defaults, { team: ['coder'], after: 'tester' }), [], 'as shipped: no ↺');
   assert.deepEqual(builtinChanges({ ...by('lead'), teamCalls: 6 }, BUILTINS.lead.defaults, { team: ['coder'], after: 'tester' }), ['teamCalls']);
   assert.deepEqual(builtinChanges(by('coder'), BUILTINS.coder.defaults, {}), [], 'no teamCalls in a member\'s template: 6 = not changed');
