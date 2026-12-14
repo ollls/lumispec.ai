@@ -466,6 +466,12 @@ there, but each such check costs the full timeout, and the server's cleanup is l
 tool takes an optional "background" command with its own PID and stops it when the call ends
 (pairs with #19).
 
+**Cause found (2026-12-14, runb01):** not the output pipes — the run tool already ends 1 s after the
+shell exits. The agents stopped the server with `kill %1 2>/dev/null; wait`; commands run in
+`/bin/sh` (dash here), where `kill %1` stops nothing, so `wait` waits for the server until the
+limit. 7 of the 15 timed-out agent commands in the logs. **Done:** `kill %…` is refused with the PID
+way (see #7). The "background" run option is still open.
+
 ## 28. The chat has no point at which it stops — parts 1 and 2 DONE 2026-12-14
 
 **Seen:** after the five items, the chat (Agents only) started "final verification", then "final
@@ -514,6 +520,23 @@ new 334-line test file — to verify a round whose only changes were longer slee
 **Change:** Tester's brief includes the diff since its last check (commits, files); Tester checks
 what changed and the acceptance criteria it touches, and runs the full suite once, not everything
 again.
+
+## 30. A retry after a Coder ran out of rounds (runb01) — prompt DONE 2026-12-14
+
+**Seen:** the transport part took about 30 of the run's 97 minutes; two Coders ended on the round
+limit. The handoff worked: a cut-off Coder still answers ("Test status: NOT PASSING … What was not
+finished …"), and Lead's retry was a targeted fix list built from it — not the first brief again
+(read live from the tool log, which writes an `agent` call when it ends, it looked like one; the run
+records show each run's real task). What cost the time: (1) the cut-off Coder's diagnosis was wrong
+(`close(req.client_fd)` was there; the bug was a `memset` wiping the socket number), and Lead passed
+it on as a fact; (2) the retry also had the Coder rewrite the whole test file onto the project's
+macros; (3) it left out the symptom (every request got an empty reply, the test hung) and a time
+limit, so the retry's first test run waited the full 120 s.
+
+**Done (2026-12-14):** Lead's prompt: "A retry after a Coder ran out of rounds: give the symptom
+exactly as the test printed it, what the last run tried and ruled out — as a guess, not a fact — and
+how to run the test with a time limit (timeout 10). Only the fix: no other changes in the same call."
+(`PREV13_LEAD_PROMPT`). Existing projects: **Reset to template** on Lead.
 
 ## What worked — keep it
 
