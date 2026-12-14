@@ -746,6 +746,8 @@ only when the user clicks.
   and the project, and report." — where <from> is the previous click (or, with none, when the
   conversation's agents started) and <to> is now. The model does not see the window or earlier
   answers: no context, no chat (a question box can come later).
+- **Part of the Agents plugin** (agreed 2026-12-14): with Agents off, the header icon and the
+  Supervisor app agent are gone, like the Agent designer; no plugin of its own.
 - **The Supervisor is an app agent** (in `data/agents`, like the Agent designer; never offered to
   the chat) with a fixed prompt and **`source_run` ticked** (for an agent it becomes
   `agent_source_run`, with the agent guards: git, `cd`, kills, `.lumispec`). It investigates itself —
@@ -755,9 +757,12 @@ only when the user clicks.
   survives restarts. No default. The picker says what each choice means: a cloud model receives
   briefs, code excerpts and test output with each click; the local model shares the one llama-server
   slot with the running agents.
-- **Approvals:** `source_run` asks per command unless Autorun is on. The window has its own
-  **Autorun** switch, off by default; each answer lists the commands it ran. Until the read-only run
-  tool exists (TODO below), the guards are those of `agent_source_run`, not a sandbox.
+- **No approvals; every command on screen** (agreed 2026-12-14): the Supervisor's commands run without
+  asking, whatever the chat's Autorun (that toggle is the chat's, per turn, and is not touched). The
+  window shows each command and its output live as it runs, the way the chat shows tool calls, and
+  keeps them with the answer. The approvals Autorun never bypasses (stopping llama-server, the
+  mailbox outside the mail tool) have nowhere to ask, so they are refused. Until the read-only run
+  tool exists (TODO below), the only limits are the `agent_source_run` guards — not a sandbox.
 - **Answers are kept** per watched conversation (e.g. `data/supervisor/<conversation>.json`), each
   with its from–to and its commands, so the window can be scrolled after the run and reopened after
   a restart. Never part of the agent conversation, its prompts or the KV cache.
@@ -778,10 +783,10 @@ only when the user clicks.
 - **The whole conversation, not only agent runs** (agreed 2026-12-14): the icon is never dimmed. The
   fixed request is "what's new in this conversation" — the chat's own tool loop too (its rounds in
   `routes_*.jsonl`, step "chat"; its calls in `tools_*.log`). With no agent runs it answers the
-  question the user actually has — why did the agents not start: the Agents plugin is off, or Agents
-  only is off and the chat handled it itself, or the project has no agents, or the turn stopped
+  question the user actually has — why did the agents not start: Agents only is off and the chat
+  handled it itself, or the project has no agents, or the turn stopped
   before the call (today's 17:24 case: the chat reasoned "→ Planner, then Lead" and stopped). The
-  prompt also says where to look: `data/plugins.json` (Agents on, Agents only), `data/projects.json`
+  prompt also says where to look: `data/plugins.json` (Agents only), `data/projects.json`
   (the current project), the project's `.lumispec/agents`. Without agent runs, the first period
   starts at the conversation's first message in it. The icon's dot shows while anything runs in that
   conversation — the chat or its agents.
