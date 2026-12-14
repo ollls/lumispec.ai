@@ -187,7 +187,7 @@ closes. The run's result names what was stopped. A server lives across one run's
 the run: the next agent starts its own.
 
 Compiled programs and object files an agent adds (recognized by their contents: ELF, Mach-O, PE,
-static libraries) are left out of its work before it is brought into the project, and its result
+Java classes, WebAssembly, static libraries) are left out of its work before it is brought into the project, and its result
 names them. A binary the project already tracks is left alone. Add a `.gitignore` for build output.
 
 ### Duplicate

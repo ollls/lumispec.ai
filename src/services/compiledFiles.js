@@ -6,13 +6,19 @@
 // test_queue_run, …). Only compiled code counts: images, fixtures, data and scripts are left alone.
 import { openSync, readSync, closeSync } from 'node:fs';
 
-const MACHO = new Set(['feedface', 'feedfacf', 'cefaedfe', 'cffaedfe', 'cafebabe']);   // 32/64-bit, both orders, universal (and Java .class)
+const MACHO = new Set(['feedface', 'feedfacf', 'cefaedfe', 'cffaedfe']);   // 32/64-bit, both byte orders
 
 /** The kind of compiled file a header shows, or null. Pure. */
 export function compiledKind(buf) {
   if (!buf || buf.length < 4) return null;
   if (buf[0] === 0x7f && buf[1] === 0x45 && buf[2] === 0x4c && buf[3] === 0x46) return 'ELF';
-  if (MACHO.has(buf.subarray(0, 4).toString('hex'))) return 'Mach-O';
+  const magic = buf.subarray(0, 4).toString('hex');
+  if (MACHO.has(magic)) return 'Mach-O';
+  // CA FE BA BE starts both a Java class and a universal (fat) Mach-O. The next 4 bytes tell them
+  // apart: a class has its version there (minor 0, major 45–70: Java 1.1 to 26), a universal
+  // program its number of builds (1–4 in practice).
+  if (magic === 'cafebabe') return buf.length >= 8 && buf.readUInt32BE(4) >= 30 ? 'Java class' : 'Mach-O';
+  if (magic === '0061736d') return 'WebAssembly';   // "\0asm"
   if (buf.length >= 8 && buf.subarray(0, 8).toString('latin1') === '!<arch>\n') return 'static library';
   // PE: "MZ" and, at the offset stored at 0x3c, "PE\0\0" — "MZ" alone could start a text file
   if (buf[0] === 0x4d && buf[1] === 0x5a && buf.length >= 0x40) {
