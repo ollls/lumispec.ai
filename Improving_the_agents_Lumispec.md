@@ -376,9 +376,27 @@ tool takes an optional "background" command with its own PID and stops it when t
 adjudication" — each round a Lead run plus a Tester run, each Tester adding a new orphan for the
 next round to clean (#6). Nothing ends the sequence except the chat deciding it is satisfied.
 
-**Change:** the Agents only chat prompt gets a stop rule: after the user's items are done and
-verified, report to the user and ask before starting another round; at most N follow-up rounds per
-user message (setting). A round that only re-verifies needs a named contradiction or failure.
+**Seen again, and how it ended:** "final verification" → "final adjudication" → "final cleanup"
+→ the cleanup's Tester wrote `tests/test_orphan_cleanup_acceptance.c` and edited the Makefile,
+which would have started the next round. The user had to press Stop (2026-12-14 00:15). The user
+wants it to stop on its own.
+
+**Change — so it stops without the user:**
+1. **Stop rule in the Agents only chat prompt:** when the user's items are done and verified,
+   report to the user. Another round only for a named failure or contradiction — and then ask first.
+2. **A hard limit:** at most N follow-up Lead runs per user message (setting, default 2); at the
+   limit the chat must answer the user.
+3. **Remove the fuel:** Tester does not write into the project (#6), so a round leaves nothing for
+   the next round to clean.
+4. **A loop check (Supervisor Layer 1):** a round whose only change undoes or cleans up the previous
+   round's Tester output, or a third round with no change to `src/`, ends the turn with a report
+   instead of another round.
+5. **Tester gets the request's rules:** "no new test files" was in the chat's brief to Lead, not in
+   Tester's brief. Lead's rules section (#14) is passed to the `after` agent too.
+
+**Stop itself worked well:** the stopped Tester's uncommitted test file and Makefile change were
+discarded (`brought: applied false, 0 commits`), its worktree and branch removed, no processes
+left, `master` untouched. Keep that behavior.
 
 ## 29. Tester re-checks everything every time
 
@@ -481,3 +499,40 @@ CRC32 for lost data, and a pointer bug for the deadlock).
    timing loops, broad kills, stuck rounds.
 2. Layer 2 — Supervisor at merge time and when Lead answers, on Claude.
 3. Optional — a "hold this merge" verdict that asks the user through `context.confirmFn`.
+
+---
+
+# Conclusions (2026-12-14)
+
+**The result.** From one prompt, the local 2-bit model built a working C key/value server: five
+layers, a write-ahead log with CRC32, a request queue, HTTP, graceful shutdown. After the follow-up
+rounds `master` (`0bff0dc` in `~/abc1`) builds clean with TCC and gcc under `-Werror`, 247 tests
+pass in 8 suites, 0 binaries tracked, no orphan test files, no flakiness in 30+ back-to-back runs.
+
+**What made it work.** Small, exact briefs: one item per Lead run, one Coder per file, Lead running
+the tests itself, the acceptance criteria copied verbatim, evidence demanded. Each fix then took 1–2
+Lead calls and 7–35 Coder rounds. Commit-before-end and keeping a conflicting branch (both now in
+dev4) stopped work from being lost.
+
+**What went wrong, by cause** (details in #1–#29):
+- **Done was judged against the task, not the spec** (#1, #2, #9): a no-op `persist_on_change`
+  passed every test; acceptance criteria went unchecked until asked for.
+- **Tests bent to the code** (#4, #11, #26): the CRC32 test set to the wrong output, Tester editing
+  its own failing assertions, sleeps added with no failure.
+- **Agents did not know their own or each other's tools** (#12, #24, #25): Coder has no shell, so
+  Lead's checks failed or went through Makefile edits; reports then called a true claim false.
+- **Tester changed the project** (#6, #15, #21): seven test files, Makefile edits, binaries — the
+  fuel for the endless rounds.
+- **Nothing stopped the chat** (#28): the user had to.
+
+**What to do first** (this order):
+1. #28 stop rule + limit, #6 Tester does not write — the user should never have to press Stop.
+2. #1, #2, #14 prompt changes (spec criteria, no stubs, pass the request's rules on).
+3. #12 Coder gets the run tool; #13 do not re-run unchanged tests; #23 keep the output's tail.
+4. #5, #7, #19 small code changes (no binaries in "Work of" commits, no broad kills, stop leftover
+   processes).
+5. The Supervisor: Layer 1 checks, then Layer 2 on Claude.
+
+Most of the errors in this document were found by an outside observer reading the logs and the
+commits. The goal of the Supervisor is that Lumispec finds them itself, and stops itself.
+
