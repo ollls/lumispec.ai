@@ -102,10 +102,11 @@ export function agentLine(a, models = [], all = []) {
 
 /**
  * A coordinator's team for one run: the members that can run now (ids from checkTeams(), or the
- * team list resolved against `all` when the agent is unsaved), their lines, and the call budget.
+ * team list resolved against `all` when the agent is unsaved), their lines, and the call budget
+ * (the agent's teamCalls, else MAX_TEAM_CALLS; agentLoop clamps it to 1–MAX_TEAM_CALLS_LIMIT).
  * → null for an agent with no team. Pure.
  */
-export function resolveTeam(agent, all = [], models = [], maxCalls = MAX_TEAM_CALLS) {
+export function resolveTeam(agent, all = [], models = [], maxCalls = agent.teamCalls ?? MAX_TEAM_CALLS) {
   const ids = agent.members || all.filter(m => m.id !== agent.id && inTeam(agent.team, m) && !cannotRunReason(m)).map(m => m.id);
   if (!agent.team?.length || !ids.length) return null;
   const members = all.filter(m => ids.includes(m.id));

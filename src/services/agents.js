@@ -17,6 +17,7 @@
  *   unattended: true             (only when on: nobody answers its STOP questions, Unattended switch or not)
  *   enabled: true
  *   team: coder, tester          (only on a coordinator: the agents it may hand tasks to, by id)
+ *   teamCalls: 12                (only on a coordinator, when not 6: its calls to the team in one run, 1–50)
  *   offeredTo: team              (only when the chat must not call it: other agents only — coordinators, Before / After)
  *   before: planner              (only when set: an agent run first, on the task as the caller wrote it)
  *   beforeReplaces: true         (only when on: its answer replaces the task instead of following it)
@@ -47,7 +48,7 @@ import { fileURLToPath } from 'url';
 import { parseFrontmatter } from './frontmatter.js';
 import config from '../config.js';
 import { PROJECT_AGENTS_DIR, agentsFolderOf } from './projectAgents.js';
-import { AGENT_DEFAULTS, MAX_AGENT_ROUNDS, MIN_RESULT_CHARS, MAX_RESULT_CHARS, AGENT_TOOL, MAX_TEAM } from './agentLoop.js';
+import { AGENT_DEFAULTS, MAX_AGENT_ROUNDS, MIN_RESULT_CHARS, MAX_RESULT_CHARS, AGENT_TOOL, MAX_TEAM, MAX_TEAM_CALLS, MAX_TEAM_CALLS_LIMIT } from './agentLoop.js';
 import { clientFor, backendOptions } from './models/index.js';
 import { registeredProviders } from '../workspaces/index.js';
 import { BUILTINS, BUILTIN_ORDER, BUILTIN_PREVIOUS, LINK_FIELDS, builtinChanges, builtinLinks } from './builtinAgents.js';
@@ -97,6 +98,7 @@ export const NEW_AGENT_DEFAULTS = Object.freeze({
   unattended: false,
   enabled: true,
   team: [],
+  teamCalls: MAX_TEAM_CALLS,
   offeredTo: 'chat',
   project: '',
   testCommand: '',
@@ -123,6 +125,7 @@ export const OFFERED_TO = Object.freeze(['chat', 'team']);
 
 export const LIMITS = Object.freeze({
   maxRounds: { min: 1, max: MAX_AGENT_ROUNDS },
+  teamCalls: { min: 1, max: MAX_TEAM_CALLS_LIMIT },
   resultChars: { min: MIN_RESULT_CHARS, max: MAX_RESULT_CHARS },
   name: MAX_NAME_CHARS,
   description: MAX_DESCRIPTION_CHARS,
@@ -292,6 +295,7 @@ export function validateAgent(input = {}, { tools = [], models = [], others = []
   };
   const maxRounds = intIn('maxRounds', LIMITS.maxRounds);
   const resultChars = intIn('resultChars', LIMITS.resultChars);
+  const teamCalls = intIn('teamCalls', LIMITS.teamCalls);
   const enabled = toBool(input.enabled, NEW_AGENT_DEFAULTS.enabled);
   const tellLimits = toBool(input.tellLimits, NEW_AGENT_DEFAULTS.tellLimits);
   const think = toBool(input.think, NEW_AGENT_DEFAULTS.think);
@@ -358,7 +362,7 @@ export function validateAgent(input = {}, { tools = [], models = [], others = []
   if (app && workspace !== 'off') err('workspace', 'An app agent works in no workspace.');
 
   return {
-    agent: { name, description, useWhen, notFor, model, tools: toolNames, maxRounds, resultChars, tellLimits, think, unattended, enabled, team, offeredTo, project, testCommand, workspace, ...stage, tellBeforeAfter, prompt, ...(app ? { app } : {}), ...(builtin ? { builtin } : {}) },
+    agent: { name, description, useWhen, notFor, model, tools: toolNames, maxRounds, resultChars, tellLimits, think, unattended, enabled, team, teamCalls, offeredTo, project, testCommand, workspace, ...stage, tellBeforeAfter, prompt, ...(app ? { app } : {}), ...(builtin ? { builtin } : {}) },
     errors,
     warnings,
   };
@@ -378,7 +382,7 @@ resultChars: ${a.resultChars}
 tellLimits: ${a.tellLimits === false ? 'false' : 'true'}
 think: ${a.think ? 'true' : 'false'}
 ${a.unattended ? 'unattended: true\n' : ''}enabled: ${a.enabled ? 'true' : 'false'}
-${a.team?.length ? `team: ${a.team.join(', ')}\n` : ''}${a.offeredTo === 'team' ? 'offeredTo: team\n' : ''}${a.project ? `project: ${oneLine(a.project)}\n` : ''}${a.testCommand ? `testCommand: ${oneLine(a.testCommand)}\n` : ''}${a.workspace && a.workspace !== 'off' ? `workspace: ${oneLine(a.workspace)}\n` : ''}${a.before ? `before: ${oneLine(a.before)}\n` : ''}${a.before && a.beforeReplaces ? 'beforeReplaces: true\n' : ''}${a.after ? `after: ${oneLine(a.after)}\n` : ''}${a.after && a.afterReplaces ? 'afterReplaces: true\n' : ''}${a.tellBeforeAfter === false ? 'tellBeforeAfter: false\n' : ''}${a.app ? `app: ${a.app}\n` : ''}${a.builtin ? `builtin: ${a.builtin}\n` : ''}created: ${a.created}
+${a.team?.length ? `team: ${a.team.join(', ')}\n` : ''}${a.team?.length && a.teamCalls != null && Number(a.teamCalls) !== MAX_TEAM_CALLS ? `teamCalls: ${a.teamCalls}\n` : ''}${a.offeredTo === 'team' ? 'offeredTo: team\n' : ''}${a.project ? `project: ${oneLine(a.project)}\n` : ''}${a.testCommand ? `testCommand: ${oneLine(a.testCommand)}\n` : ''}${a.workspace && a.workspace !== 'off' ? `workspace: ${oneLine(a.workspace)}\n` : ''}${a.before ? `before: ${oneLine(a.before)}\n` : ''}${a.before && a.beforeReplaces ? 'beforeReplaces: true\n' : ''}${a.after ? `after: ${oneLine(a.after)}\n` : ''}${a.after && a.afterReplaces ? 'afterReplaces: true\n' : ''}${a.tellBeforeAfter === false ? 'tellBeforeAfter: false\n' : ''}${a.app ? `app: ${a.app}\n` : ''}${a.builtin ? `builtin: ${a.builtin}\n` : ''}created: ${a.created}
 updated: ${a.updated}
 ---
 
@@ -409,6 +413,7 @@ export function parseAgentFile(text, id) {
     unattended: fm.unattended ?? 'false',
     enabled: fm.enabled ?? 'true',
     team: parseToolList(fm.team ?? ''),
+    teamCalls: fm.teamCalls ?? NEW_AGENT_DEFAULTS.teamCalls,
     offeredTo: fm.offeredTo ?? 'chat',
     project: '',            // retired: a stored folder is ignored (see validateAgent)
     testCommand: '',        // retired: the project folder's command is used (services/projects.js)
@@ -439,6 +444,7 @@ export function runnableAgent(a) {
     unattended: a.unattended === true,
     target: a.model && a.model !== MAIN_MODEL ? { id: a.model } : undefined,
     team: a.team || [],     // ids / names; the `agent` tool resolves them into team.lines per run
+    teamCalls: a.teamCalls ?? MAX_TEAM_CALLS,
     project: a.project || '',
     testCommand: a.testCommand || '',
     workspace: a.workspace || 'off',
@@ -586,7 +592,7 @@ export function duplicateAgent(id, env = {}, root = projectAgentsRoot(), now = n
   const base = `${src.name.slice(0, MAX_NAME_CHARS - 8).trim()} copy`;
   let name = base, n = 2;
   while (taken.has(name.toLowerCase())) name = `${base} ${n++}`;
-  const fields = ['description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'unattended', 'team', 'offeredTo', 'project', 'testCommand', 'workspace', 'before', 'beforeReplaces', 'after', 'afterReplaces', 'tellBeforeAfter', 'prompt'];
+  const fields = ['description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'unattended', 'team', 'teamCalls', 'offeredTo', 'project', 'testCommand', 'workspace', 'before', 'beforeReplaces', 'after', 'afterReplaces', 'tellBeforeAfter', 'prompt'];
   return createAgent({ ...Object.fromEntries(fields.map(f => [f, src[f]])), name, enabled: false }, env, root, now);
 }
 
@@ -653,7 +659,7 @@ export function updateAgent(id, changes, env = {}, root = projectAgentsRoot(), n
   const all = listAgents(env, root);
   const current = all.find(a => a.id === id);
   if (!current) return { error: `No agent "${id}".`, status: 404 };
-  const fields = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'unattended', 'enabled', 'team', 'offeredTo', 'project', 'testCommand', 'workspace', 'before', 'beforeReplaces', 'after', 'afterReplaces', 'tellBeforeAfter', 'prompt'];
+  const fields = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'unattended', 'enabled', 'team', 'teamCalls', 'offeredTo', 'project', 'testCommand', 'workspace', 'before', 'beforeReplaces', 'after', 'afterReplaces', 'tellBeforeAfter', 'prompt'];
   const merged = { id, ...Object.fromEntries(fields.map(f => [f, changes[f] !== undefined ? changes[f] : current[f]])) };
   if (current.app) merged.app = current.app;   // an app agent stays one, whatever the request says
   if (current.builtin) merged.builtin = current.builtin;   // so does a built-in agent

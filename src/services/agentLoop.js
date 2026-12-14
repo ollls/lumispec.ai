@@ -63,7 +63,8 @@ const CTX_WIND_DOWN = 0.8;
 // context carries no team, so it cannot call anyone.
 export const AGENT_TOOL = 'agent';
 export const MAX_TEAM = 8;              // agents in one team
-export const MAX_TEAM_CALLS = 6;        // calls to its team in one coordinator run
+export const MAX_TEAM_CALLS = 6;        // calls to its team in one coordinator run, unless the agent sets teamCalls
+export const MAX_TEAM_CALLS_LIMIT = 50; // the most an agent's teamCalls may be
 
 const clampInt = (v, lo, hi, dflt) => {
   const n = Number.parseInt(v, 10);
@@ -87,7 +88,7 @@ export function normalizeAgent(agent = {}) {
     // call budget. null = not a coordinator.
     project: String(agent.project || '').trim(),
     testCommand: String(agent.testCommand || '').trim(),
-    team: agent.team?.lines ? { lines: String(agent.team.lines), maxCalls: clampInt(agent.team.maxCalls, 1, 50, MAX_TEAM_CALLS), workspaces: agent.team.workspaces === true } : null,
+    team: agent.team?.lines ? { lines: String(agent.team.lines), maxCalls: clampInt(agent.team.maxCalls, 1, MAX_TEAM_CALLS_LIMIT, MAX_TEAM_CALLS), workspaces: agent.team.workspaces === true } : null,
     // What runs before and after it, as it is told (services/agentStages.js stagesOf()); null = nothing to tell.
     stages: agent.stages?.before || agent.stages?.after ? agent.stages : null,
     // Set by the runner on every run: 'attended' | 'unattended' (the Unattended switch, or the

@@ -208,6 +208,10 @@ test('the presets: Planner for the chat with Lead after it (Replace), Lead with 
   for (const k of ['tester', 'coder']) assert.equal(by(k).offeredTo, 'team', k);
   for (const k of ['planner', 'lead', 'coder-solo']) assert.equal(by(k).offeredTo, 'chat', k);
   assert.deepEqual(['coder', 'coder-solo', 'planner', 'lead', 'tester'].map(k => by(k).unattended), [true, true, false, false, false], 'the coders never stop to ask');
+  assert.equal(by('lead').teamCalls, 12, 'room to fix after the parts are built (abc run, 2026-12-13)');
+  assert.deepEqual(builtinChanges(by('lead'), BUILTINS.lead.defaults, { team: ['coder'], after: 'tester' }), [], 'as shipped: no ↺');
+  assert.deepEqual(builtinChanges({ ...by('lead'), teamCalls: 6 }, BUILTINS.lead.defaults, { team: ['coder'], after: 'tester' }), ['teamCalls']);
+  assert.deepEqual(builtinChanges(by('coder'), BUILTINS.coder.defaults, {}), [], 'no teamCalls in a member\'s template: 6 = not changed');
   assert.deepEqual(by('planner').tools, ['source_read', 'source_write', 'source_git'], 'Planner reads, writes and commits its spec file');
   assert.equal(by('planner').maxRounds, 80, 'every template: 80 (copies may lower it)');
   assert.match(by('planner').prompt, /Commit it as soon as it is written/);

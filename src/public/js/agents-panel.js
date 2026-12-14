@@ -11,7 +11,7 @@
   'use strict';
 
   // ── Pure helpers ────────────────────────────────────
-  const FIELDS = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'unattended', 'enabled', 'team', 'offeredTo', 'workspace', 'before', 'beforeReplaces', 'after', 'afterReplaces', 'tellBeforeAfter', 'prompt'];
+  const FIELDS = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'unattended', 'enabled', 'team', 'teamCalls', 'offeredTo', 'workspace', 'before', 'beforeReplaces', 'after', 'afterReplaces', 'tellBeforeAfter', 'prompt'];
   // Tools that can do anything the user's account can: marked in the picker.
   const OPEN_ACCESS = { run_python: 'runs any Python code', source_run: 'runs any shell command', agent_source_run: 'runs any shell command in its folder', source_write: 'writes files', source_edit: 'edits files', source_delete: 'deletes files', source_git: 'runs git' };
 
@@ -103,6 +103,7 @@
       unattended: a.unattended ?? defaults.unattended ?? false,
       enabled: a.enabled ?? defaults.enabled ?? true,
       team: [...(a.team ?? [])],                       // ids of the agents it may hand tasks to
+      teamCalls: a.teamCalls ?? defaults.teamCalls ?? 6,   // its calls to the team in one run
       offeredTo: a.offeredTo === 'team' ? 'team' : 'chat',
       workspace: a.workspace || 'off',                  // each run in a workspace of its own: off / auto / a provider id
       before: a.before ?? '', beforeReplaces: !!a.before && a.beforeReplaces === true,   // an agent id run first, or blank
@@ -140,7 +141,7 @@
       name: String(f.name).trim(), description: String(f.description).trim(),
       useWhen: String(f.useWhen ?? '').trim(), notFor: String(f.notFor ?? '').trim(), model: f.model,
       tools: [...f.tools], maxRounds: num(f.maxRounds), resultChars: num(f.resultChars), tellLimits: !!f.tellLimits, think: !!f.think, unattended: !!f.unattended,
-      enabled: !!f.enabled, team: [...(f.team || [])], offeredTo: f.offeredTo === 'team' ? 'team' : 'chat',
+      enabled: !!f.enabled, team: [...(f.team || [])], teamCalls: num(f.teamCalls ?? 6), offeredTo: f.offeredTo === 'team' ? 'team' : 'chat',
       workspace: f.workspace || 'off',
       before: f.before || '', beforeReplaces: !!f.before && !!f.beforeReplaces, after: f.after || '', afterReplaces: !!f.after && !!f.afterReplaces,
       tellBeforeAfter: f.tellBeforeAfter !== false, prompt: promptOf(f),
@@ -156,8 +157,8 @@
 
   // The fields a built-in agent's shipped version sets (services/builtinAgents.js BUILTIN_FIELDS):
   // project folder, test command and On are the user's and never count as a change.
-  const BUILTIN_FIELDS = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'unattended', 'offeredTo', 'workspace', 'team', 'before', 'after', 'beforeReplaces', 'afterReplaces', 'prompt'];
-  const BUILTIN_LABELS = { name: 'name', description: 'what it does', useWhen: 'use when', notFor: 'not for', model: 'model', tools: 'tools', maxRounds: 'rounds', resultChars: 'answer size', tellLimits: 'tell limits', think: 'Think', unattended: 'Unattended', offeredTo: 'offered to', workspace: 'each run', team: 'team', before: 'Before', after: 'After', beforeReplaces: 'Before replaces', afterReplaces: 'After replaces', prompt: 'prompt' };
+  const BUILTIN_FIELDS = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'unattended', 'teamCalls', 'offeredTo', 'workspace', 'team', 'before', 'after', 'beforeReplaces', 'afterReplaces', 'prompt'];
+  const BUILTIN_LABELS = { name: 'name', description: 'what it does', useWhen: 'use when', notFor: 'not for', model: 'model', tools: 'tools', maxRounds: 'rounds', resultChars: 'answer size', tellLimits: 'tell limits', think: 'Think', unattended: 'Unattended', teamCalls: 'team calls', offeredTo: 'offered to', workspace: 'each run', team: 'team', before: 'Before', after: 'After', beforeReplaces: 'Before replaces', afterReplaces: 'After replaces', prompt: 'prompt' };
 
   /**
    * A built-in's links (kinds in the shipped spec: { team: [kinds], before, after }) as the ids its
@@ -405,6 +406,13 @@
         R('run', true, 'It can call only these tools. Other agents only through its Team.'),
       ]; }
       case 'prompt': return [R('agent', true, 'Your instructions to the agent. The chat never sees them. The Preview prompt button at the bottom shows everything the agent gets.')];
+      case 'teamCalls': {
+        const has = (f.team || []).length > 0;
+        return [
+          R('agent', has, has ? 'Stated in its "Your team" section: "You have N team calls in this run."' : 'No effect while no one is in its team.'),
+          R('run', has, has ? 'A call past this many is refused: it must answer from what the team reported.' : 'No effect while no one is in its team.'),
+        ];
+      }
       case 'team': {
         const has = (f.team || []).length > 0;
         return [
@@ -1020,6 +1028,9 @@
     return `<label class="ap-l">Team ${dests('team')} <span class="ap-count">${f.team.length ? `${f.team.length} selected` : 'none'}</span></label>
       <div class="ap-hint">Agents it may hand tasks to. With a team it is a <b>coordinator</b>: it splits the work, briefs each member and checks their answers. Members cannot call anyone, and a member cannot lead a team.</div>
       ${fieldNotes('team')}${picker}
+      ${f.team.length ? `<label class="ap-l">Team calls per run (1–${st.options?.limits?.teamCalls?.max ?? 50}) ${dests('teamCalls')}</label>
+      <input type="number" data-field="teamCalls" value="${esc(f.teamCalls)}" min="1" max="${st.options?.limits?.teamCalls?.max ?? 50}" style="max-width:8em">
+      <div class="ap-hint">Each call is one member's whole run. Leave room for fixes after the parts are built.</div>${fieldNotes('teamCalls')}` : ''}
       <label class="ap-l">Offered to ${dests('offeredTo')}</label>
       <div class="ap-checkrow"><label class="ap-check"><input type="radio" name="ap-offered" data-offered="chat" ${off ? '' : 'checked'}> The chat, and any agent that names it</label></div>
       <div class="ap-checkrow"><label class="ap-check"><input type="radio" name="ap-offered" data-offered="team" ${off ? 'checked' : ''}> Other agents only — coordinators that have it in their team, and agents that run it before or after them; the chat never calls it directly</label></div>

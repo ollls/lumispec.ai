@@ -199,6 +199,8 @@ A careful developer who builds what the request asks, in its own folder, and lea
       tellLimits: true,
       think: false,
       enabled: true,
+      // 2026-12-13 (abc run): 6 calls built six parts and left none to fix the build
+      teamCalls: 12,
       offeredTo: 'chat',
       workspace: 'off',
       // team: filled with Coder's id when written
@@ -225,7 +227,7 @@ A tech lead who gets code built by a team and answers for the result.
 });
 
 /** Fields a built-in agent's default sets — what "changed from the default" compares. Project, test command and On are the user's. */
-export const BUILTIN_FIELDS = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'unattended', 'offeredTo', 'workspace', 'team', 'before', 'after', 'beforeReplaces', 'afterReplaces', 'prompt'];
+export const BUILTIN_FIELDS = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'unattended', 'teamCalls', 'offeredTo', 'workspace', 'team', 'before', 'after', 'beforeReplaces', 'afterReplaces', 'prompt'];
 
 /** Fields that name other built-in agents (by kind in `links`, stored as their actual ids). */
 export const LINK_FIELDS = ['team', 'before', 'after'];
@@ -250,8 +252,9 @@ const norm = (v) => (Array.isArray(v) ? [...v].map(String).sort().join(',') : St
 /** The fields of a built-in agent that differ from its default (links compared by ids: builtinLinks()). Pure. */
 export function builtinChanges(agent, defaults, links = {}) {
   if (!defaults) return [];
-  const want = { beforeReplaces: false, afterReplaces: false, unattended: false, ...defaults, team: [], before: '', after: '', ...links };
-  const have = { beforeReplaces: false, afterReplaces: false, unattended: false, team: [], before: '', after: '', ...agent };   // a field not set is its empty value
+  // teamCalls 6 = MAX_TEAM_CALLS (agentLoop.js), written out to keep this module free of imports
+  const want = { beforeReplaces: false, afterReplaces: false, unattended: false, teamCalls: 6, ...defaults, team: [], before: '', after: '', ...links };
+  const have = { beforeReplaces: false, afterReplaces: false, unattended: false, teamCalls: 6, team: [], before: '', after: '', ...agent };   // a field not set is its empty value
   return BUILTIN_FIELDS.filter(f => f in want && norm(have[f]) !== norm(want[f]));
 }
 
