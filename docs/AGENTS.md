@@ -162,7 +162,9 @@ An agent has no folder of its own. Every agent works in the project the chat wor
 the **Project** button sets — or, with a workspace (below), in a copy of it made for that run.
 `source_test` runs that folder's test command, also set on the **Project** button (else
 `SOURCE_TEST` for the `.env` folder, else one worked out from the folder: `npm test`, pytest or
-unittest, cargo, go, make). The chat is told the project folder, and told never to write folders,
+unittest, cargo, go, make). In an agent's run, a `source_test` on a folder that has not changed since
+the same command last ran (same commit, same changed and new files) is not run again: the agent gets
+that run's result back, marked "not run again". The chat is told the project folder, and told never to write folders,
 `cd` or "working directory" into a task.
 
 Inside its folder an agent commits on the branch the folder is on. It cannot create or switch

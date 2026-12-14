@@ -232,6 +232,7 @@ test('the presets: Planner for the chat with Lead after it (Replace), Lead with 
   assert.deepEqual(by('lead').tools, ['source_read', 'source_test']);
   assert.deepEqual(by('coder').tools, ['source_read', 'source_write', 'source_edit', 'agent_source_run', 'source_git', 'source_test']);
   assert.match(by('coder').prompt, /Do not try the program by hand.*agent_source_run is for what tests cannot do.*a command your task names/);
+  for (const k of ['lead', 'coder', 'coder-solo']) assert.match(by(k).prompt, /One passing run after your last change is enough/, `${k}: no reruns to be sure (abc1 #13)`);
   for (const k of ['tester', 'coder-solo', 'coder']) assert.ok(by(k).tools.includes('agent_source_run') && !by(k).tools.includes('source_run'), k);
   assert.match(by('lead').prompt, /You change nothing yourself/);
   assert.match(by('lead').prompt, /find it in the code with source_read grep/);

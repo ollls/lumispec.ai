@@ -223,7 +223,7 @@ is for what tests cannot do and for a command the brief names (another compiler,
 template kept as `PREV8_CODER_PROMPT`. Existing projects get it with **Reset to template** on Coder
 (`~/abc1` included). Not done: a capability line per agent in Lead's team list, `source_test` variants.
 
-## 13. Everyone re-runs the same tests until the repeat limit
+## 13. Everyone re-runs the same tests until the repeat limit — DONE 2026-12-14
 
 **Seen:** Lead #2, item 4's Lead and Coder, item 5's Lead and Coder, and the final Lead all ended
 at the repeat limit on `source_test {}` — the same full suite, with nothing changed since the last
@@ -233,6 +233,14 @@ answer instead of a written one.
 **Change:** when nothing in the workspace changed since the last `source_test`, return the last
 result with "unchanged since <time>, not run again" instead of running it, and do not count it
 toward the repeat limit. Prompt (Lead, Coder): one passing run after the last change is enough.
+
+**Done (2026-12-14, `services/testRerun.js`):** in an agent run, `source_test` fingerprints the folder
+(git HEAD + changed and new files with size and mtime, taken right after a run) and answers an
+identical call on an unchanged folder with the last result, `unchanged: true` and a note saying "not
+run again … one passing run after your last change is enough"; `"again": true` runs it anyway. Shell
+edits count as changes. Lead, Coder and Coder Solo prompts say it too. One deviation: the cached
+answer **still counts** toward the repeat limit — a model that calls it again after that note is
+looping, and the limit is what ends a loop; what it no longer costs is the test time.
 
 ## 14. Lead's brief drops the chat's constraint
 
@@ -543,7 +551,7 @@ dev4) stopped work from being lost.
 **What to do first** (this order):
 1. #28 stop rule + limit, #6 Tester does not write — the user should never have to press Stop.
 2. #1, #2, #14 prompt changes (spec criteria, no stubs, pass the request's rules on).
-3. ~~#12 Coder gets the run tool~~ (done); #13 do not re-run unchanged tests; ~~#23 keep the output's tail~~ (already in place).
+3. ~~#12 Coder gets the run tool~~ (done); ~~#13 do not re-run unchanged tests~~ (done); ~~#23 keep the output's tail~~ (already in place).
 4. #5, #7, #19 small code changes (no binaries in "Work of" commits, no broad kills, stop leftover
    processes).
 5. The Supervisor: Layer 1 checks, then Layer 2 on Claude.

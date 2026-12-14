@@ -15,6 +15,7 @@ import { findMailboxAccess, mailboxWarning, MAILBOX_DENIED } from '../services/m
 import { isSecretFile, isModelsFile, redactSecretFile, redactionNote, grepRedacted } from '../services/secretFiles.js';
 import { fixPythonBooleans, tagLineCount, extractAddedLines, detectUncitedClaims, validateCitations, isToolGroupEnabled } from './index.js';
 import { agentsNoteFor } from '../services/projectAgents.js';
+import { workspaceFingerprint, createTestMemo, unchangedResult } from '../services/testRerun.js';
 
 // Single source of truth for "what counts as source": used by the tree action
 // and as the candidate set for grep, so grep can never wander into
@@ -243,6 +244,10 @@ export function switchProject(dir) {
 
 // ── source_edit helpers ────────────────────────────────
 const fileEditLocks = new Map();
+
+// An agent's last source_test per run + folder + command, to answer an identical call on an
+// unchanged folder without running it (services/testRerun.js). Agents only: the chat is unchanged.
+const testMemo = createTestMemo();
 
 /**
  * `.models` holds the API keys and where each may be sent (`sentTo`): an edit through the tools —
@@ -1010,7 +1015,9 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
       parameters: {
         path: 'string (optional: one test file to run instead of the whole suite)',
       },
-      execute: async ({ path: testFile } = {}, context) => {
+      // `again` is not declared above on purpose: the chat's prompt stays byte-identical, and only an
+      // agent that got an "unchanged" result (whose note names it) has a use for it.
+      execute: async ({ path: testFile, again } = {}, context) => {
         if (!projectRoot(context)) return { error: 'SOURCE_DIR not configured in .env' };
         const suite = testCommandOf(context);
         // Not an error: the call worked, there is just nothing to run. The run record notes it
@@ -1026,10 +1033,15 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
           command = one.command;
           if (one.whole) note = `"${testFile.trim()}" is a folder: the whole suite was run. "path" takes one test file.`;
         }
+        const memoKey = context?.agent ? `${context.runId ?? context.agent}\0${sourceRoot}\0${command}` : null;
+        if (memoKey && again !== true) {
+          const last = testMemo.unchanged(memoKey, await workspaceFingerprint(sourceRoot));
+          if (last) return unchangedResult(last);
+        }
         const { exitCode, stdout, stderr, timedOut } = await runShell(command, {
           cwd: sourceRoot, env: toolEnv(getPythonEnv(config.python.venvPath)), timeoutMs: config.toolTimeoutSec * 1000,
         });
-        return {
+        const result = {
           command,
           exitCode,
           passed: exitCode === 0,
@@ -1037,6 +1049,9 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
           stderr: clipOutput((stderr || '') + (timedOut ? `\n[source_test] killed: exceeded ${config.toolTimeoutSec}s timeout` : ''), STDERR_MAX_CHARS),
           ...(note ? { note } : {}),
         };
+        // A run cut by the timeout proves nothing about the code: it is never answered from memory.
+        if (memoKey) testMemo.remember(memoKey, timedOut ? null : await workspaceFingerprint(sourceRoot), result);
+        return result;
       },
     },
     // The run tool for agents (an agent never gets source_run: services/agents.js turns that into

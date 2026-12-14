@@ -115,3 +115,38 @@ test('source_test { path }: one test file; outside the folder, missing, or a run
   assert.deepEqual(await testFileCommand('npm test', 'test/one.test.js', root), { command: "npm test -- 'test/one.test.js'" });
   } finally { if (nested !== undefined) process.env.NODE_TEST_CONTEXT = nested; }
 });
+
+// #13 (abc1, 2026-12-14): agents re-ran the same suite on an unchanged folder until the repeat limit.
+test('source_test in an agent run: an unchanged folder gets the last result back, not a new run; a change, "again", another run or the chat runs it', async () => {
+  const root = temp('asr-memo-');
+  const { execFileSync } = await import('node:child_process');
+  const git = (...a) => execFileSync('git', a, { cwd: root, stdio: 'pipe' });
+  writeFileSync(join(root, 'package.json'), JSON.stringify({ scripts: { test: 'echo run >> runs.log && echo tests-ok' } }));
+  writeFileSync(join(root, '.gitignore'), 'runs.log\n');
+  writeFileSync(join(root, 'a.js'), 'export const a = 1;\n');
+  git('init', '-q'); git('config', 'user.email', 't@t'); git('config', 'user.name', 't');
+  git('add', '-A'); git('commit', '-qm', 'one');
+  const runs = () => readFileSync(join(root, 'runs.log'), 'utf-8').trim().split('\n').length;
+  const ctx = agentCtx(root, { runId: 'run-1' });
+  const st = (args, c = ctx) => plugin.tools.source_test.execute(args, c);
+
+  const first = await st({});
+  assert.equal(first.passed, true);
+  assert.equal(first.unchanged, undefined);
+  const second = await st({});
+  assert.equal(runs(), 1, 'not run again');
+  assert.equal(second.unchanged, true);
+  assert.match(second.stdout, /tests-ok/, 'the last run\'s output');
+  assert.match(second.note, /Not run again: nothing in the folder changed/);
+
+  writeFileSync(join(root, 'a.js'), 'export const a = 2; // changed by a shell command, say\n');
+  assert.equal((await st({})).unchanged, undefined, 'a change runs it');
+  assert.equal(runs(), 2);
+  assert.equal((await st({})).unchanged, true);
+
+  assert.equal((await st({ again: true })).unchanged, undefined, '"again" runs it anyway');
+  assert.equal((await st({}, agentCtx(root, { runId: 'run-2' }))).unchanged, undefined, 'another run starts fresh');
+  assert.equal((await st({}, { projectDir: root })).unchanged, undefined, 'the chat always runs it');
+  assert.equal((await st({}, { projectDir: root })).unchanged, undefined);
+  assert.equal(runs(), 6);
+});
