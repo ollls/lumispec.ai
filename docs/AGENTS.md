@@ -14,8 +14,8 @@ Typical uses:
   Claude chat with a free local agent for bulk work.
 - **Work in parallel.** On a llama-server with several slots, two agents asked in one round run at
   the same time.
-- **Get software built.** A *Lead* agent splits a coding request, has copies of *Coder* build the
-  parts side by side, and runs the tests; *Planner* writes the spec first and *Tester* checks the
+- **Get software built.** *Planner* writes the spec, then a *Lead* agent splits the work, has
+  copies of *Coder* build the parts side by side and runs the tests, and *Tester* checks the
   result (see **Templates** below).
 
 Design notes, decisions and measurements: [`AGENTS.MD`](../AGENTS.MD) at the repository root.
@@ -37,9 +37,20 @@ shows the project the chat is working in (the **Project** button) and that proje
 project and you see, and the chat uses, that project's agents.
 
 **A new project has none.** The panel then offers **Set up agents for this project**: tick the
-templates you want — *Lead*, *Coder*, *Planner*, *Tester*, *Coder Solo* (Lead brings Coder, Planner
-and Tester with it) — and, if you like, **Keep them out of git** (adds `.lumispec/agents/` to the
-project's `.gitignore`). Nothing is committed for you. From then on they are the project's: change
+templates you want — *Planner*, *Lead*, *Coder*, *Tester*, *Coder Solo* (Planner brings Lead, Coder
+and Tester with it; Lead brings Coder and Tester; Coder Solo brings Tester) — and, if you like,
+**Keep them out of git** (adds `.lumispec/agents/` to the project's `.gitignore`).
+
+Nothing is committed for you. Agents that work side by side need a git repository with at least
+one commit; without one they work in the project folder, one after another. The setup box lists the
+steps; in a terminal, in the project folder:
+
+1. `git init` (if the folder is not a repository yet)
+2. Set up the agents in the panel
+3. `git add .lumispec && git commit -m "Agents"` (with **Keep them out of git**:
+   `git add .gitignore && git commit -m "Agents"`)
+
+Do step 3 before the first run. From then on the agents are the project's: change
 them as you like; **Reset to template** puts one back, the ↺ chips put back one field, **Delete**
 removes it. Templates change with the app; your project's copies do not change by themselves.
 
@@ -65,6 +76,7 @@ like and **Create agent**.
 | **Answer length** | The most the chat gets back (500–40,000 characters, default 8,000). A longer answer is cut at the last full line, and the chat is told. |
 | **Tell the agent its limits** | On (default): its prompt states the rounds and answer length, so it plans its calls and keeps its answer short enough. Off: the limits still apply, it just is not told. |
 | **Think** | Lets the model reason before it answers: slower, better at planning several calls. Off suits fetching, extracting and reformatting. Greyed out when the model cannot switch it (see below). |
+| **Unattended** | Off (default): the agent may stop to ask you questions when something must be answered before it can go on (see **Questions** below). On: it never asks — it decides and lists what it assumed. The Coder templates have it on. |
 | **Tools** | Tick what it may use. Tools of plugins that are off are folded away. "Open access" tools (`run_python`, `agent_source_run`) can do anything your account can. Agents run shell commands with `agent_source_run`, never `source_run` (an agent file that lists `source_run` is read as `agent_source_run`). |
 | **Prompt** | Its own instructions, in three boxes — **Role**, **How to work**, **What to return** — or as **Free text** (switching keeps what you typed). |
 
@@ -150,7 +162,7 @@ off if the copy replaces it. Duplicating an agent made from a template is the wa
 variant while keeping the template's version as it is; the copy is plain (no template mark, no
 Reset to template).
 
-### Templates: Lead, Coder Solo, and their helpers
+### Templates: Planner, Lead, Coder Solo, and their helpers
 
 The app ships five **templates**. They are never offered to the chat by themselves: **Set up agents
 for this project** (or **Add from templates** in a project that has some agents) copies the ones you
@@ -158,11 +170,15 @@ tick into the project.
 
 | Template | Does | The chat can call it |
 |---|---|---|
-| **Lead** | splits a request into parts, briefs copies of Coder in one round, runs the tests, sends fixes. Changes no files itself (tools: `source_read`, `source_test`). **Planner** runs before it, **Tester** after it. Brings Coder, Planner and Tester with it | yes |
-| **Coder Solo** | a one-part coding job straight from the request: code and tests, run and committed. **Tester** runs after it | yes |
-| **Coder** | builds one part Lead briefs it on, runs its own test file and commits; no shell command tool. Each run in a workspace of its own | no — Lead calls it |
-| **Planner** | turns the request into numbered, testable requirements, writes them to `plans/<name>.md` in the project and commits it at once, ending with facts about the code the request touches; answers with that path and one line per requirement. Writes no code. Lead and Tester read the spec; Coders get only Lead's briefs. With Unattended off it may stop and ask you first | no — runs before Lead |
+| **Planner** | for new work in several parts: turns the request into numbered, testable requirements, writes them to `plans/<name>.md` in the project and commits it at once, ending with facts about the code the request touches; answers with that path and one line per requirement. Writes no code. May stop and ask you first (see **Questions**). **Lead** runs after it, with the request and Planner's answer. Brings Lead, Coder and Tester with it | yes — for new work |
+| **Lead** | splits the work into parts, briefs copies of Coder in one round, runs the tests, sends fixes. Changes no files itself (tools: `source_read`, `source_test`). Reads Planner's spec when there is one. **Tester** runs after it. Brings Coder and Tester with it | yes — for a fix or follow-up to work already built; after Planner for new work |
+| **Coder Solo** | a one-part coding job straight from the request: code and tests, run and committed. Unattended. **Tester** runs after it | yes |
+| **Coder** | builds one part Lead briefs it on, runs its own test file and commits; no shell command tool. Unattended. Each run in a workspace of its own | no — Lead calls it |
 | **Tester** | checks the finished change against the request alone: acceptance tests, the program tried from outside; its tests stay in the project, failing ones too | no — runs after Lead and Coder Solo |
+
+So new work goes **Planner → Lead (with its Coders) → Tester**; a fix to built work goes **Lead →
+Tester**; a small job goes **Coder Solo → Tester**. You do not have to name an agent: the chat picks
+by what each one is for.
 
 All five run on **Main** with Think off and up to 80 tool rounds. An agent made from a template is
 marked with a hammer-and-wrench icon and is the project's: edit it, lower its rounds, delete it.
@@ -173,7 +189,7 @@ copies; reset one to pick up the new template.
 
 To use them: turn on **Agents** and **Workspaces** (so the copies of Coder work side by side), point
 the **Project** button at the project you want built (a git repository with at least one commit),
-set up the agents there, and ask the chat: "Ask Lead to build …".
+set up the agents there, and ask the chat for what you want built.
 
 ### Workspaces: copies of one agent working at the same time
 
@@ -213,16 +229,26 @@ switched on that fits the folder (git needs a repository with at least one commi
 the runs of that agent take turns in the project folder. The Workspaces
 plugin needs Agents (turning it on turns Agents on).
 
-## Unattended: runs nobody will answer
+## Questions, and runs nobody will answer
 
-The **Unattended** switch under Autorun says nobody will answer questions during this turn. An agent
-with a **Before** agent is affected:
+Any agent may stop to ask you questions when something must be answered before it can go on —
+wherever it sits: called by the chat, a Before or After agent, or a member of a team. It begins its
+answer with `STOP` and its questions, and a dialog shows them (*Agent "Planner" has questions before
+it goes on*):
 
-- **Off** (you are there): the Before agent may stop the call when something must be answered first
-  — it begins its answer with `STOP` and its questions. The agent and its After then do not run, and
-  the chat asks you the questions; send the request again with your answers.
-- **On**: no run stops to ask. The Before agent is told to decide and list what it assumed, and the
-  work goes all the way through.
+- **Send answers**: the agent gets your answers and goes on with its work.
+- **Skip — decide yourself**: the agent decides each question itself, lists what it assumed in its
+  answer, and goes on.
+
+Either way only that agent paused: the chain of Before, After and team members goes on as it is set
+up. Nothing is cancelled by a question — to end a run, use **Stop**. An agent asks at most 3 times in
+one run, and never in its last round.
+
+An agent never asks when:
+
+- its own **Unattended** box is ticked (the Coder templates have it on), or
+- the **Unattended** switch under Autorun is on: nobody will answer during this turn, so every agent
+  is told to decide and list what it assumed.
 
 Unattended does not approve anything: an approval still waits for you unless Autorun is on too, and
 the mailbox and llama-server checks ask even then. A run nobody watches wants both switches on.
