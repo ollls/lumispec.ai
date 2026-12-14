@@ -14,7 +14,7 @@
 // SIGTERM first (a server with a write-ahead log gets to flush), SIGKILL after `graceMs`.
 import { readdirSync, readFileSync, readlinkSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { takeRunGroups } from './shellRun.js';
+import { takeRunGroups, releasePortBlock } from './shellRun.js';
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
@@ -58,11 +58,12 @@ export function describeStopped(procs) {
 /** Stop the groups a run's commands made that are still alive. → the processes that were in them. */
 export async function stopRunGroups(runId, { graceMs = 2000, procs = listProcesses } = {}) {
   const groups = takeRunGroups(runId).filter(groupAlive);
-  if (!groups.length) return [];
+  if (!groups.length) { releasePortBlock(runId); return []; }
   const members = procs().filter(p => groups.includes(p.pgid));
   for (const g of groups) { try { process.kill(-g, 'SIGTERM'); } catch { /* gone */ } }
   for (let t = 0; t < graceMs && groups.some(groupAlive); t += 100) await sleep(100);
   for (const g of groups) if (groupAlive(g)) { try { process.kill(-g, 'SIGKILL'); } catch { /* gone */ } }
+  releasePortBlock(runId);   // its servers are gone: the ports can go to the next run
   return members;
 }
 

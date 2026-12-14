@@ -43,6 +43,36 @@ export function killTree(child, signal = 'SIGTERM') {
 // services/leftovers.js stops a run's groups when the run ends.
 const runGroups = new Map();   // run id → Set<pgid>
 
+// A block of ports per agent run (#18 in Improving_the_agents_Lumispec.md): its commands get
+// LUMISPEC_PORT_BASE / LUMISPEC_PORT_COUNT, and a test that starts a server takes its port from them.
+// Runs side by side (a code part and its test part, #31) then never meet on one port — with fixed
+// ports, abc1's tests hit each other's servers and the agents learned to pkill before every run.
+// Plain environment variables: no shell or OS of its own. Freed when the run ends (stopRunGroups).
+export const PORT_FIRST = 20000, PORT_BLOCK = 100, PORT_BLOCKS = 100;
+const portBlocks = new Map();   // run id → first port of its block
+
+/** The run's block (the same for all its commands), or null with no run id or none free. */
+export function portBlockFor(runId) {
+  if (!runId) return null;
+  if (portBlocks.has(runId)) return portBlocks.get(runId);
+  const used = new Set(portBlocks.values());
+  for (let k = 0; k < PORT_BLOCKS; k++) {
+    const base = PORT_FIRST + k * PORT_BLOCK;
+    if (!used.has(base)) { portBlocks.set(runId, base); return base; }
+  }
+  return null;
+}
+
+/** The run ended: its block can go to the next run. */
+export function releasePortBlock(runId) { portBlocks.delete(runId); }
+
+/** A run's command environment: `env` (or the app's) plus its port block. Pure apart from the registry. */
+export function runEnv(env, runId) {
+  const base = portBlockFor(runId);
+  if (base == null) return env;
+  return { ...(env ?? process.env), LUMISPEC_PORT_BASE: String(base), LUMISPEC_PORT_COUNT: String(PORT_BLOCK) };
+}
+
 /** The groups recorded for a run, and forget them. */
 export function takeRunGroups(runId) {
   const g = runGroups.get(runId);
@@ -75,7 +105,7 @@ export function runShell(command, { cwd, env, timeoutMs = 120_000, maxBuffer = 2
     let stdout = '', stderr = '', timedOut = false, done = false;
     let child;
     try {
-      child = spawn(command, { shell: true, cwd, env, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
+      child = spawn(command, { shell: true, cwd, env: runEnv(env, runId), detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (err) {
       return resolve({ exitCode: 1, stdout: '', stderr: err.message, timedOut: false });
     }

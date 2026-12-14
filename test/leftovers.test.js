@@ -66,3 +66,24 @@ test('a workspace folder: what still runs from it is stopped (a process that lef
     process.kill(outside.pid, 'SIGKILL');
   } finally { rmSync(dir, { recursive: true, force: true }); rmSync(other, { recursive: true, force: true }); }
 });
+
+// #18: a block of ports per agent run, in its commands' environment.
+test('port blocks: one per run, the same for all its commands, different between runs, freed at the end', async () => {
+  const { portBlockFor, releasePortBlock, runEnv, runShell, PORT_FIRST, PORT_BLOCK } = await import('../src/services/shellRun.js');
+  const a = portBlockFor('run-port-a'), b = portBlockFor('run-port-b');
+  assert.ok(a >= PORT_FIRST && b >= PORT_FIRST);
+  assert.notEqual(a, b, 'two runs side by side never share a block');
+  assert.equal(Math.abs(a - b) % PORT_BLOCK, 0);
+  assert.equal(portBlockFor('run-port-a'), a, 'the same run keeps its block');
+  assert.equal(portBlockFor(null), null, 'not an agent run: no block');
+  assert.equal(runEnv(undefined, null), undefined, 'and its environment is untouched');
+  const out = await runShell('echo "$LUMISPEC_PORT_BASE $LUMISPEC_PORT_COUNT"', { runId: 'run-port-a' });
+  assert.equal(out.stdout.trim(), `${a} ${PORT_BLOCK}`, 'its commands see the block');
+  assert.equal((await runShell('echo "[$LUMISPEC_PORT_BASE]"', {})).stdout.trim(), '[]', 'other commands do not');
+  const { stopRunGroups } = await import('../src/services/leftovers.js');
+  await stopRunGroups('run-port-a');
+  assert.ok(!(await stopRunGroups('run-port-b')).length);
+  const c = portBlockFor('run-port-c');
+  assert.ok(c === a || c === b || c === Math.min(a, b), 'a finished run\'s block is given out again');
+  releasePortBlock('run-port-c');
+});

@@ -17,12 +17,12 @@ or rare.**
 
 | Pri | # | What | Why this priority |
 |---|---|---|---|
-| **P1** | 31 | **Tests with the code**: a code part and its test part in the same round; a test target that runs the test files that exist; tests through the real functions | runb01: tests came 30 min after the code and found 3 bugs at once; `make test` failed most of the run; a unit test skipped the broken path |
+| ~~P1~~ DONE | 31 | **Tests with the code**: a code part and its test part in the same round; a test target that runs the test files that exist; tests through the real functions | runb01: tests came 30 min after the code and found 3 bugs at once; `make test` failed most of the run; a unit test skipped the broken path |
 | **P1** | 17 | **Stale agent copies**: the panel says when a project's agent is behind its template, with Reset next to it | every template fix today needed a hand reset in runb01 (3 times); without it fixes silently do not reach projects |
 | **P1** | 9 | **Input limits in the spec**: Planner states what each input may contain (length, empty, separators) | abc1's silent key overwrite (`/a/x` vs `/a/y`); runb01's spec has the same gap |
 | **P1** | 20 | **A run timeline**: who called whom with which brief, each test result, commit, ending — in one view | today's live reading went wrong twice (log order); the Supervisor needs it as input |
 | **P1** | — | **Supervisor, Layer 1** (automatic checks), then Layer 2 | the goal: Lumispec finds these errors itself; needs #20 |
-| P2 | 18 | Parallel workspaces fight over fixed test ports | not seen in runb01 (parts ran one by one), but #31 makes parts run side by side: do it with #31 |
+| ~~P2~~ DONE | 18 | Parallel workspaces fight over fixed test ports | not seen in runb01 (parts ran one by one), but #31 makes parts run side by side: do it with #31 |
 | P2 | 32 | A cut-off Coder's debug output reaches the project (its WIP commit) | cost a fix call in runb01; a real leftover when nobody cleans it |
 | P2 | 33 | Lead's brief contains its own deliberation ("Actually… Better solution…") | noise in a 10,000-char brief to a small model |
 | P2 | 4, 11, 21 | Tests bent to the code; big deletions in tests | not seen in runb01; best caught by Layer 1 checks |
@@ -375,7 +375,7 @@ template got 30 calls and the one-owner rule. Nothing tells the user the project
 version or hash stored in the file) and shows "template updated" with a diff and an "update from
 template" button that keeps the user's own edits where possible.
 
-## 18. Parallel workspaces fight over fixed ports
+## 18. Parallel workspaces fight over fixed ports — DONE 2026-12-14
 
 **Seen:** the integration tests use fixed ports (18080, 18081, 18082, 19876). A Coder's and
 Tester's worktrees can test at the same time, and stale servers on those ports made tests fail
@@ -384,6 +384,10 @@ or hang — which is how the agents learned to `pkill -9 -f kvstore` before ever
 **Change:** give each workspace's commands its own environment, e.g. `LUMISPEC_PORT_BASE` (a free
 range per workspace) and `LUMISPEC_WORKSPACE`, and tell Coder/Tester to use them for any server a
 test starts. Planner: specs for servers say tests take the port from the environment or use port 0.
+
+**Done (2026-12-14, with #31):** a block of 100 ports per agent run, from 20000, in its commands'
+environment (`LUMISPEC_PORT_BASE`, `LUMISPEC_PORT_COUNT`; `services/shellRun.js`), freed when the run
+ends. The prompts above use it; outside an agent run the variables are unset and tests use a default.
 
 ## 19. Stop a workspace's leftover processes when it closes — DONE 2026-12-14
 
@@ -571,7 +575,7 @@ exactly as the test printed it, what the last run tried and ruled out — as a g
 how to run the test with a time limit (timeout 10). Only the fix: no other changes in the same call."
 (`PREV13_LEAD_PROMPT`). Existing projects: **Reset to template** on Lead.
 
-## 31. Tests come after the code, and the test target names files nobody wrote (runb01)
+## 31. Tests come after the code, and the test target names files nobody wrote (runb01) — DONE 2026-12-14
 
 **Seen:** Lead sent the parts one after another — foundation, store and persistence, CLI, transport
 — and the test parts only after all the code (store tests at 18:02, half an hour after store). They
@@ -586,6 +590,12 @@ never the tests after the code: a part is not in until its tests are." and "The 
 target runs the test files that exist (in a Makefile, `$(wildcard tests/test_*.c)`), so the suite runs
 before every part is in." Coder: "Test through the functions the program itself calls (open with the
 real open function), never a struct or handle you build by hand." Do #18 (ports) with it.
+
+**Done (2026-12-14):** the three lines as above (Lead's "both run at once" became "send both in the
+same round … a part is not in until its tests are", and its build-file line no longer asks for a
+target per part's test file). With #18: every agent run's commands get `LUMISPEC_PORT_BASE` /
+`LUMISPEC_PORT_COUNT`, and Coder, Coder Solo, Tester and Planner use them. Existing projects:
+**Reset to template** on Lead, Coder, Tester and Planner.
 
 ## 32. A cut-off Coder's debug output reaches the project (runb01)
 

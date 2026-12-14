@@ -370,3 +370,18 @@ test('an installed Planner as shipped before spec files moves on: tools, workspa
   assert.deepEqual([now.tools, now.maxRounds, now.prompt, now.think], [BUILTINS.planner.defaults.tools, 80, BUILTINS.planner.defaults.prompt, true], 'the 8-round, no-commit Planner moves on; Think stays the user\'s');
   assert.deepEqual(p.tools, BUILTINS.planner.defaults.tools, 'each field on its own');
 });
+
+// #31 + #18 (2026-12-14, runb01): tests with the code, a test target that works early, real paths, ports per run.
+test('templates: tests go out with the code, the test target runs what exists, tests use real paths and the run\'s ports', () => {
+  const lead = BUILTINS.lead.defaults.prompt;
+  assert.match(lead, /send both in the same round, so they run at once — never the tests after all the code/);
+  assert.match(lead, /a test target that runs the test files that exist \(a Makefile: \$\(wildcard tests\/test_\*\.c\)/);
+  assert.doesNotMatch(lead, /a target or entry for every part's tests already in it/, 'no target for files not written yet');
+  for (const k of ['coder', 'coder-solo']) {
+    const p = BUILTINS[k].defaults.prompt;
+    assert.match(p, /Test through the functions the program itself calls/, k);
+    assert.match(p, /\$LUMISPEC_PORT_BASE \(up to \$LUMISPEC_PORT_COUNT ports from it\) when it is set, else a default/, k);
+  }
+  assert.match(BUILTINS.tester.defaults.prompt, /takes its port from the environment: \$LUMISPEC_PORT_BASE/);
+  assert.match(BUILTINS.planner.defaults.prompt, /serves on a port: one requirement says the port is set at start/);
+});
