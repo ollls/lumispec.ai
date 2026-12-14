@@ -770,6 +770,21 @@ only when the user clicks.
   period" when the logs do not show it.
 - **The joined run timeline (#20)** is not needed first: it would make the Supervisor's work easier
   and more reliable later.
+- **Opened from the header bar:** one more icon after the Agents icon, in the same style (16×16
+  line icon, tooltip, `aria-label`; no words), e.g. an eye. It opens a real browser window —
+  `window.open('/supervisor?conversation=<id>', 'supervisor-<id>')`, so a second click brings that
+  conversation's window to the front — for the conversation open now; the window's title names it.
+  Optional later: a "Supervise" link on the agent-run bubble.
+- **The whole conversation, not only agent runs** (agreed 2026-12-14): the icon is never dimmed. The
+  fixed request is "what's new in this conversation" — the chat's own tool loop too (its rounds in
+  `routes_*.jsonl`, step "chat"; its calls in `tools_*.log`). With no agent runs it answers the
+  question the user actually has — why did the agents not start: the Agents plugin is off, or Agents
+  only is off and the chat handled it itself, or the project has no agents, or the turn stopped
+  before the call (today's 17:24 case: the chat reasoned "→ Planner, then Lead" and stopped). The
+  prompt also says where to look: `data/plugins.json` (Agents on, Agents only), `data/projects.json`
+  (the current project), the project's `.lumispec/agents`. Without agent runs, the first period
+  starts at the conversation's first message in it. The icon's dot shows while anything runs in that
+  conversation — the chat or its agents.
 
 **TODO — a read-only run tool for the Supervisor** (a separate design conversation). An allowlist of
 program names is not enough with a shell: `awk` has `system()`, `sed` has `-i` and its `e`/`w`
