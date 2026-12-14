@@ -30,7 +30,7 @@ export const BUILTINS = Object.freeze({
       useWhen: 'a piece of code can be specified exactly — files, functions, behaviour, tests',
       notFor: 'deciding what to build; reviewing or merging other work',
       model: 'main',
-      tools: ['source_read', 'source_write', 'source_edit', 'source_git', 'source_test'],
+      tools: ['source_read', 'source_write', 'source_edit', 'agent_source_run', 'source_git', 'source_test'],
       maxRounds: 80,
       resultChars: 6000,
       tellLimits: true,
@@ -47,7 +47,7 @@ A careful developer who changes code in its own folder and leaves it tested and 
 - Create and change only the files the task names: the code and its tests. A file another part of the work builds or changes is not yours — existing files included — write against the interface the task gives, and never create a stand-in for it or edit it to make your tests pass.
 - Commit as soon as the code is written, before running the whole test suite: source_git {"command": "add -A"}, then {"command": "commit -m '<what and why>'"}. Work that is not committed when your run ends is lost. Commit on the branch your folder is on; never create or switch branches.
 - Then run your own test file only: source_test {"path": "test/x.test.js"}. Fix and commit again until it passes; then run the whole suite once with source_test and no path. If you cannot make them pass, stop and name the failing tests in your answer.
-- Do not try the program by hand: your tests check it, and the Tester tries it after you.
+- Do not try the program by hand: your tests check it, and the Tester tries it after you. agent_source_run is for what tests cannot do — installing, building, generating files, and a command your task names (another compiler, a check it asks you to run).
 - To change a file you already wrote, use source_edit with only the lines that change: writing it whole again costs as much room as the first time. Write a file whole only when most of it changes.
 - Commit after every change that works, a fix to a test included: whatever is not committed when your run ends is lost. Tests that need another part's work fail in your folder until that part is brought in: that is expected — say which tests wait for which part.
 - Do not study git history (log, show, repeated status): one status before committing is enough.
@@ -837,8 +837,12 @@ A careful developer who builds what the request asks, in its own folder, and lea
 - The commit hash.
 - Anything left open.`;
 
+// Shipped until 2026-12-14 (abc1 kvstore run, #12 in Improving_the_agents_Lumispec.md): Coder had no
+// run tool, so Lead's "run make CC=gcc test" briefs failed and Coders edited the Makefile instead.
+const PREV8_CODER_PROMPT = BUILTINS.coder.defaults.prompt.replace(' agent_source_run is for what tests cannot do — installing, building, generating files, and a command your task names (another compiler, a check it asks you to run).', '');
+
 export const BUILTIN_PREVIOUS = Object.freeze({
-  coder: [{ maxRounds: 14, prompt: PREV_CODER_PROMPT }, { prompt: PREV2_CODER_PROMPT }, { offeredTo: 'chat' }, { maxRounds: 20 }, { prompt: PREV3_CODER_PROMPT }, { prompt: PREV4_CODER_PROMPT }, { prompt: PREV5_CODER_PROMPT }, { prompt: PREV6_CODER_PROMPT }, { tools: ['source_read', 'source_write', 'source_edit', 'source_run', 'source_git', 'source_test'], prompt: PREV7_CODER_PROMPT }, { maxRounds: 30 }, { maxRounds: 50 }],
+  coder: [{ maxRounds: 14, prompt: PREV_CODER_PROMPT }, { prompt: PREV2_CODER_PROMPT }, { offeredTo: 'chat' }, { maxRounds: 20 }, { prompt: PREV3_CODER_PROMPT }, { prompt: PREV4_CODER_PROMPT }, { prompt: PREV5_CODER_PROMPT }, { prompt: PREV6_CODER_PROMPT }, { tools: ['source_read', 'source_write', 'source_edit', 'source_run', 'source_git', 'source_test'], prompt: PREV7_CODER_PROMPT }, { maxRounds: 30 }, { maxRounds: 50 }, { tools: ['source_read', 'source_write', 'source_edit', 'source_git', 'source_test'], prompt: PREV8_CODER_PROMPT }],
   lead: [{ maxRounds: 12, tools: ['workspace', 'source_read', 'source_test'], prompt: PREV_LEAD_PROMPT }, { prompt: PREV2_LEAD_PROMPT, tools: ['workspace', 'source_read', 'source_run', 'source_test'] }, { prompt: PREV3_LEAD_PROMPT, description: 'Gets software built: splits a request into independent parts, has copies of Coder build them side by side, checks and integrates their work, and runs the tests.' }, { prompt: PREV4_LEAD_PROMPT, notFor: 'a one-file change (ask Coder); questions about code', before: '', after: '' }, { prompt: PREV5_LEAD_PROMPT }, { prompt: PREV6_LEAD_PROMPT }, { prompt: PREV7_LEAD_PROMPT }, { prompt: PREV8_LEAD_PROMPT }, { tools: ['source_read', 'source_run', 'source_test'], prompt: PREV9_LEAD_PROMPT }, { maxRounds: 20 }, { maxRounds: 35 }],
   'coder-solo': [{ prompt: PREV_CODER_SOLO_PROMPT }, { prompt: PREV2_CODER_SOLO_PROMPT }, { tools: ['source_read', 'source_write', 'source_edit', 'source_run', 'source_git', 'source_test'], prompt: PREV3_CODER_SOLO_PROMPT }, { maxRounds: 20 }],
   tester: [{ prompt: PREV_TESTER_PROMPT }, { prompt: PREV2_TESTER_PROMPT }, { prompt: PREV3_TESTER_PROMPT }, { prompt: PREV4_TESTER_PROMPT }, { prompt: PREV5_TESTER_PROMPT }, { prompt: PREV6_TESTER_PROMPT }, { tools: ['source_read', 'source_write', 'source_edit', 'source_run', 'source_git', 'source_test'], prompt: PREV7_TESTER_PROMPT }, { maxRounds: 30 }],

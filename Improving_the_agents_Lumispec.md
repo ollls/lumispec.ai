@@ -201,7 +201,7 @@ card (or set Lead up again from the template) and commit before the run.
 Not verified: Tester says the "persist: corrupt/truncated record in WAL" messages are expected after
 a killed server (torn-record detection).
 
-## 12. Coder cannot run a shell command; Lead does not know it
+## 12. Coder cannot run a shell command; Lead does not know it — DONE 2026-12-14
 
 **Seen:** in the final verification round, Lead asked two Coders to run `make CC=gcc test`,
 `which gcc`, `ls -la`. The Coder answered that it has `source_git` (git subcommands only) and
@@ -216,6 +216,12 @@ source_git tool to run `make clean && make test-gcc`".
   so Lead sends a verification to the agent that can run it — or runs it itself (see #10).
 - Optional: let `source_test` take a named variant from the project's config (e.g. `test-gcc`),
   so compiler checks do not need a shell at all.
+
+**Done (2026-12-14):** Coder has `agent_source_run` (same guards as Tester's). Its prompt keeps "Do
+not try the program by hand" (the mdcheck run 26 reason the tool was taken away) and says the tool
+is for what tests cannot do and for a command the brief names (another compiler, a check). Old
+template kept as `PREV8_CODER_PROMPT`. Existing projects get it with **Reset to template** on Coder
+(`~/abc1` included). Not done: a capability line per agent in Lead's team list, `source_test` variants.
 
 ## 13. Everyone re-runs the same tests until the repeat limit
 
@@ -528,7 +534,7 @@ dev4) stopped work from being lost.
 **What to do first** (this order):
 1. #28 stop rule + limit, #6 Tester does not write — the user should never have to press Stop.
 2. #1, #2, #14 prompt changes (spec criteria, no stubs, pass the request's rules on).
-3. #12 Coder gets the run tool; #13 do not re-run unchanged tests; #23 keep the output's tail.
+3. ~~#12 Coder gets the run tool~~ (done); #13 do not re-run unchanged tests; #23 keep the output's tail.
 4. #5, #7, #19 small code changes (no binaries in "Work of" commits, no broad kills, stop leftover
    processes).
 5. The Supervisor: Layer 1 checks, then Layer 2 on Claude.

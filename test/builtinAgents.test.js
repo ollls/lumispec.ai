@@ -227,10 +227,12 @@ test('the presets: Planner for the chat with Lead after it (Replace), Lead with 
   assert.doesNotMatch(by('planner').prompt, /8,000/, 'the file is not cut, and neither is it capped');
   assert.match(by('lead').prompt, /Never point it at the spec file/);
   assert.match(by('lead').prompt, /a "Read:" line and a "Facts:" list/);
-  // run tools (2026-12-12): Lead and Coder have none; Tester and Coder Solo run commands with agent_source_run, never source_run
+  // run tools (2026-12-12): Lead has none; Tester and Coder Solo run commands with agent_source_run, never source_run.
+  // Coder too since 2026-12-14 (abc1: Lead's "run make CC=gcc test" briefs failed, Coders edited the Makefile instead)
   assert.deepEqual(by('lead').tools, ['source_read', 'source_test']);
-  assert.deepEqual(by('coder').tools, ['source_read', 'source_write', 'source_edit', 'source_git', 'source_test']);
-  for (const k of ['tester', 'coder-solo']) assert.ok(by(k).tools.includes('agent_source_run') && !by(k).tools.includes('source_run'), k);
+  assert.deepEqual(by('coder').tools, ['source_read', 'source_write', 'source_edit', 'agent_source_run', 'source_git', 'source_test']);
+  assert.match(by('coder').prompt, /Do not try the program by hand.*agent_source_run is for what tests cannot do.*a command your task names/);
+  for (const k of ['tester', 'coder-solo', 'coder']) assert.ok(by(k).tools.includes('agent_source_run') && !by(k).tools.includes('source_run'), k);
   assert.match(by('lead').prompt, /You change nothing yourself/);
   assert.match(by('lead').prompt, /find it in the code with source_read grep/);
   assert.match(by('planner').prompt, /only as copied from code you read/);
@@ -263,11 +265,12 @@ test('the presets: Planner for the chat with Lead after it (Replace), Lead with 
   assert.ok(listAgents(ENV, root).every(a => !a.warnings.some(w => w.lookalike)), 'Coder and Coder Solo never sit side by side in the chat');
 });
 
-test('installed agents as shipped before agent_source_run move on: Lead and Coder lose the run tool, Tester and Coder Solo get agent_source_run; a changed tool list stays', async () => {
+test('installed agents as shipped before agent_source_run move on: Lead loses the run tool, Coder gets agent_source_run, Tester and Coder Solo get agent_source_run; a changed tool list stays', async () => {
   const { BUILTIN_PREVIOUS } = await import('../src/services/builtinAgents.js');
   const root = temp();
   ensureBuiltinAgents(ENV, root);
-  const prev = (k) => BUILTIN_PREVIOUS[k].findLast(o => o.prompt);   // the entry with the earlier prompt (and tools)
+  // the entry with the earlier prompt and source_run in its tools (Planner never had a run tool)
+  const prev = (k) => BUILTIN_PREVIOUS[k].findLast(o => o.prompt && (k === 'planner' || o.tools?.includes('source_run')));
   for (const k of ['lead', 'coder', 'tester', 'coder-solo']) {
     const f = join(root, `${k}.md`);
     // the file as written before: source_run in its tools, the earlier prompt
@@ -283,7 +286,7 @@ test('installed agents as shipped before agent_source_run move on: Lead and Code
   const by = (k) => all.find(a => a.id === k);
   for (const k of ['lead', 'coder', 'tester', 'planner']) assert.deepEqual(changesFromBuiltin(by(k), all), [], k);
   assert.deepEqual(by('lead').tools, ['source_read', 'source_test']);
-  assert.ok(!by('coder').tools.some(t => /source_run/.test(t)));
+  assert.deepEqual(by('coder').tools, BUILTINS.coder.defaults.tools);
   assert.deepEqual(by('coder-solo').tools, ['source_read', 'source_write', 'source_edit', 'agent_source_run', 'source_test'], 'the user\'s list, source_run renamed');
   assert.equal(by('coder-solo').prompt, BUILTINS['coder-solo'].defaults.prompt);
   assert.doesNotMatch(readFileSync(join(root, 'tester.md'), 'utf-8'), /^tools: .*\bsource_run\b(?<!agent_source_run)/m);
