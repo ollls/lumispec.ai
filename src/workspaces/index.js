@@ -175,13 +175,31 @@ export async function closeWorkspace({ folder, workspace, ok, leftovers = true, 
       await provider.discard({ folder, workspace });
       return { applied: false, error: `Its changes could not be committed (${c.error}); nothing was applied.` };
     }
-    const now = (await provider.list({ folder })).find(w => w.name === workspace.name);
+    let now = (await provider.list({ folder })).find(w => w.name === workspace.name);
     const dropped = leftovers ? 0 : now?.uncommitted || 0;
+    // Compiled files the branch adds stay out of the project (#5): in the abc1 run agents' `git add -A`
+    // brought test programs into master. However they were committed — the leftovers commit above, the
+    // agent's own source_git or shell — they all pass here. A report-only run never merges: skipped.
+    let compiled = [];
+    if (now?.unmerged && !reportOnly && typeof provider.leaveOutCompiled === 'function') {
+      const lo = await provider.leaveOutCompiled({ folder, workspace: now });
+      if (lo.error) {
+        await provider.discard({ folder, workspace: now, keepBranch: true });
+        return { applied: false, keptBranch: now.label, error: `Compiled files could not be left out of ${agentName}'s work (${lo.error}); nothing was applied.${keptCommitsText(now.unmerged, now.label)}` };
+      }
+      compiled = lo.files || [];
+      if (compiled.length) now = (await provider.list({ folder })).find(w => w.name === workspace.name);
+    }
+    const withCompiled = (o) => (compiled.length ? { ...o, compiledLeftOut: compiled } : o);
     if (!now || !now.unmerged) {
       await provider.discard({ folder, workspace });
       return { applied: false, nothing: true, ...(reportOnly ? { reportOnly: true } : {}), ...(dropped ? { dropped } : {}) };
     }
     const d = await provider.diff({ folder, workspace: now });
+    if (compiled.length && !(d.names || []).length) {   // it added nothing but compiled files
+      await provider.discard({ folder, workspace: now });
+      return withCompiled({ applied: false, nothing: true, ...(dropped ? { dropped } : {}) });
+    }
     // Report only (Tester, #6 in Improving_the_agents_Lumispec.md): never merged. In the abc1 run
     // every Tester's test file, Makefile edit and binaries merged into master; each next round
     // spent a call wiring in or deleting the orphan, and that kept the chat going round after round.
@@ -196,19 +214,19 @@ export async function closeWorkspace({ folder, workspace, ok, leftovers = true, 
     if (m.merged) {
       const r = await provider.release({ folder, workspace: { ...now, unmerged: 0, uncommitted: 0 } });
       if (r.error) await provider.discard({ folder, workspace: now });
-      return { applied: true, files: d.names || [], commits: d.commits?.length ?? now.unmerged, into: m.into, ...(dropped ? { dropped } : {}) };
+      return withCompiled({ applied: true, files: d.names || [], commits: d.commits?.length ?? now.unmerged, into: m.into, ...(dropped ? { dropped } : {}) });
     }
     if (m.dirty) {
       await provider.discard({ folder, workspace: now, keepBranch: true });
-      return { applied: false, keptBranch: now.label, files: d.names || [],
-        error: `The project has changes not committed (${(m.files || []).slice(0, 5).join(', ')}), so ${agentName}'s work was not brought in. It is kept on branch ${now.label}: commit your changes, then merge that branch.` };
+      return withCompiled({ applied: false, keptBranch: now.label, files: d.names || [],
+        error: `The project has changes not committed (${(m.files || []).slice(0, 5).join(', ')}), so ${agentName}'s work was not brought in. It is kept on branch ${now.label}: commit your changes, then merge that branch.` });
     }
     const kept = await provider.discard({ folder, workspace: now, keepBranch: true });
     const keptBranch = kept.branchKept;
     const where = keptBranch ? keptCommitsText(now.unmerged, keptBranch) : '';
-    return { applied: false, conflicts: m.conflicts || [], files: d.names || [], ...(keptBranch ? { keptBranch } : {}),
+    return withCompiled({ applied: false, conflicts: m.conflicts || [], files: d.names || [], ...(keptBranch ? { keptBranch } : {}),
       error: m.conflicts?.length
         ? `${agentName}'s changes to ${m.conflicts.join(', ')} conflict with changes already in the project; nothing was applied.${where}${keptBranch ? ` To bring it in, merge that branch (git merge ${keptBranch}) and settle the conflicts in ${m.conflicts.join(', ')}; do not do the work again.` : ''}`
-        : `${agentName}'s work could not be brought in (${m.error}); nothing was applied.${where}` };
+        : `${agentName}'s work could not be brought in (${m.error}); nothing was applied.${where}` });
   });
 }

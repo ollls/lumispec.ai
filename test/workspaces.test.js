@@ -500,3 +500,39 @@ test('a run\'s leftovers are stopped when it ends: what its commands left runnin
   assert.equal(readFileSync(join(r, 'b.txt'), 'utf-8'), 'b\n', 'its work still came in');
   assert.ok(wsPath && !existsSync(wsPath), 'and the workspace is removed');
 });
+
+// #5 (abc1, 2026-12-14): compiled test programs went into master through the agents' `git add -A`.
+const ELF = Buffer.concat([Buffer.from([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1]), Buffer.alloc(64)]);
+test('compiled files the agent added are left out before the merge, however they were committed; its other files come in', async () => {
+  const r = repo();
+  commitIn(r, 'vendored.bin', ELF.toString('latin1'), 'a binary the project already tracks');
+  const events = [];
+  const deps = realDeps(async (def) => {
+    writeFileSync(join(def.project, 'test_acc'), ELF);                       // committed by the agent itself
+    writeFileSync(join(def.project, 'test.c'), 'int main(){return 0;}\n');
+    git(def.project, 'add', '-A'); git(def.project, 'commit', '-qm', 'tests');
+    writeFileSync(join(def.project, 'main.o'), ELF);                         // left over: "Work of Coder"
+    writeFileSync(join(def.project, 'logo.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    writeFileSync(join(def.project, 'vendored.bin'), Buffer.concat([ELF, Buffer.from('v2')]));   // a tracked binary changed: kept
+  }, { events });
+  const out = await runAgentTool({ name: 'Coder', task: 't' }, { projectDir: r }, deps);
+  assert.equal(out.error, undefined);
+  assert.ok(!existsSync(join(r, 'test_acc')) && !existsSync(join(r, 'main.o')), 'no compiled file in the project');
+  assert.ok(existsSync(join(r, 'test.c')) && existsSync(join(r, 'logo.png')), 'its other files came in');
+  assert.ok(readFileSync(join(r, 'vendored.bin')).includes('v2'), 'a binary the project tracks is the project\'s to change');
+  assert.deepEqual(git(r, 'ls-files').trim().split('\n').sort(), ['a.txt', 'logo.png', 'test.c', 'vendored.bin']);
+  assert.match(git(r, 'log', '--format=%s').trim(), /^Leave out compiled files: (main\.o, test_acc|test_acc, main\.o)/);
+  assert.match(out.compiledLeftOut, /^Left out 2 compiled files it had added: .*\. Build output does not go into the project: add a \.gitignore/);
+  assert.deepEqual(out.project.changed.sort(), ['logo.png', 'test.c', 'vendored.bin']);
+  assert.match(events.at(-1).text, /Compiled files left out: /);
+});
+
+test('a run that added only compiled files brings nothing in', async () => {
+  const r = repo();
+  const out = await runAgentTool({ name: 'Coder', task: 't' }, { projectDir: r }, realDeps(async (def) => writeFileSync(join(def.project, 'a.out'), ELF)));
+  assert.equal(out.project, undefined);
+  assert.match(out.compiledLeftOut, /Left out 1 compiled file it had added: a\.out/);
+  assert.equal(git(r, 'log', '--format=%s').trim(), 'base', 'nothing merged');
+  assert.deepEqual(branches(r), ['main']);
+  assert.equal(worktrees(r), 1);
+});

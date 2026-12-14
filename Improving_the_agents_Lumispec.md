@@ -75,7 +75,7 @@ non-standard and the test no longer catches it.
 - Optional: when a workspace closes, flag changed assertion lines in test files in the result, so
   Lead sees them.
 
-## 5. Compiled files committed
+## 5. Compiled files committed — DONE 2026-12-14 (the code part)
 
 **Seen:** "Work of X" commits run `git add -A`, so test binaries went into git: `test_acc`,
 `test_acc_noint`, `test_acc_unit`, `test_acc_unit_only`, `test_acceptance`, `test_acceptance_fixes`,
@@ -86,6 +86,12 @@ non-standard and the test no longer catches it.
   executables (ELF / Mach-O / PE header, or the executable bit with no text) and list them in the
   result. Add a test in `test/workspaces.test.js`.
 - Lead: whoever owns the build file also writes `.gitignore` for its build output.
+
+**Done (2026-12-14, `services/compiledFiles.js`):** not at the leftovers commit (that misses the
+agents' own `git add -A`, where most abc1 binaries came from) but at the one choke point, just before
+the merge in `closeWorkspace`: files the branch *adds* whose first bytes are ELF / Mach-O / PE / a
+static library are taken out in one commit and named in the result. Tracked binaries, images,
+fixtures and scripts are left. Still to do: the `.gitignore` line in Lead's prompt (with step 2).
 
 ## 6. Tester's files merge into the project — DONE 2026-12-14
 
@@ -584,7 +590,7 @@ dev4) stopped work from being lost.
 1. ~~#28 stop rule + limit~~ (done), ~~#6 Tester does not write~~ (done) — the user should never have to press Stop.
 2. #1, #2, #14 prompt changes (spec criteria, no stubs, pass the request's rules on).
 3. ~~#12 Coder gets the run tool~~ (done); ~~#13 do not re-run unchanged tests~~ (done); ~~#23 keep the output's tail~~ (already in place).
-4. #5, ~~#7~~ (done), ~~#19~~ (done) small code changes (no binaries in "Work of" commits, ~~no broad kills~~,
+4. ~~#5~~, ~~#7~~, ~~#19~~ (done) small code changes (~~no binaries in commits~~, ~~no broad kills~~,
    ~~stop leftover processes~~).
 5. The Supervisor: Layer 1 checks, then Layer 2 on Claude.
 

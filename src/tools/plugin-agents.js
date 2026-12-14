@@ -516,7 +516,8 @@ async function runSingle(agent, task, context, d, opts) {
     brought = await d.workspaces.close({ folder: from, workspace, ok, leftovers: finished, agentName: agent.name, reportOnly: def.reportOnly === true })
       .catch(err => ({ applied: false, error: `${agent.name}'s work could not be brought into the project (${err?.message || err}); nothing was applied.` }));
     d.track.recordEvent?.(record, { type: 'status', text: brought.applied
-      ? `Its work came into the project: ${brought.files.length} file(s), ${brought.commits} commit(s)${brought.into ? ` on ${brought.into}` : ''}.`
+      ? `Its work came into the project: ${brought.files.length} file(s), ${brought.commits} commit(s)${brought.into ? ` on ${brought.into}` : ''}.${brought.compiledLeftOut?.length ? ` Compiled files left out: ${brought.compiledLeftOut.join(', ')}.` : ''}`
+      : brought.compiledLeftOut?.length && brought.nothing ? `It added only compiled files (${brought.compiledLeftOut.join(', ')}): left out, nothing applied.`
       : brought.keptBranch && brought.reportOnly ? `Report only: its ${brought.files.length} file(s) were not brought into the project; kept on branch ${brought.keptBranch}.${brought.deletedBranches?.length ? ` Older report branches deleted: ${brought.deletedBranches.join(', ')}.` : ''}`
       : brought.error || (brought.nothing ? 'It changed nothing in the project.' : 'Nothing it changed was applied to the project.') });
   }
@@ -548,6 +549,10 @@ async function runSingle(agent, task, context, d, opts) {
     const why = { rounds: 'ran out of rounds', 'ctx-budget': 'ran out of room', 'repeat-limit': 'repeated a call too often', 'repair-limit': 'kept writing calls that could not be read' }[out.ended] || 'did not finish';
     const kept = brought?.reportOnly ? (brought.keptBranch ? `what it had committed is kept on branch ${brought.keptBranch} (report only)` : 'it had committed nothing') : brought?.applied ? `only what it had committed was brought into the project (${brought.files.length} file${brought.files.length === 1 ? '' : 's'})` : 'it had committed nothing, so nothing was brought into the project';
     result.unfinished = `${agent.name} ${why} before finishing: ${kept}${brought?.dropped ? `; ${brought.dropped} file${brought.dropped === 1 ? ' it had not committed was' : 's it had not committed were'} dropped` : ''}. Send what is left as a new call, briefed on the project as it now is.`;
+  }
+  if (brought?.compiledLeftOut?.length) {
+    const n = brought.compiledLeftOut.length;
+    result.compiledLeftOut = `Left out ${n} compiled file${n === 1 ? '' : 's'} it had added: ${brought.compiledLeftOut.slice(0, 10).join(', ')}${n > 10 ? `, and ${n - 10} more` : ''}. Build output does not go into the project: add a .gitignore for it (its build file's owner).`;
   }
   if (leftovers.length) result.stoppedLeftovers = `Stopped ${leftovers.length} process${leftovers.length === 1 ? '' : 'es'} ${agent.name} left running: ${describeStopped(leftovers)}. A run's servers end with the run: the next agent starts its own.`;
   if (failed) result.failedCalls = failed;

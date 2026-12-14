@@ -12,6 +12,7 @@
  * `git worktree remove --force` + `git branch -D`, the branch kept when asked. The repo's
  * node_modules (ignored by git, so absent from a new worktree) is linked, and never committed.
  */
+import { compiledFileKind } from '../services/compiledFiles.js';
 import { execFile } from 'child_process';
 import { existsSync, symlinkSync, realpathSync, lstatSync, unlinkSync } from 'fs';
 import { basename, dirname, join, resolve } from 'path';
@@ -219,6 +220,27 @@ export function createGitProvider({ run = sh } = {}) {
       if (!files.length) return { committed: 0 };
       const c = await run(w.path, ['commit', '-q', '-m', message]);
       return c.ok ? { committed: files.length, files } : { error: `git commit failed: ${lastLine(c.stderr)}` };
+    },
+
+    /**
+     * Before a merge (#5): files the branch adds that are compiled programs or object files
+     * (services/compiledFiles.js, by header) are taken out of git in one more commit — they stay on
+     * disk in the workspace, which is removed. Changed files the project already tracks are left.
+     * → { files: [path…] } (empty: nothing taken out) | { error }
+     */
+    async leaveOutCompiled({ folder, workspace: w }) {
+      const root = await top(folder);
+      const base = (await run(root, ['rev-parse', 'HEAD'])).stdout.trim();
+      if (!base) return { files: [] };
+      const added = await run(w.path, ['diff', '--diff-filter=A', '--name-only', '-z', `${base}...HEAD`]);
+      if (!added.ok) return { files: [] };
+      const files = added.stdout.split('\0').filter(Boolean).filter(f => compiledFileKind(join(w.path, f)));
+      if (!files.length) return { files: [] };
+      const rm = await run(w.path, ['rm', '-q', '--cached', '--', ...files]);
+      if (!rm.ok) return { error: `git rm failed: ${lastLine(rm.stderr)}` };
+      const shown = files.slice(0, 8).join(', ') + (files.length > 8 ? `, and ${files.length - 8} more` : '');
+      const c = await run(w.path, ['commit', '-q', '-m', `Leave out compiled files: ${shown}`]);
+      return c.ok ? { files } : { error: `git commit failed: ${lastLine(c.stderr)}` };
     },
 
     /** Remove a workspace whatever it holds; its branch too unless `keepBranch`. → { discarded } | { error } */

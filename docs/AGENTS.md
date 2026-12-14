@@ -186,6 +186,10 @@ is stopped when its run ends, and so is anything still running from its workspac
 closes. The run's result names what was stopped. A server lives across one run's commands, never past
 the run: the next agent starts its own.
 
+Compiled programs and object files an agent adds (recognized by their contents: ELF, Mach-O, PE,
+static libraries) are left out of its work before it is brought into the project, and its result
+names them. A binary the project already tracks is left alone. Add a `.gitignore` for build output.
+
 ### Duplicate
 
 **Duplicate** (at the bottom of the editor) makes a copy of the saved agent — same settings and
