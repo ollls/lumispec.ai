@@ -393,7 +393,7 @@ there, but each such check costs the full timeout, and the server's cleanup is l
 tool takes an optional "background" command with its own PID and stops it when the call ends
 (pairs with #19).
 
-## 28. The chat has no point at which it stops
+## 28. The chat has no point at which it stops — parts 1 and 2 DONE 2026-12-14
 
 **Seen:** after the five items, the chat (Agents only) started "final verification", then "final
 adjudication" — each round a Lead run plus a Tester run, each Tester adding a new orphan for the
@@ -416,6 +416,14 @@ wants it to stop on its own.
    instead of another round.
 5. **Tester gets the request's rules:** "no new test files" was in the chat's brief to Lead, not in
    Tester's brief. Lead's rules section (#14) is passed to the `after` agent too.
+
+**Done (2026-12-14):** parts 1 and 2. The Agents only line now says to report and stop when the
+items are done and verified, and to call again only for a named failure or contradiction (no
+asking-first: the limit below makes the chat answer instead). The limit counts *rounds* of agent
+calls per user message (agents called together count once; Lead's team calls never), card field
+**Follow-up agent rounds per message**, default 2, and applies with Agents only off too. Past it the
+`agent` tool refuses and tells the chat to answer: done, left, what it would run next
+(`services/followUpLimit.js`). Still open: 3 (= #6), 4 (Supervisor), 5 (needs #14).
 
 **Stop itself worked well:** the stopped Tester's uncommitted test file and Makefile change were
 discarded (`brought: applied false, 0 commits`), its worktree and branch removed, no processes
@@ -549,7 +557,7 @@ dev4) stopped work from being lost.
 - **Nothing stopped the chat** (#28): the user had to.
 
 **What to do first** (this order):
-1. #28 stop rule + limit, #6 Tester does not write — the user should never have to press Stop.
+1. ~~#28 stop rule + limit~~ (done), #6 Tester does not write — the user should never have to press Stop.
 2. #1, #2, #14 prompt changes (spec criteria, no stubs, pass the request's rules on).
 3. ~~#12 Coder gets the run tool~~ (done); ~~#13 do not re-run unchanged tests~~ (done); ~~#23 keep the output's tail~~ (already in place).
 4. #5, #7, #19 small code changes (no binaries in "Work of" commits, no broad kills, stop leftover

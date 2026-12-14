@@ -124,8 +124,9 @@ often does the work itself: reads the code, edits files, commits — and then no
 
 **Plugins → Agents → Agents only** makes every request go through an agent. While it is on, the
 chat's only tool is `agent` (the current time, LLM status, reading this conversation and Memories
-stay): it picks the agent, writes its task, waits, and reports the answer; when it needs more, it
-calls an agent again. It cannot read files, run commands, edit or search the web itself, and if it
+stay): it picks the agent, writes its task, waits, and reports the answer. When your items are
+done and the agent's answer shows it, it reports and stops; it calls an agent again only for a
+failure or contradiction it can name. It cannot read files, run commands, edit or search the web itself, and if it
 tries, the call is refused. The agents keep all their own tools.
 
 - It is one switch for the whole app, not per conversation, and takes effect on the next message.
@@ -134,6 +135,11 @@ tries, the call is refused. The agents keep all their own tools.
 - A question about the code needs an agent too. Set up an agent for each kind of request you make:
   Planner for new work, Lead for fixes and follow-ups, **Coder Solo** for one-file jobs (otherwise
   they go to Lead), and an agent with only `source_read` for questions.
+- **Follow-up agent rounds per message** (Agents card, default 2): after its first round of agent
+  calls for your message, the chat may start this many more; then the `agent` tool refuses and the
+  chat must answer you with what was done, what is left, and what it would run next. Agents called
+  together in one round count once, and an agent's own team calls (Lead's Coders) do not count.
+  Your next message starts the count over. This applies with Agents only off too.
 - Books' **Book only** narrows the chat the same way: only one can be in effect, so turn one off
   (both cards warn when both are on).
 

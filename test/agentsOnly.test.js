@@ -10,7 +10,8 @@ test('the switch is a declared card field, off by default', () => {
   assert.equal(plugin.defaults.agentsOnly, false);
   assert.equal(plugin.defaults.enabled, false, 'the plugin itself stays off by default');
   const keys = plugin.configUi().fields.map(f => f.key);
-  assert.deepEqual(keys, ['agentsOnly']);
+  assert.deepEqual(keys, ['agentsOnly', 'followUps']);
+  assert.equal(plugin.defaults.followUps, 2, 'two follow-up rounds per message by default (#28)');
   for (const k of keys) assert.ok(k in plugin.defaults, `${k} declared in defaults`);
   assert.equal(typeof plugin.exclusive, 'function');
 });
@@ -37,4 +38,11 @@ test('Book only and Agents only both on: the card says only one can narrow the c
   assert.match(exclusiveConflictNote(true, true), /Book only is on too/);
   assert.equal(exclusiveConflictNote(true, false), '');
   assert.equal(exclusiveConflictNote(false, true), '');
+});
+
+test('the Agents only line: report and stop when the items are done; another call only for a named failure (#28)', () => {
+  assert.match(AGENTS_ONLY_LINE, /When the user's items are done and the agent's answer shows it .*report to the user and stop/);
+  assert.match(AGENTS_ONLY_LINE, /only for a failure or contradiction you can name/);
+  assert.match(AGENTS_ONLY_LINE, /never to verify, adjudicate or clean up work already reported done/);
+  assert.doesNotMatch(AGENTS_ONLY_LINE, /When you need more, call an agent again/);
 });

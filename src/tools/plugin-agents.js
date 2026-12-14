@@ -40,6 +40,8 @@ import { join, dirname, resolve as resolvePath } from 'path';
 // the agent's "Each run" setting names one (or auto), the registry finds it.
 import { resolveProvider, closeWorkspace, enabledProviderIds, WORKSPACE_OFF } from '../workspaces/index.js';
 import { isUnattended } from '../services/runFlags.js';
+import conversations from '../services/conversations.js';
+import { createFollowUpCounter, turnKeyOf, followUpsOf, DEFAULT_FOLLOW_UPS, FOLLOW_UPS_RANGE } from '../services/followUpLimit.js';
 
 /**
  * A workspace of its own for one run of `agent`, made from `folder` by the provider its setting
@@ -151,7 +153,7 @@ export function folderLine(folder, isRepo) {
 /** The `## Agents` block: one line per agent the chat may call now. Pure over the list. */
 // Agents only (AGENTIC_CHAT_SWITCH.md, 2026-12-13): the line that replaces "answer simple questions
 // yourself" while the chat's other tools are withheld.
-export const AGENTS_ONLY_LINE = '- Agents only is on: you do no work yourself, and the agent tool is your only way to act. Hand every request to the agent whose description fits — new work, fixes, follow-ups, questions about the project — write its task, and report its answer. When you need more, call an agent again. With no agent that fits, say so and ask the user.';
+export const AGENTS_ONLY_LINE = '- Agents only is on: you do no work yourself, and the agent tool is your only way to act. Hand every request to the agent whose description fits — new work, fixes, follow-ups, questions about the project — write its task, and report its answer. When the user\'s items are done and the agent\'s answer shows it (tests pass, each item named), report to the user and stop. Call an agent again only for a failure or contradiction you can name, and say which — never to verify, adjudicate or clean up work already reported done. With no agent that fits, say so and ask the user.';
 
 export function agentsSection(agents, models = [], { folder = '', isRepo = true, agentsOnly = false } = {}) {
   const offered = agents.filter(a => !unavailableReason(a));
@@ -167,7 +169,9 @@ ${folder ? folderLine(folder, isRepo) + '\n' : ''}${lines.join('\n')}`;
 }
 
 // ── Agents only: the card switch, cached because exclusive() and promptTail are synchronous ──
-const DEFAULTS = Object.freeze({ enabled: false, agentsOnly: false });
+const DEFAULTS = Object.freeze({ enabled: false, agentsOnly: false, followUps: DEFAULT_FOLLOW_UPS });
+// Rounds of agent calls the chat may make per user message (#28; services/followUpLimit.js).
+const followUpCounter = createFollowUpCounter();
 const cache = { cfg: { ...DEFAULTS }, books: {} };
 async function refresh() {
   const all = await readPluginConfig();
@@ -208,6 +212,10 @@ export default {
     fields: [{
       key: 'agentsOnly', label: 'Agents only', type: 'boolean',
       note: 'The chat does no work itself: it hands every request to an agent and reports the answer. Its other tools are withheld (the current time, LLM status and Memories stay); agents keep theirs. Takes effect only while the project has an agent the chat can call.',
+    }, {
+      key: 'followUps', label: 'Follow-up agent rounds per message', type: 'number',
+      min: FOLLOW_UPS_RANGE[0], max: FOLLOW_UPS_RANGE[1], step: 1, value: followUpsOf(cache.cfg.followUps),
+      note: 'After its first round of agent calls for your message, how many more rounds the chat may start before it must answer you. Agents called together in one round count once; an agent\'s own team calls do not count. Stops a chat that keeps going ("final verification", "final cleanup", …) by itself.',
     }],
   }),
 
@@ -286,6 +294,14 @@ export async function runAgentTool(args, context = {}, deps = {}) {
   }
   if (team) team.used++;   // counted before the run, so calls made in one round count too
 
+  // The chat's own calls: a limited number of rounds per user message (#28). The round's context
+  // object is the round token (one per round in the chat loop); checked before the context is copied.
+  if (!team && !context.agent && !context.allowedTools && context.conversationId) {
+    const turn = turnKeyOf(d.conversation(context.conversationId));
+    const admitted = d.followUps.admit(turn, context, d.followUpLimit());
+    if (!admitted.ok) return { error: admitted.error };
+  }
+
   // The turn's Unattended switch (services/runFlags.js), read once at the chat's call and passed
   // down, so a member and every Before / After run in the same mode.
   if (context.unattended === undefined) context = { ...context, unattended: d.unattended(context.conversationId) };
@@ -308,6 +324,9 @@ function toolDeps(deps) {
     resolveModel: (def, ctx) => (def.target ? clientFor(def.target) : ctx.chatModel || ctx.model || clientFor()),
     models: () => env().models,
     unattended: isUnattended,
+    conversation: (id) => conversations.get(id),
+    followUps: followUpCounter,
+    followUpLimit: () => followUpsOf(cache.cfg.followUps),
     workspaces: { prepare: prepareWorkspace, close: closeWorkspace },
     ...deps,
   };
