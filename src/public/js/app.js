@@ -892,7 +892,7 @@ async function switchConversation(id) {
   state.currentConversationId = id;
   persistActiveConversation();
   // Restore session color for this conversation
-  const savedType = state.sessionColors[id] || null;
+  const savedType = sessionColorOf(id);
   state.sessionType = savedType;
   const color = savedType ? getComputedStyle(document.documentElement).getPropertyValue(`--btn-${savedType}`).trim() : '';
   input.style.borderColor = color || '';
@@ -3248,6 +3248,18 @@ slotsToggle.addEventListener('click', () => {
 });
 
 // ── Session color helpers ─────────────────────────────
+// A conversation's color: this browser's copy, else the one the server keeps (conv.session), which
+// is then remembered here. Without it the input stays locked, e.g. in a browser whose localStorage
+// never saw the conversation created (another browser, cleared storage).
+function sessionColorOf(id) {
+  if (state.sessionColors[id]) return state.sessionColors[id];
+  const server = state.conversations.find(c => c.id === id)?.session;
+  if (!server) return null;
+  state.sessionColors[id] = server;
+  localStorage.setItem('sessionColors', JSON.stringify(state.sessionColors));
+  return server;
+}
+
 function applySessionColor(type) {
   state.sessionType = type;
   // Persist color for current conversation
@@ -5729,7 +5741,7 @@ saveCompactBtn.addEventListener('click', async () => {
   if (state.currentConversationId) {
     const exists = state.conversations.find(c => c.id === state.currentConversationId);
     if (exists) {
-      const savedType = state.sessionColors[state.currentConversationId] || null;
+      const savedType = sessionColorOf(state.currentConversationId);
       state.sessionType = savedType;
       const color = savedType ? getComputedStyle(document.documentElement).getPropertyValue(`--btn-${savedType}`).trim() : '';
       input.style.borderColor = color || '';
