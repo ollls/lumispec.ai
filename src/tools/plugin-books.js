@@ -32,8 +32,10 @@ const MAX_CONSECUTIVE_FAILURES = 3;
 const cache = { cfg: { ...DEFAULTS }, books: [], stats: new Map() };
 
 async function refresh() {
-  const saved = (await readPluginConfig())[GROUP] || {};
+  const all = await readPluginConfig();
+  const saved = all[GROUP] || {};
   cache.cfg = { ...DEFAULTS, ...saved };
+  cache.agentsOnly = !!(all.agents?.enabled && all.agents?.agentsOnly);   // the card's conflict warning
   cache.books = await books.listBooks();
   const stats = new Map();
   for (const b of cache.books) {
@@ -320,7 +322,8 @@ export default {
 
   cardStatus: () => {
     const book = activeBook();
-    const only = cache.cfg.bookOnly && book ? ' · Book only' : '';
+    // Agents only (plugin-agents.js) also narrows the chat; exclusiveGroup() takes the first one.
+    const only = cache.cfg.bookOnly && book ? ` · Book only${cache.agentsOnly ? ' · Agents only is on too: only one can narrow the chat, the first plugin loaded wins — turn one off' : ''}` : '';
     const converting = [...conversions.values()].find(c => c.running);
     if (converting) {
       const pages = converting.total ? `page ${converting.done}/${converting.total}` : 'starting';

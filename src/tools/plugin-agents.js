@@ -30,7 +30,7 @@ import { runAgent, MAX_TEAM_CALLS } from '../services/agentLoop.js';
 import { afterTask, stagesOf, resolveStages, stagesCallerNote } from '../services/agentStages.js';
 import { startRun, recordEvent, finishRun, newRunId } from '../services/agentRuns.js';
 import { clientFor } from '../services/models/index.js';
-import { toolCatalog, watchTurnCancel } from './index.js';
+import { toolCatalog, watchTurnCancel, readPluginConfig, isToolGroupEnabled } from './index.js';
 import config from '../config.js';
 import { agentsNoteFor } from '../services/projectAgents.js';
 import { projectTest } from './plugin-source.js';
@@ -149,32 +149,80 @@ export function folderLine(folder, isRepo) {
 }
 
 /** The `## Agents` block: one line per agent the chat may call now. Pure over the list. */
-export function agentsSection(agents, models = [], { folder = '', isRepo = true } = {}) {
+// Agents only (AGENTIC_CHAT_SWITCH.md, 2026-12-13): the line that replaces "answer simple questions
+// yourself" while the chat's other tools are withheld.
+export const AGENTS_ONLY_LINE = '- Agents only is on: you do no work yourself, and the agent tool is your only way to act. Hand every request to the agent whose description fits — new work, fixes, follow-ups, questions about the project — write its task, and report its answer. When you need more, call an agent again. With no agent that fits, say so and ask the user.';
+
+export function agentsSection(agents, models = [], { folder = '', isRepo = true, agentsOnly = false } = {}) {
   const offered = agents.filter(a => !unavailableReason(a));
   if (!offered.length) return '';
   const lines = offered.map(a => agentLine(a, models, agents));
   return `## Agents
 Agents are assistants you can hand one task to with the "agent" tool: {"name": "<agent>", "task": "<the task>"}.
-- Call one only when the task fits its description; answer simple questions yourself.
+${agentsOnly ? AGENTS_ONLY_LINE : '- Call one only when the task fits its description; answer simple questions yourself.'}
 - The agent sees ONLY the task you write — not this conversation, not the user's files or earlier results. Put everything it needs into "task": the question, names, figures, constraints, and what to return.
 - Its answer comes back as the tool result. Check it like any tool result before you rely on it, and say that the agent did the work.
 - Several agents may run in one round when their tasks are independent.
 ${folder ? folderLine(folder, isRepo) + '\n' : ''}${lines.join('\n')}`;
 }
 
+// ── Agents only: the card switch, cached because exclusive() and promptTail are synchronous ──
+const DEFAULTS = Object.freeze({ enabled: false, agentsOnly: false });
+const cache = { cfg: { ...DEFAULTS }, books: {} };
+async function refresh() {
+  const all = await readPluginConfig();
+  cache.cfg = { ...DEFAULTS, ...(all.agents || {}) };
+  cache.books = all.books || {};   // for the Book only warning on the card
+}
+/** Books' "Book only" in effect (its switch on and a book open), as last read. */
+const booksOnlyOn = () => !!(cache.books.bookOnly && cache.books.activeBook);
+await refresh().catch(() => {});
+
+/** The current project's agents the chat may call (app agents never). */
+const offeredAgents = () => listAgents(env()).filter(a => !a.app && !unavailableReason(a));
+
+/**
+ * Agents only narrows the chat only while some agent is offered: with none, a chat with no tools and
+ * no agents could do nothing, so it keeps its tools (the card says why). Pure.
+ */
+export function agentsOnlyActive(cfg, offeredCount) {
+  return !!cfg?.agentsOnly && offeredCount > 0;
+}
+
+/** Book only and Agents only both narrow the chat; exclusiveGroup() takes the first: say which. Pure. */
+export function exclusiveConflictNote(agentsOnly, bookOnlyOn) {
+  return agentsOnly && bookOnlyOn ? ' · Book only is on too: only one can narrow the chat, the first plugin loaded wins — turn one off' : '';
+}
+
 export default {
   group: 'agents',
   label: 'Agents',
   description: 'Lets the assistant hand a task to one of your agents — each with its own prompt, tools and model — and use its answer.',
-  defaults: { enabled: false },
+  defaults: DEFAULTS,
+  beforeCard: refresh,
+  // While true, getSystemPrompt() lists only `agent` (plus core and Memories) and executeTool()
+  // refuses the chat's other calls; agents keep their own tools (withheldByExclusive()).
+  exclusive: () => agentsOnlyActive(cache.cfg, offeredAgents().length),
+
+  configUi: () => ({
+    fields: [{
+      key: 'agentsOnly', label: 'Agents only', type: 'boolean',
+      note: 'The chat does no work itself: it hands every request to an agent and reports the answer. Its other tools are withheld (the current time, LLM status and Memories stay); agents keep theirs. Takes effect only while the project has an agent the chat can call.',
+    }],
+  }),
+
+  configChanged: async (current) => { cache.cfg = { ...DEFAULTS, ...current }; return {}; },
 
   cardStatus() {
     const agents = listAgents(env()).filter(a => !a.app);   // app agents are never the chat's
-    if (!agents.length) return { ok: false, text: config.sourceDir ? `No agents yet in ${config.sourceDir}: set them up in the Agents panel (the agents icon after the Llama Dashboard icon in the top bar).` : 'No project is open: agents live in a project (Project button).' };
+    const only = cache.cfg.agentsOnly;
+    if (!agents.length) return { ok: false, text: (config.sourceDir ? `No agents yet in ${config.sourceDir}: set them up in the Agents panel (the agents icon after the Models icon in the top bar).` : 'No project is open: agents live in a project (Project button).') + (only ? ' · Agents only is on, but with no agent the chat keeps its tools' : '') };
     const off = agents.filter(a => unavailableReason(a));
     const n = agents.length - off.length;
     const text = `${n} of ${agents.length} agent${agents.length === 1 ? '' : 's'} offered to the chat`
-      + (off.length ? ` · not offered: ${off.map(a => `${a.name} (${unavailableReason(a)})`).join('; ')}` : '');
+      + (off.length ? ` · not offered: ${off.map(a => `${a.name} (${unavailableReason(a)})`).join('; ')}` : '')
+      + (only ? (n ? ' · Agents only' : ' · Agents only is on, but with no agent offered the chat keeps its tools') : '')
+      + exclusiveConflictNote(only && n > 0, isToolGroupEnabled('books') && booksOnlyOn());
     return { ok: off.every(a => !a.enabled), text };
   },
 
@@ -185,7 +233,7 @@ export default {
     const folder = config.sourceDir || '';
     // A project with no agents: say so, so "ask Lead" gets a plain answer instead of a guess.
     if (!all.length) return folder ? `## Agents\n${agentsNoteFor(folder) || ''} If the user asks for an agent, tell them that — do not do the agent's work in its name.` : '';
-    return agentsSection(all, e.models, { folder, isRepo: inGitRepo(folder) });
+    return agentsSection(all, e.models, { folder, isRepo: inGitRepo(folder), agentsOnly: agentsOnlyActive(cache.cfg, all.filter(a => !unavailableReason(a)).length) });
   },
 
   tools: {

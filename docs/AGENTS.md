@@ -117,6 +117,26 @@ You do not have to name it: the chat calls an agent when your request fits its d
 it ("use the CNN HEADLINES agent") always works. Several agents can be called in one round when
 their jobs are independent ("get me the CNN and the BBC headlines").
 
+The chat still decides for itself what is simple enough to do on its own, and a small local model
+often does the work itself: reads the code, edits files, commits — and then no Tester checks it.
+
+### Agents only: the chat only delegates
+
+**Plugins → Agents → Agents only** makes every request go through an agent. While it is on, the
+chat's only tool is `agent` (the current time, LLM status, reading this conversation and Memories
+stay): it picks the agent, writes its task, waits, and reports the answer; when it needs more, it
+calls an agent again. It cannot read files, run commands, edit or search the web itself, and if it
+tries, the call is refused. The agents keep all their own tools.
+
+- It is one switch for the whole app, not per conversation, and takes effect on the next message.
+- It narrows the chat only while the project has an agent the chat can call; with none, the chat
+  keeps its tools, and the card says so.
+- A question about the code needs an agent too. Set up an agent for each kind of request you make:
+  Planner for new work, Lead for fixes and follow-ups, **Coder Solo** for one-file jobs (otherwise
+  they go to Lead), and an agent with only `source_read` for questions.
+- Books' **Book only** narrows the chat the same way: only one can be in effect, so turn one off
+  (both cards warn when both are on).
+
 ### Teams: an agent that leads other agents
 
 Tick agents under **Team** and the agent becomes a **coordinator**: it gets your request from the

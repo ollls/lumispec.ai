@@ -72,3 +72,14 @@ test('a null scope means no limit; an empty scope means no tools', async () => {
   const none = JSON.parse(await executeTool('run_python', {}, { allowedTools: new Set(), agent: 'writer' }));
   assert.match(none.error, /Agent "writer" cannot use the tool "run_python"\. Its tools: none\./);
 });
+
+// 2026-12-13: exclusive mode (Books' "Book only", Agents only) narrows the chat, never an agent.
+test('exclusive mode withholds the chat\'s calls, never an agent\'s', async () => {
+  const { withheldByExclusive } = await import('../src/tools/index.js');
+  const offered = (n) => n === 'agent' || n === 'current_datetime';
+  assert.equal(withheldByExclusive('source_read', {}, 'agents', offered), true, 'the chat: withheld');
+  assert.equal(withheldByExclusive('source_read', undefined, 'agents', offered), true);
+  assert.equal(withheldByExclusive('agent', {}, 'agents', offered), false, 'the exclusive group\'s own tool');
+  assert.equal(withheldByExclusive('source_read', { allowedTools: new Set(['source_read']), agent: 'Lead' }, 'agents', offered), false, 'an agent: its own list decides');
+  assert.equal(withheldByExclusive('source_read', {}, null, offered), false, 'no exclusive mode');
+});

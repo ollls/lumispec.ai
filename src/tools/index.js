@@ -896,6 +896,17 @@ function exclusiveGroup() {
   return null;
 }
 
+/**
+ * Is a call withheld by exclusive mode? Only the chat's calls: an agent's call (context.allowedTools)
+ * is bounded by its own tool list (resolveAgentTool), so exclusive mode narrows the chat, never the
+ * agents it calls. Before 2026-12-13 an agent's tools were refused under Books' "Book only" while its
+ * prompt still listed them; Agents only (AGENTIC_CHAT_SWITCH.md) would have left every agent with
+ * none. Pure.
+ */
+export function withheldByExclusive(name, context, exclusive, offered) {
+  return !!exclusive && !context?.allowedTools && !offered(name);
+}
+
 function groupOffered(name, exclusive) {
   return !exclusive || name === exclusive || name === 'core' || !!toolGroups[name]?.alwaysOffered;
 }
@@ -1700,7 +1711,7 @@ export async function executeTool(name, args, context) {
     }
   }
   const exclusive = exclusiveGroup();
-  if (!toolOffered(name, exclusive)) {
+  if (withheldByExclusive(name, context, exclusive, (n) => toolOffered(n, exclusive))) {
     const label = pluginModules[exclusive]?.plugin.label || exclusive;
     return JSON.stringify({ error: `Tool "${name}" is withheld while ${label} is in exclusive mode. Available tools: ${Object.keys(tools).filter(t => toolOffered(t, exclusive)).join(', ')}` });
   }

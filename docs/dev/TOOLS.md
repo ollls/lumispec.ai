@@ -52,7 +52,7 @@ export default {
   promptTail: ({ session }) => '## Section…',     // optional sync function: a section rendered at the very END of the system prompt (before FINAL REMINDER); `session` = the chat's color. For content that changes over time, so the KV prefix before it survives (Memories)
   alwaysOffered: true,                            // optional: tools stay listed and executable while another group is exclusive, like `core` (Memories)
   listDelete: async (id) => ({ ok, message }),    // optional: deletes one row of the card list (configUi().list with deletable: true)
-  exclusive: () => false,                         // optional sync predicate: while true only this group's tools plus `core` are listed in the system prompt and executable (Books' "Book only")
+  exclusive: () => false,                         // optional sync predicate: while true only this group's tools plus `core` are listed in the system prompt and executable (Books' "Book only", Agents' "Agents only"). Only the chat's calls are withheld: a call with `context.allowedTools` (an agent's) is bounded by its own list (`withheldByExclusive()`, 2026-12-13 — before, agents lost their tools under Book only while their prompts still listed them). The first enabled group whose hook is true wins
   defaults: { enabled: false },                   // optional: per-plugin config defaults; enabled:false = off until the user turns it on
   experimental: true,                             // optional: a red "Experimental" after the name on the card (Amazon Cart)
   sessionOnly: true,                              // optional: saved `enabled` is turned off at every startup (`turnOffSessionOnly()`), other settings kept — the user enables it each time (Amazon Cart)
