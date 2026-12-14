@@ -199,8 +199,10 @@ A careful developer who builds what the request asks, in its own folder, and lea
       tellLimits: true,
       think: false,
       enabled: true,
-      // 2026-12-13 (abc run): 6 calls built six parts and left none to fix the build
-      teamCalls: 12,
+      // 2026-12-13 (abc run): 6 calls built six parts and left none to fix the build.
+      // 2026-12-14 (abc1 run): 12 — six went on the first parts (four in one round),
+      // leaving six for merge clashes and failing tests: 20 leaves room for a second round of fixes.
+      teamCalls: 20,
       offeredTo: 'chat',
       workspace: 'off',
       // team: filled with Coder's id when written
