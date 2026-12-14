@@ -706,7 +706,7 @@
     await loadAll();
     const names = r.body.written.map(w => w.name);
     st.notice = { tone: 'ok', text: names.length
-      ? `Set up: ${names.join(', ')} — in ${r.body.root}${r.body.gitignored ? ', kept out of git' : ''}. Nothing was committed.`
+      ? `Set up: ${names.join(', ')} — in ${r.body.root}${r.body.gitignored ? ', kept out of git' : ''}. Nothing was committed: before the first run, in the project folder run ${r.body.gitignored ? 'git add .gitignore && git commit -m "Agents"' : 'git add .lumispec && git commit -m "Agents"'}${st.project?.isRepo ? '' : ' (after git init)'}.`
       : 'Those agents are already in this project.' };
     render();
   }
@@ -840,9 +840,9 @@
     return `<div class="ap-setup"><div class="ap-sec" style="border-top:0;margin-top:0;padding-top:0">Set up agents for this project<small>${esc(P.project || '')}</small></div>
       ${rows}
       <label style="margin-top:6px"><input type="checkbox" data-act="setup-gitignore" ${st.setup.gitignore ? 'checked' : ''}><span>Keep them out of git<small>adds <code>.lumispec/agents/</code> to the project's .gitignore. Otherwise they are committed with the project like any other file, once you commit them.</small></span></label>
-      ${P.isRepo ? '' : '<div class="ap-fieldwarn">This folder is not a git repository: agents that work in a copy of the project per run (Coder, Planner, Tester) need one with a commit.</div>'}
+      <div class="${P.isRepo ? 'ap-hint' : 'ap-fieldwarn'}" style="margin-top:6px">Agents that work in a copy of the project per run (Planner, Coder, Tester) need a git repository with at least one commit — without one they work in this folder, one after another. In a terminal, in the project folder:<br>1. <code>git init</code>${P.isRepo ? ' (done: this folder is a git repository)' : ''}<br>2. Set up the agents here<br>3. <code>git add .lumispec &amp;&amp; git commit -m "Agents"</code></div>
       <div style="display:flex;gap:8px;margin-top:10px"><button class="ap-btn primary" data-act="setup-go" ${st.setup.kinds.size ? '' : 'disabled'}>Set up</button><button class="ap-btn" data-act="setup-cancel">Cancel</button></div>
-      <div class="ap-hint" style="margin-top:6px">Nothing is committed for you.</div></div>`;
+      <div class="ap-hint" style="margin-top:6px">Nothing is committed for you: do step 3 before the first run.</div></div>`;
   }
 
   function fieldNotes(field) {
