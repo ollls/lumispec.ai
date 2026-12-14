@@ -27,6 +27,7 @@ import {
   ensureBuiltinAgents, changesFromBuiltin, builtinOutdated, updateFromTemplate, resetBuiltinAgent, duplicateAgent, AGENT_TOOL_FOR,
 } from '../services/agents.js';
 import { BUILTINS } from '../services/builtinAgents.js';
+import { SUPERVISOR_DEFAULTS } from '../services/supervisor.js';
 import { DESIGNER_DEFAULTS, MAX_DESCRIPTION_INPUT, designerTask, parseDesignerAnswer, draftFromAnswer } from '../services/agentDesigner.js';
 import { runAgent } from '../services/agentLoop.js';
 import { startRun, recordEvent, finishRun } from '../services/agentRuns.js';
@@ -104,6 +105,7 @@ export function createAgentRouter(opts = {}) {
   // The app agents exist whenever the list is read: one deleted by the user comes back on default.
   const ensureAppAgents = () => {
     try { ensureAppAgent('designer', DESIGNER_DEFAULTS, env(), appRoot); } catch (err) { console.warn('[agents]', err.message); }
+    try { ensureAppAgent('supervisor', SUPERVISOR_DEFAULTS, env(), appRoot); } catch (err) { console.warn('[agents]', err.message); }
   };
   // The current project's agents (an app agent's file there is not one of them) and the app agents.
   const projectAgents = () => listAgents(env(), projectRoot()).filter(a => !a.app);

@@ -903,7 +903,9 @@
     // marked, rather than the select falling silently on its first option (Main).
     const missing = f.model && o.models.length && !o.models.some(m => m.id === f.model)
       ? `<option value="${esc(f.model)}" selected>${esc(f.model)} — not in Models</option>` : '';
-    const models = missing + o.models.map(m => `<option value="${esc(m.id)}" ${m.id === f.model ? 'selected' : ''}>${esc(m.label)}${m.model && m.id !== 'main' ? ` — ${esc(m.model)}` : ''}${m.configured === false ? ' (not set up)' : ''}</option>`).join('');
+    // An app agent with no model yet (the Supervisor): the select says so instead of showing Main.
+    const none = !f.model ? '<option value="" selected disabled>— pick a model —</option>' : '';
+    const models = none + missing + o.models.map(m => `<option value="${esc(m.id)}" ${m.id === f.model ? 'selected' : ''}>${esc(m.label)}${m.model && m.id !== 'main' ? ` — ${esc(m.model)}` : ''}${m.configured === false ? ' (not set up)' : ''}</option>`).join('');
     const chosen = o.models.find(m => m.id === f.model);
     const modelNote = chosen?.dataRecipient ? `<div class="ap-fieldwarn">This agent's task, prompt and tool results are sent to ${esc(chosen.dataRecipient)}.</div>` : '';
     const box = (g) => `<div class="ap-group"><h4>${esc(g.plugin)}</h4>${g.tools.map(t => `
@@ -924,7 +926,7 @@
       <div class="ap-hint" style="margin-bottom:4px">A preset fills every field below — name, routing lines, model settings, tools and prompt — as a starting point.</div>
       ${draftBox()}` : ''}
       ${st.builtin ? builtinBanner() : ''}
-      ${st.app ? `<div class="ap-banner info"><b>App agent</b> — run by ${esc(st.feature || 'the app')}, never offered to the chat. Change its model, Think, tools or prompt here. <b>Reset to default</b> (or deleting its file) brings back the shipped version on Main.</div>` : ''}
+      ${st.app ? `<div class="ap-banner info"><b>App agent</b> — run by ${esc(st.feature || 'the app')}, never offered to the chat. Change its model, Think, tools or prompt here. <b>Reset to default</b> (or deleting its file) brings back the shipped version.</div>` : ''}
       <div class="ap-legend">Where each field goes:
         <span class="ap-dest chat">Chat</span> the line the chat reads to choose an agent ·
         <span class="ap-dest agent">Agent</span> the agent's own prompt ·
@@ -1091,7 +1093,7 @@
       ${isNew || st.app ? '' : `<button class="ap-btn" data-act="duplicate" title="A copy of the saved version — same settings and prompt, switched off — to change without touching this one">Duplicate</button>`}
       <button class="ap-btn" data-act="preview" title="The prompt exactly as the agent will get it, and the line the chat reads">Preview prompt</button>
       ${isNew ? '' : st.app
-        ? `<button class="ap-btn danger ${st.deleteArmed ? 'armed' : ''}" data-act="delete" title="Bring back the shipped version, on Main">${st.deleteArmed ? 'Reset? Click again' : 'Reset to default'}</button>`
+        ? `<button class="ap-btn danger ${st.deleteArmed ? 'armed' : ''}" data-act="delete" title="Bring back the shipped version">${st.deleteArmed ? 'Reset? Click again' : 'Reset to default'}</button>`
         : `${st.builtin ? `<button class="ap-btn ${st.resetArmed ? 'armed' : ''}" data-act="reset" title="Put every template field back (prompt, tools, model, team…); your On switch stays">${st.resetArmed ? 'Reset? Click again' : 'Reset to template'}</button>` : ''}
           <button class="ap-btn danger ${st.deleteArmed ? 'armed' : ''}" data-act="delete" title="Remove it from this project">${st.deleteArmed ? 'Delete? Click again' : 'Delete'}</button>`}`;
   }

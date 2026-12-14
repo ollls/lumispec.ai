@@ -186,13 +186,28 @@ export async function validateCitations(text, sourceRoot) {
 }
 
 // ── Tool call logger ────────────────────────────────
-export async function logToolCall(toolName, action, { args, rawResult, formattedResult }) {
+/**
+ * Who made a tool call, for the tool log's header line: ` · conversation=<id> agent="Coder" run=<runId>`
+ * (each part only when known). Why (2026-12-14, the Supervisor window): the log said what ran but not
+ * for whom, so a reader could not tell the chat's calls from an agent's, nor one conversation's from
+ * another's. Pure.
+ */
+export function callerTag(context) {
+  if (!context) return '';
+  const parts = [];
+  if (context.conversationId) parts.push(`conversation=${context.conversationId}`);
+  if (context.agent) parts.push(`agent=${JSON.stringify(String(context.agent))}`);
+  if (context.agent && context.runId) parts.push(`run=${context.runId}`);
+  return parts.length ? ` · ${parts.join(' ')}` : '';
+}
+
+export async function logToolCall(toolName, action, { args, rawResult, formattedResult, context = null }) {
   try {
     await mkdir(LOG_DIR, { recursive: true });
     const now = new Date();
     const ts = now.toISOString();
     const logFile = join(LOG_DIR, `tools_${now.toISOString().split('T')[0]}.log`);
-    const line = `\n${'═'.repeat(80)}\n[${ts}] ${toolName}:${action}\n${'─'.repeat(80)}\nARGS: ${JSON.stringify(args)}\n─── RAW ───\n${JSON.stringify(rawResult, null, 2)}\n─── FORMATTED (to LLM) ───\n${JSON.stringify(formattedResult, null, 2)}\n`;
+    const line = `\n${'═'.repeat(80)}\n[${ts}] ${toolName}:${action}${callerTag(context)}\n${'─'.repeat(80)}\nARGS: ${JSON.stringify(args)}\n─── RAW ───\n${JSON.stringify(rawResult, null, 2)}\n─── FORMATTED (to LLM) ───\n${JSON.stringify(formattedResult, null, 2)}\n`;
     await appendFile(logFile, line, 'utf-8');
   } catch (err) {
     console.warn(`[logToolCall] failed: ${err.message}`);
@@ -1732,7 +1747,7 @@ export async function executeTool(name, args, context) {
     if (loggableArgs.code && loggableArgs.code.length > 2000) loggableArgs.code = loggableArgs.code.slice(0, 2000) + '...[truncated]';
     // A tool that logs its own raw-vs-formatted entry (etrade_account) skips the generic one —
     // every E*TRADE call used to land in the log twice, a millisecond apart.
-    if (!tool.logsItself) await logToolCall(name, action, { args: loggableArgs, rawResult: loggableResult, formattedResult: loggableResult });
+    if (!tool.logsItself) await logToolCall(name, action, { args: loggableArgs, rawResult: loggableResult, formattedResult: loggableResult, context });
     // Ceiling: no single result may carry more than MAX_TOOL_RESULT_CHARS into the prompt
     // (a 7,087-path tree was 428K chars / ~110K tokens on 2026-11-08 — services/toolResultLimits.js)
     // Page-only keys (_diff, _images, …) are set aside before the cap and put back after it
@@ -1741,7 +1756,7 @@ export async function executeTool(name, args, context) {
     return capped;
   } catch (err) {
     console.error(`[tools] "${name}" error: ${err.message}`);
-    await logToolCall(name, args?.action || 'error', { args, rawResult: { error: err.message }, formattedResult: { error: err.message } });
+    await logToolCall(name, args?.action || 'error', { args, rawResult: { error: err.message }, formattedResult: { error: err.message }, context });
     return JSON.stringify({ error: err.message });
   }
 }

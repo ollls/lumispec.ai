@@ -737,6 +737,10 @@ CRC32 for lost data, and a pointer bug for the deadlock).
 
 ## The Supervisor window — concept agreed 2026-12-14 (comes first; Layers 1–2 above later)
 
+**Built 2026-12-14** (first version): as below — app agent with no model until picked, 20 rounds,
+`source_run` unasked and shown live, answers in `data/supervisor/`, the eye icon after Agents. Also
+the tool log's header now names conversation, agent and run. See `docs/dev/PLUGINS.md`.
+
 What the user did all through the runb01 run — ask "what's now?" and get the agents' actions read
 from the logs and commented on — as a feature of the app. No watcher, no background checks: it runs
 only when the user clicks.

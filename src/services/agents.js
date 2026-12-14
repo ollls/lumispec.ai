@@ -86,6 +86,9 @@ export const RESERVED_IDS = new Set(['options', 'events', 'runs', 'draft', 'proj
  */
 export const APP_AGENT_KINDS = Object.freeze({
   designer: Object.freeze({ id: 'agent-designer', feature: 'Draft from description' }),
+  // No model of its own until the user picks one (agreed 2026-12-14): it reads the run's logs, and a
+  // cloud model receives what it reads, so that choice is the user's — never Main by default.
+  supervisor: Object.freeze({ id: 'supervisor', feature: 'the Supervisor window', pickModel: true }),
 });
 
 /** What a new agent's form starts with. Saved agents keep their own values. */
@@ -266,10 +269,13 @@ export function validateAgent(input = {}, { tools = [], models = [], others = []
   // An id from Models, or a name an entry answers to (aliases: `claude` saved before Models); stored
   // as the entry's id. One this machine's Models lacks (an agent committed elsewhere) keeps its
   // value, so nothing is lost, and cannot run until another model is picked or the entry is added.
+  // An app agent whose kind says pickModel may have none yet: it cannot run until one is picked.
+  const noModelYet = Object.hasOwn(APP_AGENT_KINDS, String(input.app ?? '')) && !!APP_AGENT_KINDS[String(input.app)].pickModel && !String(input.model ?? '').trim();
   const asked = String(input.model ?? NEW_AGENT_DEFAULTS.model).trim() || MAIN_MODEL;
-  const choice = models.find(m => m.id === asked) || models.find(m => m.aliases?.includes(asked));
-  const model = choice ? choice.id : asked;
-  if (!choice) err('model', `The model "${asked}" is not in Models on this machine: pick another model, or add one with the id "${asked}" in the Models menu.`);
+  const choice = noModelYet ? null : models.find(m => m.id === asked) || models.find(m => m.aliases?.includes(asked));
+  const model = noModelYet ? '' : choice ? choice.id : asked;
+  if (noModelYet) warn('model', `Pick a model for ${name || 'this agent'}: it has none yet, and cannot run until it has.`);
+  else if (!choice) err('model', `The model "${asked}" is not in Models on this machine: pick another model, or add one with the id "${asked}" in the Models menu.`);
   else if (choice.configured === false) warn('model', `${choice.label} is not set up (no API key), so this agent cannot run until it is: open the Models menu.`);
 
   const toolNames = liveTools(parseToolList(input.tools ?? NEW_AGENT_DEFAULTS.tools));

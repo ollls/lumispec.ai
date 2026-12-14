@@ -320,6 +320,33 @@ the mailbox and llama-server checks ask even then. A run nobody watches wants bo
 - **Stop** ends the agent's run together with the turn.
 - Every finished run is also written to `logs/agent-runs_YYYY-MM-DD.jsonl`.
 
+## The Supervisor: "What's new" since you last looked
+
+The eye icon in the top bar (right after the Agents icon; shown while the Agents plugin is on)
+opens the **Supervisor window** of the conversation open now — a separate browser window, one per
+conversation, to keep beside the chat or on another screen. Its dot shows while that conversation's
+turn runs.
+
+- **What's new**: one click, one look. The Supervisor — an app agent — reads what happened since
+  its last answer (the first time: since the conversation began): the chat's messages, every agent
+  run, its brief, rounds, tool calls and tests, the commits and branches in the project. It answers
+  in a fixed shape: **Now**, **What happened**, **Going well**, **Worth a look**, **Evidence**.
+- **No memory between clicks**: each click looks only at its own period. Every answer stays in the
+  window, oldest at the top, with its period, the commands it ran and their output — scroll back
+  after the run, or reopen the window after a restart (`data/supervisor/<conversation>.json`).
+- **Commands run without asking**, whatever the chat's Autorun; each one shows in the window with
+  its output as it runs. What Autorun never skips (stopping llama-server, the mailbox) is refused —
+  there is nobody to ask. It is told to read only, but its run tool is the agents' `source_run`
+  with their guards, **not a sandbox**: a read-only tool is planned.
+- **Its model is yours to pick**: it has none until you choose one under **Agents → App agents →
+  Supervisor**, and keeps it across restarts. A cloud model (Claude) receives what it reads —
+  briefs, code excerpts, test output — with every click; the local model shares llama-server with
+  running agents, so a click waits for a free slot. Up to 20 rounds per click.
+- **Its prompt is yours to change** there too — what to look for and the shape of the answer.
+  *Reset to default* brings back the shipped one.
+- **Stop** (or closing the window) ends a look; nothing is saved and the next click covers the same
+  period. A look that ends without an answer is not saved either.
+
 ## Think, per model
 
 | Model | Think box |

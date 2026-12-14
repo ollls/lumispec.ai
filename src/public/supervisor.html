@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Supervisor</title>
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dompurify/dist/purify.min.js"></script>
+<style>
+  html, body { margin: 0; background: #09090b; color: #d4d4d8; font: 13px/1.5 -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+  #bar { position: sticky; top: 0; z-index: 2; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; padding: 10px 18px; background: #18181b; border-bottom: 1px solid #27272a; }
+  #bar h1 { font-size: 15px; font-weight: 600; color: #e4e4e7; margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+  #bar h1 small { color: #71717a; font-weight: 400; margin-left: 8px; font-size: 12px; }
+  #model { color: #a1a1aa; font-size: 12px; }
+  button { padding: 6px 14px; border: 0; border-radius: 6px; background: #3f3f46; color: #e4e4e7; font: inherit; font-weight: 600; cursor: pointer; }
+  button.primary { background: #4f46e5; }
+  button:disabled { opacity: .45; cursor: default; }
+  #next { flex-basis: 100%; color: #71717a; font-size: 12px; }
+  #problem { display: none; margin: 14px 18px 0; padding: 8px 12px; border-radius: 8px; background: #422006; border: 1px solid #854d0e; color: #fde68a; }
+  #list { max-width: 1000px; margin: 0 auto; padding: 12px 18px 60px; }
+  .empty { color: #71717a; padding: 30px 0; text-align: center; }
+  .entry { border: 1px solid #27272a; border-radius: 10px; margin: 14px 0; background: #111113; }
+  .entry.live { border-color: #3730a3; }
+  .entry.failed { border-color: #7f1d1d; }
+  .head { padding: 8px 14px; color: #a1a1aa; font-size: 12px; border-bottom: 1px solid #27272a; display: flex; gap: 10px; flex-wrap: wrap; }
+  .head b { color: #e4e4e7; }
+  .cmds { padding: 4px 14px; border-bottom: 1px solid #27272a; }
+  .cmds summary { cursor: pointer; color: #a1a1aa; font-size: 12px; padding: 4px 0; }
+  .cmd { margin: 6px 0 10px; }
+  .cmd .line { font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace; color: #c7d2fe; white-space: pre-wrap; word-break: break-all; }
+  .cmd .line::before { content: "$ "; color: #6366f1; }
+  .cmd .tag { font: 11px ui-monospace, monospace; color: #71717a; margin-left: 6px; }
+  .cmd .tag.bad { color: #fca5a5; }
+  .cmd pre { margin: 4px 0 0; padding: 6px 8px; max-height: 260px; overflow: auto; background: #09090b; border: 1px solid #27272a; border-radius: 6px; font: 11.5px/1.4 ui-monospace, Menlo, Consolas, monospace; color: #a1a1aa; white-space: pre-wrap; word-break: break-word; }
+  .cmd .wait { color: #71717a; font-size: 11px; margin-top: 2px; }
+  .answer { padding: 6px 16px 10px; }
+  .answer h1, .answer h2, .answer h3 { font-size: 14px; color: #e4e4e7; margin: 14px 0 6px; }
+  .answer p, .answer li { color: #d4d4d8; }
+  .answer code { font: 12px ui-monospace, monospace; background: #27272a; padding: 1px 4px; border-radius: 4px; }
+  .answer pre code { display: block; padding: 8px; overflow: auto; }
+  .answer strong { color: #f4f4f5; }
+  .status { padding: 8px 16px; color: #a5b4fc; font-size: 12px; }
+  .err { padding: 8px 16px; color: #fca5a5; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <h1 id="title">Supervisor</h1>
+  <span id="model"></span>
+  <button id="go" class="primary" disabled title="Look at what happened since the last answer, and report">What's new</button>
+  <button id="stop" style="display:none" title="Stop this look: nothing is saved, and the next click covers the same period">Stop</button>
+  <div id="next"></div>
+</div>
+<div id="problem"></div>
+<div id="list"><div class="empty">Loading…</div></div>
+<script src="/js/supervisor.js?v=1"></script>
+</body>
+</html>

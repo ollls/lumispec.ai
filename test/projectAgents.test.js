@@ -90,12 +90,12 @@ test('REST: the designer lives in the app folder, project agents in the project;
   const json = { 'Content-Type': 'application/json' };
   try {
     const list = await (await fetch(url)).json();
-    assert.deepEqual(list.map(a => a.app), ['designer'], 'a fresh project has no agents; the designer is the app\'s');
+    assert.deepEqual(list.map(a => a.app).sort(), ['designer', 'supervisor'], 'a fresh project has no agents; the designer and the Supervisor are the app\'s');
     assert.ok(!existsSync(join(p, '.lumispec')), 'listing writes nothing into the project');
-    assert.deepEqual(readdirSync(appRoot), ['agent-designer.md']);
+    assert.deepEqual(readdirSync(appRoot).sort(), ['agent-designer.md', 'supervisor.md']);
     const made = await (await fetch(url, { method: 'POST', headers: json, body: JSON.stringify({ name: 'Writer', description: 'Writes.', prompt: 'Write.' }) })).json();
     assert.ok(existsSync(join(p, '.lumispec', 'agents', `${made.id}.md`)), 'a new agent goes into the project');
-    const designer = list[0];
+    const designer = list.find(a => a.app === 'designer');
     const patched = await (await fetch(`${url}/${designer.id}`, { method: 'PATCH', headers: json, body: JSON.stringify({ maxRounds: 9 }) })).json();
     assert.equal(patched.maxRounds, 9);
     assert.ok(readFileSync(join(appRoot, `${designer.id}.md`), 'utf-8').includes('maxRounds: 9'), 'changed in the app folder');
@@ -104,7 +104,7 @@ test('REST: the designer lives in the app folder, project agents in the project;
   } finally { server.close(); }
 });
 
-test('REST: no project open — the list has only the designer, creating or setting up says why', async () => {
+test('REST: no project open — the list has only the app agents, creating or setting up says why', async () => {
   const appRoot = temp('pa-app-');
   const app = express(); app.use(express.json());
   app.use('/api/agents', createAgentRouter({ project: () => '', projectRoot: () => null, appRoot, tools: () => TOOLS, models: () => MODELS, refresh: async () => {} }));
@@ -112,7 +112,7 @@ test('REST: no project open — the list has only the designer, creating or sett
   const url = `http://127.0.0.1:${server.address().port}/api/agents`;
   const json = { 'Content-Type': 'application/json' };
   try {
-    assert.deepEqual((await (await fetch(url)).json()).map(a => a.app), ['designer']);
+    assert.deepEqual((await (await fetch(url)).json()).map(a => a.app).sort(), ['designer', 'supervisor']);
     const c = await fetch(url, { method: 'POST', headers: json, body: JSON.stringify({ name: 'W', description: 'd', prompt: 'p' }) });
     assert.equal(c.status, 409);
     assert.match((await c.json()).error, /No project is open/);
