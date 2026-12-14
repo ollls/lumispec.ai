@@ -314,7 +314,7 @@ the conversation's color, and it did not, though the server had it (`session: "l
 **Done (uncommitted in dev4):** `src/public/js/app.js` falls back to the server's `conv.session` and
 remembers it (`sessionColorOf`). Commit it with this doc.
 
-## 23. Long command output loses its end
+## 23. Long command output loses its end — DONE (already in place) 2026-12-14
 
 **Seen:** Tester ran `make CC=gcc test` 10 times in one command. The command exited 0, but the
 output it got back showed only the first run's results — command output is capped (~8K chars) and
@@ -324,6 +324,15 @@ the whole 10-run loop again with less output.
 **Change:** when output is capped, keep the head and the tail (e.g. first 3K + last 5K, with
 "[… N chars cut …]" between) — the end of a build or test run is where the summary is. Prompt
 (Tester, Coder): for repeated runs, print one summary line per run.
+
+**Rechecked (2026-12-14): the observation was wrong; the change was already there.** `clipOutput()`
+(`src/services/toolResultLimits.js`, `ef8f0b6`, 2026-12-12 — before the run) keeps the start, the
+lines that look like failures, and the end, with a marker. The tools log for that command
+(`tools_2026-12-14.log`, 08:00 UTC; `make clean && make CC=gcc test` × 10, 47,461 chars) shows the
+model got `=== RUN 1 ===`, the marker "1015 of 1201 lines … left out here; 8 lines … look like
+failures", then `=== RUN 10 ===` through `All test suites passed. EXIT_CODE=0`. Lost were runs 2–9,
+which no 8K cap can keep; Tester then re-ran with one line per run on its own. Not done, optional:
+the "one summary line per run" hint in the Tester / Coder prompts.
 
 ## 24. Reports overstate or reframe what happened
 
@@ -534,7 +543,7 @@ dev4) stopped work from being lost.
 **What to do first** (this order):
 1. #28 stop rule + limit, #6 Tester does not write — the user should never have to press Stop.
 2. #1, #2, #14 prompt changes (spec criteria, no stubs, pass the request's rules on).
-3. ~~#12 Coder gets the run tool~~ (done); #13 do not re-run unchanged tests; #23 keep the output's tail.
+3. ~~#12 Coder gets the run tool~~ (done); #13 do not re-run unchanged tests; ~~#23 keep the output's tail~~ (already in place).
 4. #5, #7, #19 small code changes (no binaries in "Work of" commits, no broad kills, stop leftover
    processes).
 5. The Supervisor: Layer 1 checks, then Layer 2 on Claude.
