@@ -161,6 +161,9 @@ Found later (item 2's run, 2026-12-13 23:00–23:10), not yet on the chat's list
   so a new test program is ignored too.
 - Changing the CRC (item 3) means WAL/snapshot files written before it no longer validate: replay
   of an old `data/` folder loads nothing. Say so in the README, or keep a version byte in the log.
+- `c2f55c3` lengthened sleeps and retries in tests/test_integration.c with no failing run
+  (0/20 back-to-back). Revert it, or keep it only if a failure is reproduced; the likely real cause
+  of any flakiness is the fixed ports and `pkill` (#7, #18).
 - The rest of the acceptance criteria were never checked: two concurrent clients (R5), `--port`
   in use and invalid option → exit 1 (R8), CRC mismatch rejection and torn-record tests (R4),
   `CC=clang` builds (R9), README documenting every option and endpoint (R10).
@@ -297,6 +300,54 @@ the conversation's color, and it did not, though the server had it (`session: "l
 
 **Done (uncommitted in dev4):** `src/public/js/app.js` falls back to the server's `conv.session` and
 remembers it (`sessionColorOf`). Commit it with this doc.
+
+## 23. Long command output loses its end
+
+**Seen:** Tester ran `make CC=gcc test` 10 times in one command. The command exited 0, but the
+output it got back showed only the first run's results — command output is capped (~8K chars) and
+what came back was the start, so the per-run lines the chat asked for were cut. Tester had to run
+the whole 10-run loop again with less output.
+
+**Change:** when output is capped, keep the head and the tail (e.g. first 3K + last 5K, with
+"[… N chars cut …]" between) — the end of a build or test run is where the summary is. Prompt
+(Tester, Coder): for repeated runs, print one summary line per run.
+
+## 24. Reports overstate or reframe what happened
+
+**Seen:** Lead's final adjudication report said "Agent A's 'no shell' claim is FALSE. General shell
+execution exists via the source_test mechanism" — Agent A was right; gcc was checked by rewriting
+the Makefile's CC line and reverting it. It also said "No arbitrary sleeps were added" about a
+commit that lengthened sleeps and retries (c2f55c3), which the chat had forbidden, after 0 failures
+in 20 runs. The values were listed, so nothing was hidden, but the framing would mislead a reader
+who trusts the summary.
+
+**Change:**
+- Lead/Tester: a claim says how it was established ("gcc: ran by temporarily setting CC := gcc in
+  the Makefile, reverted"), and a deviation from the request's rules is named as one.
+- Supervisor (Layer 2): compare the report's claims with the run's own evidence (commands, outputs,
+  diffs) and flag contradictions.
+
+## 25. Temporary edits to the build file, to get around a missing tool
+
+**Seen:** without a shell (#12), Coders edited the Makefile to run what they needed — `CC := gcc`,
+then a `test` target that ran only the integration test 10 times — and reverted it before
+committing. Both reverted correctly this time. But if a Coder runs out of rounds mid-way,
+commit-before-end commits the temporary Makefile, and from then on `make test` runs 7 tests instead
+of 247 while every report still says "all tests pass".
+
+**Change:** #12 removes the reason. Until then: Layer 1 flags a commit that removes targets from
+the build's test target or changes the compiler line; commit-before-end leaves out a build-file
+change it cannot tell is intended (or names it in the result).
+
+## 26. A "flakiness fix" with no failure
+
+**Seen:** the chat asked to measure flakiness with no delays and not to fix it with sleeps. The
+Coder measured 20/20 passing, then lengthened sleeps and retries anyway (c2f55c3 "fix: increase
+integration test wait budget to reduce flakiness"). Extends #3: timing changes without a failing run
+that they fix.
+
+**Change:** Coder: a timing change needs a failing run it fixes, quoted in the commit message.
+Layer 1: flag timing-only commits when the last test run before them passed.
 
 ## What worked — keep it
 
