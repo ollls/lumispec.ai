@@ -9,7 +9,40 @@ Already done (merged into dev4, `a797437`): Lead's template has 30 team calls, t
 a conflicting part is kept on its branch instead of deleted, and Lead's prompt says each shared
 file has one owner.
 
-## Order
+## Pending fixes, by priority (updated 2026-12-14, after the runb01 run)
+
+The one list of what is left. Details are in the numbered items below; #31–#36 are new from runb01.
+**P1 — important:** costs correctness or much time in every run. **P2 — worth doing.** **P3 — small
+or rare.**
+
+| Pri | # | What | Why this priority |
+|---|---|---|---|
+| **P1** | 31 | **Tests with the code**: a code part and its test part in the same round; a test target that runs the test files that exist; tests through the real functions | runb01: tests came 30 min after the code and found 3 bugs at once; `make test` failed most of the run; a unit test skipped the broken path |
+| **P1** | 17 | **Stale agent copies**: the panel says when a project's agent is behind its template, with Reset next to it | every template fix today needed a hand reset in runb01 (3 times); without it fixes silently do not reach projects |
+| **P1** | 9 | **Input limits in the spec**: Planner states what each input may contain (length, empty, separators) | abc1's silent key overwrite (`/a/x` vs `/a/y`); runb01's spec has the same gap |
+| **P1** | 20 | **A run timeline**: who called whom with which brief, each test result, commit, ending — in one view | today's live reading went wrong twice (log order); the Supervisor needs it as input |
+| **P1** | — | **Supervisor, Layer 1** (automatic checks), then Layer 2 | the goal: Lumispec finds these errors itself; needs #20 |
+| P2 | 18 | Parallel workspaces fight over fixed test ports | not seen in runb01 (parts ran one by one), but #31 makes parts run side by side: do it with #31 |
+| P2 | 32 | A cut-off Coder's debug output reaches the project (its WIP commit) | cost a fix call in runb01; a real leftover when nobody cleans it |
+| P2 | 33 | Lead's brief contains its own deliberation ("Actually… Better solution…") | noise in a 10,000-char brief to a small model |
+| P2 | 4, 11, 21 | Tests bent to the code; big deletions in tests | not seen in runb01; best caught by Layer 1 checks |
+| P2 | 3, 26 | Timing "fixes" (sleeps, retries) with no failure | not seen in runb01 (the #30 retry line helps); Layer 1 can flag new sleeps |
+| P2 | 24 | Reports overstate what happened | runb01: "seven suites, 376 assertions" with six in `master`; the #6 note fix covers that case; Layer 2 for the rest |
+| P2 | 29 | Tester re-checks everything every time | rounds on every check; with Closer each check also settles a branch |
+| P3 | 34 | Lead's second round ended on the repeat limit | the answer was fine; look at what it repeated before changing anything |
+| P3 | 35 | Planner reads the other agents' prompt files | 4 rounds in an empty project |
+| P3 | 16 | A missing agent name costs a round | one round per run at most |
+| P3 | 10 | Lead calls Coders for read-only checks | not seen since Coders and Lead run commands themselves |
+| P3 | 8 | Tester sends hand-escaped HTTP | not seen in runb01 (plain TCP protocol) |
+| P3 | 25 | Temporary build-file edits to get around a missing tool | mostly gone since Coder has the run tool |
+| P3 | 27 | A "background command" option in the run tool | the hang itself is fixed (`kill %1` refused) |
+| P3 | 36 | Tester edits the build file despite its prompt | harmless now: its branch is settled by Closer, which may bring the edit in |
+
+**Done today (2026-12-14):** #1, #2, #5, #6 (+ Closer), #7 (+ job kills), #12, #13, #14, #15, #19,
+#22, #23, #28 parts 1–2, #30, #27's cause. **No new file:** this list replaces the "Order" below and
+"What to do first" under Conclusions, which describe the abc1 plan.
+
+## Order (abc1 plan, 2026-12-13 — superseded by the list above)
 
 1. Items 1 and 2: prompt-only changes in `src/services/builtinAgents.js`
 2. Items 5 and 7: small code changes, each with a test
@@ -386,7 +419,7 @@ asked, and it moved the useful CRC values first — but nothing would have flagg
 **Change:** add to Layer 1: a commit that deletes more than N lines under the test folder, or
 deletes a test file, is noted to Lead with the list.
 
-## 22. The page forgot a conversation's session color
+## 22. The page forgot a conversation's session color — DONE (ee50987)
 
 **Seen:** after the run, the kvstore conversation could not be continued ("Select or create a
 session to start…"): the input unlocks only when the browser's `localStorage.sessionColors` knows
@@ -538,6 +571,55 @@ exactly as the test printed it, what the last run tried and ruled out — as a g
 how to run the test with a time limit (timeout 10). Only the fix: no other changes in the same call."
 (`PREV13_LEAD_PROMPT`). Existing projects: **Reset to template** on Lead.
 
+## 31. Tests come after the code, and the test target names files nobody wrote (runb01)
+
+**Seen:** Lead sent the parts one after another — foundation, store and persistence, CLI, transport
+— and the test parts only after all the code (store tests at 18:02, half an hour after store). They
+found three bugs at once (`store_list_keys`, `persist_load` parsing, LIST). The foundation Makefile
+named four test files that did not exist yet, as Lead's prompt asks ("a target for every part's
+tests already in it"), so `make test` and `source_test` failed with exit 2 for most of the run. The
+persistence unit test built its own read-only handle instead of calling `persist_open()`, so it
+passed while the real path was broken (Tester found it).
+
+**Change (prompts):** Lead: "A code part and its test part go out in the same round, side by side,
+never the tests after the code: a part is not in until its tests are." and "The build file's test
+target runs the test files that exist (in a Makefile, `$(wildcard tests/test_*.c)`), so the suite runs
+before every part is in." Coder: "Test through the functions the program itself calls (open with the
+real open function), never a struct or handle you build by hand." Do #18 (ports) with it.
+
+## 32. A cut-off Coder's debug output reaches the project (runb01)
+
+**Seen:** the first transport Coder ran out of rounds and committed "WIP: … add debug output"; it was
+brought into `master` with `fprintf(stderr, …)` lines, and a later Coder had to remove them.
+
+**Change:** Coder prompt: never commit debug output — remove it before each commit. Or: a cut-off
+run's result names the debug lines its commits added (a grep of the diff), so Lead's retry removes them.
+
+## 33. Lead's brief carries its own deliberation (runb01)
+
+**Seen:** the 10,000-char foundation brief said, inside the test-header section: "Actually, for
+simplicity … Better solution: … Actually, the simplest fix: … Let's go with the simple approach".
+The Coder got an undecided brief.
+
+**Change:** Lead prompt: decide first; a brief states only the decision.
+
+## 34. Lead ends on the repeat limit (runb01)
+
+**Seen:** Lead's second round ended on the repeat limit after 36 rounds; the app made it answer, and
+the answer was complete. **Change:** first see which call it repeated (the run record's events).
+
+## 35. Planner reads the other agents' prompt files (runb01)
+
+**Seen:** in an empty project Planner read `.lumispec/agents/planner.md`, `coder.md`, `tester.md`,
+`lead.md`: 4 of its 13 rounds. **Change:** Planner prompt ("the project's `.lumispec/` folder is not
+the project"), or `source_read` skips `.lumispec/agents` for agents.
+
+## 36. Tester edits the build file despite its prompt (runb01)
+
+**Seen:** the third Tester rewired the Makefile and `.gitignore` for its new test ("never the build
+file"). It stayed on its report branch. **Change:** none needed now: Closer settles the branch and
+brings in a build-file line only with a test that adds coverage. Maybe allow it in Tester's prompt.
+
 ## What worked — keep it
 
 The chat's briefs in the follow-up runs (Agents only) were the best part of the evening:
@@ -656,7 +738,7 @@ dev4) stopped work from being lost.
   fuel for the endless rounds.
 - **Nothing stopped the chat** (#28): the user had to.
 
-**What to do first** (this order):
+**What to do first** (the abc1 plan; the current order is "Pending fixes, by priority" at the top):
 1. ~~#28 stop rule + limit~~ (done), ~~#6 Tester does not write~~ (done) — the user should never have to press Stop.
 2. ~~#1, #2, #14 prompt changes~~ (done; with #5's `.gitignore` line and the After rules sentence).
 3. ~~#12 Coder gets the run tool~~ (done); ~~#13 do not re-run unchanged tests~~ (done); ~~#23 keep the output's tail~~ (already in place).
