@@ -73,12 +73,16 @@ test('the memo: answers only for the same key and fingerprint; null fingerprint 
 });
 
 test('the unchanged result: the last result, marked, with a note that says why, what to do, and "again"', () => {
-  const pass = unchangedResult({ at: 0, result: { command: 'make test', exitCode: 0, passed: true, stdout: '6/6' } }, '09:15:02');
+  const long = Array.from({ length: 400 }, (_, i) => `line ${i}`).join('\n') + '\nAll test suites passed.\n';
+  const pass = unchangedResult({ at: 0, result: { command: 'make test', exitCode: 0, passed: true, stdout: long, stderr: '' } }, '09:15:02');
   assert.equal(pass.unchanged, true);
-  assert.equal(pass.stdout, '6/6');
+  assert.deepEqual([pass.command, pass.exitCode, pass.passed], ['make test', 0, true]);
+  assert.equal(pass.stdout, 'line 396\nline 397\nline 398\nline 399\nAll test suites passed.', 'only the last lines, not a second copy');
+  assert.equal(pass.stderr, undefined, 'empty stderr left out');
   assert.match(pass.note, /^Not run again: nothing in the folder changed since this ran at 09:15:02/);
   assert.match(pass.note, /One passing run after your last change is enough/);
   assert.match(pass.note, /"again": true/);
-  const fail = unchangedResult({ at: 0, result: { command: 'make test', exitCode: 2, passed: false } }, '09:15:02');
+  const fail = unchangedResult({ at: 0, result: { command: 'make test', exitCode: 2, passed: false, stdout: 'x', stderr: 'a\nb\nc\nd\nmake: *** Error 2' } }, '09:15:02');
+  assert.equal(fail.stderr, 'c\nd\nmake: *** Error 2');
   assert.match(fail.note, /would fail the same way: change the code first/);
 });

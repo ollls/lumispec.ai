@@ -63,14 +63,23 @@ export function createTestMemo(max = MAX_ENTRIES) {
   };
 }
 
-/** The result handed back instead of running: the last one, marked and explained. Pure. */
+const lastLines = (text, n) => String(text ?? '').split('\n').filter(l => l.trim()).slice(-n).join('\n');
+
+/**
+ * The result handed back instead of running: the last one, marked and explained. Pure.
+ * Only the last lines of its output (the summary): the agent already has the whole output in its
+ * conversation from that run, and a second copy (up to 8K + 4K chars) would only use up its window.
+ */
 export function unchangedResult(m, time = new Date(m.at).toLocaleTimeString('en-GB', { hour12: false })) {
   const what = m.result.passed
     ? 'One passing run after your last change is enough: write your answer, or change something first.'
     : 'Running it again would fail the same way: change the code first.';
+  const { stdout, stderr, ...rest } = m.result;
   return {
-    ...m.result,
+    ...rest,
+    stdout: lastLines(stdout, 5),
+    ...(lastLines(stderr, 3) ? { stderr: lastLines(stderr, 3) } : {}),
     unchanged: true,
-    note: `Not run again: nothing in the folder changed since this ran at ${time} (same commit, same changed and new files). This is that run's result. ${what} If something outside the folder changed (a process you stopped, a tool you installed), call source_test with "again": true.`,
+    note: `Not run again: nothing in the folder changed since this ran at ${time} (same commit, same changed and new files). Its output is in your earlier source_test result; its last lines are in stdout here. ${what} If something outside the folder changed (a process you stopped, a tool you installed), call source_test with "again": true.`,
   };
 }
