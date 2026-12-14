@@ -103,8 +103,9 @@ export function daysOf(from, to) {
  */
 export function periodFor(history, conversation, now = new Date()) {
   const to = iso(now);
-  const last = history?.entries?.at(-1);
-  if (last?.to) return { from: last.to, to, first: false };
+  // After Clear the answers are gone but where the last one ended is kept (lastTo).
+  const lastTo = history?.entries?.at(-1)?.to || history?.lastTo;
+  if (lastTo) return { from: lastTo, to, first: false };
   const firstMsg = (conversation?.messages || []).map(m => m.sentAt).filter(Boolean).sort()[0];
   const from = firstMsg || conversation?.createdAt || to;
   return { from: iso(from) <= to ? iso(from) : to, to, first: true };
@@ -203,10 +204,28 @@ export function loadHistory(id, dir = SUPERVISOR_DIR) {
   if (!existsSync(file)) return { conversationId: id, title: '', entries: [] };
   try {
     const h = JSON.parse(readFileSync(file, 'utf-8'));
-    return { conversationId: id, title: h.title || '', entries: Array.isArray(h.entries) ? h.entries : [] };
+    return { conversationId: id, title: h.title || '', entries: Array.isArray(h.entries) ? h.entries : [], ...(h.lastTo ? { lastTo: h.lastTo } : {}) };
   } catch {
     return { conversationId: id, title: '', entries: [] };
   }
+}
+
+function saveHistory(id, h, dir) {
+  mkdirSync(dir, { recursive: true });
+  const file = fileOf(id, dir);
+  writeFileSync(`${file}.tmp`, JSON.stringify(h, null, 1), 'utf-8');
+  renameSync(`${file}.tmp`, file);
+  return h;
+}
+
+/**
+ * Clear: the answers removed, where the last one ended kept (lastTo), so the next look starts there
+ * and not again at the conversation's start. → the history. Nothing saved yet: nothing to clear.
+ */
+export function clearHistory(id, dir = SUPERVISOR_DIR) {
+  const h = loadHistory(id, dir);
+  if (!h.entries.length) return h;
+  return saveHistory(id, { conversationId: id, title: h.title, entries: [], lastTo: h.entries.at(-1).to || h.lastTo }, dir);
 }
 
 /** Add one answer to a conversation's history (the oldest dropped past MAX_ENTRIES). → the history. */
@@ -215,9 +234,5 @@ export function addEntry(id, entry, { title = '', dir = SUPERVISOR_DIR } = {}) {
   h.entries.push(entry);
   if (h.entries.length > MAX_ENTRIES) h.entries = h.entries.slice(-MAX_ENTRIES);
   if (title) h.title = title;
-  mkdirSync(dir, { recursive: true });
-  const file = fileOf(id, dir);
-  writeFileSync(`${file}.tmp`, JSON.stringify(h, null, 1), 'utf-8');
-  renameSync(`${file}.tmp`, file);
-  return h;
+  return saveHistory(id, h, dir);
 }

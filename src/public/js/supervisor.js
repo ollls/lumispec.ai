@@ -7,7 +7,7 @@
 (() => {
   const id = new URLSearchParams(location.search).get('conversation') || '';
   const $ = (s) => document.getElementById(s);
-  const list = $('list'), go = $('go'), stop = $('stop');
+  const list = $('list'), go = $('go'), stop = $('stop'), clear = $('clear');
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const md = (s) => (window.marked && window.DOMPurify ? DOMPurify.sanitize(marked.parse(String(s || ''))) : `<pre>${esc(s)}</pre>`);
   // Local time; the date too when it is not today.
@@ -49,6 +49,8 @@
     p.style.display = s.supervisor.problem ? 'block' : 'none';
     p.textContent = s.supervisor.problem ? `${s.supervisor.problem} Open Agents → App agents → ${s.supervisor.name} in the chat window.` : '';
     go.disabled = !!s.supervisor.problem || !!ctrl || s.busy;
+    clear.style.display = s.entries.length && !ctrl ? '' : 'none';
+    disarm();
     $('next').textContent = `Next look: since ${when(s.next.from)}${s.next.first ? ' (when the conversation began)' : ' (the last answer)'}`;
     list.innerHTML = s.entries.length
       ? s.entries.map(e => `<div class="entry">${entryHtml(e)}</div>`).join('')
@@ -66,7 +68,7 @@
   async function whatsNew() {
     if (ctrl) return;
     ctrl = new AbortController();
-    go.disabled = true; stop.style.display = '';
+    go.disabled = true; stop.style.display = ''; clear.style.display = 'none';
     list.querySelector('.empty')?.remove();
     const box = document.createElement('div');
     box.className = 'entry live';
@@ -119,6 +121,21 @@
     }
   }
 
+  // Clear asks with a second click (the reports are deleted); it disarms by itself after 4 s.
+  let armed = null;
+  function disarm() { clearTimeout(armed); armed = null; clear.classList.remove('armed'); clear.textContent = 'Clear'; }
+  clear.addEventListener('click', async () => {
+    if (!armed) {
+      clear.classList.add('armed'); clear.textContent = 'Clear? Click again';
+      armed = setTimeout(disarm, 4000);
+      return;
+    }
+    disarm();
+    const r = await fetch(`/api/supervisor/${encodeURIComponent(id)}/entries`, { method: 'DELETE' });
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) { list.insertAdjacentHTML('beforeend', `<div class="err">${esc(body.error || r.statusText)}</div>`); return; }
+    await load();
+  });
   go.addEventListener('click', whatsNew);
   stop.addEventListener('click', () => ctrl?.abort());
   // The model may be picked in the chat window meanwhile: re-read when this window comes back.

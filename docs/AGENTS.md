@@ -346,6 +346,8 @@ turn runs.
   running agents, so a click waits for a free slot. Up to 20 rounds per click.
 - **Its prompt is yours to change** there too — what to look for and the shape of the answer.
   *Reset to default* brings back the shipped one.
+- **Clear** (a second click confirms) removes the reports from the window and its history file; the
+  next *What's new* still starts where the last report ended, not at the conversation's start.
 - **Stop** (or closing the window) ends a look; nothing is saved and the next click covers the same
   period. A look that ends without an answer is not saved either.
 

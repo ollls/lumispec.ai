@@ -14,6 +14,7 @@
   #model { color: #a1a1aa; font-size: 12px; }
   button { padding: 6px 14px; border: 0; border-radius: 6px; background: #3f3f46; color: #e4e4e7; font: inherit; font-weight: 600; cursor: pointer; }
   button.primary { background: #4f46e5; }
+  button.armed { background: #991b1b; }
   button:disabled { opacity: .45; cursor: default; }
   #next { flex-basis: 100%; color: #71717a; font-size: 12px; }
   #problem { display: none; margin: 14px 18px 0; padding: 8px 12px; border-radius: 8px; background: #422006; border: 1px solid #854d0e; color: #fde68a; }
@@ -45,11 +46,12 @@
   <h1 id="title">Supervisor</h1>
   <span id="model"></span>
   <button id="go" class="primary" disabled title="Look at what happened since the last answer, and report">What's new</button>
+  <button id="clear" style="display:none" title="Remove the reports from this window. The next What's new still starts where the last report ended.">Clear</button>
   <button id="stop" style="display:none" title="Stop this look: nothing is saved, and the next click covers the same period">Stop</button>
   <div id="next"></div>
 </div>
 <div id="problem"></div>
 <div id="list"><div class="empty">Loading…</div></div>
-<script src="/js/supervisor.js?v=2"></script>
+<script src="/js/supervisor.js?v=3"></script>
 </body>
 </html>

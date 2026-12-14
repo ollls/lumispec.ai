@@ -9,7 +9,7 @@ import { join } from 'path';
 import express from 'express';
 import {
   SUPERVISOR_DEFAULTS, MAX_ENTRIES, periodFor, daysOf, messagesIn, runsIn, supervisorTask, outputOf, commandOf,
-  loadHistory, addEntry, validConversationId,
+  loadHistory, addEntry, clearHistory, validConversationId,
 } from '../src/services/supervisor.js';
 import { ensureAppAgent, updateAgent, listAgents, cannotRunReason } from '../src/services/agents.js';
 import { callerTag } from '../src/tools/index.js';
@@ -239,4 +239,19 @@ test('route: a run with no answer is shown but not saved (the period stays open)
     assert.equal(ev.at(-1).error, 'Supervisor gave no answer: llama-server is not reachable.');
     assert.equal(existsSync(join(dir, 'c-1.json')), false, 'nothing saved');
   } finally { server.close(); }
+});
+
+test('Clear: the answers go, where the last one ended stays — the next look starts there, not at the beginning', () => {
+  const dir = temp();
+  assert.deepEqual(clearHistory('c-1', dir).entries, [], 'nothing saved: nothing to clear');
+  assert.equal(existsSync(join(dir, 'c-1.json')), false);
+  addEntry('c-1', { from: 'a', to: '2026-12-14T17:50:00.000Z', answer: 'one' }, { title: 'KV', dir });
+  const h = clearHistory('c-1', dir);
+  assert.deepEqual(h.entries, []);
+  assert.equal(h.title, 'KV');
+  const back = loadHistory('c-1', dir);
+  assert.equal(back.lastTo, '2026-12-14T17:50:00.000Z');
+  assert.deepEqual(periodFor(back, CONV, new Date('2026-12-14T18:00:00Z')), { from: '2026-12-14T17:50:00.000Z', to: '2026-12-14T18:00:00.000Z', first: false });
+  addEntry('c-1', { from: '2026-12-14T17:50:00.000Z', to: '2026-12-14T18:00:00.000Z', answer: 'two' }, { dir });
+  assert.equal(periodFor(loadHistory('c-1', dir), CONV, new Date('2026-12-14T18:30:00Z')).from, '2026-12-14T18:00:00.000Z', 'a newer answer wins over lastTo');
 });

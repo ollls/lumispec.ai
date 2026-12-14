@@ -10,6 +10,7 @@
  *     { type: 'start', from, to, runId, model }    { type: 'round', round }
  *     { type: 'command', call, command }           { type: 'output', call, exitCode, output, … }
  *     { type: 'entry', entry }  (the answer, saved) { type: 'error', error }
+ *   DELETE /api/supervisor/:conversationId/entries  Clear: the answers removed, the last one's end kept
  *
  * The run: the Supervisor app agent with autorun on (its commands run without asking; the window
  * shows each), no confirmation channel (what Autorun never bypasses — stopping llama-server, the
@@ -29,7 +30,7 @@ import { isToolGroupEnabled } from '../services/tools.js';
 import { clientFor } from '../services/models/index.js';
 import {
   SUPERVISOR_DEFAULTS, SUPERVISOR_DIR, APP_DIR, validConversationId, periodFor, daysOf, supervisorTask,
-  commandOf, outputOf, loadHistory, addEntry,
+  commandOf, outputOf, loadHistory, addEntry, clearHistory,
 } from '../services/supervisor.js';
 import { join } from 'path';
 
@@ -80,6 +81,15 @@ export function createSupervisorRouter(opts = {}) {
     try { s = supervisor(); } catch (err) { return res.status(500).json({ error: err.message }); }
     const h = loadHistory(c.id, dir);
     res.json({ conversation: { id: c.id, title: c.title || '' }, supervisor: s.info, entries: h.entries, busy: busy.has(c.id), next: periodFor(h, c, now()) });
+  });
+
+  // Clear: the window's answers removed; the next look still starts where the last one ended.
+  router.delete('/:conversationId/entries', (req, res) => {
+    if (!agentsOn()) return off(res);
+    const c = conv(req, res); if (!c) return;
+    if (busy.has(c.id)) return res.status(409).json({ error: 'The Supervisor is looking now: wait for its answer, or Stop it.' });
+    const h = clearHistory(c.id, dir);
+    res.json({ entries: h.entries, next: periodFor(h, c, now()) });
   });
 
   router.post('/:conversationId/whats-new', async (req, res) => {
