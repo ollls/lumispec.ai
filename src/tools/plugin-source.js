@@ -1048,7 +1048,7 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         if (!approved) return { denied: true, message: 'User denied command.' };
 
         // PYTHON_VENV "activated" for the shell: python3 is run_python's interpreter
-        const { exitCode, stdout, stderr, timedOut } = await runShell(command, { cwd: sourceRoot, env: toolEnv(pyEnv), timeoutMs: config.toolTimeoutSec * 1000 });
+        const { exitCode, stdout, stderr, timedOut } = await runShell(command, { cwd: sourceRoot, env: toolEnv(pyEnv), timeoutMs: config.toolTimeoutSec * 1000, runId: context?.agent ? context.runId ?? null : null });
         const result = { command, exitCode, stdout: tagLineCount(stdout, OUTPUT_MAX_CHARS), stderr: clipOutput(stderr || '', STDERR_MAX_CHARS) };
         if (timedOut) {
           result.timedOut = true;
@@ -1091,6 +1091,7 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         }
         const { exitCode, stdout, stderr, timedOut } = await runShell(command, {
           cwd: sourceRoot, env: toolEnv(getPythonEnv(config.python.venvPath)), timeoutMs: config.toolTimeoutSec * 1000,
+          runId: context?.agent ? context.runId ?? null : null,   // a server its tests leave running is stopped with the run (#19)
         });
         const result = {
           command,

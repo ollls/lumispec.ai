@@ -37,10 +37,26 @@ export function killTree(child, signal = 'SIGTERM') {
   }
 }
 
+// The process groups an agent run's commands made, by run id (#19 in Improving_the_agents_Lumispec.md):
+// a command that ends normally leaves its background jobs running in its group (`./server &`), and
+// nothing else stops them — in the abc1 run a kvstore server an agent started ran all evening.
+// services/leftovers.js stops a run's groups when the run ends.
+const runGroups = new Map();   // run id → Set<pgid>
+
+/** The groups recorded for a run, and forget them. */
+export function takeRunGroups(runId) {
+  const g = runGroups.get(runId);
+  runGroups.delete(runId);
+  return g ? [...g] : [];
+}
+
 /** Server shutdown: nothing started by a tool may outlive the app with its timeout gone. */
 export function killActive() {
   for (const child of active) killTree(child, 'SIGKILL');
   active.clear();
+  // and what agent runs' commands left in their groups (the command itself already exited)
+  for (const set of runGroups.values()) for (const pgid of set) { try { process.kill(-pgid, 'SIGKILL'); } catch { /* gone */ } }
+  runGroups.clear();
 }
 
 /** Track a child the caller spawned itself (run_python), so shutdown reaches it too. */
@@ -54,7 +70,7 @@ export function track(child) {
  * @returns {Promise<{ exitCode: number, stdout: string, stderr: string, timedOut: boolean }>}
  *   exitCode 124 on timeout. Output beyond `maxBuffer` chars per stream is dropped, not fatal.
  */
-export function runShell(command, { cwd, env, timeoutMs = 120_000, maxBuffer = 2 * 1024 * 1024 } = {}) {
+export function runShell(command, { cwd, env, timeoutMs = 120_000, maxBuffer = 2 * 1024 * 1024, runId = null } = {}) {
   return new Promise(resolve => {
     let stdout = '', stderr = '', timedOut = false, done = false;
     let child;
@@ -64,6 +80,11 @@ export function runShell(command, { cwd, env, timeoutMs = 120_000, maxBuffer = 2
       return resolve({ exitCode: 1, stdout: '', stderr: err.message, timedOut: false });
     }
     track(child);
+    // An agent run's command: its group (pgid = the child's pid, detached) is remembered for the run.
+    if (runId && child.pid && process.platform !== 'win32') {
+      if (!runGroups.has(runId)) runGroups.set(runId, new Set());
+      runGroups.get(runId).add(child.pid);
+    }
     const finish = code => {
       if (done) return;
       done = true;

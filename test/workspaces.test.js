@@ -13,6 +13,8 @@ import plugin from '../src/tools/plugin-workspaces.js';
 import { runAgentTool, prepareWorkspace } from '../src/tools/plugin-agents.js';
 import { validateAgent, renderAgentFile, parseAgentFile } from '../src/services/agents.js';
 import { normalizeAgent, projectSection } from '../src/services/agentLoop.js';
+import { runShell } from '../src/services/shellRun.js';
+import { spawn } from 'child_process';
 
 const dirs = [];
 const temp = (p = 'ws-') => { const d = mkdtempSync(join(tmpdir(), p)); dirs.push(d); return d; };
@@ -146,7 +148,7 @@ function realDeps(work, { agent = CODER, events = [], started = [] } = {}) {
   return {
     find: () => agent, list: () => [agent],
     // The folder its tools work in: its own project, else the caller's (projectRoot()).
-    run: async (def, task, o) => { const r = await work({ ...def, project: def.project || o.context.projectDir || '' }, task); return { text: 'done', toolUses: [], rounds: 1, ended: 'answer', missing: [], ...r }; },
+    run: async (def, task, o) => { const r = await work({ ...def, project: def.project || o.context.projectDir || '' }, task, o); return { text: 'done', toolUses: [], rounds: 1, ended: 'answer', missing: [], ...r }; },
     watch: () => ({ signal: new AbortController().signal, done() {} }),
     track: { startRun: (x) => { started.push(x); return (x.record = { id: `run-${started.length}` }); }, recordEvent: (rec, e) => events.push(e), async finishRun() {} },
     resolveModel: () => ({ kind: 'llama' }),
@@ -474,4 +476,27 @@ test('reportOnly: stored only when on, read back, carried to the run; off by def
   assert.equal(off.reportOnly, false);
   assert.doesNotMatch(renderAgentFile({ ...off, id: 't', created: '2026-12-14' }), /reportOnly/);
   assert.equal(validateAgent(parseAgentFile(file, 't.md'), {}).agent.reportOnly, true);
+});
+
+// #19 (abc1, 2026-12-14): servers agents started kept running after their runs, one all evening.
+test('a run\'s leftovers are stopped when it ends: what its commands left running, and what runs from its workspace', { skip: process.platform !== 'linux' }, async () => {
+  const r = repo();
+  const events = [];
+  const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  let escaped = null, wsPath = null;
+  const deps = realDeps(async (def, task, o) => {
+    wsPath = def.project;
+    // a server started in the background by its command (as agent_source_run runs it), and one that left its group
+    await runShell('sleep 311 >/dev/null 2>&1 &', { cwd: def.project, runId: o.context.runId, timeoutMs: 10000 });
+    escaped = spawn('setsid', ['sleep', '312'], { cwd: def.project, detached: true, stdio: 'ignore' }); escaped.unref();
+    await new Promise(res => setTimeout(res, 200));
+    commitIn(def.project, 'b.txt', 'b\n');
+  }, { events });
+  const out = await runAgentTool({ name: 'Coder', task: 't' }, { projectDir: r }, deps);
+  assert.equal(out.error, undefined);
+  assert.match(out.stoppedLeftovers, /^Stopped 2 processes Coder left running: sleep \(pid \d+\), sleep \(pid \d+\)\. A run's servers end with the run/);
+  assert.ok(!alive(escaped.pid), 'the one that left its group too');
+  assert.ok(events.some(e => /^Stopped 2 processes it left running/.test(e.text)), 'on the run record');
+  assert.equal(readFileSync(join(r, 'b.txt'), 'utf-8'), 'b\n', 'its work still came in');
+  assert.ok(wsPath && !existsSync(wsPath), 'and the workspace is removed');
 });

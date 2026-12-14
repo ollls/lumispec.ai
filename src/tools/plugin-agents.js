@@ -40,6 +40,7 @@ import { join, dirname, resolve as resolvePath } from 'path';
 // the agent's "Each run" setting names one (or auto), the registry finds it.
 import { resolveProvider, closeWorkspace, enabledProviderIds, WORKSPACE_OFF } from '../workspaces/index.js';
 import { isUnattended } from '../services/runFlags.js';
+import { stopRunGroups, stopWorktreeProcesses, describeStopped } from '../services/leftovers.js';
 import conversations from '../services/conversations.js';
 import { createFollowUpCounter, turnKeyOf, followUpsOf, DEFAULT_FOLLOW_UPS, FOLLOW_UPS_RANGE } from '../services/followUpLimit.js';
 
@@ -325,6 +326,7 @@ function toolDeps(deps) {
     models: () => env().models,
     unattended: isUnattended,
     conversation: (id) => conversations.get(id),
+    leftovers: { stopRun: (id) => stopRunGroups(id), stopIn: (dir) => stopWorktreeProcesses(dir) },
     followUps: followUpCounter,
     followUpLimit: () => followUpsOf(cache.cfg.followUps),
     workspaces: { prepare: prepareWorkspace, close: closeWorkspace },
@@ -496,6 +498,14 @@ async function runSingle(agent, task, context, d, opts) {
   } finally {
     turn.done();
   }
+  // Stop what it left running (#19): the process groups its commands made, then — with a workspace —
+  // whatever still runs from it (left its group: setsid, nohup). Before the workspace closes, so a
+  // server does not hold files in a folder being removed. Never by name, never the project folder.
+  const leftovers = [
+    ...(record?.id ? await d.leftovers.stopRun(record.id).catch(() => []) : []),
+    ...(workspace ? await d.leftovers.stopIn(workspace.path).catch(() => []) : []),
+  ];
+  if (leftovers.length) d.track.recordEvent?.(record, { type: 'status', text: `Stopped ${leftovers.length} process${leftovers.length === 1 ? '' : 'es'} it left running: ${describeStopped(leftovers)}.` });
   // Close the workspace: a run that ended with an answer has all its work brought in; a run cut
   // short (out of rounds, out of room, a repeat or repair limit) only what it committed — its
   // uncommitted files are half-done; a failed or stopped run nothing. Told in project terms.
@@ -539,6 +549,7 @@ async function runSingle(agent, task, context, d, opts) {
     const kept = brought?.reportOnly ? (brought.keptBranch ? `what it had committed is kept on branch ${brought.keptBranch} (report only)` : 'it had committed nothing') : brought?.applied ? `only what it had committed was brought into the project (${brought.files.length} file${brought.files.length === 1 ? '' : 's'})` : 'it had committed nothing, so nothing was brought into the project';
     result.unfinished = `${agent.name} ${why} before finishing: ${kept}${brought?.dropped ? `; ${brought.dropped} file${brought.dropped === 1 ? ' it had not committed was' : 's it had not committed were'} dropped` : ''}. Send what is left as a new call, briefed on the project as it now is.`;
   }
+  if (leftovers.length) result.stoppedLeftovers = `Stopped ${leftovers.length} process${leftovers.length === 1 ? '' : 'es'} ${agent.name} left running: ${describeStopped(leftovers)}. A run's servers end with the run: the next agent starts its own.`;
   if (failed) result.failedCalls = failed;
   if (out.truncated) result.truncated = true;
   if (out.missing?.length) result.toolsUnavailable = out.missing;

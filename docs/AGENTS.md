@@ -181,6 +181,11 @@ its folder (except to `/tmp`), or change anything under `.lumispec` — through 
 a path inside its own folder — in the abc1 run agents ran `pkill -f test`, which could have stopped
 this app or llama-server. These are checks on the command text, not a sandbox.
 
+What an agent leaves running — a server started in the background, by a command or by its tests —
+is stopped when its run ends, and so is anything still running from its workspace when that
+closes. The run's result names what was stopped. A server lives across one run's commands, never past
+the run: the next agent starts its own.
+
 ### Duplicate
 
 **Duplicate** (at the bottom of the editor) makes a copy of the saved agent — same settings and

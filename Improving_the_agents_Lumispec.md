@@ -303,13 +303,21 @@ or hang — which is how the agents learned to `pkill -9 -f kvstore` before ever
 range per workspace) and `LUMISPEC_WORKSPACE`, and tell Coder/Tester to use them for any server a
 test starts. Planner: specs for servers say tests take the port from the environment or use port 0.
 
-## 19. Stop a workspace's leftover processes when it closes
+## 19. Stop a workspace's leftover processes when it closes — DONE 2026-12-14
 
 **Seen:** kvstore servers started by agents kept running after their runs ended (one on 19899 for
 the whole evening). Layer 1 of the Supervisor would detect them; Lumispec can also act.
 
 **Change:** when a workspace closes, stop processes whose working directory or executable is inside
 that worktree (they can only be the agent's own), and list them in the result. Never by name pattern.
+
+**Done (2026-12-14, `services/leftovers.js`):** two ways, neither by name. (1) Every command an agent
+run starts (`agent_source_run`, `source_test`) has its process group remembered; when the run ends,
+the groups still alive are stopped (SIGTERM, then SIGKILL) — runs with or without a workspace, so
+Lead's runs in the project folder too. (2) With a workspace, whatever still runs from it (cwd or
+program inside; what left its group with setsid/nohup) is stopped before it closes — never the
+project folder. Named in the result (`stoppedLeftovers`) and the run record. A server lives across
+one run's commands, never past the run.
 
 ## 20. A run timeline, for people and for the Supervisor
 
@@ -576,8 +584,8 @@ dev4) stopped work from being lost.
 1. ~~#28 stop rule + limit~~ (done), ~~#6 Tester does not write~~ (done) — the user should never have to press Stop.
 2. #1, #2, #14 prompt changes (spec criteria, no stubs, pass the request's rules on).
 3. ~~#12 Coder gets the run tool~~ (done); ~~#13 do not re-run unchanged tests~~ (done); ~~#23 keep the output's tail~~ (already in place).
-4. #5, ~~#7~~ (done), #19 small code changes (no binaries in "Work of" commits, ~~no broad kills~~, stop leftover
-   processes).
+4. #5, ~~#7~~ (done), ~~#19~~ (done) small code changes (no binaries in "Work of" commits, ~~no broad kills~~,
+   ~~stop leftover processes~~).
 5. The Supervisor: Layer 1 checks, then Layer 2 on Claude.
 
 Most of the errors in this document were found by an outside observer reading the logs and the
