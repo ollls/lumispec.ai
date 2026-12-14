@@ -208,7 +208,7 @@ test('the presets: Planner for the chat with Lead after it (Replace), Lead with 
   for (const k of ['tester', 'coder']) assert.equal(by(k).offeredTo, 'team', k);
   for (const k of ['planner', 'lead', 'coder-solo']) assert.equal(by(k).offeredTo, 'chat', k);
   assert.deepEqual(['coder', 'coder-solo', 'planner', 'lead', 'tester'].map(k => by(k).unattended), [true, true, false, false, false], 'the coders never stop to ask');
-  assert.equal(by('lead').teamCalls, 20, 'room for two rounds of fixes after the parts are built (abc 2026-12-13, abc1 2026-12-14)');
+  assert.equal(by('lead').teamCalls, 30, 'room for parts built again and two rounds of fixes (abc 2026-12-13, abc1 2026-12-14)');
   const lp = by('lead').prompt;
   assert.match(lp, /keep at least two of them for fixes/, 'Lead keeps calls for fixes');
   assert.match(lp, /A shared file has one owner/, 'one part owns the Makefile (abc1 run, 2026-12-14: three parts changed it and conflicted)');
