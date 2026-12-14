@@ -21,7 +21,7 @@ or rare.**
 | ~~P1~~ DONE | 17 | **Stale agent copies**: the panel says when a project's agent is behind its template, with Reset next to it | every template fix today needed a hand reset in runb01 (3 times); without it fixes silently do not reach projects |
 | ~~P1~~ DONE | 9 | **Input limits in the spec**: Planner states what each input may contain (length, empty, separators) | abc1's silent key overwrite (`/a/x` vs `/a/y`); runb01's spec has the same gap |
 | **P1** | 20 | **A run timeline**: who called whom with which brief, each test result, commit, ending — in one view | today's live reading went wrong twice (log order); the Supervisor needs it as input |
-| **P1** | — | **Supervisor, Layer 1** (automatic checks), then Layer 2 | the goal: Lumispec finds these errors itself; needs #20 |
+| **P1** | — | **The Supervisor window** ("What's new": an app agent reads the logs and comments; concept below, under the Supervisor proposal) — then the read-only run tool (TODO), then Layers 1–2 | the goal: Lumispec reports on its agents itself; the window needs no #20 |
 | ~~P2~~ DONE | 18 | Parallel workspaces fight over fixed test ports | not seen in runb01 (parts ran one by one), but #31 makes parts run side by side: do it with #31 |
 | P2 | 32 | A cut-off Coder's debug output reaches the project (its WIP commit) | cost a fix call in runb01; a real leftover when nobody cleans it |
 | P2 | 33 | Lead's brief contains its own deliberation ("Actually… Better solution…") | noise in a 10,000-char brief to a small model |
@@ -734,6 +734,56 @@ CRC32 for lost data, and a pointer bug for the deadlock).
    timing loops, broad kills, stuck rounds.
 2. Layer 2 — Supervisor at merge time and when Lead answers, on Claude.
 3. Optional — a "hold this merge" verdict that asks the user through `context.confirmFn`.
+
+## The Supervisor window — concept agreed 2026-12-14 (comes first; Layers 1–2 above later)
+
+What the user did all through the runb01 run — ask "what's now?" and get the agents' actions read
+from the logs and commented on — as a feature of the app. No watcher, no background checks: it runs
+only when the user clicks.
+
+- **Its own window**, opened from the chat for the agent conversation being watched. A **What's new**
+  button. Each click sends one fixed request — "What's new between <from> and <to>? Look in the logs
+  and the project, and report." — where <from> is the previous click (or, with none, when the
+  conversation's agents started) and <to> is now. The model does not see the window or earlier
+  answers: no context, no chat (a question box can come later).
+- **The Supervisor is an app agent** (in `data/agents`, like the Agent designer; never offered to
+  the chat) with a fixed prompt and **`source_run` ticked** (for an agent it becomes
+  `agent_source_run`, with the agent guards: git, `cd`, kills, `.lumispec`). It investigates itself —
+  grep, git, the run records — the way the outside observer did. Its folder is the project; it reads
+  the app's logs by absolute path (a `cd` into the app folder is refused, absolute paths are not).
+- **The model is the user's choice**, made in the Agents panel and stored in the agent's file, so it
+  survives restarts. No default. The picker says what each choice means: a cloud model receives
+  briefs, code excerpts and test output with each click; the local model shares the one llama-server
+  slot with the running agents.
+- **Approvals:** `source_run` asks per command unless Autorun is on. The window has its own
+  **Autorun** switch, off by default; each answer lists the commands it ran. Until the read-only run
+  tool exists (TODO below), the guards are those of `agent_source_run`, not a sandbox.
+- **Answers are kept** per watched conversation (e.g. `data/supervisor/<conversation>.json`), each
+  with its from–to and its commands, so the window can be scrolled after the run and reopened after
+  a restart. Never part of the agent conversation, its prompts or the KV cache.
+- **The prompt** carries what the observer had to learn: which log holds what
+  (`agent-runs_*.jsonl` — each run's real task, ending and answer; `routes_*.jsonl` — rounds per
+  step; `tools_*.log` — calls, arguments, results; git in the project and its worktrees); that the
+  tool log writes an `agent` call when it **ends**, so briefs come from the run records; times are
+  UTC; how to tell who is running now and at which round. And the accuracy rules: every claim names
+  its evidence (time, agent, run id, commit, test line), a guess is marked as one, and "not in this
+  period" when the logs do not show it.
+- **The joined run timeline (#20)** is not needed first: it would make the Supervisor's work easier
+  and more reliable later.
+
+**TODO — a read-only run tool for the Supervisor** (a separate design conversation). An allowlist of
+program names is not enough with a shell: `awk` has `system()`, `sed` has `-i` and its `e`/`w`
+commands, `find` has `-exec`/`-delete`, `git` has `--output`, `--ext-diff`, `-c core.pager`, and the
+shell adds `>`, `$(…)`, `;`, `&&`. The direction discussed: **no shell** — split the words in the
+app, start programs directly, connect `|` pipes in Node (so `>`, `$(…)`, `;` are just characters);
+a program allowlist (`grep`, `head`, `tail`, `wc`, `cat`, `ls`, `cut`, `sort`, `uniq`, `tr`, `jq`,
+`ps`, `date`, `stat`, `diff`, read-only `git` subcommands with `--no-pager`) with argument rules for
+`sed`, `awk`, `find`, `git`; `xargs`, interpreters, editors and pagers refused; **path rules**: the
+app's `logs/`, the watched project and its worktrees — never `.env`, `.models` or the key store
+(with a cloud model, what it reads leaves the machine). Open: whether the project's source may be
+read, and whether the refused list is fixed or editable. On Windows the missing programs would
+report "not available". Alternative considered: dedicated tools (`log_read`, `run_record`,
+`git_read`, `file_read`) — safer by design, less flexible.
 
 ---
 
