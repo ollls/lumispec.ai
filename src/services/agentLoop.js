@@ -118,6 +118,17 @@ export const EMPTY_ANSWER_NUDGE = 'Your answer was empty. Do the task now: use y
 export const MAX_STOP_ASKS = 3;
 export const stopAnsweredNote = (answers) => `The user answered your questions:\n${answers}\n\nGo on with your work now, as your instructions say.`;
 export const STOP_UNANSWERED = 'Nobody answered your questions. Decide each one yourself, list what you assumed in your answer, and go on with your work now.';
+/**
+ * A run cut short (repeat limit, rounds, context, unreadable calls) with writes it never committed:
+ * before it answers, up to MAX_COMMIT_ROUNDS rounds in which only source_git runs, one call a round
+ * (add, then commit — two in one round would run at once). Only for an agent that has source_git.
+ * Why (2026-12-13, abc run): two Coders ended on the repeat limit with fixes uncommitted, and their
+ * workspaces were closed with only what they had committed — the build stayed broken.
+ */
+export const MAX_COMMIT_ROUNDS = 3;
+export const COMMIT_BEFORE_END = 'Your run is ending, and you changed files you have not committed. Commit them now with source_git — first {"command": "add -A"}, then {"command": "commit -m \'<what and why>\'"}, one call per answer. Only source_git works now; work that is not committed when your run ends is lost.';
+/** Tools whose same call means something new once a file was written: they run, test or ask git about the project. */
+export const RERUN_AFTER_WRITE = new Set(['source_test', 'source_run', 'agent_source_run', 'source_git']);
 export const CUT_SHORT_HONESTY = 'Your run is being cut short: report only what you actually did and saw. List what you did not finish, run or check — never report an unchecked requirement or a test you did not run as passing — and name any changes you did not commit.';
 
 /** What the coordinator reads about its team: how to call it, the rules, one line per member. Pure. */
@@ -324,6 +335,32 @@ export async function runAgent(agentDef, task, opts = {}) {
   let finalContent = '';
   let emptyNudged = false;
   let stopAsks = 0;
+  let dirty = false;   // a write succeeded since the last commit that worked
+  const hasGit = agent.tools.includes('source_git');
+  // The next instruction to the agent: added to the last message when that one is already the
+  // user's (tool results), so two user messages never follow each other.
+  const say = (text) => {
+    const last = messages[messages.length - 1];
+    if (last?.role === 'user') last.content = `${last.content}\n\n${text}`;
+    else messages.push({ role: 'user', content: text });
+  };
+  /** Commit-only rounds before a cut-short answer (MAX_COMMIT_ROUNDS). `carry`: text for the first message. → text for the next one. */
+  async function commitBeforeEnd(carry = '') {
+    if (!dirty || !hasGit) return carry;
+    emit({ type: 'status', text: `Agent "${agent.name}": committing before its run ends` });
+    for (let i = 0; i < MAX_COMMIT_ROUNDS && dirty; i++) {
+      say(`${carry ? `${carry}\n\n` : ''}${COMMIT_BEFORE_END}`);
+      carry = '';
+      promptTokens = await model.countTokens(messages);
+      const r = await streamRound();
+      const calls = parseToolCalls(r.content, [], fmt).filter(tc => tc.name === 'source_git').slice(0, 1);
+      route(rounds - 1, r, calls.length ? 'tools' : 'end', 'commit-before-end', [], calls);
+      messages.push({ role: 'assistant', content: r.content });
+      if (!calls.length) break;
+      carry = (await runCalls(calls)).join('\n\n');
+    }
+    return carry;
+  }
   // A STOP answer → the message the agent gets next, or null when it is not one to act on (no STOP,
   // or past the cap: then it stands as the answer). Asks the user only when attended.
   async function stopReply(content) {
@@ -378,7 +415,7 @@ export async function runAgent(agentDef, task, opts = {}) {
     return { content, reasoning, usage, finish };
   }
 
-  const route = (round, result, edge, reason = null, fixes = [], calls = []) => void log({
+  const route = (round, result, edge, reason = null, fixes = [], calls = [], extra = {}) => void log({
     run: context.conversationId ?? null, loop: 'agent', step: agent.name, round, edge, reason,
     model, format: fmt, content: result.content, fixes,
     ctx: { prompt: promptTokens, limit, completion: result.usage?.completion_tokens ?? null, finish: result.finish ?? null, speed: result.usage?.speed ?? null,
@@ -388,7 +425,7 @@ export async function runAgent(agentDef, task, opts = {}) {
       callSigs: calls.map(sigOf), sigCounts, maxRepeats: MAX_SAME_TOOL_REPEATS,
       toolUseCount: toolUses.length, round, maxRounds: agent.maxRounds,
     }),
-    state: { toolUseCount: toolUses.length, round, maxRounds: agent.maxRounds },
+    state: { toolUseCount: toolUses.length, round, maxRounds: agent.maxRounds, ...extra },
   });
 
   // A file the agent changed is new content: reads of it start counting again. Only a write that
@@ -475,10 +512,28 @@ export async function runAgent(agentDef, task, opts = {}) {
       emit({ type: 'tool_use', call, name: tc.name, args: tc.arguments, result, ms: Date.now() - t0 });
       return result;
     }));
+    calls.forEach((tc, i) => noteChange(tc, results[i]));
     return calls.map((tc, i) => {
       toolUses.push({ name: tc.name, args: tc.arguments, result: results[i] });
       return agentToolResultText(tc.name, results[i]);
     });
+  }
+
+  // After a call: a write that worked makes the project dirty and makes running, testing or asking
+  // git again new information (its repeat count starts over — before, "fix, test, fix, test" hit the
+  // repeat limit on the third identical source_test); a commit that worked (or found nothing to
+  // commit) makes it clean.
+  function noteChange(tc, raw) {
+    let r = raw;
+    if (typeof raw === 'string') { try { r = JSON.parse(raw); } catch { r = {}; } }
+    const failed = !!(r?.error || r?.denied);
+    if (filesOf(tc.name, tc.arguments).writes && !failed) {
+      dirty = true;
+      for (const sig of Object.keys(sigCounts)) if (RERUN_AFTER_WRITE.has(sig.slice(0, sig.indexOf(':')))) delete sigCounts[sig];
+    }
+    const cmd = String(tc.arguments?.command ?? '');
+    const isCommit = (tc.name === 'source_git' && /^\s*commit\b/.test(cmd)) || (tc.name === 'agent_source_run' && /\bgit\s+commit\b/.test(cmd));
+    if (isCommit && !failed && ((r?.exitCode ?? 0) === 0 || /nothing to commit/.test(String(r?.stdout ?? '')))) dirty = false;
   }
 
   try {
@@ -509,7 +564,10 @@ export async function runAgent(agentDef, task, opts = {}) {
           const fit = await fitToolResultsToContext(messages, { count: (m) => model.countTokens(m), target: limit * 0.9, trimOld: trimOldToolResults });
           promptTokens = fit.promptTokens;
           emit({ type: 'status', text: `⚠ Agent "${agent.name}": context nearly full — answering with what it has` });
-          messages.push({ role: 'user', content: `CONTEXT LIMIT REACHED (${promptTokens} of ${limit} tokens). This is your LAST round — older tool results were trimmed. Write your answer NOW from what you have. Do NOT call any tools. Say plainly what you could not find. ${CUT_SHORT_HONESTY}` });
+          const carry = await commitBeforeEnd();
+          const last = `CONTEXT LIMIT REACHED (${promptTokens} of ${limit} tokens). This is your LAST round — older tool results were trimmed. Write your answer NOW from what you have. Do NOT call any tools. Say plainly what you could not find. ${CUT_SHORT_HONESTY}`;
+          if (carry) say(`${carry}\n\n${last}`);
+          else messages.push({ role: 'user', content: last });
         }
 
         const result = await streamRound();
@@ -534,11 +592,15 @@ export async function runAgent(agentDef, task, opts = {}) {
           }
           const over = kept.filter(tc => sigCounts[sigOf(tc)] > MAX_SAME_TOOL_REPEATS);
           if (over.length) {
-            route(round, result, 'force', 'repeat-limit', fixes, calls);
+            // Which call repeated goes in the routes log (2026-12-13: two Coders hit the limit and
+            // the log could not say on what).
+            route(round, result, 'force', 'repeat-limit', fixes, calls, { repeated: sigOf(over[0]).slice(0, 300) });
             const rest = kept.filter(tc => sigCounts[sigOf(tc)] <= MAX_SAME_TOOL_REPEATS);
             const parts = rest.length ? await runCalls(rest) : [];
             messages.push({ role: 'assistant', content: result.content });
-            messages.push({ role: 'user', content: `${parts.length ? parts.join('\n\n') + '\n\n' : ''}Tool "${over[0].name}" was called ${sigCounts[sigOf(over[0])]} times with identical arguments and is now DISABLED. Write your answer NOW from the results you have. Do NOT call any tools.` });
+            const disabled = `${parts.length ? parts.join('\n\n') + '\n\n' : ''}Tool "${over[0].name}" was called ${sigCounts[sigOf(over[0])]} times with identical arguments and is now DISABLED.`;
+            const carry = await commitBeforeEnd(disabled);
+            say(`${carry ? `${carry}\n\n` : ''}Write your answer NOW from the results you have. Do NOT call any tools.`);
             const forced = await streamRound();
             finalContent = forced.content;
             ended = 'repeat-limit';
@@ -602,7 +664,9 @@ export async function runAgent(agentDef, task, opts = {}) {
 
       if (!finalContent && ended !== 'repeat-limit' && ended !== 'answer') {
         ended = ended || 'rounds';
-        messages.push({ role: 'user', content: forcedPrompt });
+        const carry = await commitBeforeEnd();
+        if (carry) say(`${carry}\n\n${forcedPrompt}`);
+        else messages.push({ role: 'user', content: forcedPrompt });
         promptTokens = await model.countTokens(messages);
         const forced = await streamRound();
         finalContent = forced.content;

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   runAgent, normalizeAgent, buildAgentPrompt, finishAgentText, agentToolResultText, limitsSection, NO_TOOLS_LINE,
-  AGENT_DEFAULTS, MAX_AGENT_ROUNDS, CUT_SHORT_HONESTY,
+  AGENT_DEFAULTS, MAX_AGENT_ROUNDS, CUT_SHORT_HONESTY, COMMIT_BEFORE_END, MAX_COMMIT_ROUNDS,
 } from '../src/services/agentLoop.js';
 
 /** A client that answers each round with the next scripted reply and records what it was sent. */
@@ -452,4 +452,74 @@ test('a turn stopped while the questions wait ends the run as stopped', async ()
   const r = await runAgent({ name: 'X', prompt: 'p', tools: ['source_write'], stopMode: 'attended' }, 't', { model, execute: async () => '{}', ...base, signal: ctl.signal, ask: async () => { ctl.abort(); return null; } });
   assert.equal(r.ended, 'aborted');
   assert.equal(model.sent.length, 1);
+});
+
+// 2026-12-13 (abc run): two Coders ended on the repeat limit with fixes uncommitted, and the fixes
+// were lost with their workspaces. A cut-short run with uncommitted writes gets commit-only rounds.
+const gitFiles = (name, args) => ({ reads: null, writes: name === 'source_edit' ? args.path : null });
+const gitExec = (log = []) => async (name, args) => {
+  log.push([name, args]);
+  if (name === 'source_git') return JSON.stringify({ command: `git ${args.command}`, exitCode: /fail/.test(args.command) ? 1 : 0, stdout: '', stderr: '' });
+  return '{"ok":true}';
+};
+const GIT_TOOLS = ['source_edit', 'source_test', 'source_git'];
+const edit = (n) => call('source_edit', { path: 'src/a.c', n });
+const testCall = call('source_test', {});
+
+test('repeat limit with uncommitted writes: commit-only rounds first, then the answer; the log names the repeated call', async () => {
+  const logged = [];
+  const model = fakeClient([
+    edit(1), call('source_read', { path: 'x' }), call('source_read', { path: 'x' }), call('source_read', { path: 'x' }), call('source_read', { path: 'x' }),
+    call('source_git', { command: 'add -A' }) + '\n' + edit(2),   // only the git call runs
+    call('source_git', { command: "commit -m 'wip'" }),
+    'Report.',
+  ]);
+  const ran = [];
+  const r = await runAgent({ name: 'c', tools: [...GIT_TOOLS, 'source_read'] }, 'go',
+    { model, ...base, log: (e) => logged.push(e), filesOf: gitFiles, execute: gitExec(ran) });
+  assert.equal(r.ended, 'repeat-limit');
+  assert.equal(r.text, 'Report.');
+  assert.deepEqual(ran.filter(([n]) => n !== 'source_read').map(([n, a]) => a.command ?? a.n), [1, 'add -A', "commit -m 'wip'"]);
+  assert.ok(model.sent[5].at(-1).content.includes(COMMIT_BEFORE_END));
+  assert.match(model.sent[5].at(-1).content, /DISABLED/);
+  assert.match(model.sent[7].at(-1).content, /Write your answer NOW/);
+  assert.doesNotMatch(model.sent[7].at(-1).content, /Commit them now/, 'committed: no more commit rounds');
+  for (const msgs of model.sent) msgs.forEach((m, i) => assert.ok(i === 0 || m.role !== msgs[i - 1].role || m.role === 'system', 'roles alternate'));
+  const rep = logged.find(e => e.reason === 'repeat-limit');
+  assert.equal(rep.state.repeated, 'source_read:{"path":"x"}');
+  assert.ok(logged.some(e => e.reason === 'commit-before-end'));
+});
+
+test('out of rounds with uncommitted writes: a failed commit is retried at most MAX_COMMIT_ROUNDS times', async () => {
+  const fail = call('source_git', { command: "commit -m 'fail'" });
+  const model = fakeClient([edit(1), ...Array(MAX_COMMIT_ROUNDS + 2).fill(fail), 'Report.']);
+  const ran = [];
+  const r = await runAgent({ name: 'c', tools: GIT_TOOLS, maxRounds: 1 }, 'go', { model, ...base, filesOf: gitFiles, execute: gitExec(ran) });
+  assert.equal(r.ended, 'rounds');
+  assert.equal(ran.filter(([n]) => n === 'source_git').length, MAX_COMMIT_ROUNDS);
+  assert.match(model.sent.at(-1).at(-1).content, /used all your tool rounds/);
+});
+
+test('no commit rounds when the work is committed, nothing was written, or the agent has no source_git', async () => {
+  const commit = call('source_git', { command: "commit -m 'x'" });
+  for (const [tools, replies] of [
+    [GIT_TOOLS, [edit(1), commit, 'Report.']],          // committed before the end
+    [GIT_TOOLS, [testCall, 'Report.']],                 // wrote nothing
+    [['source_edit'], [edit(1), 'Report.']],            // cannot commit
+  ]) {
+    const model = fakeClient(replies);
+    const r = await runAgent({ name: 'c', tools, maxRounds: replies.length - 1 }, 'go', { model, ...base, filesOf: gitFiles, execute: gitExec() });
+    assert.equal(r.text, 'Report.');
+    assert.ok(model.sent.every(msgs => !msgs.at(-1).content.includes(COMMIT_BEFORE_END)), tools.join());
+  }
+});
+
+test('running the tests again after a write is no repeat; without a write it still is', async () => {
+  let model = fakeClient([testCall, edit(1), testCall, edit(2), testCall, edit(3), testCall, 'Done.']);
+  let r = await runAgent({ name: 'c', tools: GIT_TOOLS }, 'go', { model, ...base, filesOf: gitFiles, execute: gitExec() });
+  assert.equal(r.ended, 'answer');
+  assert.equal(r.toolUses.filter(u => u.name === 'source_test').length, 4);
+  model = fakeClient([testCall, testCall, testCall, testCall, 'Stopped.']);
+  r = await runAgent({ name: 'c', tools: GIT_TOOLS }, 'go', { model, ...base, filesOf: gitFiles, execute: gitExec() });
+  assert.equal(r.ended, 'repeat-limit');
 });
