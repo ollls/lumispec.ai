@@ -128,6 +128,20 @@ the tests worth keeping. Bringing in only the test folder was rejected: most abc
 `tests/` and simply not run by `make test`. Also closes #15 and Tester's share of #5. Existing projects:
 **Reset to template** on Tester.
 
+**Seen in the runb01 run (2026-12-14):** the result's note said the files were on a branch, but
+ended "to keep a test, have a Coder merge that branch or copy the file". The chat read that as a task:
+it spent its last follow-up round briefing Lead with "the file `tests/acceptance_persist_recovery.c`
+exists in the project" (Lead checked and refused), and its reply counted the branch's 70 assertions
+in "all seven suites pass". Tester's own answer line ("each test worth keeping in the project")
+pushed the same way.
+
+**Fixed (2026-12-14):** the note now starts "NOT in the project", says its tests are not part of the
+project or its test count, and that bringing them in is the user's decision: name the branch and
+ask, never send an agent to merge, copy or wire them in. Tester's answer line: "each test you suggest
+adding to the project … They are not in the project: they stay on a branch until the user brings
+them in" (`PREV10_TESTER_PROMPT`). Not done: a "Bring in" button for the report branch in the agent
+bubble.
+
 ## 7. Broad kill commands — DONE 2026-12-14
 
 **Seen:** Tester and Coders ran `pkill -f test`, `pkill -9 -f test`, `kill $(pgrep -f test)`

@@ -436,7 +436,9 @@ test('report only: the work is not brought in; it is kept on a report/ branch, n
   assert.equal(out.project, undefined);
   assert.match(out.kept.branch, /^report\/tester-\d{8}-\d{6}$/);
   assert.deepEqual(out.kept.files.sort(), ['Makefile', 'test_acceptance.c']);
-  assert.match(out.kept.note, /not brought into the project \(report only\)\. They are on branch report\/tester-/);
+  assert.match(out.kept.note, /^NOT in the project: Tester's files were not brought into it \(report only\)\. They are on branch report\/tester-\d{8}-\d{6} only/);
+  assert.match(out.kept.note, /not part of the project or its test count/, 'the chat does not count its tests');
+  assert.match(out.kept.note, /the user's decision: name the branch in your reply and ask\. Do not send an agent to merge, copy or wire them in\./);
   assert.equal(git(r, 'show', `${out.kept.branch}:test_acceptance.c`), 'int main(){}\n', 'the files are on the branch');
   assert.deepEqual(branches(r).sort(), ['main', out.kept.branch]);
   assert.equal(worktrees(r), 1, 'the workspace is removed');
