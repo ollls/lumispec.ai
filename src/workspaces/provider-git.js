@@ -17,6 +17,9 @@ import { existsSync, symlinkSync, realpathSync, lstatSync, unlinkSync } from 'fs
 import { basename, dirname, join, resolve } from 'path';
 
 const BRANCH_PREFIX = 'agent/';
+// A report-only agent's work (Tester): kept under its own prefix so the workspace sweep and the
+// conflict branches (agent/…) never mix with it; only the newest few are kept (keepReport).
+export const REPORT_PREFIX = 'report/';
 const MAX_DIFF_CHARS = 12000;
 
 const sh = (cwd, args) => new Promise((res) => {
@@ -232,6 +235,42 @@ export function createGitProvider({ run = sh } = {}) {
       if (keepBranch) return { discarded: true, branchKept: w.label };
       const del = await run(root, ['branch', '-D', w.label]);
       return { discarded: true, branchDeleted: del.ok };
+    },
+
+    /**
+     * A report-only agent's finished workspace (#6, 2026-12-14): the worktree is removed, its branch
+     * renamed to report/<name>-<time> and kept, unmerged, for whoever wants its files; then that agent's
+     * report branches beyond the newest `keep` are deleted — merged ones with -d, the rest with -D (they
+     * are only ever this app's report copies; a report's findings are in the agent's answer).
+     * → { branch, deleted } | { error }
+     */
+    async keepReport({ folder, workspace: w, keep = 3, now = new Date() }) {
+      const root = await top(folder);
+      const gone = await this.discard({ folder, workspace: w, keepBranch: true });
+      if (gone.error) return gone;
+      const agent = w.name.replace(/-\d+$/, '');          // tester-3 → tester: kept per agent
+      const stamp = now.toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);   // 20261214-153012
+      // for-each-ref matches whole path parts only: list report/ and pick this agent's by name.
+      const list = async () => (await run(root, ['for-each-ref', '--format=%(refname:short)', `refs/heads/${REPORT_PREFIX}`])).stdout
+        .split('\n').map(x => x.trim()).filter(b => b.startsWith(`${REPORT_PREFIX}${agent}-`) && /^\d{8}-\d{6}(-\d+)?$/.test(b.slice(REPORT_PREFIX.length + agent.length + 1)));   // not tester-2's for tester
+      // Newest first by the name's own time and suffix (commit times tie within a second). A new
+      // name takes the suffix after the highest in use at that second, never a freed lower one.
+      const order = (b) => { const m = /-(\d{8}-\d{6})(?:-(\d+))?$/.exec(b); return m ? `${m[1]}-${String(m[2] || 1).padStart(3, '0')}` : ''; };
+      const base = `${REPORT_PREFIX}${agent}-${stamp}`;
+      const used = (await list()).filter(b => b === base || b.startsWith(`${base}-`)).map(b => Number(/-(\d+)$/.exec(b.slice(base.length))?.[1] || 1));
+      let branch = null;
+      for (let k = used.length ? Math.max(...used) + 1 : 1, tries = 0; tries < 20 && !branch; k++, tries++) {
+        const name = k > 1 ? `${base}-${k}` : base;
+        if ((await run(root, ['branch', '-m', w.label, name])).ok) branch = name;
+      }
+      if (!branch) return { branch: w.label, deleted: [] };
+      const mine = (await list()).filter(order).sort((a, b) => order(b).localeCompare(order(a)));
+      const deleted = [];
+      for (const b of mine.slice(keep)) {
+        if (b === branch) continue;
+        if ((await run(root, ['branch', '-d', b])).ok || (await run(root, ['branch', '-D', b])).ok) deleted.push(b);
+      }
+      return { branch, deleted };
     },
 
     /** Remove a finished workspace: only when its work is merged and nothing is left uncommitted. */

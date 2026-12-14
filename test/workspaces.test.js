@@ -416,3 +416,62 @@ test('registry: a workspace plugin registers its providers; the agents code find
   on = false;
   assert.match((await prepareWorkspace({ id: 'coder', workspace: 'copy' }, folder)).reason, /Plain copies provider is switched off \(Plugins → Copies\)/);
 });
+
+// #6 (abc1, 2026-12-14): Tester's files merged into the project and fed round after round of cleanup.
+const TESTER = { ...CODER, id: 'tester', name: 'Tester', reportOnly: true };
+
+test('report only: the work is not brought in; it is kept on a report/ branch, named to the caller', async () => {
+  const r = repo();
+  const events = [], started = [];
+  const deps = realDeps(async (def) => {
+    commitIn(def.project, 'test_acceptance.c', 'int main(){}\n', 'acceptance tests');
+    writeFileSync(join(def.project, 'Makefile'), 'test: x\n');   // left uncommitted: committed as "Work of Tester", kept too
+  }, { agent: TESTER, events, started });
+  const out = await runAgentTool({ name: 'Tester', task: 't' }, { projectDir: r }, deps);
+  assert.equal(out.error, undefined);
+  assert.ok(!existsSync(join(r, 'test_acceptance.c')) && !existsSync(join(r, 'Makefile')), 'nothing in the project');
+  assert.equal(git(r, 'log', '--format=%s').trim(), 'base', 'main untouched');
+  assert.equal(out.project, undefined);
+  assert.match(out.kept.branch, /^report\/tester-\d{8}-\d{6}$/);
+  assert.deepEqual(out.kept.files.sort(), ['Makefile', 'test_acceptance.c']);
+  assert.match(out.kept.note, /not brought into the project \(report only\)\. They are on branch report\/tester-/);
+  assert.equal(git(r, 'show', `${out.kept.branch}:test_acceptance.c`), 'int main(){}\n', 'the files are on the branch');
+  assert.deepEqual(branches(r).sort(), ['main', out.kept.branch]);
+  assert.equal(worktrees(r), 1, 'the workspace is removed');
+  assert.match(out._markdown, /report only, kept on report\/tester-/);
+  assert.match(events.at(-1).text, /^Report only: its 2 file\(s\) were not brought into the project/);
+  assert.equal(started[0].record.brought.reportOnly, true);
+});
+
+test('report only: a run that changed nothing leaves no branch; only the newest 3 report branches of an agent are kept', async () => {
+  const r = repo();
+  const none = await runAgentTool({ name: 'Tester', task: 't' }, { projectDir: r }, realDeps(async () => {}, { agent: TESTER }));
+  assert.equal(none.kept, undefined);
+  assert.deepEqual(branches(r), ['main']);
+  const kept = [];
+  for (let i = 1; i <= 5; i++) {
+    const out = await runAgentTool({ name: 'Tester', task: 't' }, { projectDir: r }, realDeps(async (def) => commitIn(def.project, `t${i}.c`, `${i}\n`), { agent: TESTER }));
+    kept.push(out.kept.branch);
+  }
+  assert.equal(new Set(kept).size, 5, 'each run its own branch, even within one second');
+  assert.deepEqual(branches(r).filter(b => b.startsWith('report/')).sort(), kept.slice(-3).sort(), 'the newest three');
+  assert.ok(branches(r).includes('main'));
+});
+
+test('report only: a Coder\'s conflict branch (agent/…) is never touched by the report clean-up', async () => {
+  const r = repo();
+  git(r, 'checkout', '-qb', 'agent/coder-7'); commitIn(r, 'kept.txt', 'k\n'); git(r, 'checkout', '-q', 'main');   // unmerged, as a conflict leaves it
+  for (let i = 1; i <= 4; i++) await runAgentTool({ name: 'Tester', task: 't' }, { projectDir: r }, realDeps(async (def) => commitIn(def.project, `t${i}.c`, `${i}\n`), { agent: TESTER }));
+  assert.ok(branches(r).includes('agent/coder-7'));
+});
+
+test('reportOnly: stored only when on, read back, carried to the run; off by default', () => {
+  const on = validateAgent({ name: 'T', description: 'd', prompt: 'p', reportOnly: true, workspace: 'auto' }, {}).agent;
+  assert.equal(on.reportOnly, true);
+  const file = renderAgentFile({ ...on, id: 't', created: '2026-12-14' });
+  assert.match(file, /^reportOnly: true$/m);
+  const off = validateAgent({ name: 'T', description: 'd', prompt: 'p' }, {}).agent;
+  assert.equal(off.reportOnly, false);
+  assert.doesNotMatch(renderAgentFile({ ...off, id: 't', created: '2026-12-14' }), /reportOnly/);
+  assert.equal(validateAgent(parseAgentFile(file, 't.md'), {}).agent.reportOnly, true);
+});

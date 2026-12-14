@@ -26,6 +26,7 @@
  *   tellBeforeAfter: false       (only when off: this agent and its caller are not told about Before / After)
  *   project / testCommand        (retired 2026-12-12: ignored on read, dropped on save — an agent works in the project folder)
  *   workspace: auto              (only when set: each run in a workspace of its own — auto or a provider id)
+ *   reportOnly: true             (only when on, with a workspace: its work is never brought into the project; its branch is kept and named)
  *   app: designer                (only on an app agent: see APP_AGENT_KINDS)
  *   builtin: lead                (only on a built-in agent: see services/builtinAgents.js)
  *   created: 2026-12-09T19:00:00.000Z
@@ -103,6 +104,7 @@ export const NEW_AGENT_DEFAULTS = Object.freeze({
   project: '',
   testCommand: '',
   workspace: 'off',
+  reportOnly: false,
   before: '',
   beforeReplaces: false,
   after: '',
@@ -300,6 +302,7 @@ export function validateAgent(input = {}, { tools = [], models = [], others = []
   const tellLimits = toBool(input.tellLimits, NEW_AGENT_DEFAULTS.tellLimits);
   const think = toBool(input.think, NEW_AGENT_DEFAULTS.think);
   const unattended = toBool(input.unattended, NEW_AGENT_DEFAULTS.unattended);
+  const reportOnly = toBool(input.reportOnly, NEW_AGENT_DEFAULTS.reportOnly);
   const app = Object.hasOwn(APP_AGENT_KINDS, String(input.app ?? '')) ? String(input.app) : '';
   const builtin = !app && Object.hasOwn(BUILTINS, String(input.builtin ?? '')) ? String(input.builtin) : '';
 
@@ -362,7 +365,7 @@ export function validateAgent(input = {}, { tools = [], models = [], others = []
   if (app && workspace !== 'off') err('workspace', 'An app agent works in no workspace.');
 
   return {
-    agent: { name, description, useWhen, notFor, model, tools: toolNames, maxRounds, resultChars, tellLimits, think, unattended, enabled, team, teamCalls, offeredTo, project, testCommand, workspace, ...stage, tellBeforeAfter, prompt, ...(app ? { app } : {}), ...(builtin ? { builtin } : {}) },
+    agent: { name, description, useWhen, notFor, model, tools: toolNames, maxRounds, resultChars, tellLimits, think, unattended, enabled, team, teamCalls, offeredTo, project, testCommand, workspace, reportOnly, ...stage, tellBeforeAfter, prompt, ...(app ? { app } : {}), ...(builtin ? { builtin } : {}) },
     errors,
     warnings,
   };
@@ -382,7 +385,7 @@ resultChars: ${a.resultChars}
 tellLimits: ${a.tellLimits === false ? 'false' : 'true'}
 think: ${a.think ? 'true' : 'false'}
 ${a.unattended ? 'unattended: true\n' : ''}enabled: ${a.enabled ? 'true' : 'false'}
-${a.team?.length ? `team: ${a.team.join(', ')}\n` : ''}${a.team?.length && a.teamCalls != null && Number(a.teamCalls) !== MAX_TEAM_CALLS ? `teamCalls: ${a.teamCalls}\n` : ''}${a.offeredTo === 'team' ? 'offeredTo: team\n' : ''}${a.project ? `project: ${oneLine(a.project)}\n` : ''}${a.testCommand ? `testCommand: ${oneLine(a.testCommand)}\n` : ''}${a.workspace && a.workspace !== 'off' ? `workspace: ${oneLine(a.workspace)}\n` : ''}${a.before ? `before: ${oneLine(a.before)}\n` : ''}${a.before && a.beforeReplaces ? 'beforeReplaces: true\n' : ''}${a.after ? `after: ${oneLine(a.after)}\n` : ''}${a.after && a.afterReplaces ? 'afterReplaces: true\n' : ''}${a.tellBeforeAfter === false ? 'tellBeforeAfter: false\n' : ''}${a.app ? `app: ${a.app}\n` : ''}${a.builtin ? `builtin: ${a.builtin}\n` : ''}created: ${a.created}
+${a.team?.length ? `team: ${a.team.join(', ')}\n` : ''}${a.team?.length && a.teamCalls != null && Number(a.teamCalls) !== MAX_TEAM_CALLS ? `teamCalls: ${a.teamCalls}\n` : ''}${a.offeredTo === 'team' ? 'offeredTo: team\n' : ''}${a.project ? `project: ${oneLine(a.project)}\n` : ''}${a.testCommand ? `testCommand: ${oneLine(a.testCommand)}\n` : ''}${a.workspace && a.workspace !== 'off' ? `workspace: ${oneLine(a.workspace)}\n` : ''}${a.reportOnly ? 'reportOnly: true\n' : ''}${a.before ? `before: ${oneLine(a.before)}\n` : ''}${a.before && a.beforeReplaces ? 'beforeReplaces: true\n' : ''}${a.after ? `after: ${oneLine(a.after)}\n` : ''}${a.after && a.afterReplaces ? 'afterReplaces: true\n' : ''}${a.tellBeforeAfter === false ? 'tellBeforeAfter: false\n' : ''}${a.app ? `app: ${a.app}\n` : ''}${a.builtin ? `builtin: ${a.builtin}\n` : ''}created: ${a.created}
 updated: ${a.updated}
 ---
 
@@ -418,6 +421,7 @@ export function parseAgentFile(text, id) {
     project: '',            // retired: a stored folder is ignored (see validateAgent)
     testCommand: '',        // retired: the project folder's command is used (services/projects.js)
     workspace: fm.workspace ?? 'off',
+    reportOnly: fm.reportOnly ?? 'false',
     before: fm.before ?? '',
     beforeReplaces: fm.beforeReplaces ?? 'false',
     after: fm.after ?? '',
@@ -448,6 +452,7 @@ export function runnableAgent(a) {
     project: a.project || '',
     testCommand: a.testCommand || '',
     workspace: a.workspace || 'off',
+    reportOnly: a.reportOnly === true,
   };
 }
 
@@ -592,7 +597,7 @@ export function duplicateAgent(id, env = {}, root = projectAgentsRoot(), now = n
   const base = `${src.name.slice(0, MAX_NAME_CHARS - 8).trim()} copy`;
   let name = base, n = 2;
   while (taken.has(name.toLowerCase())) name = `${base} ${n++}`;
-  const fields = ['description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'unattended', 'team', 'teamCalls', 'offeredTo', 'project', 'testCommand', 'workspace', 'before', 'beforeReplaces', 'after', 'afterReplaces', 'tellBeforeAfter', 'prompt'];
+  const fields = ['description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'unattended', 'team', 'teamCalls', 'offeredTo', 'project', 'testCommand', 'workspace', 'reportOnly', 'before', 'beforeReplaces', 'after', 'afterReplaces', 'tellBeforeAfter', 'prompt'];
   return createAgent({ ...Object.fromEntries(fields.map(f => [f, src[f]])), name, enabled: false }, env, root, now);
 }
 
@@ -659,7 +664,7 @@ export function updateAgent(id, changes, env = {}, root = projectAgentsRoot(), n
   const all = listAgents(env, root);
   const current = all.find(a => a.id === id);
   if (!current) return { error: `No agent "${id}".`, status: 404 };
-  const fields = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'unattended', 'enabled', 'team', 'teamCalls', 'offeredTo', 'project', 'testCommand', 'workspace', 'before', 'beforeReplaces', 'after', 'afterReplaces', 'tellBeforeAfter', 'prompt'];
+  const fields = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'unattended', 'enabled', 'team', 'teamCalls', 'offeredTo', 'project', 'testCommand', 'workspace', 'reportOnly', 'before', 'beforeReplaces', 'after', 'afterReplaces', 'tellBeforeAfter', 'prompt'];
   const merged = { id, ...Object.fromEntries(fields.map(f => [f, changes[f] !== undefined ? changes[f] : current[f]])) };
   if (current.app) merged.app = current.app;   // an app agent stays one, whatever the request says
   if (current.builtin) merged.builtin = current.builtin;   // so does a built-in agent

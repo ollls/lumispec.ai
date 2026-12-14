@@ -204,7 +204,7 @@ tick into the project.
 | **Lead** | splits the work into parts, briefs copies of Coder in one round, runs the tests, sends fixes. Changes no files itself (tools: `source_read`, `source_test`). Reads Planner's spec when there is one. **Tester** runs after it. Brings Coder and Tester with it | yes — for a fix or follow-up to work already built; after Planner for new work |
 | **Coder Solo** | a one-part coding job straight from the request: code and tests, run and committed. Unattended. **Tester** runs after it | yes |
 | **Coder** | builds one part Lead briefs it on, runs its own test file and commits; runs a command its brief names (another compiler, a build) with `agent_source_run`, never tries the program by hand. Unattended. Each run in a workspace of its own | no — Lead calls it |
-| **Tester** | checks the finished change against the request alone: acceptance tests, the program tried from outside; its tests stay in the project, failing ones too | no — runs after Lead and Coder Solo |
+| **Tester** | checks the finished change against the request alone: acceptance tests, the program tried from outside. **Report only**: its files are never brought into the project — they are kept on a branch `report/tester-<time>` named in its result (the newest 3 are kept), and it proposes build changes in its report | no — runs after Lead and Coder Solo |
 
 So new work goes **Planner → Lead (with its Coders) → Tester**; a fix to built work goes **Lead →
 Tester**; a small job goes **Coder Solo → Tester**. You do not have to name an agent: the chat picks

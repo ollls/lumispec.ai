@@ -503,21 +503,22 @@ async function runSingle(agent, task, context, d, opts) {
   const finished = !out.error && ['answer', 'no-tools'].includes(out.ended);
   if (workspace) {
     const ok = !out.error;
-    brought = await d.workspaces.close({ folder: from, workspace, ok, leftovers: finished, agentName: agent.name })
+    brought = await d.workspaces.close({ folder: from, workspace, ok, leftovers: finished, agentName: agent.name, reportOnly: def.reportOnly === true })
       .catch(err => ({ applied: false, error: `${agent.name}'s work could not be brought into the project (${err?.message || err}); nothing was applied.` }));
     d.track.recordEvent?.(record, { type: 'status', text: brought.applied
       ? `Its work came into the project: ${brought.files.length} file(s), ${brought.commits} commit(s)${brought.into ? ` on ${brought.into}` : ''}.`
+      : brought.keptBranch && brought.reportOnly ? `Report only: its ${brought.files.length} file(s) were not brought into the project; kept on branch ${brought.keptBranch}.${brought.deletedBranches?.length ? ` Older report branches deleted: ${brought.deletedBranches.join(', ')}.` : ''}`
       : brought.error || (brought.nothing ? 'It changed nothing in the project.' : 'Nothing it changed was applied to the project.') });
   }
   // What its workspace brought into the project, on the record (the chat's turn summary reads it).
-  if (record && brought) record.brought = { applied: !!brought.applied, files: brought.files?.length || 0, commits: brought.commits || 0, nothing: !!brought.nothing, dropped: brought.dropped || 0, error: brought.error ? true : undefined };
+  if (record && brought) record.brought = { applied: !!brought.applied, files: brought.files?.length || 0, commits: brought.commits || 0, nothing: !!brought.nothing, dropped: brought.dropped || 0, error: brought.error ? true : undefined, ...(brought.reportOnly ? { reportOnly: true, keptBranch: brought.keptBranch || undefined } : {}) };
   await d.track.finishRun(record, out);
   const runId = record?.id ?? null;
   const toolUses = out.toolUses || [];
 
   const steps = stepLines(toolUses);
   const failed = toolUses.filter(tu => { try { return !!JSON.parse(tu.result)?.error; } catch { return false; } }).length;
-  const where = !brought ? '' : brought.applied
+  const where = !brought ? '' : brought.reportOnly && brought.keptBranch ? ` · report only, kept on ${brought.keptBranch}` : brought.applied
     ? ` · ${brought.files.length} file${brought.files.length === 1 ? '' : 's'} changed in the project`
     : brought.nothing ? (brought.dropped ? ' · nothing applied' : ' · no changes to the project') : brought.discarded ? ' · nothing applied' : ' · not applied';
   const head = `**${tag}**${stage ? ` · ${stage}` : ''}${runId ? ` (run \`${runId}\`)` : ''} · ${out.rounds} round${out.rounds === 1 ? '' : 's'} · ${toolUses.length} tool call${toolUses.length === 1 ? '' : 's'}${failed ? ` (${failed} failed)` : ''}${!out.text && !out.error ? ' · nothing to add' : ''}${where}`;
@@ -531,9 +532,11 @@ async function runSingle(agent, task, context, d, opts) {
     _markdown: steps.length ? `${head}\n\n${steps.join('\n')}` : head,
   };
   if (brought?.applied) result.project = { changed: brought.files, commits: brought.commits };
+  // Report only: what it wrote stays off the project, on a branch the caller can merge if a test is worth keeping.
+  if (brought?.reportOnly && brought.keptBranch) result.kept = { branch: brought.keptBranch, files: brought.files, commits: brought.commits, note: `${agent.name}'s files were not brought into the project (report only). They are on branch ${brought.keptBranch}: to keep a test, have a Coder merge that branch or copy the file — and wire it into the project's test command.` };
   if (workspace && !finished && !out.error) {
     const why = { rounds: 'ran out of rounds', 'ctx-budget': 'ran out of room', 'repeat-limit': 'repeated a call too often', 'repair-limit': 'kept writing calls that could not be read' }[out.ended] || 'did not finish';
-    const kept = brought?.applied ? `only what it had committed was brought into the project (${brought.files.length} file${brought.files.length === 1 ? '' : 's'})` : 'it had committed nothing, so nothing was brought into the project';
+    const kept = brought?.reportOnly ? (brought.keptBranch ? `what it had committed is kept on branch ${brought.keptBranch} (report only)` : 'it had committed nothing') : brought?.applied ? `only what it had committed was brought into the project (${brought.files.length} file${brought.files.length === 1 ? '' : 's'})` : 'it had committed nothing, so nothing was brought into the project';
     result.unfinished = `${agent.name} ${why} before finishing: ${kept}${brought?.dropped ? `; ${brought.dropped} file${brought.dropped === 1 ? ' it had not committed was' : 's it had not committed were'} dropped` : ''}. Send what is left as a new call, briefed on the project as it now is.`;
   }
   if (failed) result.failedCalls = failed;

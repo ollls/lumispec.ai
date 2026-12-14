@@ -157,7 +157,10 @@ export function keptCommitsText(commits, branch) {
   return ` Its work is kept on branch ${branch}${n ? ` (${n} commit${n === 1 ? '' : 's'})` : ''}.`;
 }
 
-export async function closeWorkspace({ folder, workspace, ok, leftovers = true, agentName, providers = registeredProviders().map(r => r.provider) }) {
+// How many report-only branches (report/…) a project keeps; older ones are deleted (#6).
+export const REPORT_BRANCHES_KEPT = 3;
+
+export async function closeWorkspace({ folder, workspace, ok, leftovers = true, agentName, reportOnly = false, providers = registeredProviders().map(r => r.provider) }) {
   const provider = providerOf(workspace, providers);
   if (!provider) return { applied: false, error: `The workspace provider "${workspace.provider}" is gone; nothing was applied.` };
   return inTurn(folder, async () => {
@@ -176,9 +179,19 @@ export async function closeWorkspace({ folder, workspace, ok, leftovers = true, 
     const dropped = leftovers ? 0 : now?.uncommitted || 0;
     if (!now || !now.unmerged) {
       await provider.discard({ folder, workspace });
-      return { applied: false, nothing: true, ...(dropped ? { dropped } : {}) };
+      return { applied: false, nothing: true, ...(reportOnly ? { reportOnly: true } : {}), ...(dropped ? { dropped } : {}) };
     }
     const d = await provider.diff({ folder, workspace: now });
+    // Report only (Tester, #6 in Improving_the_agents_Lumispec.md): never merged. In the abc1 run
+    // every Tester's test file, Makefile edit and binaries merged into master; each next round
+    // spent a call wiring in or deleting the orphan, and that kept the chat going round after round.
+    if (reportOnly) {
+      const k = typeof provider.keepReport === 'function'
+        ? await provider.keepReport({ folder, workspace: now, keep: REPORT_BRANCHES_KEPT })
+        : await provider.discard({ folder, workspace: now, keepBranch: true }).then(r => (r.error ? r : { branch: r.branchKept, deleted: [] }));
+      if (k.error) return { applied: false, reportOnly: true, error: `${agentName}'s work could not be kept (${k.error}).` };
+      return { applied: false, reportOnly: true, keptBranch: k.branch, files: d.names || [], commits: d.commits?.length ?? now.unmerged, ...(k.deleted?.length ? { deletedBranches: k.deleted } : {}), ...(dropped ? { dropped } : {}) };
+    }
     const m = await provider.integrate({ folder, workspace: now });
     if (m.merged) {
       const r = await provider.release({ folder, workspace: { ...now, unmerged: 0, uncommitted: 0 } });

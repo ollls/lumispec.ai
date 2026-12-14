@@ -11,7 +11,7 @@
   'use strict';
 
   // ── Pure helpers ────────────────────────────────────
-  const FIELDS = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'unattended', 'enabled', 'team', 'teamCalls', 'offeredTo', 'workspace', 'before', 'beforeReplaces', 'after', 'afterReplaces', 'tellBeforeAfter', 'prompt'];
+  const FIELDS = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'unattended', 'enabled', 'team', 'teamCalls', 'offeredTo', 'workspace', 'reportOnly', 'before', 'beforeReplaces', 'after', 'afterReplaces', 'tellBeforeAfter', 'prompt'];
   // Tools that can do anything the user's account can: marked in the picker.
   const OPEN_ACCESS = { run_python: 'runs any Python code', source_run: 'runs any shell command', agent_source_run: 'runs any shell command in its folder', source_write: 'writes files', source_edit: 'edits files', source_delete: 'deletes files', source_git: 'runs git' };
 
@@ -106,6 +106,7 @@
       teamCalls: a.teamCalls ?? defaults.teamCalls ?? 6,   // its calls to the team in one run
       offeredTo: a.offeredTo === 'team' ? 'team' : 'chat',
       workspace: a.workspace || 'off',                  // each run in a workspace of its own: off / auto / a provider id
+      reportOnly: a.reportOnly ?? defaults.reportOnly ?? false,   // its work is kept on a branch, never brought in
       before: a.before ?? '', beforeReplaces: !!a.before && a.beforeReplaces === true,   // an agent id run first, or blank
       after: a.after ?? '', afterReplaces: !!a.after && a.afterReplaces === true,       // an agent id run last, or blank
       tellBeforeAfter: a.tellBeforeAfter !== false,
@@ -143,6 +144,7 @@
       tools: [...f.tools], maxRounds: num(f.maxRounds), resultChars: num(f.resultChars), tellLimits: !!f.tellLimits, think: !!f.think, unattended: !!f.unattended,
       enabled: !!f.enabled, team: [...(f.team || [])], teamCalls: num(f.teamCalls ?? 6), offeredTo: f.offeredTo === 'team' ? 'team' : 'chat',
       workspace: f.workspace || 'off',
+      reportOnly: !!f.reportOnly,
       before: f.before || '', beforeReplaces: !!f.before && !!f.beforeReplaces, after: f.after || '', afterReplaces: !!f.after && !!f.afterReplaces,
       tellBeforeAfter: f.tellBeforeAfter !== false, prompt: promptOf(f),
     };
@@ -157,8 +159,8 @@
 
   // The fields a built-in agent's shipped version sets (services/builtinAgents.js BUILTIN_FIELDS):
   // project folder, test command and On are the user's and never count as a change.
-  const BUILTIN_FIELDS = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'unattended', 'teamCalls', 'offeredTo', 'workspace', 'team', 'before', 'after', 'beforeReplaces', 'afterReplaces', 'prompt'];
-  const BUILTIN_LABELS = { name: 'name', description: 'what it does', useWhen: 'use when', notFor: 'not for', model: 'model', tools: 'tools', maxRounds: 'rounds', resultChars: 'answer size', tellLimits: 'tell limits', think: 'Think', unattended: 'Unattended', teamCalls: 'team calls', offeredTo: 'offered to', workspace: 'each run', team: 'team', before: 'Before', after: 'After', beforeReplaces: 'Before replaces', afterReplaces: 'After replaces', prompt: 'prompt' };
+  const BUILTIN_FIELDS = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'unattended', 'teamCalls', 'offeredTo', 'workspace', 'reportOnly', 'team', 'before', 'after', 'beforeReplaces', 'afterReplaces', 'prompt'];
+  const BUILTIN_LABELS = { name: 'name', description: 'what it does', useWhen: 'use when', notFor: 'not for', model: 'model', tools: 'tools', maxRounds: 'rounds', resultChars: 'answer size', tellLimits: 'tell limits', think: 'Think', unattended: 'Unattended', teamCalls: 'team calls', offeredTo: 'offered to', workspace: 'each run', reportOnly: 'report only', team: 'team', before: 'Before', after: 'After', beforeReplaces: 'Before replaces', afterReplaces: 'After replaces', prompt: 'prompt' };
 
   /**
    * A built-in's links (kinds in the shipped spec: { team: [kinds], before, after }) as the ids its
@@ -434,6 +436,10 @@
           R('run', true, on ? 'Each run gets a workspace of its own made from the project folder, so several runs work at once. When a run ends with an answer, its work is brought into the project and the workspace removed; a run that fails leaves nothing behind. With none possible, runs take turns in the folder.' : 'Its runs work in the project folder itself.'),
         ];
       }
+      case 'reportOnly': return [
+        R('agent', false, 'Nothing: its prompt should say that its files stay off the project (the Tester template does).'),
+        R('run', true, f.reportOnly ? 'With a workspace, what it writes is never brought into the project: it is kept on a branch report/<agent>-<time>, named in its result, and only the newest 3 such branches are kept. Its answer is the result.' : 'With a workspace, its work is brought into the project when it answers.'),
+      ];
       case 'before': case 'after': {
         const has = !!f[field], before = field === 'before', told = has && f.tellBeforeAfter !== false;
         return [
@@ -1010,6 +1016,8 @@
         <div><label class="ap-l">Each run ${dests('workspace')}</label>
           <select data-field="workspace">${workspaceOptions(f.workspace)}</select>${fieldNotes('workspace')}</div>
       </div>
+      <div class="ap-checkrow"><label class="ap-check"><input type="checkbox" data-field="reportOnly" ${f.reportOnly ? 'checked' : ''} ${(f.workspace || 'off') === 'off' ? 'disabled' : ''}> Report only — never bring its work into the project</label>${dests('reportOnly')}</div>
+      ${fieldNotes('reportOnly')}
       <div class="ap-hint">It works in your project folder — the one the chat's Project button sets — or, with a workspace, in a copy of it made for each run. Its tests run with that folder's test command, set on the Project button or worked out from the folder.</div>`;
   }
 

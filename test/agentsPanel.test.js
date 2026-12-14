@@ -17,8 +17,8 @@ const plain = (x) => JSON.parse(JSON.stringify(x));
 
 test('a new agent\'s form starts from the defaults in Form mode; a saved one keeps its values and its prompt mode', () => {
   const defaults = { model: 'main', tools: [], maxRounds: 8, resultChars: 8000, tellLimits: true, think: false, enabled: true };
-  assert.deepEqual(plain(H.formFromAgent({}, defaults)), { name: '', description: '', useWhen: '', notFor: '', model: 'main', tools: [], maxRounds: 8, resultChars: 8000, tellLimits: true, think: false, unattended: false, enabled: true, team: [], teamCalls: 6, offeredTo: 'chat', workspace: 'off', before: '', beforeReplaces: false, after: '', afterReplaces: false, tellBeforeAfter: true, promptMode: 'form', role: '', how: '', ret: '', prompt: '' });
-  const saved = { name: 'R', description: 'd', useWhen: 'u', notFor: 'n', model: 'claude', tools: ['web_fetch'], maxRounds: 3, resultChars: 2000, tellLimits: false, think: true, unattended: true, enabled: false, team: [], teamCalls: 12, offeredTo: 'chat', workspace: 'off', before: '', beforeReplaces: false, after: '', afterReplaces: false, tellBeforeAfter: true, prompt: 'p' };
+  assert.deepEqual(plain(H.formFromAgent({}, defaults)), { name: '', description: '', useWhen: '', notFor: '', model: 'main', tools: [], maxRounds: 8, resultChars: 8000, tellLimits: true, think: false, unattended: false, enabled: true, team: [], teamCalls: 6, offeredTo: 'chat', workspace: 'off', reportOnly: false, before: '', beforeReplaces: false, after: '', afterReplaces: false, tellBeforeAfter: true, promptMode: 'form', role: '', how: '', ret: '', prompt: '' });
+  const saved = { name: 'R', description: 'd', useWhen: 'u', notFor: 'n', model: 'claude', tools: ['web_fetch'], maxRounds: 3, resultChars: 2000, tellLimits: false, think: true, unattended: true, enabled: false, team: [], teamCalls: 12, offeredTo: 'chat', workspace: 'auto', reportOnly: true, before: '', beforeReplaces: false, after: '', afterReplaces: false, tellBeforeAfter: true, prompt: 'p' };
   const f = H.formFromAgent(saved, defaults);
   assert.equal(f.promptMode, 'free', 'text that is not made of the sections opens as free text');
   assert.equal(f.prompt, 'p');
@@ -30,7 +30,7 @@ test('a new agent\'s form starts from the defaults in Form mode; a saved one kee
 
 test('the REST body: trimmed text, numbers as numbers, a non-number left for the server to refuse', () => {
   const body = H.payloadFromForm({ name: ' R ', description: ' d ', useWhen: ' u ', notFor: '', model: 'main', tools: ['a'], maxRounds: '12', resultChars: 'lots', tellLimits: 0, think: 'yes', enabled: 1, promptMode: 'free', prompt: '  keep  ' });
-  assert.deepEqual(plain(body), { name: 'R', description: 'd', useWhen: 'u', notFor: '', model: 'main', tools: ['a'], maxRounds: 12, resultChars: 'lots', tellLimits: false, think: true, unattended: false, enabled: true, team: [], teamCalls: 6, offeredTo: 'chat', workspace: 'off', before: '', beforeReplaces: false, after: '', afterReplaces: false, tellBeforeAfter: true, prompt: '  keep  ' });
+  assert.deepEqual(plain(body), { name: 'R', description: 'd', useWhen: 'u', notFor: '', model: 'main', tools: ['a'], maxRounds: 12, resultChars: 'lots', tellLimits: false, think: true, unattended: false, enabled: true, team: [], teamCalls: 6, offeredTo: 'chat', workspace: 'off', reportOnly: false, before: '', beforeReplaces: false, after: '', afterReplaces: false, tellBeforeAfter: true, prompt: '  keep  ' });
 });
 
 test('Form ↔ free text: the parts round-trip; form → free keeps everything typed; free → form splits or keeps it under How to work', () => {

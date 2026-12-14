@@ -87,7 +87,7 @@ non-standard and the test no longer catches it.
   result. Add a test in `test/workspaces.test.js`.
 - Lead: whoever owns the build file also writes `.gitignore` for its build output.
 
-## 6. Tester's files merge into the project
+## 6. Tester's files merge into the project — DONE 2026-12-14
 
 **Seen:** Tester wrote `acceptance_kvstore.c` in the first pass and `tests/test_acceptance_fixes.c`
 plus four binaries in the second, and all of it merged into `master` as "Work of Tester". Tester's
@@ -102,6 +102,14 @@ deleted.
 
 **Change:** bring in only Tester's files under the project's test folder (or nothing, and Tester
 names in its report what it would add). Tester's job is to report, not to change the project.
+
+**Done (2026-12-14): nothing is brought in.** New agent field **Report only** (`reportOnly`), on in
+the Tester template: its workspace is never merged; its commits are kept on a branch
+`report/tester-<time>`, named in the result, and only the newest 3 per agent are kept (older ones
+deleted). Tester's prompt says its folder is a copy, never to touch the build file (#15), and to list
+the tests worth keeping. Bringing in only the test folder was rejected: most abc1 orphans were in
+`tests/` and simply not run by `make test`. Also closes #15 and Tester's share of #5. Existing projects:
+**Reset to template** on Tester.
 
 ## 7. Broad kill commands
 
@@ -253,7 +261,7 @@ output (f8815a5, 916949d). Lead caught it and fixed it on its second call.
 brief word for word, under a "Rules from the request" heading. The Supervisor's brief-vs-request
 check (Layer 2) covers it too.
 
-## 15. Tester changes the build file
+## 15. Tester changes the build file — DONE 2026-12-14 (with #6)
 
 **Seen:** Tester added its port-conflict test to the `Makefile` (ef36f51). The test is good, but
 the Makefile is the shared file that caused the first run's merge conflicts, and Tester is not its
@@ -557,7 +565,7 @@ dev4) stopped work from being lost.
 - **Nothing stopped the chat** (#28): the user had to.
 
 **What to do first** (this order):
-1. ~~#28 stop rule + limit~~ (done), #6 Tester does not write — the user should never have to press Stop.
+1. ~~#28 stop rule + limit~~ (done), ~~#6 Tester does not write~~ (done) — the user should never have to press Stop.
 2. #1, #2, #14 prompt changes (spec criteria, no stubs, pass the request's rules on).
 3. ~~#12 Coder gets the run tool~~ (done); ~~#13 do not re-run unchanged tests~~ (done); ~~#23 keep the output's tail~~ (already in place).
 4. #5, #7, #19 small code changes (no binaries in "Work of" commits, no broad kills, stop leftover

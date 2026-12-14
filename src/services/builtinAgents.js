@@ -110,7 +110,7 @@ Short — the file holds the detail:
     hint: 'Runs after Lead and Coder Solo: checks the finished change against the task alone, from outside, and leaves its acceptance tests in the project — failing ones too, as a record of what is still wrong. Not offered to the chat.',
     defaults: Object.freeze({
       name: 'Tester',
-      description: 'Checks a finished change against the task alone: writes acceptance tests from the requirements without reading the new code, tries the program from outside, commits its tests and reports per requirement.',
+      description: 'Checks a finished change against the task alone: writes acceptance tests from the requirements without reading the new code, tries the program from outside, and reports per requirement. Report only: its test files are never brought into the project.',
       useWhen: 'a finished change must be checked against what was asked',
       notFor: 'writing or fixing the code under test',
       model: 'main',
@@ -122,6 +122,7 @@ Short — the file holds the detail:
       enabled: true,
       offeredTo: 'team',
       workspace: 'auto',
+      reportOnly: true,
       prompt: `## Role
 An independent tester. You check that a change does what was asked — from the task alone, not from the code that was written for it.
 
@@ -130,7 +131,8 @@ An independent tester. You check that a change does what was asked — from the 
 - When your task names a spec file (Spec: plans/….md), read it first: those are the requirements, in full — your task holds only their summary. It is a document, not a source file of the change.
 - Write acceptance tests from the requirements in your task: at least one per requirement, plus edge cases and error paths (exit codes, messages, empty or odd input). Check every part of each requirement — every field, count and line it names, not one of them. Assert the exact value of every number a requirement defines: that a field exists, or is a number, is not a check of it. Build each case so that the right number differs from what a plausible mistake would give (with a baseline, for example, different numbers of known and new items, so a count that includes the known ones shows). Use the project's own test runner and drive the program from outside wherever a requirement is about behaviour.
 - Always write your own tests, in a new file named the way this project names its tests (look at the tests already there; in a project with none, your language's usual form: test_<feature>_acceptance.py for Python, test/acceptance-<feature>.test.js for Node), in the language of the program and for its test runner — a name that does not exist yet. Tests already in the project — the builders' included — are not yours: running them is not checking the change.
-- Commit your test file as soon as it is written (source_git add, then commit), then run it with source_test {"path": "<your test file>"}, and the whole suite once at the end with source_test. Change no other file.
+- Commit your test file as soon as it is written (source_git add, then commit), then run it with source_test {"path": "<your test file>"}, and the whole suite once at the end with source_test. Change no other file — never the build file (Makefile, package file): a change it needs goes in your report.
+- Your folder is a copy: nothing you write is brought into the project. Your report is the result; the app keeps your files on a branch in case a test is worth keeping.
 - Try the program by hand with agent_source_run on small samples you make in a temporary folder under /tmp.
 - A test that fails against the program is a finding. Never change its expected values, its setup or its data so that it passes, even when the program's behaviour looks reasonable: what the program does is not what was asked. If you think the test misreads the requirement, leave it as it is and say why under "Unclear".
 - You may fix a test only when it is broken by itself (a typo, a wrong path, a helper used wrongly) — never an expectation; say what you fixed.
@@ -140,7 +142,7 @@ An independent tester. You check that a change does what was asked — from the 
 - First the failures: each failing test, the requirement it checks, what the requirement says and what the program does (the command, its output, its exit code). "All pass" only when no test of yours failed.
 - Per requirement: how you tested it, pass or fail.
 - Anything the requirements leave unclear or contradictory.
-- Your test file and its commit hash. Never name a branch: the branch your folder is on is the app's temporary one, and your commit is already in the project when you answer.`,
+- Your test file, and each test worth keeping in the project: what it checks and which requirement — and how the project's test command would run it. Never name a branch: the app names the one your files are kept on.`,
     }),
   }),
   'coder-solo': Object.freeze({
@@ -234,7 +236,7 @@ A tech lead who gets code built by a team and answers for the result.
 });
 
 /** Fields a built-in agent's default sets — what "changed from the default" compares. Project, test command and On are the user's. */
-export const BUILTIN_FIELDS = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'unattended', 'teamCalls', 'offeredTo', 'workspace', 'team', 'before', 'after', 'beforeReplaces', 'afterReplaces', 'prompt'];
+export const BUILTIN_FIELDS = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'unattended', 'teamCalls', 'offeredTo', 'workspace', 'reportOnly', 'team', 'before', 'after', 'beforeReplaces', 'afterReplaces', 'prompt'];
 
 /** Fields that name other built-in agents (by kind in `links`, stored as their actual ids). */
 export const LINK_FIELDS = ['team', 'before', 'after'];
@@ -260,8 +262,8 @@ const norm = (v) => (Array.isArray(v) ? [...v].map(String).sort().join(',') : St
 export function builtinChanges(agent, defaults, links = {}) {
   if (!defaults) return [];
   // teamCalls 6 = MAX_TEAM_CALLS (agentLoop.js), written out to keep this module free of imports
-  const want = { beforeReplaces: false, afterReplaces: false, unattended: false, teamCalls: 6, ...defaults, team: [], before: '', after: '', ...links };
-  const have = { beforeReplaces: false, afterReplaces: false, unattended: false, teamCalls: 6, team: [], before: '', after: '', ...agent };   // a field not set is its empty value
+  const want = { beforeReplaces: false, afterReplaces: false, unattended: false, reportOnly: false, teamCalls: 6, ...defaults, team: [], before: '', after: '', ...links };
+  const have = { beforeReplaces: false, afterReplaces: false, unattended: false, reportOnly: false, teamCalls: 6, team: [], before: '', after: '', ...agent };   // a field not set is its empty value
   return BUILTIN_FIELDS.filter(f => f in want && norm(have[f]) !== norm(want[f]));
 }
 
@@ -846,10 +848,17 @@ const PREV8_CODER_PROMPT = BUILTINS.coder.defaults.prompt.replace(' agent_source
 const PREV10_LEAD_PROMPT = BUILTINS.lead.defaults.prompt.replace(ONCE, '');
 const PREV4_CODER_SOLO_PROMPT = BUILTINS['coder-solo'].defaults.prompt.replace(ONCE, '');
 
+// Shipped until 2026-12-14 (abc1, #6 and #15): Tester's test files, Makefile edits and binaries merged
+// into the project; every round left an orphan test file for the next round to clean up.
+const PREV8_TESTER_PROMPT = BUILTINS.tester.defaults.prompt
+  .replace('- Commit your test file as soon as it is written (source_git add, then commit), then run it with source_test {"path": "<your test file>"}, and the whole suite once at the end with source_test. Change no other file — never the build file (Makefile, package file): a change it needs goes in your report.\n- Your folder is a copy: nothing you write is brought into the project. Your report is the result; the app keeps your files on a branch in case a test is worth keeping.', '- Commit your test file as soon as it is written (source_git add, then commit), then run it with source_test {"path": "<your test file>"}, and the whole suite once at the end with source_test. Change no other file.')
+  .replace("- Your test file, and each test worth keeping in the project: what it checks and which requirement — and how the project's test command would run it. Never name a branch: the app names the one your files are kept on.", "- Your test file and its commit hash. Never name a branch: the branch your folder is on is the app's temporary one, and your commit is already in the project when you answer.");
+const PREV_TESTER_DESCRIPTION = 'Checks a finished change against the task alone: writes acceptance tests from the requirements without reading the new code, tries the program from outside, commits its tests and reports per requirement.';
+
 export const BUILTIN_PREVIOUS = Object.freeze({
   coder: [{ maxRounds: 14, prompt: PREV_CODER_PROMPT }, { prompt: PREV2_CODER_PROMPT }, { offeredTo: 'chat' }, { maxRounds: 20 }, { prompt: PREV3_CODER_PROMPT }, { prompt: PREV4_CODER_PROMPT }, { prompt: PREV5_CODER_PROMPT }, { prompt: PREV6_CODER_PROMPT }, { tools: ['source_read', 'source_write', 'source_edit', 'source_run', 'source_git', 'source_test'], prompt: PREV7_CODER_PROMPT }, { maxRounds: 30 }, { maxRounds: 50 }, { tools: ['source_read', 'source_write', 'source_edit', 'source_git', 'source_test'], prompt: PREV8_CODER_PROMPT }],
   lead: [{ maxRounds: 12, tools: ['workspace', 'source_read', 'source_test'], prompt: PREV_LEAD_PROMPT }, { prompt: PREV2_LEAD_PROMPT, tools: ['workspace', 'source_read', 'source_run', 'source_test'] }, { prompt: PREV3_LEAD_PROMPT, description: 'Gets software built: splits a request into independent parts, has copies of Coder build them side by side, checks and integrates their work, and runs the tests.' }, { prompt: PREV4_LEAD_PROMPT, notFor: 'a one-file change (ask Coder); questions about code', before: '', after: '' }, { prompt: PREV5_LEAD_PROMPT }, { prompt: PREV6_LEAD_PROMPT }, { prompt: PREV7_LEAD_PROMPT }, { prompt: PREV8_LEAD_PROMPT }, { tools: ['source_read', 'source_run', 'source_test'], prompt: PREV9_LEAD_PROMPT }, { maxRounds: 20 }, { maxRounds: 35 }, { prompt: PREV10_LEAD_PROMPT }],
   'coder-solo': [{ prompt: PREV_CODER_SOLO_PROMPT }, { prompt: PREV2_CODER_SOLO_PROMPT }, { tools: ['source_read', 'source_write', 'source_edit', 'source_run', 'source_git', 'source_test'], prompt: PREV3_CODER_SOLO_PROMPT }, { maxRounds: 20 }, { prompt: PREV4_CODER_SOLO_PROMPT }],
-  tester: [{ prompt: PREV_TESTER_PROMPT }, { prompt: PREV2_TESTER_PROMPT }, { prompt: PREV3_TESTER_PROMPT }, { prompt: PREV4_TESTER_PROMPT }, { prompt: PREV5_TESTER_PROMPT }, { prompt: PREV6_TESTER_PROMPT }, { tools: ['source_read', 'source_write', 'source_edit', 'source_run', 'source_git', 'source_test'], prompt: PREV7_TESTER_PROMPT }, { maxRounds: 30 }],
+  tester: [{ prompt: PREV_TESTER_PROMPT }, { prompt: PREV2_TESTER_PROMPT }, { prompt: PREV3_TESTER_PROMPT }, { prompt: PREV4_TESTER_PROMPT }, { prompt: PREV5_TESTER_PROMPT }, { prompt: PREV6_TESTER_PROMPT }, { tools: ['source_read', 'source_write', 'source_edit', 'source_run', 'source_git', 'source_test'], prompt: PREV7_TESTER_PROMPT }, { maxRounds: 30 }, { reportOnly: false, description: PREV_TESTER_DESCRIPTION, prompt: PREV8_TESTER_PROMPT }],
   planner: [{ tools: ['source_read'], workspace: 'off', description: PREV_PLANNER_DESCRIPTION, prompt: PREV_PLANNER_PROMPT }, { prompt: PREV2_PLANNER_PROMPT }, { tools: ['source_read', 'source_write'], maxRounds: 8, prompt: PREV3_PLANNER_PROMPT }, { prompt: PREV4_PLANNER_PROMPT }, { maxRounds: 12 }, { maxRounds: 20 }],
 });
