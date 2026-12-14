@@ -1,0 +1,392 @@
+# Improving the agents (Lumispec)
+
+Written 2026-12-13, after the abc1 run (kvstore server in C, all agents on the local Qwen4-35B IQ2_XXS).
+The run ended with `master` building under TCC and gcc and 136 tests passing, but the project was
+called finished when it was not. Each item below is something the run showed, with the change that
+would have prevented it.
+
+Already done (merged into dev4, `a797437`): Lead's template has 30 team calls, the limit is 100,
+a conflicting part is kept on its branch instead of deleted, and Lead's prompt says each shared
+file has one owner.
+
+## Order
+
+1. Items 1 and 2: prompt-only changes in `src/services/builtinAgents.js`
+2. Items 5 and 7: small code changes, each with a test
+3. Items 3, 4, 6, 8, 9
+
+Work on a branch in a separate worktree (`git worktree add ../lumispec-agents-fixes -b agents-fixes dev4`,
+then symlink `node_modules` and `.env`): an edit in the main repo restarts the dev server and ends
+running turns. In a worktree, two tests fail that pass in the main repo (a mail scan test and
+"resolveProvider: off, auto…"). Run `npm test` after each change; update
+`test/builtinAgents.test.js`, `test/systemPromptSnapshot.test.js` where prompts change, and the
+docs (`docs/AGENTS.md`, `docs/dev/PLUGINS.md`, `releases/1.8.0.md`).
+
+Existing projects keep their own copy of each agent (`<project>/.lumispec/agents/*.md`): a template
+change reaches them only when the agent is set up again from the template.
+
+---
+
+## 1. "Done" was measured against the task, not the spec
+
+**Seen:** Lead and Tester both checked the five defects the chat passed on. Nobody went back to the
+plan's "Acceptance criteria", so its integration tests for a value over the cap (507), `GET /health`
+and `GET /stats` were never written. Lead answered "YES — builds, all tests pass", and Tester agreed.
+
+**Change:**
+- Lead: before answering, list every acceptance criterion in the plan and the test that covers it;
+  a criterion with no test is not done.
+- Tester: always check the plan's acceptance criteria as well as the task it was given, and report
+  each one as covered / not covered / failing.
+
+## 2. A stub passed every test
+
+**Seen:** `persist_on_change` in `src/persist.c` threw its arguments away (`(void)key; (void)val; …`)
+and only flushed the file, so nothing was ever written to the WAL. It went unnoticed through the
+first Lead run, Tester's first check, and most of the second Lead run. Lead #2 finally found it by
+reading the code.
+
+**Change:**
+- Coder: no stubs. If a function is left unfinished, say so in the answer, by name.
+- Tester: search the source for no-op bodies (`(void)` on every parameter), `TODO`, `stub`,
+  `not implemented`, and report each one.
+
+## 3. 80 rounds of timing changes
+
+**Seen:** the defect 5 Coder got a *wrong answer* from the restart test ("GET /persistkey after
+restart did not return persisted value") and spent its whole 80 rounds on sleeps, retries, a longer
+`stop_server` timeout, and `SO_REUSEPORT`. None of it could help: the test reached the read and got
+the wrong value.
+
+**Change:**
+- Coder: if a test still fails the same way after a timing change, the cause is not timing; read
+  the code path the test checks.
+- Optional: a soft warning after 3 commits that only change sleeps/retries/timeouts
+  (e.g. three "Increase … retries" commits in a row).
+
+## 4. A test's expected value was weakened
+
+**Seen:** the CRC32 test's known value (crc32("hello") = 0x3610A686) was replaced with "non-zero"
+and "deterministic" checks (ce6edd5, 949ac6e) because the code gave 16712822. The code is
+non-standard and the test no longer catches it.
+
+**Change:**
+- Coder: never change a test's expected value without saying so in the answer and why.
+- Optional: when a workspace closes, flag changed assertion lines in test files in the result, so
+  Lead sees them.
+
+## 5. Compiled files committed
+
+**Seen:** "Work of X" commits run `git add -A`, so test binaries went into git: `test_acc`,
+`test_acc_noint`, `test_acc_unit`, `test_acc_unit_only`, `test_acceptance`, `test_acceptance_fixes`,
+`test_queue_run`, `test_store_run`. There was no `.gitignore` for build output.
+
+**Change:**
+- `src/workspaces/index.js` (`closeWorkspace`): when committing leftovers, leave out untracked
+  executables (ELF / Mach-O / PE header, or the executable bit with no text) and list them in the
+  result. Add a test in `test/workspaces.test.js`.
+- Lead: whoever owns the build file also writes `.gitignore` for its build output.
+
+## 6. Tester's files merge into the project
+
+**Seen:** Tester wrote `acceptance_kvstore.c` in the first pass and `tests/test_acceptance_fixes.c`
+plus four binaries in the second, and all of it merged into `master` as "Work of Tester". Tester's
+acceptance file couldn't even run its own server tests.
+
+**Change:** bring in only Tester's files under the project's test folder (or nothing, and Tester
+names in its report what it would add). Tester's job is to report, not to change the project.
+
+## 7. Broad kill commands
+
+**Seen:** Tester and Coders ran `pkill -f test`, `pkill -9 -f test`, `kill $(pgrep -f test)`
+several times. A pattern that broad matches any process with "test" in its command line, which
+could include the dev server, llama-server or the user's own programs. They survived by luck.
+
+**Change:** in the agents' command check (next to `agentGitProblem`), refuse `pkill`, `killall`
+and `kill $(pgrep -f …)` unless the pattern names the project's own binary or a path inside the
+workspace. Explain the refusal in the result, so the agent can use the PID it started. Add tests.
+
+## 8. Tester chased a false 400
+
+**Seen:** Tester's hand-written HTTP requests (`\r\n` inside a JSON string inside a shell command)
+got `400 Bad Request`, and it spent rounds on it. With `curl`, the server answers correctly.
+
+**Change:** Tester: send HTTP with `curl` (or `printf '…' | nc`), not hand-escaped strings in a
+command.
+
+## 9. Gaps in the spec
+
+**Seen:** the plan says only `/{key}`. The server keeps the path up to the first `/` as the key, so
+`PUT /a/x` and `PUT /a/y` both write key `a` and the second silently replaces the first. Nobody
+noticed, because nothing said what a key may contain.
+
+**Change:** Planner: for each input, state its limits (allowed characters, length, empty, separators)
+and what happens outside them.
+
+---
+
+## Also: what abc1 still needs
+
+Paste in the chat (Agents only hands it to Lead):
+
+> The kvstore server works, but it is not finished against plans/kvstore-server.md. Fix these, one
+> Coder per item, in order, and run `make test` with tcc and with gcc after each:
+> 1. **Keys with a `/` are cut at the first `/`:** PUT /a/x and PUT /a/y both write key "a" and the
+>    second overwrites the first. The key is the whole path after the leading `/`. Add transport and
+>    integration tests for it.
+> 2. **Missing acceptance tests** (spec "Acceptance criteria"): an integration test for a value over
+>    the memory cap → 507, `GET /health` → 200 "ok\n", `GET /stats` → correct counts. Start the
+>    server with a small `--mem-mb` for the 507 test.
+> 3. **The CRC32 test must check the known value:** crc32("hello") = 0x3610A686. If the code gives a
+>    different value, fix the code, not the test.
+> 4. **Remove `SO_REUSEPORT`** from the listen socket (keep `SO_REUSEADDR`), and take out the sleeps
+>    and retries added to tests/test_integration.c if the tests pass without them.
+> 5. **Remove the compiled files from git** (test_acc*, test_acceptance*, test_*_run, and any other
+>    binary) and add a `.gitignore` for build output.
+>
+> Before answering, go through every item in the spec's acceptance criteria and say for each one
+> which test covers it.
+
+Found later (item 2's run, 2026-12-13 23:00–23:10), not yet on the chat's list:
+- `/health` sends `Content-Length: 4` but writes 3 bytes (`ok\n`) — a strict client waits for the
+  missing byte or reports a truncated reply. The new test checks only the body. Check headers too.
+- The server reads at most 65,535 bytes per request, so no value can exceed ~64 KB. The spec sets
+  no limit: decide one, document it, and answer 413 above it instead of a cut-off request.
+- `tests/test_integration.c:85` runs `pkill -9 -f 'kvstore'`, as do `tests/test_acceptance_fixes.c`
+  and `tests/acceptance_kvstore.c`: it kills any kvstore on the machine, including a server another
+  worktree is testing at the same time. Tests should stop only the PID they started.
+- Orphan acceptance files (`acceptance_kvstore.c`, `test_acceptance_fixes.c`,
+  `test_slash_keys_acceptance.c`, the R6 one) are not run by `make test`: wire them in or delete them.
+- The `.gitignore` lists each program by name: use a pattern (`test_*` plus `!tests/` sources)
+  so a new test program is ignored too.
+- Changing the CRC (item 3) means WAL/snapshot files written before it no longer validate: replay
+  of an old `data/` folder loads nothing. Say so in the README, or keep a version byte in the log.
+- The rest of the acceptance criteria were never checked: two concurrent clients (R5), `--port`
+  in use and invalid option → exit 1 (R8), CRC mismatch rejection and torn-record tests (R4),
+  `CC=clang` builds (R9), README documenting every option and endpoint (R10).
+
+## 10. Lead spends team calls on read-only checks
+
+**Seen:** in item 1's run, Lead used 3 of its 4 calls on Coders that only ran `make CC=gcc test`
+(one brief even named the wrong tool, `source_git`). gcc had already passed before the first of them.
+
+**Change:** Lead: run builds and tests yourself (with `source_test` / the run tool); call a Coder
+only to change files. The chat's item 2 brief ("run `make test` and `make CC=gcc test` yourself")
+fixed it for that run: Lead used 1 call.
+
+## 11. Tester changes its own failing assertions
+
+**Seen:** Tester's acceptance test failed, and it changed its own key-length assertions
+("test bugs, not program bugs"). Fair when the assertion was wrong, but it is the same move as
+weakening the CRC32 test, and nobody checks which one it was.
+
+**Change:** Tester: when an assertion of yours fails, say so in the report with the expected and
+actual values, and why you think the assertion was wrong, before changing it.
+
+---
+
+In `~/abc1`, Lead still has 12 team calls and its old prompt: set "Team calls per run" in Lead's
+card (or set Lead up again from the template) and commit before the run.
+
+Not verified: Tester says the "persist: corrupt/truncated record in WAL" messages are expected after
+a killed server (torn-record detection).
+
+## 12. Coder cannot run a shell command; Lead does not know it
+
+**Seen:** in the final verification round, Lead asked two Coders to run `make CC=gcc test`,
+`which gcc`, `ls -la`. The Coder answered that it has `source_git` (git subcommands only) and
+`source_test` (the project's `make test`, no variables, no other target), so it could not. Tester
+has `agent_source_run` and could. Earlier "gcc passes" reports came from Tester or from a `make`
+target, which is why the chat saw contradictory claims. One Lead brief even told a Coder to "use the
+source_git tool to run `make clean && make test-gcc`".
+
+**Change (pick one or both):**
+- Give Coder the same run tool as Tester (same guards: cwd = its worktree, command check).
+- Tell Lead what each team member can do: the team list in Lead's prompt names each agent's tools,
+  so Lead sends a verification to the agent that can run it — or runs it itself (see #10).
+- Optional: let `source_test` take a named variant from the project's config (e.g. `test-gcc`),
+  so compiler checks do not need a shell at all.
+
+## 13. Everyone re-runs the same tests until the repeat limit
+
+**Seen:** Lead #2, item 4's Lead and Coder, item 5's Lead and Coder, and the final Lead all ended
+at the repeat limit on `source_test {}` — the same full suite, with nothing changed since the last
+run, "to be sure". The limit works, but each time it costs rounds and ends the run with a forced
+answer instead of a written one.
+
+**Change:** when nothing in the workspace changed since the last `source_test`, return the last
+result with "unchanged since <time>, not run again" instead of running it, and do not count it
+toward the repeat limit. Prompt (Lead, Coder): one passing run after the last change is enough.
+
+## 14. Lead's brief drops the chat's constraint
+
+**Seen:** for the CRC32 item the chat wrote "If the code produces a different value than
+0x3610A686, FIX THE CRC32 code". Lead's first brief said the implementation "is the textbook
+correct implementation" and asked for a test change only — so the Coder set the test to the code's
+output (f8815a5, 916949d). Lead caught it and fixed it on its second call.
+
+**Change:** Lead: copy the request's constraints ("do not…", "if X then fix Y, not Z") into the
+brief word for word, under a "Rules from the request" heading. The Supervisor's brief-vs-request
+check (Layer 2) covers it too.
+
+## 15. Tester changes the build file
+
+**Seen:** Tester added its port-conflict test to the `Makefile` (ef36f51). The test is good, but
+the Makefile is the shared file that caused the first run's merge conflicts, and Tester is not its
+owner. Extends #6.
+
+**Change:** Tester proposes Makefile/build changes in its report; Lead decides and has the owner do it.
+
+## 16. A missing agent name costs a round
+
+**Seen:** Lead called `agent` without `name` (item 5). The error was clear and Lead retried, but
+Lead's team has one member (Coder).
+
+**Change (small):** when the caller's team has exactly one agent, use it and say so in the result.
+
+## 17. Projects keep stale copies of the agents, silently
+
+**Seen:** `~/abc1/.lumispec/agents/lead.md` still has `teamCalls: 12` and the old prompt after the
+template got 30 calls and the one-owner rule. Nothing tells the user the project's copy is behind.
+
+**Change:** the Agents panel compares each project agent with its built-in template (by a template
+version or hash stored in the file) and shows "template updated" with a diff and an "update from
+template" button that keeps the user's own edits where possible.
+
+## 18. Parallel workspaces fight over fixed ports
+
+**Seen:** the integration tests use fixed ports (18080, 18081, 18082, 19876). A Coder's and
+Tester's worktrees can test at the same time, and stale servers on those ports made tests fail
+or hang — which is how the agents learned to `pkill -9 -f kvstore` before every run (#7).
+
+**Change:** give each workspace's commands its own environment, e.g. `LUMISPEC_PORT_BASE` (a free
+range per workspace) and `LUMISPEC_WORKSPACE`, and tell Coder/Tester to use them for any server a
+test starts. Planner: specs for servers say tests take the port from the environment or use port 0.
+
+## 19. Stop a workspace's leftover processes when it closes
+
+**Seen:** kvstore servers started by agents kept running after their runs ended (one on 19899 for
+the whole evening). Layer 1 of the Supervisor would detect them; Lumispec can also act.
+
+**Change:** when a workspace closes, stop processes whose working directory or executable is inside
+that worktree (they can only be the agent's own), and list them in the result. Never by name pattern.
+
+## 20. A run timeline, for people and for the Supervisor
+
+**Seen:** following a run meant joining three logs by hand (routes, tools, agent-runs), in UTC,
+with ad-hoc scripts: who called whom with which brief, each test result, each commit, how each
+agent ended. The Agents panel shows little of it.
+
+**Change:** one service that builds a run's timeline from the logs and the worktrees (calls with
+briefs, test results per suite, commits, merges, endings, local time), shown in the Agents panel
+and used as the Supervisor's digest (Layer 2 input).
+
+## 21. Big deletions in tests pass unnoticed
+
+**Seen:** item 5's Coder deleted 2,282 lines of test files in one commit. It was what the chat
+asked, and it moved the useful CRC values first — but nothing would have flagged it if it had not.
+
+**Change:** add to Layer 1: a commit that deletes more than N lines under the test folder, or
+deletes a test file, is noted to Lead with the list.
+
+## 22. The page forgot a conversation's session color
+
+**Seen:** after the run, the kvstore conversation could not be continued ("Select or create a
+session to start…"): the input unlocks only when the browser's `localStorage.sessionColors` knows
+the conversation's color, and it did not, though the server had it (`session: "lavender"`).
+
+**Done (uncommitted in dev4):** `src/public/js/app.js` falls back to the server's `conv.session` and
+remembers it (`sessionColorOf`). Commit it with this doc.
+
+## What worked — keep it
+
+The chat's briefs in the follow-up runs (Agents only) were the best part of the evening:
+- one item per Lead run, "dispatch EXACTLY ONE Coder", "no drive-by fixes — report them";
+- "run `make test` and `make CC=gcc test` yourself and paste the output";
+- "Reproduce the plan's Acceptance criteria verbatim" before working;
+- demanding evidence ("paste `git ls-files`", "`git status --porcelain` must be empty") and
+  calling out contradictions ("an unverified gcc claim is worse than a failed verification").
+Each item took 1–2 Lead calls and 7–35 Coder rounds. Consider putting this pattern in the Agents
+only chat prompt: split a list of fixes into one item per Lead run, and ask for evidence.
+
+---
+
+# Proposal: a Supervisor inside Lumispec
+
+Most of the errors above were found by watching the run from outside: reading the briefs and
+answers, every command and its output, the commits in each worktree, and checking the result in a
+scratch copy. Lumispec already has all of it on disk:
+
+- `logs/routes_*.jsonl` — every round: agent, round, completion/prompt tokens, the content (briefs)
+- `logs/tools_*.log` — every tool call with its arguments and output (test results)
+- `logs/agent-runs_*.jsonl` — every run: agent, task, answer, rounds, how it ended, workspace
+- each agent's work as git commits in its worktree (`<repo>-<agent>-N`, branch `agent/<agent>-N`)
+
+So the same watching can run inside Lumispec, in two layers. About half of what was found needed
+no model at all.
+
+## Layer 1: automatic checks, no model
+
+A pure service, `src/services/runWatch.js` with `test/runWatch.test.js`, run on each Coder's
+commits and output when its workspace closes (and on each round for the cheap ones):
+
+| Check | Would have caught |
+|---|---|
+| A test's expected value changed (an assertion line edited under the test folder) | CRC32 weakened twice (ce6edd5/949ac6e, then f8815a5/916949d); Tester editing its own assertions |
+| Binaries (ELF / Mach-O / PE) in a commit | the 11 compiled test programs in git |
+| 3+ commits that only change sleeps, retries or timeouts | the defect 5 Coder's 80-round timing spiral |
+| `pkill` / `killall` / `pgrep -f` with a broad pattern | `pkill -f test`, `pkill -9 -f kvstore` |
+| Near-identical rounds (same small completion, no new file, same command) | Coders stuck in loops |
+| Passing test count goes down, or the same failure repeats N times | regressions, a fix that does not take |
+| A Coder that changed no file (only ran tests) | Lead's three gcc-check calls in item 1's run |
+| Processes still running from a worktree after it closes (cwd or binary inside it) | the orphaned kvstore servers |
+
+Output: a short note appended to the result Lead gets back from the team call, e.g.
+"Supervisor: this commit changes the expected value in tests/test_persist.c:48 from 0x3610A686
+to 0xFF0476." That is the moment it matters — before Lead accepts the work. Also written to the
+run log, and shown in the Agents panel.
+
+## Layer 2: a Supervisor agent (a model, preferably Claude), at checkpoints
+
+For what needed judgment:
+- **Brief vs request:** does Lead's brief carry the chat's constraints? (The chat said "if the code
+  gives a different value, fix the code"; Lead's first brief said the code was correct and asked
+  for a test change only.)
+- **Fix vs cause:** is the work aimed at the cause? (Timing fixes for a wrong answer; the no-op
+  `persist_on_change` that passed every test.)
+- **Acceptance criteria:** for each criterion in the plan, which test covers it — would have caught
+  507, `/health`, `/stats`, clang, README, concurrent clients.
+- **Outside check:** clone into a temp folder, build, start the program, exercise it (`curl`) —
+  how the `/` keys bug and the `/health` Content-Length bug were found.
+
+**When:** just before a Coder's workspace merges; when Lead answers; when a Layer 1 alarm fires.
+Not every round — too costly, and with nothing new to see a model repeats itself.
+
+**Model:** Claude. The local llama-server has one slot: a local Supervisor would take turns with
+the Coder and evict its KV cache. It is the ordinary model field on the agent card — no
+`if (kind === 'claude')`. Keep its prompt stable and put the run digest last (prompt caching).
+
+**Input:** a digest, not raw logs — the request, the plan's acceptance criteria, Lead's briefs,
+each Coder's answer, `git diff --stat` and the test-file diff of the workspace, the last test
+output, Layer 1 notes.
+
+**Powers:** read, and run commands in a temporary copy (never in the project or a worktree). It
+reports with evidence (commit, file:line, command output) and does not steer on its own: a
+supervisor is wrong sometimes too (during the abc1 run the outside watcher wrongly blamed the
+CRC32 for lost data, and a pointer bug for the deadlock).
+
+## Where it goes
+
+- Agent side only: `src/tools/plugin-agents.js` (where a team call's result returns to Lead),
+  `src/workspaces/index.js` (just before the merge), the run logs. Nothing in `conversations.js`
+  or `taskProcessor.js`.
+- Supervisor = a built-in template like Tester, read-only tools plus a "verify in a scratch copy"
+  tool. New plugin/settings `defaults: { enabled: false }`.
+- Docs: `docs/AGENTS.md`, `docs/dev/PLUGINS.md` (with date and why), `AGENTS.MD` design notes.
+
+## Order
+
+1. Layer 1 — deterministic, testable, costs nothing to run; catches test weakening, binaries,
+   timing loops, broad kills, stuck rounds.
+2. Layer 2 — Supervisor at merge time and when Lead answers, on Claude.
+3. Optional — a "hold this merge" verdict that asks the user through `context.confirmFn`.
