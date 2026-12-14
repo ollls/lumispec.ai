@@ -25,7 +25,7 @@ src/
     plugin-memory.js       # Memories: `memory` tool (list/read/save/forget, always confirmed), card, promptTail block (off by default)
   workspaces/
     index.js               # Workspace providers: provider modules (finds provider-*.js), plugin registry (registerWorkspacePlugin, registeredProviders, enabledProviderIds), resolveProvider(choice, folder), listWorkspaces(), findWorkspace(), closeWorkspace() (end of a run: commit leftovers → merge → remove; discard on failure; one lock per project)
-    provider-git.js        # Git worktrees: prepare (<repo>-<agent>-<n>, branch agent/<agent>-<n>), list, diff, integrate (merge; conflict → --abort), release (worktree remove + branch -d, only when merged and clean); commit (leftovers, not node_modules), discard (worktree remove --force + branch -D, branch kept on request)
+    provider-git.js        # Git worktrees: prepare (<repo>-<agent>-<n>, branch agent/<agent>-<n>), list, diff, integrate (merge; conflict → --abort, the branch kept), release (worktree remove + branch -d, only when merged and clean); commit (leftovers, not node_modules), discard (worktree remove --force + branch -D, branch kept on request)
   routes/
     conversations.js       # CRUD + POST /:id/messages (SSE streaming), confirm/deny commands, refine endpoint
     tasks.js               # Task pipeline CRUD + reorder

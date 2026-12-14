@@ -140,7 +140,10 @@ function inTurn(key, fn) {
  * - ok (the run ended with an answer): commit what is left ("Work of <agent>"), merge it into the
  *   project, remove the workspace.
  * - not ok (failed, stopped, out of rounds or context with no answer): remove it, apply nothing.
- * - a conflict: the merge is undone, the workspace removed, nothing applied.
+ * - a conflict (or a merge git refuses): the merge is undone, the workspace removed, nothing
+ *   applied, its branch kept and named in the error, so the work can be merged and the conflict
+ *   settled instead of done again. Until 2026-12-14 the branch was deleted: in the abc1 run a
+ *   finished persistence layer (809 lines, 39/39 tests) was thrown away over a Makefile conflict.
  * - the project has uncommitted changes the merge could mix with (a file the workspace changed too,
  *   or a merge that would not be clean): nothing applied, the workspace removed, its branch kept so
  *   the work is not lost (the caller is told how to bring it in). Changes elsewhere do not block it.
@@ -148,6 +151,12 @@ function inTurn(key, fn) {
  * Reported in project terms: files, commits, never the workspace's name.
  * → { applied, files?, commits?, into?, nothing?, discarded?, error?, conflicts?, keptBranch? }
  */
+/** " Its work is kept on branch <b> (<n> commits)." Pure. */
+export function keptCommitsText(commits, branch) {
+  const n = Number(commits) || 0;
+  return ` Its work is kept on branch ${branch}${n ? ` (${n} commit${n === 1 ? '' : 's'})` : ''}.`;
+}
+
 export async function closeWorkspace({ folder, workspace, ok, leftovers = true, agentName, providers = registeredProviders().map(r => r.provider) }) {
   const provider = providerOf(workspace, providers);
   if (!provider) return { applied: false, error: `The workspace provider "${workspace.provider}" is gone; nothing was applied.` };
@@ -181,10 +190,12 @@ export async function closeWorkspace({ folder, workspace, ok, leftovers = true, 
       return { applied: false, keptBranch: now.label, files: d.names || [],
         error: `The project has changes not committed (${(m.files || []).slice(0, 5).join(', ')}), so ${agentName}'s work was not brought in. It is kept on branch ${now.label}: commit your changes, then merge that branch.` };
     }
-    await provider.discard({ folder, workspace: now });
-    return { applied: false, conflicts: m.conflicts || [],
+    const kept = await provider.discard({ folder, workspace: now, keepBranch: true });
+    const keptBranch = kept.branchKept;
+    const where = keptBranch ? keptCommitsText(now.unmerged, keptBranch) : '';
+    return { applied: false, conflicts: m.conflicts || [], files: d.names || [], ...(keptBranch ? { keptBranch } : {}),
       error: m.conflicts?.length
-        ? `${agentName}'s changes to ${m.conflicts.join(', ')} conflict with changes already in the project; nothing was applied.`
-        : `${agentName}'s work could not be brought in (${m.error}); nothing was applied.` };
+        ? `${agentName}'s changes to ${m.conflicts.join(', ')} conflict with changes already in the project; nothing was applied.${where}${keptBranch ? ` To bring it in, merge that branch (git merge ${keptBranch}) and settle the conflicts in ${m.conflicts.join(', ')}; do not do the work again.` : ''}`
+        : `${agentName}'s work could not be brought in (${m.error}); nothing was applied.${where}` };
   });
 }

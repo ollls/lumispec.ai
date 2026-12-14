@@ -231,8 +231,10 @@ its last commit.
 - The run failed, was stopped, or ran out of rounds or room without an answer: the workspace is
   removed and nothing is applied.
 - Its changes conflict with changes already in the project: the merge is undone (the project is
-  never left half-merged), the workspace removed, and the caller is told which files conflicted —
-  with the agent's answer, so it can send the part again on the project as it now is.
+  never left half-merged) and the workspace folder removed, but the work is kept on its branch
+  (`agent/coder-4`). The caller is told which files conflicted and which branch holds the work, with
+  the agent's answer: Lead then has one Coder merge that branch and settle the conflicts, instead of
+  building the part again. You can also merge it yourself (`git merge agent/coder-4`).
 - Your project has uncommitted changes in a file the run changed too (or the merge would not be
   clean next to them): nothing is merged. The work is kept on its branch (`agent/coder-1`) and the
   caller is told; commit your changes, then merge that branch yourself. Uncommitted changes in other

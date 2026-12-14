@@ -528,6 +528,6 @@ async function runSingle(agent, task, context, d, opts) {
   }
   // Its work could not be brought in (a conflict, or the project has uncommitted changes): an error
   // with its answer kept, so the caller sees both and nothing runs After on a project without it.
-  if (brought?.error) return { ...done, result: { ...result, error: `${tag}: ${brought.error}`, ...(brought.conflicts?.length ? { conflicts: brought.conflicts } : {}) } };
+  if (brought?.error) return { ...done, result: { ...result, error: `${tag}: ${brought.error}`, ...(brought.conflicts?.length ? { conflicts: brought.conflicts } : {}), ...(brought.keptBranch ? { keptBranch: brought.keptBranch } : {}) } };
   return { ...done, result };
 }

@@ -211,6 +211,9 @@ test('the presets: Planner for the chat with Lead after it (Replace), Lead with 
   assert.equal(by('lead').teamCalls, 20, 'room for two rounds of fixes after the parts are built (abc 2026-12-13, abc1 2026-12-14)');
   const lp = by('lead').prompt;
   assert.match(lp, /keep at least two of them for fixes/, 'Lead keeps calls for fixes');
+  assert.match(lp, /A shared file has one owner/, 'one part owns the Makefile (abc1 run, 2026-12-14: three parts changed it and conflicted)');
+  assert.match(lp, /call one Coder to merge that branch \(git merge <branch>\)/, 'a conflict is merged from its kept branch, not built again');
+  assert.doesNotMatch(lp, /send that part again/, 'a conflicting part is not redone');
   assert.match(lp, /your next call is the fix — before any new part/, 'a broken build is fixed first');
   assert.match(lp, /stub with its own main\(\) is not a test/, 'placeholder tests are sent back');
   assert.match(lp, /First line: whether the project builds and its tests pass now/);

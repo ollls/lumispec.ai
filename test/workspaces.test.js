@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, mkdirSync
 import { tmpdir } from 'os';
 import { join, basename, dirname } from 'path';
 import { execFileSync } from 'child_process';
-import { PROVIDERS, resolveProvider, listWorkspaces, findWorkspace, workspaceChoices, closeWorkspace, registerWorkspacePlugin, registeredProviders, enabledProviderIds } from '../src/workspaces/index.js';
+import { PROVIDERS, resolveProvider, listWorkspaces, findWorkspace, workspaceChoices, closeWorkspace, registerWorkspacePlugin, registeredProviders, enabledProviderIds, keptCommitsText } from '../src/workspaces/index.js';
 import gitProvider, { workspacePlan, dirtyFiles } from '../src/workspaces/provider-git.js';
 import plugin from '../src/tools/plugin-workspaces.js';
 import { runAgentTool, prepareWorkspace } from '../src/tools/plugin-agents.js';
@@ -242,7 +242,7 @@ test('a run that changed nothing: no merge, nothing to report but that', async (
   assert.equal(worktrees(r), 1);
 });
 
-test('a conflict: the merge undone, the project as it was, the caller gets an error in project terms with the answer kept', async () => {
+test('a conflict: the merge undone, the project as it was, the caller gets an error in project terms with the answer kept and the work kept on its branch', async () => {
   const r = repo();
   const deps = realDeps(async (def) => {
     commitIn(r, 'a.txt', 'changed in the project meanwhile\n', 'other');
@@ -256,7 +256,17 @@ test('a conflict: the merge undone, the project as it was, the caller gets an er
   assert.equal(readFileSync(join(r, 'a.txt'), 'utf-8'), 'changed in the project meanwhile\n');
   assert.equal(git(r, 'status', '--porcelain'), '', 'no merge left half done');
   assert.equal(worktrees(r), 1);
-  assert.deepEqual(branches(r), ['main']);
+  // 2026-12-14 (abc1 run): the branch is kept, so the work can be merged instead of done again.
+  assert.deepEqual(branches(r), ['agent/coder-1', 'main']);
+  assert.equal(out.keptBranch, 'agent/coder-1');
+  assert.match(out.error, /Its work is kept on branch agent\/coder-1 \(1 commit\)\. To bring it in, merge that branch \(git merge agent\/coder-1\) and settle the conflicts in a\.txt; do not do the work again\./);
+  assert.equal(git(r, 'show', 'agent/coder-1:a.txt'), 'changed by the agent\n');
+});
+
+test('keptCommitsText: the branch, and its commits when known', () => {
+  assert.equal(keptCommitsText(3, 'agent/coder-4'), ' Its work is kept on branch agent/coder-4 (3 commits).');
+  assert.equal(keptCommitsText(1, 'agent/coder-1'), ' Its work is kept on branch agent/coder-1 (1 commit).');
+  assert.equal(keptCommitsText(0, 'agent/x-1'), ' Its work is kept on branch agent/x-1.');
 });
 
 test('the project has uncommitted changes in a file the agent changed too: nothing merged into them, the work kept on its branch and the caller told how to bring it in', async () => {
