@@ -93,6 +93,13 @@ non-standard and the test no longer catches it.
 plus four binaries in the second, and all of it merged into `master` as "Work of Tester". Tester's
 acceptance file couldn't even run its own server tests.
 
+**Seen again (follow-up rounds):** every Tester run added a test file that `make test` does not
+run — `test_slash_keys_acceptance.c`, the R6 file, `test_crc32_acceptance.c`,
+`test_repo_cleanup_acceptance.c`, `test_acceptance_verification.c`, `test_acceptance_final.c` —
+and the next Lead run spent a call wiring it in or deleting it. A loop: each Tester adds an orphan,
+each Lead removes it. The last one (`test_acceptance_final.c`) checks that the previous orphan was
+deleted.
+
 **Change:** bring in only Tester's files under the project's test folder (or nothing, and Tester
 names in its report what it would add). Tester's job is to report, not to change the project.
 
@@ -326,6 +333,9 @@ who trusts the summary.
   the Makefile, reverted"), and a deviation from the request's rules is named as one.
 - Supervisor (Layer 2): compare the report's claims with the run's own evidence (commands, outputs,
   diffs) and flag contradictions.
+- Seen again: Tester repeated "Agent A's 'no shell' claim is definitively false" — true for Tester,
+  which has a shell, but Agent A was a Coder, which has not. An agent judging another's claim must
+  know that agent's tools (#12).
 
 ## 25. Temporary edits to the build file, to get around a missing tool
 
@@ -348,6 +358,36 @@ that they fix.
 
 **Change:** Coder: a timing change needs a failing run it fixes, quoted in the commit message.
 Layer 1: flag timing-only commits when the last test run before them passed.
+
+## 27. Starting a server inside a command hangs the command
+
+**Seen:** Tester ran `./kvstore … &` then `curl` checks in one command. The background server kept
+the command's output open, so the command ran until the time limit (exit 124) — the results were
+there, but each such check costs the full timeout, and the server's cleanup is left to `pkill`.
+
+**Change:** prompt (Tester, Coder): start a background server with its output redirected
+(`>/dev/null 2>&1 &`), keep `$!`, and `kill $PID` at the end of the same command. Better: the run
+tool takes an optional "background" command with its own PID and stops it when the call ends
+(pairs with #19).
+
+## 28. The chat has no point at which it stops
+
+**Seen:** after the five items, the chat (Agents only) started "final verification", then "final
+adjudication" — each round a Lead run plus a Tester run, each Tester adding a new orphan for the
+next round to clean (#6). Nothing ends the sequence except the chat deciding it is satisfied.
+
+**Change:** the Agents only chat prompt gets a stop rule: after the user's items are done and
+verified, report to the user and ask before starting another round; at most N follow-up rounds per
+user message (setting). A round that only re-verifies needs a named contradiction or failure.
+
+## 29. Tester re-checks everything every time
+
+**Seen:** the last Tester ran 59 rounds: gcc probes, two 10-run loops, a manual server check, and a
+new 334-line test file — to verify a round whose only changes were longer sleeps and a deleted file.
+
+**Change:** Tester's brief includes the diff since its last check (commits, files); Tester checks
+what changed and the acceptance criteria it touches, and runs the full suite once, not everything
+again.
 
 ## What worked — keep it
 
