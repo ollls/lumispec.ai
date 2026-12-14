@@ -162,12 +162,13 @@ test('agentKillProblem: kills by name, pattern or port are refused; kills by a P
     'os.system("pkill -9 -f kvstore")', 'subprocess.run(["pkill", "-f", "kvstore"])',
     'grep -q x f || pkill -f kvstore', 'echo stopping; pkill -f kvstore',   // a kill after a search is still a kill
     'for p in $(pgrep -f test); do kill $p; done', 'PIDS=$(pgrep -f kvstore); kill -9 $PIDS', 'P=`pidof kvstore` && kill $P',   // through a variable
+    'echo stopping\npkill -f kvstore',                      // on the line after an echo
     'pkill -f /home/ols/abc1/kvstore',                     // the real project, not its own folder
     'pkill -f /home/ols/abc1-tester-1-other/kvstore',      // a sibling folder that only starts the same
   ]) assert.match(agentKillProblem(c, F) || '', /cannot stop processes by name, pattern or port/, c);
   for (const c of [
     './kvstore --port 1 >/dev/null 2>&1 & PID=$!; curl -s localhost:1/health; kill $PID',
-    'kill 1234', 'kill -9 %1', 'kill -HUP 1234', 'kill $(cat server.pid)',
+    'kill 1234', 'kill -HUP 1234', 'kill $(cat server.pid)',
     'pkill -f /home/ols/abc1-tester-1/kvstore', 'kill $(pgrep -f "/home/ols/abc1-tester-1/kvstore")',
     'for p in $(pgrep -f kvstore); do [ "$(readlink /proc/$p/cwd)" = "$PWD" ] && kill $p; done',
     'make test && echo killall-done', 'git commit -m "kill stale servers in tests"', 'grep -n pkill tests/*.c',
@@ -177,6 +178,19 @@ test('agentKillProblem: kills by name, pattern or port are refused; kills by a P
   assert.match(msg, /"pkill -f test"/, 'names what it refused');
   assert.match(msg, /PID=\$!.*kill \$PID/, 'says how to stop what it started');
   assert.match(msg, /readlink \/proc\/\$p\/cwd/, 'and how to stop its own leftovers');
+});
+
+test('agentKillProblem: a kill by job number is refused with the PID way — it may stop nothing, and wait then hangs', () => {
+  const F = '/home/ols/runb01-tester-1';
+  for (const c of [
+    './kvstore --port=19999 &\nsleep 1\npython3 client.py\nkill %1 2>/dev/null\nwait 2>/dev/null',   // runb01, 18:56: 120 s lost
+    'kill -9 %1', 'kill %%', 'kill -TERM %+', 'kill %2; wait', 'sleep 30 & kill %1',
+    'echo "--- Kill server ---"\nkill %1 2>/dev/null\nwait',   // after an echo line: the kill's own line decides
+  ]) assert.match(agentKillProblem(c, F) || '', /^cannot stop a job by its number/, c);
+  for (const c of ['./srv & PID=$!; kill $PID; wait $PID', 'printf "%1\n"', 'echo kill %1', 'kill $!', 'date +%s']) assert.equal(agentKillProblem(c, F), null, c);
+  const msg = agentKillProblem('kill %1 2>/dev/null', F);
+  assert.match(msg, /"kill %1"/, 'names what it refused');
+  assert.match(msg, /PID=\$!.*kill \$PID; wait \$PID/, 'says how to do it');
 });
 
 test('agent_source_run refuses a broad kill before running anything; the chat\'s source_run is unchanged', async () => {

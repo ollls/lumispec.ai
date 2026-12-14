@@ -169,6 +169,11 @@ it started (`& PID=$!` … `kill $PID`) and its own leftovers (by `/proc/$p/cwd`
 kill/pgrep commands in the abc1 tools log: 60 refused. Not covered: kills inside a program or test the
 agent runs — abc1's own `tests/test_integration.c` ran `pkill -9 -f kvstore` (see "Found later").
 
+**Also (2026-12-14, runb01):** `kill %1` after starting a server with `&` is refused too, with the PID
+way. In `/bin/sh` (dash here) it stops nothing, and the `wait` after it hangs to the 120 s limit: 7 of
+the 15 timed-out agent commands in the logs. Running commands in bash instead was rejected: the app
+picks no shell anywhere and should not tie itself to one.
+
 ## 8. Tester chased a false 400
 
 **Seen:** Tester's hand-written HTTP requests (`\r\n` inside a JSON string inside a shell command)

@@ -190,8 +190,10 @@ export function agentKillProblem(command, folder) {
   // A match inside a command that only searches or prints text (grep -n pkill tests/*.c, a commit
   // message, sed deleting the line) is not a kill: the first word of its segment decides.
   const TEXT_ONLY = new Set(['grep', 'egrep', 'fgrep', 'rg', 'ag', 'git', 'echo', 'printf', 'sed', 'cat', 'head', 'tail', 'less', 'wc']);
+  // `at` is where the match starts — at the boundary before the word (a newline, a space): it is
+  // included, so the segment is the kill's own line, not the one before it (echo "…"\nkill %1).
   const textOnly = (at) => {
-    const seg = cmd.slice(0, at).split(/;|&&|\|\||\||\n/).at(-1);
+    const seg = cmd.slice(0, at + 1).split(/;|&&|\|\||\||\n/).at(-1);
     return TEXT_ONLY.has((seg.trim().split(/\s+/)[0] || '').replace(/^.*\//, ''));
   };
   const hit = (re) => [...cmd.matchAll(re)].find(m => !textOnly(m.index));
@@ -209,6 +211,15 @@ export function agentKillProblem(command, folder) {
   if (lookup && hit(new RegExp(`${B}kill\\s`, 'g')) && !/\/proc\/\$\{?\w+\}?\/cwd/.test(cmd)) return why(`$(${lookup[1]}${lookup[2].trimEnd()}) … kill`);
   if (hit(new RegExp(`${B}fuser\\b[^;&|\\n]*\\s-\\w*k`, 'g'))) return why('fuser -k');
   if (hit(new RegExp(`${B}kill\\s+(?:-\\S+\\s+)+-1(?=$|[\\s;&|)\\x60])`, 'g'))) return why('kill -1');
+  // A job number (kill %1, kill -9 %%): commands run without job control, where the shell may not
+  // know its jobs (dash: "No such process", hidden by 2>/dev/null) — the server keeps running and a
+  // following `wait` hangs to the time limit. 7 of the 15 agent commands that hit the 120s limit in
+  // the abc1/runb01 logs did that (2026-12-14). Refused with the PID way, whatever the shell.
+  const job = hit(new RegExp(`${B}kill\\s+(?:-\\S+\\s+)*%[\\w%+-]*`, 'g'));
+  if (job) {
+    return `cannot stop a job by its number ("${job[0].trim()}"): commands here run without job control, so it may stop nothing — the program keeps running and a following "wait" hangs until the time limit. `
+      + 'Keep its PID instead: start it with "./prog … >/dev/null 2>&1 & PID=$!" and end the same command with "kill $PID; wait $PID".';
+  }
   return null;
 
   function why(what) {
