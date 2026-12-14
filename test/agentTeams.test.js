@@ -254,7 +254,7 @@ test('a call that drops "name": another key for it is accepted, otherwise the er
 });
 
 // 2026-12-13 (abc run): Lead's 6 team calls built six parts and left none to fix the build.
-test('teamCalls: per coordinator, 1–50, written only when not 6, and the run\'s budget', async () => {
+test('teamCalls: per coordinator, 1–100, written only when not 6, and the run\'s budget', async () => {
   const root = teamStore({ teamCalls: 12 });
   let all = listAgents(ENV, root);
   const lead = byName(all, 'Lead');
@@ -263,7 +263,8 @@ test('teamCalls: per coordinator, 1–50, written only when not 6, and the run\'
   assert.equal(parseAgentFile(renderAgentFile(lead), 'lead').teamCalls, '12');
   assert.doesNotMatch(renderAgentFile(byName(all, 'Tester')), /^teamCalls:/m, 'no team: not written');
   assert.doesNotMatch(renderAgentFile({ ...lead, teamCalls: MAX_TEAM_CALLS }), /^teamCalls:/m, 'the default: not written');
-  for (const bad of [0, 51, 2.5, 'many']) assert.ok(updateAgent('lead', { teamCalls: bad }, ENV, root).errors?.some(e => e.field === 'teamCalls'), String(bad));
+  assert.equal(updateAgent('lead', { teamCalls: 100 }, ENV, root).errors, undefined, '100 is allowed');
+  for (const bad of [0, 101, 2.5, 'many']) assert.ok(updateAgent('lead', { teamCalls: bad }, ENV, root).errors?.some(e => e.field === 'teamCalls'), String(bad));
 
   const calls = [];
   const { deps } = toolDeps(all, async (def) => { calls.push(def); return { text: 'ok', toolUses: [], rounds: 1, ended: 'answer', missing: [] }; });

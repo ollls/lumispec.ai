@@ -145,7 +145,7 @@ the chat with what the team did. For example *Lead* (on Claude) with *Coder* and
 
 - **One level only.** Members cannot call anyone — not each other, not the coordinator — and an
   agent in someone's team cannot have a team of its own. The coordinator passes results between them.
-- **Team calls per run**: 6 unless you set another number (1–50) under the Team list; each call is
+- **Team calls per run**: 6 unless you set another number (1–100) under the Team list; each call is
   one member's whole run. Leave room for fixes after the parts are built — Lead's template has 30.
   Up to 8 members.
 - **Offered to: Its coordinators only** keeps a member out of the chat's list, so the chat cannot

@@ -17,7 +17,7 @@
  *   unattended: true             (only when on: nobody answers its STOP questions, Unattended switch or not)
  *   enabled: true
  *   team: coder, tester          (only on a coordinator: the agents it may hand tasks to, by id)
- *   teamCalls: 12                (only on a coordinator, when not 6: its calls to the team in one run, 1–50)
+ *   teamCalls: 12                (only on a coordinator, when not 6: its calls to the team in one run, 1–100)
  *   offeredTo: team              (only when the chat must not call it: other agents only — coordinators, Before / After)
  *   before: planner              (only when set: an agent run first, on the task as the caller wrote it)
  *   beforeReplaces: true         (only when on: its answer replaces the task instead of following it)

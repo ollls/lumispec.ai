@@ -1028,8 +1028,8 @@
     return `<label class="ap-l">Team ${dests('team')} <span class="ap-count">${f.team.length ? `${f.team.length} selected` : 'none'}</span></label>
       <div class="ap-hint">Agents it may hand tasks to. With a team it is a <b>coordinator</b>: it splits the work, briefs each member and checks their answers. Members cannot call anyone, and a member cannot lead a team.</div>
       ${fieldNotes('team')}${picker}
-      ${f.team.length ? `<label class="ap-l">Team calls per run (1–${st.options?.limits?.teamCalls?.max ?? 50}) ${dests('teamCalls')}</label>
-      <input type="number" data-field="teamCalls" value="${esc(f.teamCalls)}" min="1" max="${st.options?.limits?.teamCalls?.max ?? 50}" style="max-width:8em">
+      ${f.team.length ? `<label class="ap-l">Team calls per run (1–${st.options?.limits?.teamCalls?.max ?? 100}) ${dests('teamCalls')}</label>
+      <input type="number" data-field="teamCalls" value="${esc(f.teamCalls)}" min="1" max="${st.options?.limits?.teamCalls?.max ?? 100}" style="max-width:8em">
       <div class="ap-hint">Each call is one member's whole run. Leave room for fixes after the parts are built.</div>${fieldNotes('teamCalls')}` : ''}
       <label class="ap-l">Offered to ${dests('offeredTo')}</label>
       <div class="ap-checkrow"><label class="ap-check"><input type="radio" name="ap-offered" data-offered="chat" ${off ? '' : 'checked'}> The chat, and any agent that names it</label></div>

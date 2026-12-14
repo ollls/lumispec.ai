@@ -65,7 +65,7 @@ const CTX_WIND_DOWN = 0.8;
 export const AGENT_TOOL = 'agent';
 export const MAX_TEAM = 8;              // agents in one team
 export const MAX_TEAM_CALLS = 6;        // calls to its team in one coordinator run, unless the agent sets teamCalls
-export const MAX_TEAM_CALLS_LIMIT = 50; // the most an agent's teamCalls may be
+export const MAX_TEAM_CALLS_LIMIT = 100; // the most an agent's teamCalls may be (50 until 2026-12-14: Lead's template went to 30)
 
 const clampInt = (v, lo, hi, dflt) => {
   const n = Number.parseInt(v, 10);
