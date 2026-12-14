@@ -19,7 +19,7 @@ or rare.**
 |---|---|---|---|
 | ~~P1~~ DONE | 31 | **Tests with the code**: a code part and its test part in the same round; a test target that runs the test files that exist; tests through the real functions | runb01: tests came 30 min after the code and found 3 bugs at once; `make test` failed most of the run; a unit test skipped the broken path |
 | ~~P1~~ DONE | 17 | **Stale agent copies**: the panel says when a project's agent is behind its template, with Reset next to it | every template fix today needed a hand reset in runb01 (3 times); without it fixes silently do not reach projects |
-| **P1** | 9 | **Input limits in the spec**: Planner states what each input may contain (length, empty, separators) | abc1's silent key overwrite (`/a/x` vs `/a/y`); runb01's spec has the same gap |
+| ~~P1~~ DONE | 9 | **Input limits in the spec**: Planner states what each input may contain (length, empty, separators) | abc1's silent key overwrite (`/a/x` vs `/a/y`); runb01's spec has the same gap |
 | **P1** | 20 | **A run timeline**: who called whom with which brief, each test result, commit, ending — in one view | today's live reading went wrong twice (log order); the Supervisor needs it as input |
 | **P1** | — | **Supervisor, Layer 1** (automatic checks), then Layer 2 | the goal: Lumispec finds these errors itself; needs #20 |
 | ~~P2~~ DONE | 18 | Parallel workspaces fight over fixed test ports | not seen in runb01 (parts ran one by one), but #31 makes parts run side by side: do it with #31 |
@@ -215,7 +215,7 @@ got `400 Bad Request`, and it spent rounds on it. With `curl`, the server answer
 **Change:** Tester: send HTTP with `curl` (or `printf '…' | nc`), not hand-escaped strings in a
 command.
 
-## 9. Gaps in the spec
+## 9. Gaps in the spec — DONE 2026-12-14
 
 **Seen:** the plan says only `/{key}`. The server keeps the path up to the first `/` as the key, so
 `PUT /a/x` and `PUT /a/y` both write key `a` and the second silently replaces the first. Nobody
@@ -223,6 +223,12 @@ noticed, because nothing said what a key may contain.
 
 **Change:** Planner: for each input, state its limits (allowed characters, length, empty, separators)
 and what happens outside them.
+
+**Done (2026-12-14):** Planner's prompt (How to work): "For every input the program takes — a key, a
+name, a path, a value, an option — one requirement states its limits: the characters it may hold, its
+maximum length, whether it may be empty, and the separators it may contain (/, spaces, newlines,
+tabs); and what the program does with an input outside them … An input without limits is where data
+is silently cut or overwritten." (`PREV6_PLANNER_PROMPT`; the #18 port line moved to How to work with it.)
 
 ---
 

@@ -385,3 +385,12 @@ test('templates: tests go out with the code, the test target runs what exists, t
   assert.match(BUILTINS.tester.defaults.prompt, /takes its port from the environment: \$LUMISPEC_PORT_BASE/);
   assert.match(BUILTINS.planner.defaults.prompt, /serves on a port: one requirement says the port is set at start/);
 });
+
+// #9 (abc1: PUT /a/x and /a/y both wrote key "a"): Planner states every input's limits.
+test('Planner states each input\'s limits and what happens outside them; the port line is under How to work', () => {
+  const p = BUILTINS.planner.defaults.prompt;
+  const how = p.split('## Where the spec goes')[0];
+  assert.match(how, /For every input the program takes — a key, a name, a path, a value, an option — one requirement states its limits/);
+  assert.match(how, /the separators it may contain \(\/, spaces, newlines, tabs\); and what the program does with an input outside them/);
+  assert.match(how, /A program that serves on a port/, 'a "how to work" rule, not where the file goes');
+});
