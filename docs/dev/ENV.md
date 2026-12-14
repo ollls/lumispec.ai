@@ -22,6 +22,7 @@
 - `LOCATION` — default user location for weather/travel queries and `{$location}` macro
 - `SOURCE_DIR` — project root path for source tools (self-awareness + code editing)
 - `SOURCE_TEST` — test command for `source_test` tool (e.g. `npm test`, `pytest -x`, `cargo test`)
+- `CHAT_MAX_TOOL_ROUNDS` — the chat's tool rounds in one turn (default 20, whole rounds clamped to 1–100 by `clampChatRounds()` in `services/chatLimits.js`; added 2026-12-13). Read at start, so a change needs a restart. Only the chat: agents have their own **Tool rounds**, the task pipeline its own limit. Why: in the abc run the chat ran out of its 20 rounds while fixing and testing code itself, with a fix applied but not checked. Each round costs time and context; about 40 suits coding work
 - `TOOL_TIMEOUT_SEC` — seconds one `source_run` / `source_test` / `run_python` call may run before it and everything it started are ended (default 120, clamped 10–600 by `clampToolTimeout()` in `services/shellRun.js`). `config.toolTimeoutSec`; the timeout messages and the Code Execution prompt line ("longer than 2 minutes", `describeTimeout()`) read the same value, so at the default the prompt is unchanged. `source_git` keeps its own 30 s
 - `BROWSER_SEARCH_TOKEN` — optional shared secret the Browser Search Chrome extension must send as `?token=` on `/ws/browser`
 - `BROWSER_SEARCH_TIMEOUT_MS` — how long `web_search`/`web_fetch` wait for the extension before falling back (default: 25000)

@@ -1,4 +1,5 @@
 import { clampToolTimeout } from './services/shellRun.js';
+import { clampChatRounds } from './services/chatLimits.js';
 import { config as dotenvConfig } from 'dotenv';
 import { existsSync } from 'fs';
 import { startFolder } from './services/projects.js';
@@ -67,6 +68,8 @@ export default {
   sourceTest: process.env.SOURCE_TEST || '',
   // Seconds one source_run / source_test / run_python call may take before it is ended (10–600)
   toolTimeoutSec: clampToolTimeout(process.env.TOOL_TIMEOUT_SEC),
+  // The chat's tool rounds in one turn (1–100, default 20); agents have their own maxRounds
+  chatMaxToolRounds: clampChatRounds(process.env.CHAT_MAX_TOOL_ROUNDS),
   terminal: process.env.TERMINAL || '',
   etrade: {
     consumerKey: process.env.ETRADE_CONSUMER_KEY || '',

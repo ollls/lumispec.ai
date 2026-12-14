@@ -348,7 +348,7 @@ router.post('/:id/messages', async (req, res) => {
       return { content, reasoning, usage, finishReason };
     }
 
-    const MAX_TOOL_ROUNDS = 20;
+    const MAX_TOOL_ROUNDS = config.chatMaxToolRounds;   // CHAT_MAX_TOOL_ROUNDS in .env, default 20
     const MAX_SAME_TOOL_REPEATS = 3;
     const MAX_PARALLEL_TOOLS = 4;
     // Consecutive unparseable-tool-call retries before giving up on tools for this turn. The
