@@ -19,16 +19,25 @@
   let state = null;
   let ctrl = null;
 
+  // One command, one line, as short as it can say what it does: no "cd <project> &&", the app's
+  // API address as "API", spaces collapsed; the line ends with … where the window cuts it.
+  const short = (cmd) => String(cmd || '')
+    .replace(/^\s*cd\s+\S+\s*&&\s*/, '')
+    .replace(/https?:\/\/(127\.0\.0\.1|localhost):\d+\/api/g, 'API')
+    .replace(/\s+/g, ' ').trim();
   function cmdHtml(c) {
-    const tag = c.error ? `<span class="tag bad">error</span>` : c.denied ? `<span class="tag bad">refused</span>`
-      : c.timedOut ? `<span class="tag bad">timed out</span>` : c.exitCode != null ? `<span class="tag ${c.exitCode ? 'bad' : ''}">exit ${c.exitCode}</span>` : '';
-    const body = c.error != null ? `<pre>${esc(c.error)}</pre>` : c.output != null ? (c.output ? `<pre>${esc(c.output)}</pre>` : '<div class="wait">(no output)</div>') : '<div class="wait">running…</div>';
-    return `<div class="cmd" data-call="${esc(c.call)}"><span class="line">${esc(c.command)}</span>${tag}${body}</div>`;
+    const done = c.output != null || c.error != null || c.denied;
+    const bad = c.error != null || c.denied || c.timedOut || (c.exitCode != null && c.exitCode !== 0);
+    const note = c.error != null ? 'error' : c.denied ? 'refused' : c.timedOut ? 'timed out' : c.exitCode ? `exit ${c.exitCode}` : '';
+    return `<div class="cmd" title="${esc(c.command)}"><span class="mark ${bad ? 'bad' : ''}">${done ? (bad ? '✗' : '✓') : '…'}</span>${esc(short(c.command))}${note ? `<span class="note">${esc(note)}</span>` : ''}</div>`;
   }
   function entryHtml(e, { live = false, status = '', error = '' } = {}) {
     const cmds = e.commands || [];
     const head = `<div class="head"><b>${esc(when(e.from))} – ${esc(when(e.to))}</b>${e.model ? `<span>${esc(e.model)}</span>` : ''}${e.rounds ? `<span>${e.rounds} round${e.rounds === 1 ? '' : 's'}</span>` : ''}${e.ended && e.ended !== 'answer' ? `<span>ended: ${esc(e.ended)}</span>` : ''}${e.runId ? `<span>run ${esc(e.runId)}</span>` : ''}</div>`;
-    const c = cmds.length || live ? `<details class="cmds" ${live ? 'open' : ''}><summary>${cmds.length} command${cmds.length === 1 ? '' : 's'}</summary><div class="cmd-list">${cmds.map(cmdHtml).join('')}</div></details>` : '';
+    // While it runs: the lines themselves. Once the report is there: folded under one line.
+    const lines = cmds.map(cmdHtml).join('');
+    const c = live && !e.answer ? (cmds.length ? `<div class="cmds">${lines}</div>` : '')
+      : cmds.length ? `<details class="cmds"><summary>${cmds.length} command${cmds.length === 1 ? '' : 's'}</summary>${lines}</details>` : '';
     return `${head}${c}${e.answer ? `<div class="answer">${md(e.answer)}</div>` : ''}${status ? `<div class="status">${esc(status)}</div>` : ''}${error ? `<div class="err">${esc(error)}</div>` : ''}`;
   }
   function render() {

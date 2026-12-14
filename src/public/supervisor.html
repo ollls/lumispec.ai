@@ -24,15 +24,12 @@
   .entry.failed { border-color: #7f1d1d; }
   .head { padding: 8px 14px; color: #a1a1aa; font-size: 12px; border-bottom: 1px solid #27272a; display: flex; gap: 10px; flex-wrap: wrap; }
   .head b { color: #e4e4e7; }
-  .cmds { padding: 4px 14px; border-bottom: 1px solid #27272a; }
-  .cmds summary { cursor: pointer; color: #a1a1aa; font-size: 12px; padding: 4px 0; }
-  .cmd { margin: 6px 0 10px; }
-  .cmd .line { font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace; color: #c7d2fe; white-space: pre-wrap; word-break: break-all; }
-  .cmd .line::before { content: "$ "; color: #6366f1; }
-  .cmd .tag { font: 11px ui-monospace, monospace; color: #71717a; margin-left: 6px; }
-  .cmd .tag.bad { color: #fca5a5; }
-  .cmd pre { margin: 4px 0 0; padding: 6px 8px; max-height: 260px; overflow: auto; background: #09090b; border: 1px solid #27272a; border-radius: 6px; font: 11.5px/1.4 ui-monospace, Menlo, Consolas, monospace; color: #a1a1aa; white-space: pre-wrap; word-break: break-word; }
-  .cmd .wait { color: #71717a; font-size: 11px; margin-top: 2px; }
+  .cmds { padding: 6px 14px; border-bottom: 1px solid #27272a; }
+  .cmds summary { cursor: pointer; color: #71717a; font-size: 12px; }
+  .cmd { font: 12px/1.6 ui-monospace, Menlo, Consolas, monospace; color: #a1a1aa; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cmd .mark { display: inline-block; width: 1.4em; color: #6366f1; }
+  .cmd .mark.bad { color: #f87171; }
+  .cmd .note { color: #71717a; margin-left: 8px; }
   .answer { padding: 6px 16px 10px; }
   .answer h1, .answer h2, .answer h3 { font-size: 14px; color: #e4e4e7; margin: 14px 0 6px; }
   .answer p, .answer li { color: #d4d4d8; }
@@ -53,6 +50,6 @@
 </div>
 <div id="problem"></div>
 <div id="list"><div class="empty">Loading…</div></div>
-<script src="/js/supervisor.js?v=1"></script>
+<script src="/js/supervisor.js?v=2"></script>
 </body>
 </html>

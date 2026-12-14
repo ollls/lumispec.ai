@@ -332,10 +332,12 @@ turn runs.
   run, its brief, rounds, tool calls and tests, the commits and branches in the project. It answers
   in a fixed shape: **Now**, **What happened**, **Going well**, **Worth a look**, **Evidence**.
 - **No memory between clicks**: each click looks only at its own period. Every answer stays in the
-  window, oldest at the top, with its period, the commands it ran and their output — scroll back
+  window, oldest at the top, with its period and the commands it ran — scroll back
   after the run, or reopen the window after a restart (`data/supervisor/<conversation>.json`).
-- **Commands run without asking**, whatever the chat's Autorun; each one shows in the window with
-  its output as it runs. What Autorun never skips (stopping llama-server, the mailbox) is refused —
+- **Commands run without asking**, whatever the chat's Autorun; each one shows in the window as
+  one short line while it runs (✓, or ✗ with exit code / refused / timed out; hover for the whole
+  command), folded under "N commands" once the report is there. Their output is not shown (it is
+  kept in the history file). What Autorun never skips (stopping llama-server, the mailbox) is refused —
   there is nobody to ask. It is told to read only, but its run tool is the agents' `source_run`
   with their guards, **not a sandbox**: a read-only tool is planned.
 - **Its model is yours to pick**: it has none until you choose one under **Agents → App agents →
