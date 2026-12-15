@@ -31,7 +31,7 @@ or rare.**
 | P2 | 47 | **After stages on work its agent called incomplete**: skip them, or tell them so, when the agent ended on a limit with "NOT COMPLETE" | Tester and Closer spent ~6 min on a build Lead had said lacked its HTTP part |
 | P2 | 48 | **Lead sends parts one at a time**, never side by side, despite "all in the SAME round": a batch form of the team tool, or a prompt line | 3 of ~36 Lead team calls in 12 runs were batched; costs nothing on one slot, a lot on several or on Claude |
 | P2 | 49 | **Many small reads** of a file the agent wrote itself (15–80-line slices, ~50 of the fix run's 71 rounds) | rounds; a whole read or `grep -n` does it in one |
-| P2 | 50 | **A chat agent-call cap per turn** (Agents settings, e.g. 3): then the chat must report and ask | runb02's chat called agents 3 times in one 100-min turn and would have gone on; nothing limits it but 40 tool rounds |
+| ~~P2~~ EXISTS | 50 | ~~A chat agent-call cap per turn~~ — already there: **Follow-up agent rounds per message** (#28, Agents card, default 2). runb02's three chat calls were 1 + 2, the limit, and the chat stopped there | written in error on 2026-12-15 |
 | P2 | 53 | **The wiki indexes the agents' own prompt files**: skip `.lumispec/` (and apply the skip list on the git path too) | runb02: 7 of the wiki's 8 entries were `.lumispec/agents/*.md`; every agent's wiki grep finds the other agents' prompts (Tester read `wiki/.lumispec/agents/tester.md`) |
 | P3 | 51 | Tester debugs instead of reporting (gdb hunt, sanitizer builds, `find /`) | 30+ rounds beyond its job |
 | P3 | 52 | Shared names slip through briefs: `kv_error` typedef in one part's header, `enum kv_error` sed'ed into others, "TCC requires enum" stated as fact | Coder Solo fixed it in the shared header in the end |
@@ -128,8 +128,8 @@ cause named by the fix Coder (`t->request_id` never set before `queue_push`).
 - **#45 the build file:** the briefs' "a part must not create files another part owns" was read as
   "do not touch the Makefile"; parts hacked around it.
 - **#46 Closer:** its NOT DONE path is the first rule but not the first thing it does.
-- **#47 After stages on incomplete work**, **#48 one part at a time**, **#49 small reads**, **#50 no
-  cap on the chat's agent calls** — see the table.
+- **#47 After stages on incomplete work**, **#48 one part at a time**, **#49 small reads**, ~~**#50 no
+  cap on the chat's agent calls** —~~ (it exists: #28, 1 + 2 rounds — what runb02 used) — see the table.
 - **Went well:** Tester's diagnosis of the startup bug was exact; the chat's fix brief was precise;
   the guards worked (background job without PID refused, `pkill -f` refused with the fix it should use,
   `reset --hard` refused → a revert commit); Closer wrote the spec status line once; Wiki indexed the
