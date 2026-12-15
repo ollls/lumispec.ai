@@ -14,7 +14,7 @@ import { agentsSection } from '../src/tools/plugin-agents.js';
 const dirs = [];
 const temp = () => { const d = mkdtempSync(join(tmpdir(), 'builtin-')); dirs.push(d); return d; };
 after(() => dirs.forEach(d => rmSync(d, { recursive: true, force: true })));
-const TOOLS = ['source_read', 'source_write', 'source_edit', 'source_run', 'agent_source_run', 'source_git', 'source_test', 'workspace', 'wiki_scan', 'wiki_index'].map(name => ({ name, available: true, plugin: 'P' }));
+const TOOLS = ['source_read', 'source_write', 'source_edit', 'source_run', 'agent_source_run', 'source_git', 'source_test', 'workspace', 'wiki_scan', 'wiki_index', 'wiki_remove'].map(name => ({ name, available: true, plugin: 'P' }));
 const ENV = { tools: TOOLS, models: [{ id: 'main', label: 'Main', configured: true }] };
 
 test('ensureBuiltinAgents writes Coder, then Lead with Coder as its team; valid, offered, written once', () => {
@@ -399,13 +399,13 @@ test('Planner states each input\'s limits and what happens outside them; the por
 // The Wiki agent (2026-12-14): runs after Closer and for the chat; works in the project folder.
 test('Wiki: wiki tools, offered to the chat, no workspace (a copy makes every entry stale), Closer runs it after', () => {
   const w = BUILTINS.wiki.defaults;
-  assert.deepEqual(w.tools, ['wiki_scan', 'wiki_index', 'source_read', 'source_write', 'source_git'], 'source_write for PROJECT.md (2026-12-15)');
+  assert.deepEqual(w.tools, ['wiki_scan', 'wiki_index', 'wiki_remove', 'source_read', 'source_write', 'source_git'], 'source_write for PROJECT.md, wiki_remove for orphans (2026-12-15)');
   assert.equal(w.offeredTo, 'chat');
   assert.equal(w.workspace, 'off');
   assert.equal(w.unattended, true);
   assert.match(w.prompt, /Call wiki_scan first/);
   assert.match(w.prompt, /then each stale file with wiki_index \{"path": "<file>", "force": true\}/);
-  assert.match(w.prompt, /Remove each orphan's entry: source_git/);
+  assert.match(w.prompt, /Remove each orphan's entry: wiki_remove \{"path": "<its wikiPath>"\}/);
   assert.match(w.prompt, /When nothing changed, commit nothing/);
   assert.match(w.prompt, /"Wiki up to date" when nothing changed/);
   assert.deepEqual(BUILTINS.closer.links, { after: 'wiki' });
@@ -508,7 +508,7 @@ test('templates as shipped before PROJECT.md move on: Wiki (tools, description, 
   const { builtinOutdated } = await import('../src/services/agents.js');
   const root = temp();
   ensureBuiltinAgents(ENV, root);
-  const { tools, description, useWhen, prompt } = BUILTIN_PREVIOUS.wiki.at(-2);
+  const { tools, description, useWhen, prompt } = BUILTIN_PREVIOUS.wiki.at(-3);
   updateAgent('wiki', { tools, description, useWhen, prompt }, ENV, root);
   updateAgent('closer', { prompt: BUILTIN_PREVIOUS.closer.at(-1).prompt }, ENV, root);
   const all = listAgents(ENV, root);
@@ -521,7 +521,11 @@ test('Wiki as first shipped with PROJECT.md (ae2bca4) moves to the one that chec
   const { builtinOutdated } = await import('../src/services/agents.js');
   const root = temp();
   ensureBuiltinAgents(ENV, root);
+  updateAgent('wiki', { prompt: BUILTIN_PREVIOUS.wiki.at(-2).prompt, tools: BUILTIN_PREVIOUS.wiki.at(-1).tools }, ENV, root);
+  let all = listAgents(ENV, root);
+  assert.deepEqual(builtinOutdated(all.find(a => a.id === 'wiki'), all).fields.sort(), ['prompt', 'tools']);
+  // and the one before wiki_remove (git rm) moves to wiki_remove
   updateAgent('wiki', { prompt: BUILTIN_PREVIOUS.wiki.at(-1).prompt }, ENV, root);
-  const all = listAgents(ENV, root);
-  assert.deepEqual(builtinOutdated(all.find(a => a.id === 'wiki'), all).fields, ['prompt']);
+  all = listAgents(ENV, root);
+  assert.deepEqual(builtinOutdated(all.find(a => a.id === 'wiki'), all).fields.sort(), ['prompt', 'tools']);
 });

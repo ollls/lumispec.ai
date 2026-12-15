@@ -1,4 +1,4 @@
-import { mkdir, writeFile, readFile, stat, access, readdir } from 'fs/promises';
+import { mkdir, writeFile, readFile, stat, access, readdir, unlink, rmdir } from 'fs/promises';
 import { resolve, relative, dirname } from 'path';
 import { execSync } from 'child_process';
 import config from '../config.js';
@@ -189,7 +189,7 @@ ${body}
 
 // ── Plugin ───────────────────────────────────────────────
 
-export default {
+const wikiPlugin = {
   group: 'wiki',
   label: 'Wiki Index',
   description: 'Two-tier documentation index for project markdown files. To trigger: tell the LLM "build the wiki" or "scan and index project markdown" — it runs wiki_scan, then loops wiki_index over each file (announcing scope upfront). To rebuild stale entries: "update the wiki". Once built, the LLM auto-greps wiki/ before answering questions about project docs — no command needed.',
@@ -219,7 +219,7 @@ Build pattern (WRITE) — the human MUST always know whether work remains:
    - Example: *"Found 22 uncompressed markdown files. Processing the first 20 now; 2 more remain after this batch."*
    - If everything fits: *"Found 8 uncompressed files. Processing all 8 now."*
 3. Iterate over \`nextBatch\` calling \`wiki_index\` with one path at a time, sequentially. Count your own \`wiki_index\` calls as you go.
-4. For stale entries (\`stale: true\`), call \`wiki_index\` with \`force: true\` to rebuild.
+4. For stale entries (\`stale: true\`), call \`wiki_index\` with \`force: true\` to rebuild. For each orphan (its source is gone), call \`wiki_remove\` with its \`wikiPath\`.
 5. **WHEN YOU STOP** (whether by completing the batch, hitting the tool round limit, or any other reason), end your message with an explicit status line so the human knows whether to continue:
    - If you indexed fewer files than the batch contained, OR \`hasMore\` was true: *"Indexed X of Y total uncompressed files. Say 'continue' to process the remaining Z."*
    - If you indexed the entire batch AND \`hasMore\` was false: *"All N files indexed. Wiki build complete."*
@@ -476,5 +476,37 @@ Build pattern (WRITE) — the human MUST always know whether work remains:
         };
       },
     },
+
+    // 2026-12-15: orphans were removed with `git rm` (the Wiki agent's template), so without git they
+    // stayed. Removes only what wiki_scan reports as an orphan — an entry under wiki/ whose source is
+    // gone or no longer listed — so it cannot touch anything else. No approval: the entry is the
+    // index's own generated file, rebuilt from its source on demand, and the source is gone (as
+    // wiki_index overwrites an entry with force, unasked). With git, `git add wiki` records it.
+    wiki_remove: {
+      description: 'Remove an orphaned wiki entry: one wiki_scan lists under "orphans" (its source file is gone). Works with or without git. Refuses any other path.\n\nParameters:\n- path: the orphan\'s wikiPath, as wiki_scan gives it (e.g. "wiki/docs/old.md")',
+      parameters: {
+        path: 'string (an orphan\'s wikiPath from wiki_scan)',
+      },
+      execute: async ({ path: wikiPath }, context) => {
+        if (!wikiPath?.trim()) return { error: 'path is required' };
+        const roots = getRoots(context);
+        if (!roots) return { error: 'SOURCE_DIR not configured' };
+        const { sourceRoot, wikiRoot } = roots;
+        const scan = await wikiPlugin.tools.wiki_scan.execute({}, context);
+        if (scan.error) return { error: scan.error };
+        const want = relative(sourceRoot, resolve(sourceRoot, wikiPath.trim()));
+        const orphan = scan.orphans.find(o => o.wikiPath === want);
+        if (!orphan) return { error: `Not an orphan: ${wikiPath} — wiki_remove removes only the entries wiki_scan lists under "orphans".` };
+        const abs = resolve(sourceRoot, orphan.wikiPath);
+        await unlink(abs);
+        // Folders the entry leaves empty go too, up to wiki/ itself (kept).
+        for (let dir = dirname(abs); dir !== wikiRoot && dir.startsWith(wikiRoot + '/'); dir = dirname(dir)) {
+          try { await rmdir(dir); } catch { break; }   // not empty: stop
+        }
+        return { removed: orphan.wikiPath, source: orphan.source };
+      },
+    },
   },
 };
+
+export default wikiPlugin;

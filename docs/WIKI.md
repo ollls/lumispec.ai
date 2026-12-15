@@ -474,7 +474,7 @@ Don't strictly validate. Future entries will add `conv_id`, `confidence`, `super
 
 - **Don't build `wiki_note`.** Prepare the ground only. Designing the feedback loop before seeing the read path work = guessing.
 - **Don't add conversation-message resolvers** (`conv:abc#msg42`). Overkill.
-- **Don't add orphan cleanup tool.** Scan detects, separate deletion tool waits.
+- **Don't add orphan cleanup tool.** Scan detects, separate deletion tool waits. *(Added 2026-12-15: `wiki_remove` removes only an entry `wiki_scan` lists as an orphan — without it, orphans could only go through `git rm`, so a folder without git kept them.)*
 - **Don't add confidence scores / decay / trust weighting.** Classic over-engineering before feedback data exists.
 - **Don't reserve color + scheme + note sharding all at once.** Pick one. Recommendation: scheme-based subdirs (`_notes/`) now, defer color sharding until after bootstrap.
 

@@ -14,7 +14,7 @@ import pluginAgents from '../src/tools/plugin-agents.js';
 const made = [];
 after(() => { for (const d of made) rmSync(d, { recursive: true, force: true }); });
 const temp = (p = 'pa-') => { const d = mkdtempSync(join(tmpdir(), p)); made.push(d); return d; };
-const TOOLS = ['source_read', 'source_write', 'source_edit', 'agent_source_run', 'source_git', 'source_test', 'wiki_scan', 'wiki_index'].map(name => ({ name, group: 'source', available: true }));
+const TOOLS = ['source_read', 'source_write', 'source_edit', 'agent_source_run', 'source_git', 'source_test', 'wiki_scan', 'wiki_index', 'wiki_remove'].map(name => ({ name, group: 'source', available: true }));
 const MODELS = [{ id: 'main', label: 'Main', configured: true }];
 const ENV = { tools: TOOLS, models: MODELS };
 

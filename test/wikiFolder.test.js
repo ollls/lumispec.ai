@@ -70,3 +70,23 @@ test('wiki_scan in a repository: an uncommitted new document is listed, an ignor
   assert.deepEqual(r.fileEntries.map(e => e.path).sort(), ['README.md', 'docs/new.md']);
   assert.ok(r.orphans.some(o => String(o.path || o.wikiPath || o).includes('gone.md')), 'its entry is an orphan');
 });
+
+// wiki_remove (2026-12-15): orphans go without git; nothing but an orphan can be removed.
+test('wiki_remove: removes an orphan without git, and the folders it leaves empty; refuses a live entry, a source file, a path outside', async () => {
+  const { existsSync } = await import('fs');
+  const dir = temp();
+  writeFileSync(join(dir, 'README.md'), '# readme\n');
+  mkdirSync(join(dir, 'wiki', 'old', 'deep'), { recursive: true });
+  writeFileSync(join(dir, 'wiki', 'README.md'), '---\nsource: file:README.md\nlast_updated: 2099-01-01T00:00:00.000Z\n---\nReadme.\n');
+  writeFileSync(join(dir, 'wiki', 'old', 'deep', 'gone.md'), '---\nsource: file:old/deep/gone.md\nlast_updated: 2026-01-01T00:00:00.000Z\n---\nGone.\n');
+  const ctx = { projectDir: dir };
+  assert.match((await wiki.tools.wiki_remove.execute({ path: 'wiki/README.md' }, ctx)).error, /Not an orphan/);
+  assert.match((await wiki.tools.wiki_remove.execute({ path: 'README.md' }, ctx)).error, /Not an orphan/);
+  assert.match((await wiki.tools.wiki_remove.execute({ path: '../x.md' }, ctx)).error, /Not an orphan/);
+  assert.ok(existsSync(join(dir, 'wiki', 'README.md')) && existsSync(join(dir, 'README.md')));
+  const r = await wiki.tools.wiki_remove.execute({ path: 'wiki/old/deep/gone.md' }, ctx);
+  assert.deepEqual(r, { removed: 'wiki/old/deep/gone.md', source: 'file:old/deep/gone.md' });
+  assert.equal(existsSync(join(dir, 'wiki', 'old')), false, 'empty folders go');
+  assert.equal(existsSync(join(dir, 'wiki')), true, 'wiki/ stays');
+  assert.deepEqual((await wiki.tools.wiki_scan.execute({}, ctx)).orphans, []);
+});

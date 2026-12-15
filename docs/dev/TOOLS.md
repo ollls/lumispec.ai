@@ -110,7 +110,7 @@ export default {
 | `source` | plugin-source.js | 8 source tools + `template_save` | `config.sourceDir` set | — |
 | `travel` | plugin-travel.js | `hotel`, `travel`, `booking` | — | — |
 | `finance` | plugin-etrade.js | `etrade_account` | `etrade.isAuthenticated()` | — |
-| `wiki` | plugin-wiki.js | `wiki_scan`, `wiki_index` | `config.sourceDir` set | `source` |
+| `wiki` | plugin-wiki.js | `wiki_scan`, `wiki_index`, `wiki_remove` | `config.sourceDir` set | `source` |
 | `browser` | plugin-browser.js | `web_search`, `web_fetch`, `browser_tabs` (via Chrome extension) | off by default; supersedes `web` | — |
 | `amazon` | plugin-amazon.js | `amazon_cart` | off by default | `browser` |
 | `obsidian` | plugin-obsidian.js | `obsidian_export` | off by default | — |
@@ -225,6 +225,7 @@ is why the bar used to show 84K on a 64K slot.
 | `book_read` | Books: `search` (ranked sections with excerpts), `read` (one section's text, ≤16K chars, with previous/next), `contents` (table of contents) — the open book only |
 | `wiki_scan` | Walks both source markdown tree and `wiki/` tree, returns unified view: `fileEntries` (with compressed/stale flags via `last_updated:` frontmatter), `noteEntries`/`lensEntries` (reserved `_`-prefixed subdirs), `orphans`, `nextBatch` (capped at 20), and `hasMore` boolean. Recognizes `_notes/`, `_lens/<color>/`, `_conv/`, `_web/` as reserved non-file-derived areas. |
 | `wiki_index` | Indexes a single markdown file: reads source, asks LLM to produce a YAML-frontmatter + paragraph + key-topics summary, plugin enforces correct `source: file:<path>` URI and `last_updated:` ISO timestamp via `enforceFrontmatterFields()`, writes to `wiki/<same-relative-path>`. Refuses paths colliding with reserved subdirs. `force: true` rebuilds existing entries. |
+| `wiki_remove` | Removes an orphaned wiki entry — only one `wiki_scan` lists under `orphans` (anything else is refused), and the folders it leaves empty (never `wiki/` itself). No git needed, no approval: the entry is the index's own generated file and its source is gone (2026-12-15; before, the Wiki agent used `git rm`, so without git orphans stayed). |
 
 Tools can be toggled on/off at runtime via `/api/tools/:name/toggle`. Plugin groups can be hot-loaded/unloaded via the Plugins config panel (`/api/plugins/:group/toggle`).
 
