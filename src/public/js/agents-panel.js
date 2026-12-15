@@ -555,9 +555,8 @@
   #agents-panel .ap-group{border:1px solid #27272a;border-radius:8px;padding:6px 10px;break-inside:avoid;display:inline-block;width:100%;margin-bottom:10px}
   #agents-panel details.ap-fold>summary{color:#a1a1aa;font-size:12px;padding:4px 0 8px;list-style:none}
   #agents-panel details.ap-fold>summary::before{content:'▸ ';color:#71717a} #agents-panel details.ap-fold[open]>summary::before{content:'▾ '}
-  #agents-panel .ap-pdot{display:inline-block;width:7px;height:7px;border-radius:999px;margin-right:6px;vertical-align:1px}
-  #agents-panel .ap-pdot.on{background:#22c55e}
-  #agents-panel .ap-pdot.off{background:#ef4444}
+  #agents-panel .ap-gwarn{color:#fbbf24;text-transform:none;letter-spacing:0;font-weight:400;margin-left:6px}
+  #agents-panel .ap-offp{color:#fbbf24}
   #agents-panel .ap-group h4{margin:0 0 4px;font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:#71717a;font-weight:600}
   #agents-panel .ap-tool{display:flex;gap:6px;align-items:center;padding:2px 0;cursor:pointer;min-width:0}
   #agents-panel .ap-tool .ap-tline{display:flex;gap:6px;align-items:baseline;min-width:0;white-space:nowrap}
@@ -850,7 +849,7 @@
       const model = st.options?.models.find(m => m.id === a.model)?.label || a.model;
       return `<div class="ap-item ${a.id === st.selected ? 'on' : ''}" data-act="select" data-id="${esc(a.id)}">
         <div class="ap-name">${a.builtin ? `${toolsIcon(13)} ` : ''}${esc(a.name)}</div>
-        <div class="ap-meta">${esc(model)} · ${a.tools.length ? `${a.tools.length} tool${a.tools.length === 1 ? '' : 's'}` : 'no tools'}${offPluginsIn(a).length ? ` <span class="ap-pdot off" title="${esc(offPluginsIn(a).join(', '))} plugin off"></span>` : ''}${a.team?.length ? ` · leads ${esc(st.agents.filter(m => a.team.includes(m.id)).map(m => m.name).join(', ') || a.team.join(', '))}` : ''}</div>
+        <div class="ap-meta">${esc(model)} · ${a.tools.length ? `${a.tools.length} tool${a.tools.length === 1 ? '' : 's'}` : 'no tools'}${offPluginsIn(a).length ? ` · <span class="ap-offp" title="Its tools from ${esc(offPluginsIn(a).join(', '))} do not run until the plugin is on (Plugins)">${esc(offPluginsIn(a).join(', '))} plugin off</span>` : ''}${a.team?.length ? ` · leads ${esc(st.agents.filter(m => a.team.includes(m.id)).map(m => m.name).join(', ') || a.team.join(', '))}` : ''}</div>
         <div class="ap-meta ${o.offered && !o.warn ? 'ap-ok' : o.team ? 'ap-dim' : a.enabled ? 'ap-warn' : 'ap-dim'}" title="${esc(o.tip || o.text)}">${o.offered ? '● ' : '○ '}${esc(o.text)}</div>${skipsOf(a).map(w => `<div class="ap-meta ap-warn" title="${esc(w.message)}">⚠ skips ${esc(w.skips)} after it — the ${esc((w.offPlugins || []).join(' and '))} plugin${(w.offPlugins || []).length > 1 ? 's are' : ' is'} off</div>`).join('')}${a.builtin ? (a.builtinOutdated?.length || a.builtinMissing?.length ? `<div class="ap-meta ap-warn" title="Open it and click Update from template: your own changes stay">template updated — open to update</div>` : `<div class="ap-meta ap-dim">${a.builtinChanges?.length ? `differs from template: ${esc(a.builtinChanges.map(f => BUILTIN_LABELS[f] || f).join(', '))}` : 'as the template'}</div>`) : ''}</div>`;
     };
     const appSection = appRows ? `<div class="ap-sec" title="Agents the app's own features run. They belong to the app, not to a project; the chat never calls them.">App agents<small>run by the app's features, never offered to the chat</small></div>${appRows}` : '';
@@ -940,17 +939,19 @@
     const models = none + missing + o.models.map(m => `<option value="${esc(m.id)}" ${m.id === f.model ? 'selected' : ''}>${esc(m.label)}${m.model && m.id !== 'main' ? ` — ${esc(m.model)}` : ''}${m.configured === false ? ' (not set up)' : ''}</option>`).join('');
     const chosen = o.models.find(m => m.id === f.model);
     const modelNote = chosen?.dataRecipient ? `<div class="ap-fieldwarn">This agent's task, prompt and tool results are sent to ${esc(chosen.dataRecipient)}.</div>` : '';
-    // A dot per plugin: green while it is on, red while it is off (its tools are kept, unused until it is on).
-    const pluginDot = (g) => { const on = g.tools.some(t => t.available); return `<span class="ap-pdot ${on ? 'on' : 'off'}" title="${esc(g.plugin)} plugin ${on ? 'on' : 'off — turn it on in Plugins'}"></span>`; };
-    const box = (g) => `<div class="ap-group"><h4>${pluginDot(g)}${esc(g.plugin)}</h4>${g.tools.map(t => `
+    // 2026-12-15: no on/off dot — green nearly always, it said nothing, and each tool of a plugin that
+    // is off already says "plugin off". The one case to act on is said in words on the heading: a
+    // plugin that is off, in the main list because this agent uses its tools (the fold has its own).
+    const offWarn = (g) => g.tools.some(t => t.available) ? '' : `<span class="ap-gwarn">— plugin off: this agent's tools here won't run until it's on</span>`;
+    const box = (g, warn = true) => `<div class="ap-group"><h4>${esc(g.plugin)}${warn ? offWarn(g) : ''}</h4>${g.tools.map(t => `
       <label class="ap-tool ${t.available ? '' : 'off'}" title="${esc(t.description)}">
         <input type="checkbox" data-tool="${esc(t.name)}" ${f.tools.includes(t.name) ? 'checked' : ''}>
         <span class="ap-tline"><span class="ap-tname">${esc(t.name)}${t.openAccess ? `<span class="ap-tag open" title="${esc(t.openAccess)}">open access</span>` : ''}${t.available ? '' : '<span class="ap-tag offp">plugin off</span>'}</span><small>${esc(firstSentence(t.description))}</small></span>
       </label>`).join('')}</div>`;
     const { shown, folded } = splitGroups(toolGroups(o.tools), f.tools);
-    const groups = shown.map(box).join('');
+    const groups = shown.map(g => box(g)).join('');
     const fold = folded.length
-      ? `<details class="ap-fold" ${st.foldOpen ? 'open' : ''}><summary>Plugin off: ${esc(folded.map(g => g.plugin).join(', '))} — ${folded.reduce((n, g) => n + g.tools.length, 0)} tools you can pick now and use once the plugin is on</summary><div class="ap-tools">${folded.map(box).join('')}</div></details>`
+      ? `<details class="ap-fold" ${st.foldOpen ? 'open' : ''}><summary>Plugin off: ${esc(folded.map(g => g.plugin).join(', '))} — ${folded.reduce((n, g) => n + g.tools.length, 0)} tools you can pick now and use once the plugin is on</summary><div class="ap-tools">${folded.map(g => box(g, false)).join('')}</div></details>`
       : '';
     const unknown = f.tools.filter(t => !o.tools.some(x => x.name === t));
     const isNew = st.selected === 'new';
