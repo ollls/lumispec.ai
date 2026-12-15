@@ -16,7 +16,8 @@
   async function checkPlugin() {
     try {
       const groups = await (await fetch('/api/plugins')).json();
-      btn.style.display = groups.find(g => g.group === 'agents')?.enabled ? '' : 'none';
+      // The whole box, not just the button: an empty box still takes its place in the bar's gaps.
+      (btn.closest('#supervisor-icon') || btn).style.display = groups.find(g => g.group === 'agents')?.enabled ? '' : 'none';
     } catch {}
   }
   function checkBusy() {
