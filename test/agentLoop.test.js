@@ -524,6 +524,28 @@ test('running the tests again after a write is no repeat; without a write it sti
   assert.equal(r.ended, 'repeat-limit');
 });
 
+// 2026-12-15 (runb02): Lead tested after each Coder's part; the fifth identical source_test {}
+// ended its run on the repeat limit with a part never started. A member's answer is a change.
+test('a coordinator testing and reading again after each member\'s answer is no repeat; with nothing between, still is', async () => {
+  const part = (n) => call('agent', { name: 'coder', task: `build part ${n}` });
+  const member = part(0);
+  const read = call('source_read', { path: 'src/a.c' });
+  const exec = (ran = []) => async (name, args) => { ran.push(name); return name === 'agent' ? 'Part built and committed.' : name === 'source_test' ? { passed: true, exitCode: 0 } : { content: 'x' }; };
+  const team = [{ id: 'coder', name: 'Coder', description: 'builds' }];
+  const leadFiles = (name, args) => ({ reads: name === 'source_read' ? args.path : null, writes: null });
+  let model = fakeClient([1, 2, 3, 4, 5].flatMap(n => [part(n), testCall, read]).concat('All parts built.'));
+  let r = await runAgent({ name: 'Lead', tools: ['source_read', 'source_test'], team, maxRounds: 30 }, 'go', { model, ...base, filesOf: leadFiles, execute: exec() });
+  assert.equal(r.ended, 'answer');
+  assert.equal(r.toolUses.filter(u => u.name === 'source_test').length, 5);
+  assert.equal(r.toolUses.filter(u => u.name === 'source_read').length, 5);
+  model = fakeClient([member, testCall, testCall, testCall, testCall, 'Stopped.']);
+  r = await runAgent({ name: 'Lead', tools: ['source_read', 'source_test'], team, maxRounds: 30 }, 'go', { model, ...base, filesOf: leadFiles, execute: exec() });
+  assert.equal(r.ended, 'repeat-limit', 'four tests with nothing between are a loop');
+  model = fakeClient([member, testCall, call('agent', { name: 'coder', task: 'x' }), testCall, testCall, testCall, testCall, 'Stopped.']);
+  r = await runAgent({ name: 'Lead', tools: ['source_read', 'source_test'], team, maxRounds: 30 }, 'go', { model, ...base, filesOf: leadFiles, execute: async (n) => (n === 'agent' ? { error: 'No such member' } : { passed: true }) });
+  assert.equal(r.ended, 'repeat-limit', 'a member call that failed changed nothing');
+});
+
 // 2026-12-13 (abc1): Planner on Claude hit max_tokens mid source_write and was told its syntax was wrong.
 test('a tool call cut off by the per-answer limit: told it was too long, to write in parts; the stub, not the whole answer, stays', async () => {
   const { truncatedCallMessage } = await import('../src/services/toolFormat.js');

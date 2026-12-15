@@ -545,6 +545,12 @@ export async function runAgent(agentDef, task, opts = {}) {
   // git again new information (its repeat count starts over — before, "fix, test, fix, test" hit the
   // repeat limit on the third identical source_test); a commit that worked (or found nothing to
   // commit) makes it clean.
+  // A team member's answer (the `agent` tool) is a change too: its work may have come into the
+  // project, any file may differ, so running, testing, git AND reading again are new information.
+  // 2026-12-15 (runb02): Lead ran `make test` after each of four parts plus a fix — five identical
+  // source_test {} — and the fifth ended its run on the repeat limit at round 20 of 80, with the
+  // HTTP part never started. A coordinator never writes itself, so the write reset never fired.
+  // The project is not made dirty: what a member brings in arrives committed.
   function noteChange(tc, raw) {
     let r = raw;
     if (typeof raw === 'string') { try { r = JSON.parse(raw); } catch { r = {}; } }
@@ -552,6 +558,9 @@ export async function runAgent(agentDef, task, opts = {}) {
     if (filesOf(tc.name, tc.arguments).writes && !failed) {
       dirty = true;
       for (const sig of Object.keys(sigCounts)) if (RERUN_AFTER_WRITE.has(sig.slice(0, sig.indexOf(':')))) delete sigCounts[sig];
+    }
+    if (tc.name === AGENT_TOOL && !failed) {
+      for (const sig of Object.keys(sigCounts)) if (RERUN_AFTER_WRITE.has(sig.slice(0, sig.indexOf(':'))) || sig in readPath) delete sigCounts[sig];
     }
     const cmd = String(tc.arguments?.command ?? '');
     const isCommit = (tc.name === 'source_git' && /^\s*commit\b/.test(cmd)) || (tc.name === 'agent_source_run' && /\bgit\s+commit\b/.test(cmd));
