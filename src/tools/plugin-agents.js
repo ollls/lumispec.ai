@@ -598,10 +598,15 @@ async function runSingle(agent, task, context, d, opts) {
   // Report only: what it wrote stays off the project, on a branch the caller can merge if a test is worth keeping.
   if (brought?.reportOnly && brought.keptBranch) result.kept = { branch: brought.keptBranch, files: brought.files, commits: brought.commits, note: reportNote(null, agent.name, brought.keptBranch) };
   // Cut short by a limit: said to the caller (with a workspace, what came in) and to an After agent.
+  // Without a workspace too (2026-12-15, limits review): the caller had only `ended: "rounds"` to go
+  // on, and a chat reads a sentence far more reliably than a field. Nothing was brought in or
+  // dropped: what it wrote is where it wrote it.
   const endedEarly = !finished && !out.error ? ({ rounds: 'ran out of rounds', 'ctx-budget': 'ran out of room', 'repeat-limit': 'repeated a call too often', 'repair-limit': 'kept writing calls that could not be read' }[out.ended] || 'did not finish') : null;
   if (workspace && endedEarly) {
     const kept = brought?.reportOnly ? (brought.keptBranch ? `what it had committed is kept on branch ${brought.keptBranch} (report only)` : 'it had committed nothing') : brought?.applied ? `only what it had committed was brought into the project (${brought.files.length} file${brought.files.length === 1 ? '' : 's'})` : 'it had committed nothing, so nothing was brought into the project';
     result.unfinished = `${agent.name} ${endedEarly} before finishing: ${kept}${brought?.dropped ? `; ${brought.dropped} file${brought.dropped === 1 ? ' it had not committed was' : 's it had not committed were'} dropped` : ''}. Send what is left as a new call, briefed on the project as it now is.`;
+  } else if (endedEarly) {
+    result.unfinished = `${agent.name} ${endedEarly} before finishing: its answer may be incomplete${toolUses.length ? ', and anything it changed is as it left it' : ''}. Send what is left as a new call.`;
   }
   if (brought?.compiledLeftOut?.length) {
     const n = brought.compiledLeftOut.length;

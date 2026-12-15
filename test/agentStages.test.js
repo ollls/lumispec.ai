@@ -670,6 +670,18 @@ test('an agent cut short by a limit: its After agent is told so, appending or re
     assert.doesNotMatch(calls[1].task, /already done|has finished/);
   }
   {
+    // No workspace: the caller is told in a sentence too, not only by `ended` (2026-12-15).
+    const agents = agentsOf([['Reader']]);
+    const { deps } = stageDeps(agents, { Reader: { ...early, ended: 'ctx-budget' } });
+    const r = await runAgentTool({ name: 'Reader', task: 'Read it.' }, { conversationId: 'c' }, deps);
+    assert.equal(r.unfinished, 'Reader ran out of room before finishing: its answer may be incomplete. Send what is left as a new call.');
+    const { deps: d2 } = stageDeps(agents, { Reader: { ...early, toolUses: [{ name: 'web_fetch' }] } });
+    const r2 = await runAgentTool({ name: 'Reader', task: 'Read it.' }, { conversationId: 'c' }, d2);
+    assert.match(r2.unfinished, /^Reader ran out of rounds before finishing: its answer may be incomplete, and anything it changed is as it left it\./);
+    const { deps: d3 } = stageDeps(agents, { Reader: 'all read' });
+    assert.equal((await runAgentTool({ name: 'Reader', task: 'Read it.' }, { conversationId: 'c' }, d3)).unfinished, undefined);
+  }
+  {
     const agents = agentsOf([['Closer'], ['Tester', { after: 'closer', afterReplaces: true }]]);
     const { deps, calls } = stageDeps(agents, { Tester: { ...early, ended: 'ctx-budget' } });
     await runAgentTool({ name: 'Tester', task: 'Check it.' }, { conversationId: 'c' }, deps);

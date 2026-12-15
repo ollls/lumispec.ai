@@ -395,16 +395,13 @@ characters** of the previous step's result passed on (`MAX_PREV_RESULT_CHARS` in
 ### What the caller is told
 
 - **Answer cut:** the note in the answer — how many characters were kept, out of how many.
-- **Run cut short** (rounds, room, a repeated call, unreadable calls): the result's `ended` field
-  says why. With a workspace there is also a sentence naming what came into the project and what
-  was dropped, and asking for the rest as a new call. An After agent is always told that the run
+- **Run cut short** (rounds, room, a repeated call, unreadable calls): a sentence says why and asks
+  for the rest as a new call ("Reader ran out of room before finishing: its answer may be
+  incomplete…"). With a workspace it also names what came into the project and what was dropped.
+  The result's `ended` field carries the reason too. An After agent is always told that the run
   before it ended early.
 - **Before agent failed:** the agent and its After do not run; the caller gets "‹Before› did not finish".
 - **Team or follow-up limit:** the refusal itself, with what to do instead.
-
-Known gap: an agent **without** a workspace that is cut short tells its caller only through the
-`ended` field (`"rounds"`, `"ctx-budget"`, …), not in a sentence as a workspace run does. Its own
-forced last answer is asked to say what it did not finish.
 
 ---
 
