@@ -14,6 +14,7 @@ import { evalPredicates, logRouteDecision } from '../services/routeLog.js';
 import { repairMessage, toolReminder as toolFormatReminder, stripToolCallBlocks } from '../services/toolFormat.js';
 import { recordTimings } from '../services/llamaDashboard.js';
 import { looksLikeChainQuote } from '../services/chainQuote.js';
+import { beginTurn, turnOf, isRunning, sendEvent, askApproval, attach, stopTurn, endTurn } from '../services/liveTurns.js';
 
 const router = Router();
 
@@ -41,7 +42,7 @@ export function normalizeTitle(raw) {
 
 // List conversation summaries
 router.get('/', (_req, res) => {
-  res.json(conversations.list());
+  res.json(conversations.list().map(c => ({ ...c, running: isRunning(c.id) })));
 });
 
 // Create conversation
@@ -54,13 +55,15 @@ router.post('/', (req, res) => {
 router.get('/:id', (req, res) => {
   const conv = conversations.get(req.params.id);
   if (!conv) return res.status(404).json({ error: 'Not found' });
-  res.json(conv);
+  const turn = turnOf(conv.id);
+  res.json({ ...conv, running: !!turn, ...(turn ? { runningSince: turn.startedAt } : {}) });
 });
 
 // Delete conversation
 router.delete('/:id', (req, res) => {
   const conv = conversations.get(req.params.id);
   if (!conv) return res.status(404).json({ error: 'Not found' });
+  stopTurn(req.params.id);   // its turn ends with it
   slots.releaseSlot(req.params.id);
   conversations.remove(req.params.id);
   res.status(204).end();
@@ -151,6 +154,25 @@ router.post('/:id/confirm', (req, res) => {
   res.json({ ok: true });
 });
 
+// #41 (2026-12-15): a turn no longer ends with the page's connection (services/liveTurns.js).
+// Stop is a request of its own; a page that comes back attaches to the turn still running.
+router.post('/:id/stop', (req, res) => {
+  res.json({ ok: true, stopped: stopTurn(req.params.id) });
+});
+
+// The turn in flight as a stream: its events so far, the approvals waiting, then live, then [DONE].
+// 204 when nothing runs in the conversation.
+router.get('/:id/stream', (req, res) => {
+  const turn = turnOf(req.params.id);
+  if (!turn) return res.status(204).end();
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders();
+  attach(turn, res, { replay: true });
+});
+
 // Truncate messages from a given index onward (for regenerate)
 router.delete('/:id/messages', (req, res) => {
   const { fromIndex } = req.body;
@@ -180,6 +202,8 @@ router.post('/:id/messages', async (req, res) => {
   if (!content && (!images || images.length === 0)) {
     return res.status(400).json({ error: 'Content is required' });
   }
+  // One turn at a time per conversation: a page that lost track of one (a reload) attaches to it.
+  if (isRunning(conv.id)) return res.status(409).json({ error: 'A turn is still running in this conversation.', running: true });
 
   // Store user message BEFORE template expansion (keep display clean)
   const displayContent = content;
@@ -207,11 +231,12 @@ router.post('/:id/messages', async (req, res) => {
   const assistantMsg = conversations.addMessage(conv.id, 'assistant', '');
   const msgIndex = conv.messages.length - 1;
 
-  const abortController = new AbortController();
-  res.on('close', () => {
-    abortController.abort();
-    cancelConfirmation(conv.id);
-  });
+  // The turn outlives this connection (#41): closing the page only stops it watching. Stop
+  // (POST /:id/stop) aborts it and ends its approvals and agent runs (cancelConfirmation).
+  const turn = beginTurn(conv.id, { onStop: () => cancelConfirmation(conv.id) });
+  attach(turn, res, { replay: false });
+  const emit = (obj) => sendEvent(turn, obj);
+  const abortController = turn.abort;
 
   // Declared outside the try so the catch can still see the work done before the throw.
   // llama-server dying mid-stream (GPU fault, OOM, restart) lands here with rounds of tool
@@ -302,7 +327,7 @@ router.post('/:id/messages', async (req, res) => {
         if (delta?.reasoning_content) {
           accumulatedReasoning += delta.reasoning_content;
           reasoning += delta.reasoning_content;
-          res.write(`data: ${JSON.stringify({ reasoning: delta.reasoning_content })}\n\n`);
+          emit({ reasoning: delta.reasoning_content });
         }
         if (delta?.content) {
           content += delta.content;
@@ -319,12 +344,12 @@ router.post('/:id/messages', async (req, res) => {
               // If buffered content starts with { or < it might be a tool call — keep buffering
               // Once we have 30+ chars of non-JSON/non-tag text, flush and stream normally
               if (trimmed.length > 30 && !/^\s*[{<]/.test(trimmed)) {
-                res.write(`data: ${JSON.stringify({ tool_content: toolContentBuffer })}\n\n`);
+                emit({ tool_content: toolContentBuffer });
                 toolContentFlushed = true;
                 toolContentBuffer = '';
               }
             } else {
-              res.write(`data: ${JSON.stringify({ tool_content: delta.content })}\n\n`);
+              emit({ tool_content: delta.content });
             }
           }
         }
@@ -341,7 +366,7 @@ router.post('/:id/messages', async (req, res) => {
 
       // Flush any remaining buffered tool_content (short non-tool-call text)
       if (isToolRound && !suppressToolContent && toolContentBuffer) {
-        res.write(`data: ${JSON.stringify({ tool_content: toolContentBuffer })}\n\n`);
+        emit({ tool_content: toolContentBuffer });
       }
 
       lastRoundReasoning = reasoning;
@@ -390,7 +415,7 @@ router.post('/:id/messages', async (req, res) => {
         promptTokens = fit.promptTokens;
         if (fit.passes) console.warn(`[tool-loop] round ${round + 1}: newest tool results cut too (${fit.passes} pass(es)) to fit the context`);
         console.warn(`[tool-loop] round ${round + 1}: prompt hit the context budget — trimmed ${freed} chars of old tool results, now ${promptTokens}/${ctxLimit} tokens, forcing final answer`);
-        res.write(`data: ${JSON.stringify({ tool_status: '⚠ Context nearly full — wrapping up with the data gathered so far' })}\n\n`);
+        emit({ tool_status: '⚠ Context nearly full — wrapping up with the data gathered so far' });
         llmMessages.push({
           role: 'user',
           content: `CONTEXT LIMIT REACHED (${promptTokens} of ${ctxLimit} tokens). This is your LAST round — older tool results above have been trimmed to free room. Write your final answer NOW from the data you already have. Do NOT call any tools. If something is incomplete, say so explicitly instead of fetching more.`,
@@ -503,8 +528,8 @@ router.post('/:id/messages', async (req, res) => {
               autorun,
               cite,
               confirmFn: (command, options) => {
-                res.write(`data: ${JSON.stringify({ confirm_command: confirmPayload(command, options) })}\n\n`);
-                return requestConfirmation(conv.id, command, options);
+                const asked = askApproval(turn, confirmPayload(command, options));
+                return requestConfirmation(conv.id, command, options).finally(asked);
               },
             };
             const results = await Promise.all(
@@ -512,7 +537,7 @@ router.post('/:id/messages', async (req, res) => {
             );
             for (let i = 0; i < allowedCalls.length; i++) {
               toolUses.push({ name: allowedCalls[i].name, result: results[i] });
-              res.write(`data: ${JSON.stringify({ tool_use: { name: allowedCalls[i].name, result: results[i] } })}\n\n`);
+              emit({ tool_use: { name: allowedCalls[i].name, result: results[i] } });
             }
           }
           llmMessages.push(asAssistant(result.content, result.reasoning));
@@ -551,8 +576,8 @@ router.post('/:id/messages', async (req, res) => {
           autorun,
           cite,
           confirmFn: (command, options) => {
-            res.write(`data: ${JSON.stringify({ confirm_command: confirmPayload(command, options) })}\n\n`);
-            return requestConfirmation(conv.id, command, options);
+            const asked = askApproval(turn, confirmPayload(command, options));
+            return requestConfirmation(conv.id, command, options).finally(asked);
           },
         };
         // Send status indicators for slow operations (booking tools)
@@ -564,7 +589,7 @@ router.post('/:id/messages', async (req, res) => {
           };
           const statusKey = `${tc.name}:${tc.arguments?.action}`;
           if (statusMessages[statusKey]) {
-            res.write(`data: ${JSON.stringify({ tool_status: statusMessages[statusKey] })}\n\n`);
+            emit({ tool_status: statusMessages[statusKey] });
           }
         }
         const results = await Promise.all(
@@ -575,7 +600,7 @@ router.post('/:id/messages', async (req, res) => {
         const roundImages = [];
         for (let i = 0; i < toolCallsFound.length; i++) {
           toolUses.push({ name: toolCallsFound[i].name, result: results[i] });
-          res.write(`data: ${JSON.stringify({ tool_use: { name: toolCallsFound[i].name, result: results[i] } })}\n\n`);
+          emit({ tool_use: { name: toolCallsFound[i].name, result: results[i] } });
           // Send clean data to LLM: compact summaries to minimize context bloat
           let llmResult = results[i];
           try {
@@ -742,8 +767,8 @@ router.post('/:id/messages', async (req, res) => {
           autorun,
           cite,
           confirmFn: (command, options) => {
-            res.write(`data: ${JSON.stringify({ confirm_command: confirmPayload(command, options) })}\n\n`);
-            return requestConfirmation(conv.id, command, options);
+            const asked = askApproval(turn, confirmPayload(command, options));
+            return requestConfirmation(conv.id, command, options).finally(asked);
           },
         };
         const results = await Promise.all(
@@ -751,7 +776,7 @@ router.post('/:id/messages', async (req, res) => {
         );
         for (let i = 0; i < lastChanceCalls.length; i++) {
           toolUses.push({ name: lastChanceCalls[i].name, result: results[i] });
-          res.write(`data: ${JSON.stringify({ tool_use: { name: lastChanceCalls[i].name, result: results[i] } })}\n\n`);
+          emit({ tool_use: { name: lastChanceCalls[i].name, result: results[i] } });
         }
         // One final round for the answer
         llmMessages.push(asAssistant(forced.content, forced.reasoning));
@@ -784,8 +809,8 @@ router.post('/:id/messages', async (req, res) => {
           autorun,
           cite,
           confirmFn: (command, options) => {
-            res.write(`data: ${JSON.stringify({ confirm_command: confirmPayload(command, options) })}\n\n`);
-            return requestConfirmation(conv.id, command, options);
+            const asked = askApproval(turn, confirmPayload(command, options));
+            return requestConfirmation(conv.id, command, options).finally(asked);
           },
         };
         const results = await Promise.all(
@@ -793,7 +818,7 @@ router.post('/:id/messages', async (req, res) => {
         );
         for (let i = 0; i < safetyCalls.length; i++) {
           toolUses.push({ name: safetyCalls[i].name, result: results[i] });
-          res.write(`data: ${JSON.stringify({ tool_use: { name: safetyCalls[i].name, result: results[i] } })}\n\n`);
+          emit({ tool_use: { name: safetyCalls[i].name, result: results[i] } });
         }
         // One more round for the actual answer — with a timeout to prevent hanging
         llmMessages.push(asAssistant(finalContent));
@@ -845,7 +870,7 @@ router.post('/:id/messages', async (req, res) => {
       if (accumulatedReasoning) stored.reasoning = accumulatedReasoning;
       if (toolUses.length > 0) stored.toolUses = toolUses;
       conversations.updateMessageContent(conv.id, msgIndex, stored);
-      res.write(`data: ${JSON.stringify({ content: finalContent })}\n\n`);
+      emit({ content: finalContent });
     } else {
       // No answer, no exception: llama-server returns 200 with an empty message when the prompt
       // fills the slot (finish_reason "length"), and the safety net strips content that was only
@@ -860,7 +885,7 @@ router.post('/:id/messages', async (req, res) => {
       if (accumulatedReasoning) stored.reasoning = accumulatedReasoning;
       if (toolUses.length > 0) stored.toolUses = toolUses;
       conversations.updateMessageContent(conv.id, msgIndex, stored);
-      res.write(`data: ${JSON.stringify({ error: errMsg })}\n\n`);
+      emit({ error: errMsg });
     }
 
     if (lastUsage) {
@@ -872,7 +897,7 @@ router.post('/:id/messages', async (req, res) => {
         ? promptTokens + (lastUsage.completion_tokens || 0)
         : lastUsage.total_tokens;
       conversations.setTokenCount(conv.id, contextTokens);
-      res.write(`data: ${JSON.stringify({ usage: { ...lastUsage, context_tokens: contextTokens } })}\n\n`);
+      emit({ usage: { ...lastUsage, context_tokens: contextTokens } });
     }
   } catch (err) {
     if (err.name !== 'AbortError') {
@@ -888,9 +913,9 @@ router.post('/:id/messages', async (req, res) => {
       if (toolUses.length > 0) stored.toolUses = toolUses;
       console.warn(`[tool-loop] request failed after ${toolUses.length} tool call(s): ${errMsg}`);
       conversations.updateMessageContent(conv.id, msgIndex, stored);
-      res.write(`data: ${JSON.stringify({ error: detail })}\n\n`);
+      emit({ error: detail });
     } else {
-      // Stopped (Stop button, page reload, dropped connection). The placeholder used to stay an
+      // Stopped (the Stop button, or the conversation deleted — since #41 a reload no longer stops a turn). The placeholder used to stay an
       // empty string: every tool result and the reasoning were lost, and the empty assistant turn
       // was replayed in the history of later requests. Keep the work, mark the turn as stopped.
       const kept = toolUses.length ? ` ${toolUses.length} tool result(s) gathered before the stop are kept.` : '';
@@ -900,10 +925,9 @@ router.post('/:id/messages', async (req, res) => {
       console.warn(`[tool-loop] turn stopped after ${toolUses.length} tool call(s)`);
       conversations.updateMessageContent(conv.id, msgIndex, stored);
     }
+  } finally {
+    endTurn(turn);   // every page watching gets [DONE]; the conversation takes a new message again
   }
-
-  res.write('data: [DONE]\n\n');
-  res.end();
 
   // Auto-title from the first visible user message as typed (skip session init prompts).
   // `displayContent`, not `content`: after expansion a [template: X] message starts with the

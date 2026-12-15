@@ -107,7 +107,8 @@ function showTurnStats() {
 // ── Live streams ──────────────────────────────────────
 // One entry per conversation with a turn in flight: convId → { controller, startedAt, nodes }.
 // A stream belongs to its conversation, not to the screen: switching away or starting a new chat
-// leaves it running (the server cancels a turn when its connection closes), its bubbles (`nodes`)
+// leaves it running (since #41 the server keeps a turn going when its connection closes too, and a
+// reloaded page attaches to it again: reattachTurn), its bubbles (`nodes`)
 // keep filling off-screen and showConversation() puts them back on return. Everything shared —
 // Send/Stop, the elapsed timer, the context bar, scrolling, re-renders — is touched only by the
 // stream of the conversation on screen. Before 2026-11-10 there was a single
@@ -115,8 +116,8 @@ function showTurnStats() {
 // stream's start or end reset the first one's controls and wiped its bubble.
 const liveStreams = new Map();
 
-function beginStream(convId, nodes) {
-  const stream = { controller: new AbortController(), startedAt: Date.now(), nodes };
+function beginStream(convId, nodes, startedAt = Date.now()) {
+  const stream = { controller: new AbortController(), startedAt, nodes };
   liveStreams.set(convId, stream);
   noteTurnSpeed(convId, null);   // the previous turn's speed does not describe this one
   syncStreamUi();
@@ -165,6 +166,29 @@ function showConversation(convId, messages) {
   for (const node of live.nodes) responseArea.appendChild(node);
   responseArea.scrollTop = responseArea.scrollHeight;
 }
+
+// #41: a conversation whose turn still runs on the server — the page was reloaded, or left the
+// conversation before this page loaded — gets its live bubbles back: the stored messages without
+// the turn's pair (user message + empty placeholder), then the turn's stream, read as if just sent.
+// → true when it reattached.
+function reattachTurn(convId, conv) {
+  if (!conv?.running || liveStreams.has(convId) || state.currentConversationId !== convId) return false;
+  const msgs = conv.messages || [];
+  const last = msgs[msgs.length - 1];
+  const hasPlaceholder = last && last.role === 'assistant' && last.content === '';
+  const user = hasPlaceholder ? msgs[msgs.length - 2] : null;
+  renderMessages(hasPlaceholder ? msgs.slice(0, user ? -2 : -1) : msgs);
+  const text = user ? (typeof user.content === 'object' ? user.content.text : user.content) : '';
+  const images = user && typeof user.content === 'object' ? user.content.images : undefined;
+  sendMessage(text, images, { reattach: true, showUser: !!user && !user.hidden, startedAt: conv.runningSince });
+  return true;
+}
+
+// The sidebar's "working" dot of a turn no page watches (after a reload) goes when the turn ends:
+// the list is asked again while one runs.
+setInterval(() => {
+  if ((state.conversations || []).some(c => c.running && !liveStreams.has(c.id))) refreshSidebar().catch(() => {});
+}, 5000);
 
 function flashMsg(text) {
   let el = document.getElementById('flash-msg');
@@ -397,8 +421,17 @@ function addRefineButton(details, getPrompt, getReasoning) {
 }
 
 // ── Stop button ─────────────────────────────────────
-stopBtn.addEventListener('click', () => {
-  liveStreams.get(state.currentConversationId)?.controller.abort();
+// #41: Stop is a request of its own — closing the stream no longer stops a turn (a reload must not).
+// The server stores what the turn did and ends the stream; only when it has no turn to stop is the
+// stream dropped here.
+stopBtn.addEventListener('click', async () => {
+  const convId = state.currentConversationId;
+  const live = liveStreams.get(convId);
+  if (!live) return;
+  try {
+    const r = await fetch(`/api/conversations/${convId}/stop`, { method: 'POST' });
+    if (!(await r.json()).stopped) live.controller.abort();
+  } catch { live.controller.abort(); }
 });
 
 // ── Click-to-copy word from assistant messages ───────
@@ -757,7 +790,7 @@ function renderSidebar() {
     const title = document.createElement('span');
     title.className = 'flex-1 text-sm truncate pl-3 ' + (isActive ? 'text-zinc-100' : 'text-zinc-400');
     title.textContent = conv.title;
-    if (liveStreams.has(conv.id)) {
+    if (liveStreams.has(conv.id) || conv.running) {
       const dot = document.createElement('span');
       dot.className = 'animate-pulse';
       dot.title = 'Working…';
@@ -901,7 +934,7 @@ async function switchConversation(id) {
 
   const conv = await api.getConversation(id);
   if (state.currentConversationId !== id) return; // switched again while loading
-  showConversation(id, conv.messages);
+  if (!reattachTurn(id, conv)) showConversation(id, conv.messages);
   updateContextBar(conv.tokenCount);
 }
 
@@ -2017,14 +2050,17 @@ function buildConfirmEdit(edit) {
   };
 }
 
-async function sendMessage(content, images, { sessionInit = false } = {}) {
+// `reattach` (#41): the turn already runs on the server (the page was reloaded or came back to the
+// conversation): read GET /stream — its events so far, then live — instead of sending a message.
+// `showUser`: draw the stored user message (not for a hidden session-init one).
+async function sendMessage(content, images, { sessionInit = false, reattach = false, showUser = true, startedAt } = {}) {
   const convId = state.currentConversationId;
   if (!convId || liveStreams.has(convId)) return;
 
   const firstNode = responseArea.children.length;
-  appendMessage('user', content, images);
+  if (showUser) appendMessage('user', content, images);
   const bubble = appendMessage('assistant', '');
-  const stream = beginStream(convId, [...responseArea.children].slice(firstNode));
+  const stream = beginStream(convId, [...responseArea.children].slice(firstNode), startedAt || Date.now());
   const visible = () => state.currentConversationId === convId;
   const scrollDown = () => { if (visible()) responseArea.scrollTop = responseArea.scrollHeight; };
 
@@ -2054,7 +2090,7 @@ async function sendMessage(content, images, { sessionInit = false } = {}) {
   let accumulatedReasoning = '';
 
   try {
-    const res = await fetch(`/api/conversations/${convId}/messages`, {
+    const res = reattach ? await fetch(`/api/conversations/${convId}/stream`, { signal: stream.controller.signal }) : await fetch(`/api/conversations/${convId}/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -2071,6 +2107,14 @@ async function sendMessage(content, images, { sessionInit = false } = {}) {
       }),
       signal: stream.controller.signal,
     });
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || `HTTP ${res.status}`);
+    }
+    if (res.status === 204) return;   // reattach: the turn ended meanwhile — the finally shows it stored
+    // The agents' blocks of this turn come back into the new bubble (agent-runs.js).
+    if (reattach) window.AgentRuns?.redraw?.(convId);
 
     // sessionInit flag consumed by POST body above
     // Refresh slots shortly after backend assigns slot
@@ -5747,7 +5791,7 @@ saveCompactBtn.addEventListener('click', async () => {
       input.style.borderColor = color || '';
       renderSidebar();
       const conv = await api.getConversation(state.currentConversationId);
-      renderMessages(conv.messages);
+      if (!reattachTurn(state.currentConversationId, conv)) renderMessages(conv.messages);
       updateContextBar(conv.tokenCount);
     } else {
       // Conversation no longer exists on server

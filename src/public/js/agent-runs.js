@@ -300,7 +300,16 @@
     }
   }
 
-  const api = { reduce, lines, fmt, running, summaryText, summaryRows, runsOfTurn, summaryHead, noTestNote, drawSummaries };
+  /** Draw every known run of a conversation again — its turn's bubble was rebuilt (app.js reattachTurn, #41). */
+  function redraw(conversationId) {
+    for (const v of [...runs.values()].sort((a, b) => a.startedAt - b.startedAt)) {
+      if (v.conversationId !== conversationId) continue;
+      v.el = null;
+      draw(v);
+    }
+  }
+
+  const api = { reduce, lines, fmt, running, summaryText, summaryRows, runsOfTurn, summaryHead, noTestNote, drawSummaries, redraw };
   if (typeof window !== 'undefined') {
     window.AgentRuns = api;
     if (typeof document !== 'undefined' && !window.__agentRunsNoConnect) connect();

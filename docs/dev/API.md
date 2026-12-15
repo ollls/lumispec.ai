@@ -7,10 +7,12 @@
 |---|---|---|
 | `/api/conversations` | GET | List conversation summaries |
 | `/api/conversations` | POST | Create conversation |
-| `/api/conversations/:id` | GET | Get conversation with messages |
+| `/api/conversations/:id` | GET | Get conversation with messages; `running` (a turn in flight) and `runningSince` (ms) |
 | `/api/conversations/:id` | PATCH | Update title (trimmed, one line, 120 chars; 400 when empty) |
 | `/api/conversations/:id` | DELETE | Delete conversation + release slot |
-| `/api/conversations/:id/messages` | POST | Send message, streams SSE response |
+| `/api/conversations/:id/messages` | POST | Send message, streams SSE response. The turn outlives the request (closing it only stops watching); 409 while a turn runs |
+| `/api/conversations/:id/stream` | GET | The turn in flight as SSE: its events so far, the approvals waiting, then live, then `[DONE]`; 204 when none runs |
+| `/api/conversations/:id/stop` | POST | Stop the turn in flight (its approvals and agent runs too) → `{ ok, stopped }` |
 | `/api/conversations/:id/pin` | POST | Pin conversation (persist to disk) |
 | `/api/conversations/:id/unpin` | POST | Unpin conversation (remove from disk) |
 | `/api/conversations/:id/compact` | POST | LLM summarizes conversation, replaces messages with summary |
@@ -86,7 +88,7 @@ Why `sentTo`: applets run on the app's origin and can call these routes; without
 at any address could name the stored Anthropic key and receive it.
 
 ## SSE Event Types
-The `/api/conversations/:id/messages` endpoint streams these SSE events:
+The `/api/conversations/:id/messages` endpoint (and `/stream`, for a page that attaches to a running turn — #41, 2026-12-15, `services/liveTurns.js`) streams these SSE events. On `/stream` the earlier events come merged: consecutive `reasoning` / `tool_content` deltas as one event, only the latest `tool_status`, and past 4 MB of kept events no progress text; `confirm_command` only for approvals still waiting:
 - `{reasoning}` — reasoning/thinking tokens (Qwen3 `reasoning_content`)
 - `{tool_content}` — streamed content during tool rounds (user sees progress)
 - `{tool_use}` — completed tool call with name and result

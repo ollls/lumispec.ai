@@ -851,8 +851,9 @@ export function resolveConfirmation(conversationId, approved, values, revise) {
 }
 
 // Work a tool runs for longer than one call — an agent's whole tool loop (plugin-agents.js) —
-// watches its turn here. cancelConfirmation() runs when the turn's connection closes (Stop,
-// leaving the page) in both the chat and the pipeline, so it ends that work too.
+// watches its turn here. cancelConfirmation() runs when the turn is stopped — in the chat by Stop
+// (POST /:id/stop; since #41 leaving the page no longer stops a chat turn), in the pipeline when its
+// connection closes — so it ends that work too.
 const turnWatchers = new Map();   // conversationId → Set<AbortController>
 
 /** → { signal, done() }: `signal` aborts when this conversation's turn is cancelled. Call done() after. */

@@ -715,7 +715,8 @@ Then the ModelClient migration (`modelclient.md`, phases 0–4 and 6, done 2026-
      prompt's `intro` too); Autorun passed on unchanged, so tools that always ask still ask.
    - **Stop**: `watchTurnCancel(conversationId)` in `tools/index.js` — `cancelConfirmation()` runs
      when a turn's connection closes in both the chat and the pipeline, and now also aborts the
-     watchers. The chat loop is not changed.
+     watchers. The chat loop is not changed. (Since 2026-12-15, #41: in the chat it runs on Stop —
+     `POST /:id/stop` — not when the page's connection closes, so a reload no longer ends agent runs.)
    - **No nesting**: refused when the context carries an agent's allow-list.
    - Live progress: not through the chat loop (it gives a tool no channel to the page) but through
      the agents' own channel — step 5b.

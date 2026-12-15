@@ -22,7 +22,7 @@ or rare.**
 | ~~P1~~ DONE | 9 | **Input limits in the spec**: Planner states what each input may contain (length, empty, separators) | abc1's silent key overwrite (`/a/x` vs `/a/y`); runb01's spec has the same gap |
 | ~~P1~~ DONE | 20 | **A run timeline** (Agents panel → Timeline; `GET /api/agents/timeline`; the Supervisor starts from it): who called whom with which brief, each test result, commit, ending — in one view | today's live reading went wrong twice (log order); the Supervisor needs it as input |
 | ~~P1~~ BUILT | — | **The Supervisor window** — first version built 2026-12-14 (What's new, one line per command, Clear) | |
-| ~~P1~~ NOT BUILT | 41 | **A turn survives a page reload**: the agents keep going on the server, and the page picks the turn back up (details below) | the page's connection *is* the turn: a reload, a closed tab, a sleeping laptop or a browser crash stops the whole chain — and builds now run an hour or more (runb02, 2026-12-15) — **2026-12-15:** no change to the chat loop. After a reload or a Stop, send the request again: #42 makes it continue |
+| ~~P1~~ DONE | 41 | **A turn survives a page reload**: the agents keep going on the server, and the page picks the turn back up (details below) | the page's connection *is* the turn: a reload, a closed tab, a sleeping laptop or a browser crash stops the whole chain — and builds now run an hour or more (runb02, 2026-12-15) — **2026-12-15:** first set aside (a chat-loop change), then built at the user's request: `services/liveTurns.js` keeps the turn, a closing page only stops watching, Stop is `POST /:id/stop`, a page that comes back reattaches (`GET /:id/stream`) |
 | ~~P1~~ DONE | 42 | **Lead keeps a progress file**: `plans/<name>.progress.md` — its parts, each one's state and commit — written as parts come in, read first by any Lead that starts on the same spec (details below) | after a Stop, a crash or a reload (#41) the plan is gone with Lead's conversation: the next Lead re-derives it from the code, and a part may be redone or missed — **2026-12-15:** as a Lead line, no progress file: a repeated request checks what the project has and sends only what is missing |
 | ~~P1~~ DONE | 54 | **Requirement coverage**: Planner numbers each requirement with how it will be checked; Tester fills in a table (requirement → test → result, or "untested"); Closer may say DONE only when every row has a passing test, else NOT DONE naming the gaps | runb02: concurrency — the core of the request — never tested; Closer wrote "Differences from the spec: None"; the server serves one request at a time — **2026-12-15:** Planner *Check:* lines, Tester row per requirement, Closer DONE only with a passing test for each |
 | ~~P1~~ DONE | 55 | **Evidence for every claim, and no silent skips**: a report states each result with its evidence (commit id, test output line) or "not checked"; a step that cannot be done as written is reported, never dropped | Lead: "36/36 pass" with no acceptance tests, "nothing to merge" for a merged-and-reverted branch → the user's step 3 vanished — **2026-12-15:** Lead, Closer, Coder, Coder Solo, Tester |
@@ -81,14 +81,25 @@ How that sorted the list:
   it is not skipped and nothing about Tester or Closer is coded. #53 — one skip list for both wiki
   listings (a consistency bug).
 - **A new template:** #57 Explainer, for questions.
-- **Not built:** #41 (chat loop: send the request again instead, and #42 makes that continue), the
-  #48 batch tool, #49, #29, #39 (the tool protocol has no text between calls), #58 (a new concept,
+- **Not built:** the #48 batch tool, #49, #29, #39 (the tool protocol has no text between calls), #58 (a new concept,
   for its own decision), the Layer 1 checks, and the P3 one-offs (#16, #10, #8, #25, #27, #35, #36,
   #40, #52).
 - **Still open, P1:** the Supervisor's read-only run tool — security-sensitive, with open questions
   for the user (may it read the project's source; is the refused list fixed or editable).
 
-## 41. A turn survives a page reload (P1, 2026-12-15)
+## 41. A turn survives a page reload (P1, 2026-12-15) — DONE
+
+**Built (2026-12-15, at the user's request after first being set aside):** as outlined below.
+`services/liveTurns.js` holds each chat turn: its events (deltas merged, progress text capped at
+4 MB), the approvals waiting, the pages watching. `routes/conversations.js`: the request's `close`
+only detaches; `POST /:id/stop` aborts the turn and runs `cancelConfirmation` (approvals, agent
+runs); `GET /:id/stream` replays and goes live; `GET /:id` and the list carry `running`; a second
+`POST /messages` while one runs is 409; deleting the conversation stops its turn. Page (`app.js`):
+Stop posts the route; on load and on switching, a running turn is reattached through the same
+stream reader (`reattachTurn`), agent blocks redrawn (`AgentRuns.redraw`); the sidebar dot shows
+running turns no page watches. Not changed: the pipeline (`taskProcessor.js`) still stops with its
+connection; a server restart still ends turns. Tests: `test/liveTurns.test.js` (the real route with
+a fake llama-server: reload mid-turn, Stop).
 
 **Seen:** during the runb02 build (Planner → Lead → Tester → Closer → Wiki, an hour or more) the
 user asked why the chat showed no report yet. It comes only when the chain ends — and the chain

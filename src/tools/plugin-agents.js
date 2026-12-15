@@ -12,7 +12,7 @@
  *   by the time the agent runs.
  * - Approvals: the agent's tools ask through the caller's confirmFn, the text prefixed with the
  *   agent's name. Autorun is passed on unchanged, so a tool that always asks still asks.
- * - Stop: watchTurnCancel() — the turn's connection closing ends the agent's run too.
+ * - Stop: watchTurnCancel() — stopping the turn ends the agent's run too (a page reload does not: #41).
  * - Teams (dev3): an agent with a `team` is a coordinator. Its run gets this tool, limited to its
  *   team, with a call budget (MAX_TEAM_CALLS); a member's run has no team, so nesting stops at
  *   chat → coordinator → member. Any other agent calling this tool is refused. A member's run
