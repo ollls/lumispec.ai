@@ -230,7 +230,7 @@ tick into the project.
 `PROJECT.md` (at the project's root) in its prompt, the way CLAUDE.md reaches Claude Code: what the
 project is, its build/test/run **Commands** (copied from the build file and README, never invented),
 **Where things are**, the **Rules** that break the project when ignored, **Conventions**, and **Docs
-by topic**. Wiki writes and corrects it on every run, from the project itself; Closer's as-built
+by topic**, plus **Open discrepancies** — where two files disagree on a fact, both places named, until they agree. Wiki writes and corrects it on every run, from the project itself; Closer's as-built
 document has a *Pitfalls found* section — what the build ran into — and Wiki carries the lasting ones
 into Rules. A section **Notes (by hand)** is yours: Wiki copies it unchanged, so a rule you add there
 stays. Past 6,000 characters the page is cut (agents are told to read the rest).
