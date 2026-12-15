@@ -53,3 +53,20 @@ test('wiki_scan skips the same folders with git as without: the agents\' .lumisp
     assert.deepEqual(r.fileEntries.map(e => e.path), ['README.md'], git ? 'git listing' : 'find fallback');
   }
 });
+
+// 2026-12-15: the wiki describes the folder as it is on disk — git only says what to leave out.
+test('wiki_scan in a repository: an uncommitted new document is listed, an ignored one is not, a deleted one is an orphan', async () => {
+  const { execSync } = await import('child_process');
+  const dir = temp();
+  writeFileSync(join(dir, 'README.md'), '# readme\n');
+  writeFileSync(join(dir, 'gone.md'), '# gone\n');
+  writeFileSync(join(dir, '.gitignore'), 'scratch/\n');
+  execSync('git init -q && git add -A && git -c user.email=t@t -c user.name=t commit -qm init', { cwd: dir });
+  mkdirSync(join(dir, 'docs')); writeFileSync(join(dir, 'docs', 'new.md'), '# new, not committed\n');
+  mkdirSync(join(dir, 'scratch')); writeFileSync(join(dir, 'scratch', 'notes.md'), '# ignored\n');
+  mkdirSync(join(dir, 'wiki')); writeFileSync(join(dir, 'wiki', 'gone.md'), '---\nsource: file:gone.md\nlast_updated: 2026-01-01T00:00:00.000Z\n---\nGone.\n');
+  execSync('rm gone.md', { cwd: dir });
+  const r = await wiki.tools.wiki_scan.execute({}, { projectDir: dir });
+  assert.deepEqual(r.fileEntries.map(e => e.path).sort(), ['README.md', 'docs/new.md']);
+  assert.ok(r.orphans.some(o => String(o.path || o.wikiPath || o).includes('gone.md')), 'its entry is an orphan');
+});

@@ -32,7 +32,7 @@ Origin: discussion of Karpathy's "cognitive core / memory as files" gist (https:
 **Tools:**
 
 ### `wiki_scan` (no params)
-- Walks `SOURCE_DIR` using `git ls-files "*.md" "*.markdown"` (respects `.gitignore`), falls back to `find` with ignore dirs (`node_modules`, `.git`, `data`, `logs`, `dist`, `build`, `.next`, `venv`, `__pycache__`).
+- Walks `SOURCE_DIR` using `git ls-files --cached --others --exclude-standard "*.md" "*.markdown"` — the files on disk, committed or not, minus what `.gitignore` excludes; the wiki describes the folder as it is, not the last commit — falls back to `find` with ignore dirs (`node_modules`, `.git`, `data`, `logs`, `dist`, `build`, `.next`, `venv`, `__pycache__`).
 - Excludes `wiki/` itself.
 - For each file returns: `path`, `size`, `compressed` (wiki entry exists), `stale` (source mtime > wiki mtime).
 - Returns `nextBatch` of up to 20 uncompressed paths to feed the loop.
@@ -73,7 +73,7 @@ Rules baked into the prompt: no large code blocks/tables (it's an index, not a c
 
 2. **No new retrieval tools.** Read-side (grep wiki/ → read overview → follow `source:` pointer) uses existing `source_read`. No duplication.
 
-3. **Git-aware file discovery.** `git ls-files` respects `.gitignore` automatically; falls back to `find` for non-git projects.
+3. **The folder as it is on disk.** Git is used only to leave out what `.gitignore` excludes: a new document is indexed before it is committed, and an entry is stale by the file's time, not by commit. Falls back to `find` for non-git projects.
 
 4. **Stale detection via mtime.** If source `.md` is newer than its wiki entry, `stale: true` in scan — lets you rebuild only drifted entries without full rebuild.
 

@@ -50,9 +50,13 @@ async function exists(p) {
 }
 
 async function listMarkdownFiles(sourceRoot) {
-  // Use git if available (respects .gitignore), fall back to find
+  // The wiki describes the folder as it is on disk (2026-12-15): git only says what to leave out
+  // (.gitignore), so a new document is indexed before it is committed — tracked files were already
+  // read with their uncommitted edits; listing only tracked ones mixed the commit and the disk.
+  // A tracked file deleted on disk is listed but skipped by the scan (its entry becomes an orphan).
+  // Not a repository: find, with the same folders skipped.
   try {
-    const out = execSync('git ls-files "*.md" "*.markdown"', {
+    const out = execSync('git ls-files --cached --others --exclude-standard "*.md" "*.markdown"', {
       cwd: sourceRoot, encoding: 'utf-8', timeout: 5000,
     });
     return skipIgnoredDirs(out.split('\n').filter(Boolean));
