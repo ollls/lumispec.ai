@@ -218,3 +218,82 @@ test('POST /messages then POST /stop: the turn stops on purpose and is stored as
     resetModels();
   }
 });
+
+// The task pipeline (routes/taskProcessor.js) runs as a turn too (kind 'tasks', 2026-12-15): the
+// review between tasks is something waiting for the user, replayed to a page that comes back.
+async function pipelineApp() {
+  const { useTestModels, resetModels, LLAMA_URL } = await import('./helpers/models.js');
+  const conversations = (await import('../src/services/conversations.js')).default;
+  const tasksRouter = (await import('../src/routes/taskProcessor.js')).default;
+  useTestModels();
+  const realFetch = globalThis.fetch;
+  const enc = new TextEncoder();
+  const json = (o) => new Response(JSON.stringify(o), { headers: { 'Content-Type': 'application/json' } });
+  let n = 0;
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (!u.startsWith(LLAMA_URL)) return realFetch(url, init);
+    if (u.endsWith('/tokenize')) return json({ tokens: [1, 2, 3] });
+    if (u.endsWith('/v1/chat/completions')) {
+      const text = `Result ${++n}.`;
+      return new Response(new ReadableStream({ start(c) {
+        c.enqueue(enc.encode(`data: ${JSON.stringify({ choices: [{ delta: { content: text }, finish_reason: 'stop' }] })}\n\n`));
+        c.enqueue(enc.encode('data: [DONE]\n\n'));
+        c.close();
+      } }), { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+    }
+    return json({});
+  };
+  const app = express(); app.use(express.json());
+  app.use('/api/conversations', router);
+  app.use('/api/conversations', tasksRouter);
+  const server = app.listen(0);
+  const url = `http://127.0.0.1:${server.address().port}/api/conversations`;
+  const conv = conversations.create('pipeline test');
+  const post = (path, body) => realFetch(`${url}/${conv.id}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const done = () => { globalThis.fetch = realFetch; server.close(); conversations.remove(conv.id); resetModels(); };
+  /** Read a stream until `pred(text so far)` holds. */
+  const readUntil = async (reader, pred, text = '') => { while (!pred(text)) { const { done: end, value } = await reader.read(); if (end) break; text += new TextDecoder().decode(value); } return text; };
+  return { conv, conversations, url, realFetch, post, done, readUntil };
+}
+
+test('pipeline: the page closes during a review, a page that comes back gets the review waiting, answers it, the run finishes', async () => {
+  const t = await pipelineApp();
+  try {
+    const page = new AbortController();
+    const res = await t.realFetch(`${t.url}/${t.conv.id}/tasks`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tasks: ['first', 'second'], review: true }), signal: page.signal });
+    await t.readUntil(res.body.getReader(), (x) => x.includes('task_review'));
+    page.abort();                                                       // the reload, during the review
+    await new Promise(r => setTimeout(r, 50));
+    assert.equal(isRunning(t.conv.id), true, 'the run goes on without the page');
+    assert.equal((await (await t.realFetch(`${t.url}/${t.conv.id}`)).json()).runningKind, 'tasks');
+    assert.equal((await t.post('/messages', { content: 'x' })).status, 409, 'no chat turn while the pipeline runs');
+    const back = (await t.realFetch(`${t.url}/${t.conv.id}/stream`)).body.getReader();
+    const before = await t.readUntil(back, (x) => x.includes('task_review'));
+    assert.match(before, /"task_complete":\{"index":0\}/, 'what happened before');
+    assert.match(before, /"task_review":\{"index":0\}/, 'the review still waiting');
+    assert.equal((await t.post('/task-review', { action: 'continue' })).status, 200);
+    const rest = await t.readUntil(back, (x) => x.endsWith('data: [DONE]\n\n'), before);
+    assert.match(rest, /"task_complete":\{"index":1\}/);
+    assert.equal(isRunning(t.conv.id), false);
+    assert.equal(t.conversations.get(t.conv.id).messages.at(-1).content.taskRun.length, 2);
+    const later = (await t.realFetch(`${t.url}/${t.conv.id}/stream`)).status;
+    assert.equal(later, 204, 'nothing runs any more');
+  } finally { t.done(); }
+});
+
+test('pipeline: Stop during a review ends the run; the task that waited is stored, the rest as stopped', async () => {
+  const t = await pipelineApp();
+  try {
+    const res = await t.post('/tasks', { tasks: ['first', 'second'], review: true });
+    const reader = res.body.getReader();
+    await t.readUntil(reader, (x) => x.includes('task_review'));
+    assert.deepEqual(await (await t.post('/stop', {})).json(), { ok: true, stopped: true });
+    const text = await t.readUntil(reader, (x) => x.endsWith('data: [DONE]\n\n'));
+    assert.ok(text.endsWith('data: [DONE]\n\n'));
+    assert.equal(isRunning(t.conv.id), false);
+    const run = t.conversations.get(t.conv.id).messages.at(-1).content.taskRun;
+    assert.equal(run[0].result, 'Result 1.');
+    assert.equal(run[1].error, 'Stopped before this task finished.');
+  } finally { t.done(); }
+});

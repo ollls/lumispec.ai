@@ -56,7 +56,7 @@ router.get('/:id', (req, res) => {
   const conv = conversations.get(req.params.id);
   if (!conv) return res.status(404).json({ error: 'Not found' });
   const turn = turnOf(conv.id);
-  res.json({ ...conv, running: !!turn, ...(turn ? { runningSince: turn.startedAt } : {}) });
+  res.json({ ...conv, running: !!turn, ...(turn ? { runningSince: turn.startedAt, runningKind: turn.kind } : {}) });
 });
 
 // Delete conversation

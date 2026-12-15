@@ -167,7 +167,7 @@ function showConversation(convId, messages) {
   responseArea.scrollTop = responseArea.scrollHeight;
 }
 
-// #41: a conversation whose turn still runs on the server — the page was reloaded, or left the
+// #41: a conversation whose turn — a chat turn or a task pipeline run — still runs on the server — the page was reloaded, or left the
 // conversation before this page loaded — gets its live bubbles back: the stored messages without
 // the turn's pair (user message + empty placeholder), then the turn's stream, read as if just sent.
 // → true when it reattached.
@@ -180,7 +180,8 @@ function reattachTurn(convId, conv) {
   renderMessages(hasPlaceholder ? msgs.slice(0, user ? -2 : -1) : msgs);
   const text = user ? (typeof user.content === 'object' ? user.content.text : user.content) : '';
   const images = user && typeof user.content === 'object' ? user.content.images : undefined;
-  sendMessage(text, images, { reattach: true, showUser: !!user && !user.hidden, startedAt: conv.runningSince });
+  if (conv.runningKind === 'tasks') sendTasks(null, text, { reattach: true, startedAt: conv.runningSince });
+  else sendMessage(text, images, { reattach: true, showUser: !!user && !user.hidden, startedAt: conv.runningSince });
   return true;
 }
 
@@ -2446,14 +2447,16 @@ function parseTaskList(text) {
   return tasks.map(t => t.subtasks.length > 0 ? t : t.text);
 }
 
-async function sendTasks(tasks, displayText) {
+// `reattach` (#41): the run already goes on on the server — read GET /stream (its events so far,
+// a review or approval still waiting, then live) instead of starting it. As sendMessage().
+async function sendTasks(tasks, displayText, { reattach = false, startedAt } = {}) {
   const convId = state.currentConversationId;
   if (!convId || liveStreams.has(convId)) return;
 
   const firstNode = responseArea.children.length;
   appendMessage('user', displayText);
   const bubble = appendMessage('assistant', '');
-  const stream = beginStream(convId, [...responseArea.children].slice(firstNode));
+  const stream = beginStream(convId, [...responseArea.children].slice(firstNode), startedAt || Date.now());
   const visible = () => state.currentConversationId === convId;
   const scrollDown = () => { if (visible()) responseArea.scrollTop = responseArea.scrollHeight; };
 
@@ -2464,7 +2467,7 @@ async function sendTasks(tasks, displayText) {
 
 
   try {
-    const res = await fetch(`/api/conversations/${convId}/tasks`, {
+    const res = reattach ? await fetch(`/api/conversations/${convId}/stream`, { signal: stream.controller.signal }) : await fetch(`/api/conversations/${convId}/tasks`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -2480,6 +2483,12 @@ async function sendTasks(tasks, displayText) {
       }),
       signal: stream.controller.signal,
     });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || `HTTP ${res.status}`);
+    }
+    if (res.status === 204) return;   // reattach: the run ended meanwhile — the finally shows it stored
+    if (reattach) window.AgentRuns?.redraw?.(convId);
 
     setTimeout(refreshSlots, 500);
 

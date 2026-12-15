@@ -3,6 +3,7 @@ import conversations from '../services/conversations.js';
 import slots from '../services/slots.js';
 import { clientFor } from '../services/models/index.js';
 import { fitToolResultsToContext, trimOldToolResults } from '../services/toolResultLimits.js';
+import { beginTurn, isRunning, sendEvent, waitFor, askApproval, attach, endTurn } from '../services/liveTurns.js';
 import { getSystemPrompt, getDatetimeStamp, parseToolCalls, detectArgFixes, capToolCalls, droppedCallsNote, executeTool, requestConfirmation, confirmPayload, cancelConfirmation, isToolGroupEnabled } from '../services/tools.js';
 import { evalPredicates, logRouteDecision } from '../services/routeLog.js';
 import { repairMessage, toolReminder as toolFormatReminder, stripToolCallBlocks } from '../services/toolFormat.js';
@@ -67,6 +68,8 @@ router.post('/:id/tasks', async (req, res) => {
   if (!Array.isArray(tasks) || tasks.length === 0) {
     return res.status(400).json({ error: 'tasks array required' });
   }
+  // One turn at a time per conversation, chat or pipeline (services/liveTurns.js).
+  if (isRunning(conv.id)) return res.status(409).json({ error: 'A turn is still running in this conversation.', running: true });
 
   // Normalize tasks: string → {text}, ensure subtasks array
   const normalizedTasks = tasks.map(t => {
@@ -100,18 +103,27 @@ router.post('/:id/tasks', async (req, res) => {
   const assistantMsg = conversations.addMessage(conv.id, 'assistant', '');
   const msgIndex = conv.messages.length - 1;
 
-  const abortController = new AbortController();
-  res.on('close', () => {
-    abortController.abort();
-    cancelConfirmation(conv.id);
-    cancelReview(conv.id);
-  });
+  // The run outlives this connection (#41, 2026-12-15, as the chat's): closing the page only stops
+  // it watching; Stop (POST /api/conversations/:id/stop) aborts it and releases what waits on the
+  // user — approvals, agent runs, the review between tasks. A page that comes back attaches
+  // (GET /api/conversations/:id/stream).
+  const turn = beginTurn(conv.id, { kind: 'tasks', onStop: () => { cancelConfirmation(conv.id); cancelReview(conv.id); } });
+  attach(turn, res, { replay: false });
+  const abortController = turn.abort;
 
   // One model and one tool-call syntax for the whole run (services/models/), as in the chat loop:
   // a backend switch mid-run cannot split the pipeline's steps across two models.
-  const model = clientFor();
-  const fmt = await model.refreshToolFormat();
-  const systemPrompt = getSystemPrompt({ applets: !!applets, precision: !!precision, cite: !!cite, session: conv.session || null, model, toolFormat: fmt });
+  let model, fmt, systemPrompt;
+  try {
+    model = clientFor();
+    fmt = await model.refreshToolFormat();
+    systemPrompt = getSystemPrompt({ applets: !!applets, precision: !!precision, cite: !!cite, session: conv.session || null, model, toolFormat: fmt });
+  } catch (err) {
+    conversations.updateMessageContent(conv.id, msgIndex, { text: `[Error: ${err.message || 'Task processing failed'}]` });
+    sendEvent(turn, { error: err.message || 'Task processing failed' });
+    endTurn(turn);
+    return;
+  }
   const taskRunResults = [];
   let prev = { result: null, files: [] }; // output from immediately preceding step
   let totalUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
@@ -143,7 +155,7 @@ router.post('/:id/tasks', async (req, res) => {
 
       if (hasSubtasks) {
         // Parent task with subtasks — parent is a label, execute subtasks sequentially
-        res.write(`data: ${JSON.stringify({ task_start: { index: ti, total: normalizedTasks.length, text: task.text, subtasks: task.subtasks } })}\n\n`);
+        sendEvent(turn, { task_start: { index: ti, total: normalizedTasks.length, text: task.text, subtasks: task.subtasks } });
 
         const subtaskResults = [];
         const subtaskFiles = [];
@@ -151,17 +163,17 @@ router.post('/:id/tasks', async (req, res) => {
         for (let si = 0; si < task.subtasks.length; si++) {
           if (abortController.signal.aborted) break;
 
-          res.write(`data: ${JSON.stringify({ subtask_start: { taskIndex: ti, subtaskIndex: si, total: task.subtasks.length, text: task.subtasks[si] } })}\n\n`);
+          sendEvent(turn, { subtask_start: { taskIndex: ti, subtaskIndex: si, total: task.subtasks.length, text: task.subtasks[si] } });
 
           const result = await processOneStep(task.subtasks[si], prev, {
-            systemPrompt, model, fmt, slotId, abortController, autorun: !!autorun, cite: !!cite, retain: !!retain, conv, res,
+            systemPrompt, model, fmt, slotId, abortController, autorun: !!autorun, cite: !!cite, retain: !!retain, conv, turn,
             stepLabel: `Subtask ${si + 1}/${task.subtasks.length} of Task ${ti + 1}`,
             allTasks: normalizedTasks, parentText: task.text,
             step: { task: ti, subtask: si },
           });
 
           if (result.error) {
-            res.write(`data: ${JSON.stringify({ task_error: { index: ti, subtaskIndex: si, error: result.error } })}\n\n`);
+            sendEvent(turn, { task_error: { index: ti, subtaskIndex: si, error: result.error } });
             // Store partial results and stop
             taskRunResults.push({ text: task.text, subtasks: subtaskResults, error: result.error });
             storeAndFinish();
@@ -173,7 +185,7 @@ router.post('/:id/tasks', async (req, res) => {
           trackContext(result);
           if (result.savedFiles) subtaskFiles.push(...result.savedFiles);
 
-          res.write(`data: ${JSON.stringify({ subtask_complete: { taskIndex: ti, subtaskIndex: si } })}\n\n`);
+          sendEvent(turn, { subtask_complete: { taskIndex: ti, subtaskIndex: si } });
         }
 
         taskRunResults.push({ text: task.text, subtasks: subtaskResults });
@@ -182,12 +194,12 @@ router.post('/:id/tasks', async (req, res) => {
           result: subtaskResults.map(s => `## ${s.text}\n\n${s.result}`).join('\n\n---\n\n'),
           files: subtaskFiles,
         };
-        res.write(`data: ${JSON.stringify({ task_complete: { index: ti } })}\n\n`);
+        sendEvent(turn, { task_complete: { index: ti } });
 
         // Review pause (if enabled and not last task)
         if (review && ti < normalizedTasks.length - 1) {
-          res.write(`data: ${JSON.stringify({ task_review: { index: ti } })}\n\n`);
-          const reviewResult = await requestReview(conv.id);
+          const answered = waitFor(turn, { task_review: { index: ti } });
+          const reviewResult = await requestReview(conv.id).finally(answered);
           if (reviewResult.action === 'retry') {
             // Re-run all subtasks for this group
             taskRunResults.pop();
@@ -203,17 +215,17 @@ router.post('/:id/tasks', async (req, res) => {
 
       } else {
         // Simple task — no subtasks
-        res.write(`data: ${JSON.stringify({ task_start: { index: ti, total: normalizedTasks.length, text: task.text } })}\n\n`);
+        sendEvent(turn, { task_start: { index: ti, total: normalizedTasks.length, text: task.text } });
 
         const result = await processOneStep(task.text, prev, {
-          systemPrompt, model, fmt, slotId, abortController, autorun: !!autorun, cite: !!cite, retain: !!retain, conv, res,
+          systemPrompt, model, fmt, slotId, abortController, autorun: !!autorun, cite: !!cite, retain: !!retain, conv, turn,
           stepLabel: `Task ${ti + 1}/${normalizedTasks.length}`,
           allTasks: normalizedTasks,
           step: { task: ti, subtask: null },
         });
 
         if (result.error) {
-          res.write(`data: ${JSON.stringify({ task_error: { index: ti, error: result.error } })}\n\n`);
+          sendEvent(turn, { task_error: { index: ti, error: result.error } });
           taskRunResults.push({ text: task.text, error: result.error });
           storeAndFinish();
           return;
@@ -224,12 +236,12 @@ router.post('/:id/tasks', async (req, res) => {
         trackContext(result);
         prev = { result: result.content, files: result.savedFiles || [] };
 
-        res.write(`data: ${JSON.stringify({ task_complete: { index: ti } })}\n\n`);
+        sendEvent(turn, { task_complete: { index: ti } });
 
         // Review pause (if enabled and not last task)
         if (review && ti < normalizedTasks.length - 1) {
-          res.write(`data: ${JSON.stringify({ task_review: { index: ti } })}\n\n`);
-          const reviewResult = await requestReview(conv.id);
+          const answered = waitFor(turn, { task_review: { index: ti } });
+          const reviewResult = await requestReview(conv.id).finally(answered);
           if (reviewResult.action === 'retry') {
             // Re-run this task
             taskRunResults.pop();
@@ -247,19 +259,23 @@ router.post('/:id/tasks', async (req, res) => {
     if (totalUsage.total_tokens > 0) {
       const contextTokens = lastContextTokens || totalUsage.total_tokens;
       conversations.setTokenCount(conv.id, contextTokens);
-      res.write(`data: ${JSON.stringify({ usage: { ...totalUsage, context_tokens: contextTokens, peak_context_tokens: peakContextTokens } })}\n\n`);
+      sendEvent(turn, { usage: { ...totalUsage, context_tokens: contextTokens, peak_context_tokens: peakContextTokens } });
     }
 
   } catch (err) {
     if (err.name !== 'AbortError') {
-      res.write(`data: ${JSON.stringify({ error: err.message || 'Task processing failed' })}\n\n`);
+      sendEvent(turn, { error: err.message || 'Task processing failed' });
     }
   }
 
-  storeAndFinish();
+  try {
+    storeAndFinish();
+  } finally {
+    endTurn(turn);   // every page watching gets [DONE]; the conversation takes a new message again
+  }
 
   function storeAndFinish() {
-    // Stopped mid-run (Stop button, reload, dropped connection): completed tasks are stored as
+    // Stopped mid-run (Stop, or the conversation deleted — since #41 a reload no longer stops it): completed tasks are stored as
     // usual, and the task that was running is recorded as stopped — the same shape as a step
     // error — instead of leaving an empty or silently short message.
     if (abortController.signal.aborted && taskRunResults.length < normalizedTasks.length) {
@@ -288,9 +304,6 @@ router.post('/:id/tasks', async (req, res) => {
     };
     conversations.updateMessageContent(conv.id, msgIndex, stored);
 
-    res.write('data: [DONE]\n\n');
-    res.end();
-
     // Auto-title
     const updated = conversations.get(conv.id);
     if (updated && updated.title === 'New conversation') {
@@ -301,7 +314,7 @@ router.post('/:id/tasks', async (req, res) => {
 });
 
 // Process one task/subtask step with full tool loop
-async function processOneStep(taskText, prev, { systemPrompt, model, fmt = 'json', slotId, abortController, autorun, cite, retain = false, conv, res, stepLabel, allTasks, parentText = '', step = null }) {
+async function processOneStep(taskText, prev, { systemPrompt, model, fmt = 'json', slotId, abortController, autorun, cite, retain = false, conv, turn, stepLabel, allTasks, parentText = '', step = null }) {
   const { result: prevResult } = prev;
   const savedFiles = [...prev.files];
   console.log(`[task-processor] ${stepLabel}: "${taskText.slice(0, 80)}" | prevResult: ${prevResult ? prevResult.length + ' chars' : 'none'} | savedFiles: ${savedFiles.length}`);
@@ -331,7 +344,7 @@ CRITICAL RULES:
     if (clip.truncated) {
       contextTruncated = { from: clip.from, cap: clip.cap, cut: clip.cut, dropped: clip.dropped, notice: clip.notice };
       console.warn(`[task-processor] ${stepLabel}: ${clip.notice} (MAX_PREV_RESULT_CHARS=${MAX_PREV_RESULT_CHARS})`);
-      res.write(`data: ${JSON.stringify({ context_truncated: contextTruncated })}\n\n`);
+      sendEvent(turn, { context_truncated: contextTruncated });
     }
     contextParts.push(`## Previous Step Output\n\n${clip.text}`);
   }
@@ -385,7 +398,7 @@ CRITICAL RULES:
       if (delta?.reasoning_content) {
         accumulatedReasoning += delta.reasoning_content;
         reasoning += delta.reasoning_content;
-        res.write(`data: ${JSON.stringify({ reasoning: delta.reasoning_content })}\n\n`);
+        sendEvent(turn, { reasoning: delta.reasoning_content });
       }
       if (delta?.content) {
         content += delta.content;
@@ -397,12 +410,12 @@ CRITICAL RULES:
             toolContentBuffer += delta.content;
             const trimmed = toolContentBuffer.trimStart();
             if (trimmed.length > 30 && !/^\s*[{<]/.test(trimmed)) {
-              res.write(`data: ${JSON.stringify({ tool_content: toolContentBuffer })}\n\n`);
+              sendEvent(turn, { tool_content: toolContentBuffer });
               toolContentFlushed = true;
               toolContentBuffer = '';
             }
           } else {
-            res.write(`data: ${JSON.stringify({ tool_content: delta.content })}\n\n`);
+            sendEvent(turn, { tool_content: delta.content });
           }
         }
       }
@@ -417,7 +430,7 @@ CRITICAL RULES:
     }
 
     if (isToolRound && !suppressToolContent && toolContentBuffer) {
-      res.write(`data: ${JSON.stringify({ tool_content: toolContentBuffer })}\n\n`);
+      sendEvent(turn, { tool_content: toolContentBuffer });
     }
 
     return { content, reasoning, usage, finishReason };
@@ -448,7 +461,7 @@ CRITICAL RULES:
         promptTokens = fit.promptTokens;
         if (fit.passes) console.warn(`[task-processor] round ${round + 1}: newest tool results cut too (${fit.passes} pass(es)) to fit the context`);
         console.warn(`[task-processor] ${stepLabel}: prompt hit the context budget — trimmed ${freed} chars of old tool results, now ${promptTokens}/${ctxLimit} tokens, forcing step output`);
-        res.write(`data: ${JSON.stringify({ tool_status: '⚠ Context nearly full — wrapping up this step with the data gathered so far' })}\n\n`);
+        sendEvent(turn, { tool_status: '⚠ Context nearly full — wrapping up this step with the data gathered so far' });
         llmMessages.push({
           role: 'user',
           content: `CONTEXT LIMIT REACHED (${promptTokens} of ${ctxLimit} tokens). This is your LAST round for this step — older tool results above have been trimmed to free room. Write your step output NOW from the data you already have. Do NOT call any tools. Name any file you saved, and state plainly what is missing so the next step can pick it up.`,
@@ -546,11 +559,11 @@ CRITICAL RULES:
             return (toolCallSigCounts[sig] || 0) <= MAX_SAME_TOOL_REPEATS;
           });
           if (allowedCalls.length > 0) {
-            const context = buildToolContext(autorun, cite, conv, res, model);
+            const context = buildToolContext(autorun, cite, conv, turn, model);
             const results = await Promise.all(allowedCalls.map(tc => executeTool(tc.name, tc.arguments, context)));
             for (let i = 0; i < allowedCalls.length; i++) {
               toolUses.push({ name: allowedCalls[i].name, result: results[i] });
-              res.write(`data: ${JSON.stringify({ tool_use: { name: allowedCalls[i].name, result: results[i] } })}\n\n`);
+              sendEvent(turn, { tool_use: { name: allowedCalls[i].name, result: results[i] } });
             }
           }
 
@@ -571,7 +584,7 @@ CRITICAL RULES:
         logRoute('tools');
         repairRounds = 0;
         // Execute tools
-        const context = buildToolContext(autorun, cite, conv, res, model);
+        const context = buildToolContext(autorun, cite, conv, turn, model);
         const results = await Promise.all(toolCallsFound.map(tc => executeTool(tc.name, tc.arguments, context)));
 
         // Mirrors conversations.js:453-456 — tracked for route logging, not acted on here
@@ -583,7 +596,7 @@ CRITICAL RULES:
         const resultParts = [];
         for (let i = 0; i < toolCallsFound.length; i++) {
           toolUses.push({ name: toolCallsFound[i].name, result: results[i] });
-          res.write(`data: ${JSON.stringify({ tool_use: { name: toolCallsFound[i].name, result: results[i] } })}\n\n`);
+          sendEvent(turn, { tool_use: { name: toolCallsFound[i].name, result: results[i] } });
           resultParts.push(buildToolResultText(toolCallsFound[i].name, results[i]));
         }
 
@@ -680,7 +693,7 @@ CRITICAL RULES:
 
     // Stream final content for this step
     console.log(`[task-processor] step done: "${taskText.slice(0, 40)}" → ${finalContent.length} chars`);
-    res.write(`data: ${JSON.stringify({ content: finalContent })}\n\n`);
+    sendEvent(turn, { content: finalContent });
 
     return { content: finalContent, usage: lastUsage, contextTokens: stepContext(), toolUses, savedFiles: stepFiles, reasoning: accumulatedReasoning, contextTruncated };
 
@@ -696,7 +709,7 @@ CRITICAL RULES:
   }
 }
 
-function buildToolContext(autorun, cite, conv, res, model) {
+function buildToolContext(autorun, cite, conv, turn, model) {
   return {
     conversationId: conv.id,
     model,   // the run's model (mail's picture action asks it whether it sees images)
@@ -704,8 +717,8 @@ function buildToolContext(autorun, cite, conv, res, model) {
     autorun,
     cite,
     confirmFn: (command, options) => {
-      res.write(`data: ${JSON.stringify({ confirm_command: confirmPayload(command, options) })}\n\n`);
-      return requestConfirmation(conv.id, command, options);
+      const asked = askApproval(turn, confirmPayload(command, options));
+      return requestConfirmation(conv.id, command, options).finally(asked);
     },
   };
 }

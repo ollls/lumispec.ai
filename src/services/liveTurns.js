@@ -15,8 +15,10 @@
  *   tool_content), a newer tool_status replaces the one before, and past MAX_BUFFER_CHARS the
  *   progress text (reasoning, tool_content, tool_status) is no longer kept — results, the answer,
  *   usage and errors always are.
- * - An approval is not kept as an event (once answered it is stale); attach() sends the ones
- *   still waiting.
+ * - What waits for the user — an approval, the pipeline's review between tasks — is not kept as an
+ *   event (once answered it is stale); attach() sends the ones still waiting (waitFor).
+ * - The chat (`kind: 'chat'`) and the task pipeline (`kind: 'tasks'`, routes/taskProcessor.js, since
+ *   2026-12-15) both run here; a page reattaching picks its stream reader by the kind.
  * A server restart still ends turns: out of scope. Pure apart from the writes to `res` objects.
  */
 
@@ -34,9 +36,9 @@ function write(res, text) {
 }
 
 /** Start a turn for a conversation. `onStop` runs when it is stopped on purpose. → the turn. */
-export function beginTurn(conversationId, { onStop = () => {}, now = Date.now() } = {}) {
+export function beginTurn(conversationId, { kind = 'chat', onStop = () => {}, now = Date.now() } = {}) {
   const turn = {
-    conversationId, startedAt: now, events: [], chars: 0, full: false,
+    conversationId, kind, startedAt: now, events: [], chars: 0, full: false,
     clients: new Set(), confirms: new Set(), abort: new AbortController(), onStop, done: false,
   };
   turns.set(conversationId, turn);
@@ -77,13 +79,21 @@ export function sendEvent(turn, obj) {
   for (const res of turn.clients) write(res, text);
 }
 
-/** An approval the turn waits for: sent live, and to any page that attaches until `done()`. */
-export function askApproval(turn, payload) {
-  const entry = { confirm_command: payload };
+/**
+ * Something the turn waits for the user on — an event such as { confirm_command } or { task_review }:
+ * sent live, and to any page that attaches, until `done()` (call it once answered). → done
+ */
+export function waitFor(turn, event) {
+  const entry = { ...event };
   turn.confirms.add(entry);
   const text = line(entry);
   for (const res of turn.clients) write(res, text);
   return () => turn.confirms.delete(entry);
+}
+
+/** An approval the turn waits for (waitFor with { confirm_command }). → done */
+export function askApproval(turn, payload) {
+  return waitFor(turn, { confirm_command: payload });
 }
 
 /**

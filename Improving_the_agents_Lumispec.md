@@ -97,9 +97,12 @@ runs); `GET /:id/stream` replays and goes live; `GET /:id` and the list carry `r
 `POST /messages` while one runs is 409; deleting the conversation stops its turn. Page (`app.js`):
 Stop posts the route; on load and on switching, a running turn is reattached through the same
 stream reader (`reattachTurn`), agent blocks redrawn (`AgentRuns.redraw`); the sidebar dot shows
-running turns no page watches. Not changed: the pipeline (`taskProcessor.js`) still stops with its
-connection; a server restart still ends turns. Tests: `test/liveTurns.test.js` (the real route with
-a fake llama-server: reload mid-turn, Stop).
+running turns no page watches. The task pipeline (`taskProcessor.js`) the same way, the same day
+(turn kind `tasks`; its review between tasks is replayed while it waits, like an approval; Stop also
+releases it; `sendTasks(…, { reattach })` on the page, picked by `runningKind`). Not changed: a server
+restart still ends turns. Tests: `test/liveTurns.test.js` (the real routes with a fake llama-server:
+reload mid-turn and Stop for the chat; reload during a review and Stop during a review for the
+pipeline).
 
 **Seen:** during the runb02 build (Planner → Lead → Tester → Closer → Wiki, an hour or more) the
 user asked why the chat showed no report yet. It comes only when the chain ends — and the chain

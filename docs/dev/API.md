@@ -7,7 +7,7 @@
 |---|---|---|
 | `/api/conversations` | GET | List conversation summaries |
 | `/api/conversations` | POST | Create conversation |
-| `/api/conversations/:id` | GET | Get conversation with messages; `running` (a turn in flight) and `runningSince` (ms) |
+| `/api/conversations/:id` | GET | Get conversation with messages; `running` (a turn in flight), `runningSince` (ms) and `runningKind` (`chat` / `tasks`) |
 | `/api/conversations/:id` | PATCH | Update title (trimmed, one line, 120 chars; 400 when empty) |
 | `/api/conversations/:id` | DELETE | Delete conversation + release slot |
 | `/api/conversations/:id/messages` | POST | Send message, streams SSE response. The turn outlives the request (closing it only stops watching); 409 while a turn runs |
@@ -20,7 +20,7 @@
 | `/api/conversations/:id/confirm` | POST | Approve/deny a pending confirmation (`{ approved, values?, revise? }`) |
 | `/api/conversations/:id/refine` | POST | LLM-powered prompt refinement from reasoning trace |
 | `/api/conversations/:id/decompose` | POST | Taskmaster: LLM decomposes prompt into task list |
-| `/api/conversations/:id/tasks` | POST | Execute task pipeline (SSE streaming) |
+| `/api/conversations/:id/tasks` | POST | Execute task pipeline (SSE streaming). Like `/messages` since 2026-12-15: the run outlives the request, `/stream` and `/stop` serve it, a review waiting is replayed; 409 while a turn runs |
 | `/api/conversations/:id/task-review` | POST | Continue or retry a paused pipeline step |
 | `/api/slots` | GET | Slot status enriched with conversation mapping |
 | `/api/slots/pin` | POST | Pin conversation to slot |
