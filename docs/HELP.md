@@ -18,6 +18,8 @@ Type in the text box at the bottom and press **Enter** to send. Use **Shift+Ente
 
 Click any conversation in the left sidebar to switch to it. Your previous chat is preserved — switch back anytime.
 
+An answer keeps being written while you are elsewhere — in another chat, or with the page reloaded or closed: it runs on the server. Open the conversation again and it carries on where it is, with any approval or review still waiting for you. A dot in the sidebar marks a chat that is still working. To end it, press **Stop**.
+
 Above the list you can narrow it down: the color chips show one session color, the **Filter by title…** box keeps chats whose title contains what you type, and the pin button at the end of that row steps through all chats, pinned only, and not pinned. The three work together.
 
 To rename a chat, double-click its title in the list or hover over it and click the pencil (✎). Type the new title and press Enter, or click elsewhere, to save; Escape keeps the old one. A renamed chat keeps its new title — it is never replaced by an automatic one. If the **Filter by title…** box is in use and the new title no longer matches it, the chat leaves the filtered list until you clear the box.
@@ -35,6 +37,8 @@ The top bar shows the status of connected services:
 - **Tool icon** (🔧) — how many tools the AI has used since you loaded the page; click for the list
 - **Chip icon** — opens the Llama Dashboard (see below). An amber dot next to it means something needs a look; hover to see what
 - **Layers icon** — opens the Models panel (see below): your models and their API keys
+- **Plugin icon** — opens Plugins: switch plugin groups on and off, and set them up
+- **Agents icon** (three linked dots) — opens the Agents panel; shown only while the Agents plugin is on. A dot beside it pulses while an agent runs. See [`AGENTS.md`](AGENTS.md)
 - **Context** — how much of the AI's memory is being used (progress bar)
 - **Timer** — elapsed time while the AI is thinking, then the time the last answer took
 - **Speed** — how fast the last answer was written, in tokens per second (`0 tok/s` until the chat has an answer). Hover for details

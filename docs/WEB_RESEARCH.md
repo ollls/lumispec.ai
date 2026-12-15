@@ -324,3 +324,70 @@ Check `TAVILY_API_KEY` in `.env` is valid.
 ---
 
 *For implementation details, see `src/tools/plugin-web.js`*
+
+---
+
+## Setting up Browser Search
+
+Browser Search runs `web_search` / `web_fetch` in a hidden tab of **your own Chrome** (or Edge,
+Brave, any Chromium browser), so Google, Bing, Brave and bot-walled sites answer like they do for a
+person. It needs a small extension that you load yourself — there is no store listing:
+
+1. In the workbench, open **Plugins**: the Browser Search card shows an **Install the extension** box
+   with buttons that open `chrome://extensions` in your Chrome, open the `extension/` folder, and
+   copy its path. Turn on Developer mode → Load unpacked → pick that folder (or drag it onto the
+   page). The card turns green a few seconds after the extension connects. The manual version,
+   plus verify, update and remove, is in **[`extension/README.md`](../extension/README.md)**.
+2. Turn on **Browser Search** on the same card and pick one engine. The **Browser** dot in the top
+   bar is green while the extension is connected.
+3. **After every `git pull`**, glance at the card: if it says the extension is *outdated*, reload it
+   once on `chrome://extensions` (the extension changes rarely, but when it does the server knows).
+   Until you do, newer features answer "reload the extension" and the old read loop applies.
+4. **Tab Fetch (optional, off by default).** To let the assistant read a page you already have
+   open — your bank after login, Gmail search results, a board you filtered by hand — switch on
+   **Let the assistant read my open tabs** on the same card, open the page, and say "look at this"
+   or "look at my Chase tab". It asks before each read (**Confirm before reading a tab**), asks
+   which tab when two could match, and never navigates, clicks or closes anything. Design:
+   [`TAB_FETCH.md`](TAB_FETCH.md).
+
+No `.env` change is required. Three optional variables:
+
+```bash
+BROWSER_SEARCH_TOKEN=change-me          # shared secret; set the same value in the extension popup
+BROWSER_SEARCH_TIMEOUT_MS=25000         # wait for the extension before falling back to HTTP
+BROWSER_SEARCH_BROWSER=google-chrome    # browser the "Open chrome://extensions" button launches
+```
+
+Without the extension (or with Chrome closed) Browser Search falls back to the HTTP search above
+and says so in every result.
+
+## Keeping the search engines current
+
+Browser Search reads real search-result pages, so it depends on each engine's HTML. When an engine
+redesigns its results page, its parser stops finding results. This is expected maintenance, not a
+bug in your setup, and it is designed to be cheap:
+
+- **Nothing breaks for users.** A parser that finds nothing triggers the HTTP fallback, and the
+  tool result says so: `fallback: "Brave: no results (page saved to logs/browser-debug/…)"`.
+- **The broken page is saved** to `logs/browser-debug/<engine>-<timestamp>.html` so the selectors
+  can be fixed against the real markup. The server cannot load these engines itself (Brave answers
+  it with HTTP 429), so this file is the only reliable view of what the browser saw.
+- **The fix is one server-side table entry** in `src/tools/plugin-browser.js` (`ENGINES`), picked
+  up by `npm run dev`'s watch restart. No extension change, no reload on the user's side.
+
+After pulling a new version, before a release, or whenever a search comes back with
+`fallback: "<engine>: no results"`, check all four engines with one command (Chrome with the
+extension must be running; the app need not be):
+
+```bash
+npm run check:engines              # one real query per engine, through the extension
+npm run check:engines -- brave     # only one engine
+npm run check:engines -- --save    # after a parser fix: refresh the saved pages the tests read
+```
+
+Each engine is reported as read correctly, **format changed** (the page loaded and the parser could
+not read it; exit code 1) or **not checked** (CAPTCHA, consent page, no extension; exit code 2).
+`npm test` covers the other half: it runs every parser against a real results page saved in
+`test/fixtures/engines/`, which catches a code change that breaks a parser but cannot see an engine
+changing its page. DuckDuckGo's HTML endpoint, Google's organic results and Bing's result list have
+been stable for years; Brave changes most often.
