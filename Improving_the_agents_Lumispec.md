@@ -21,7 +21,12 @@ or rare.**
 | ~~P1~~ DONE | 17 | **Stale agent copies**: the panel says when a project's agent is behind its template, with Reset next to it | every template fix today needed a hand reset in runb01 (3 times); without it fixes silently do not reach projects |
 | ~~P1~~ DONE | 9 | **Input limits in the spec**: Planner states what each input may contain (length, empty, separators) | abc1's silent key overwrite (`/a/x` vs `/a/y`); runb01's spec has the same gap |
 | **P1** | 20 | **A run timeline**: who called whom with which brief, each test result, commit, ending — in one view | today's live reading went wrong twice (log order); the Supervisor needs it as input |
-| **P1** | — | **The Supervisor window** ("What's new": an app agent reads the logs and comments; concept below, under the Supervisor proposal) — then the read-only run tool (TODO), then Layers 1–2 | the goal: Lumispec reports on its agents itself; the window needs no #20 |
+| ~~P1~~ BUILT | — | **The Supervisor window** — first version built 2026-12-14 (What's new, one line per command, Clear) | |
+| **P1** | — | **Read-only run tool for the Supervisor** (TODO below: no shell, program allowlist, path rules) | its commands run unasked and are not sandboxed |
+| **P1** | 37 | **Agents read the wiki**: one line added by the app to every agent's prompt when its folder has `wiki/` | the wiki reaches the chat only; agents never learn it exists |
+| **P1** | 38 | **Closer writes the as-built doc** on DONE (`docs/<name>.md` from the code, differences from the spec; marks the spec) — Wiki then indexes it | nothing records what was built; the next Planner specs against an old spec |
+| P2 | 39 | Supervisor: a short comment per command line (the model's text between calls, streamed) | the window shows commands only |
+| P3 | 40 | Wiki staleness by content hash, so Wiki could use a workspace | today: file mtime, so Wiki works in the project folder |
 | ~~P2~~ DONE | 18 | Parallel workspaces fight over fixed test ports | not seen in runb01 (parts ran one by one), but #31 makes parts run side by side: do it with #31 |
 | P2 | 32 | A cut-off Coder's debug output reaches the project (its WIP commit) | cost a fix call in runb01; a real leftover when nobody cleans it |
 | P2 | 33 | Lead's brief contains its own deliberation ("Actually… Better solution…") | noise in a 10,000-char brief to a small model |
@@ -38,8 +43,8 @@ or rare.**
 | P3 | 27 | A "background command" option in the run tool | the hang itself is fixed (`kill %1` refused) |
 | P3 | 36 | Tester edits the build file despite its prompt | harmless now: its branch is settled by Closer, which may bring the edit in |
 
-**Done today (2026-12-14):** #1, #2, #5, #6 (+ Closer), #7 (+ job kills), #12, #13, #14, #15, #19,
-#22, #23, #28 parts 1–2, #30, #27's cause. **No new file:** this list replaces the "Order" below and
+**Done today (2026-12-14):** #1, #2, #5, #6 (+ Closer), #7 (+ job kills), #9, #12, #13, #14, #15, #17, #18, #19,
+#22, #23, #28 parts 1–2, #30, #31, #27's cause; the Supervisor window; the Wiki agent (after Closer); an After held back by a plugin that is off is skipped, not blocking; plugin dots and skipped steps in the panel; Agents only slider; no-workspace runs said in the editor and result. **No new file:** this list replaces the "Order" below and
 "What to do first" under Conclusions, which describe the abc1 plan.
 
 ## Order (abc1 plan, 2026-12-13 — superseded by the list above)
