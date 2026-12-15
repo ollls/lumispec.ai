@@ -499,6 +499,8 @@ test('PROJECT.md: Wiki builds it after the wiki and indexes it last, keeps the h
   assert.match(w, /wiki_index \{"path": "PROJECT\.md", "force": true\}/);
   assert.match(w, /under 4,000 characters/);
   assert.match(w, /Fixing them is not your work: list them\. Drop a line once the files agree/);
+  assert.match(w, /when it lacks a section of the list below/);
+  assert.match(w, /a line number only as source_read showed it to you in this run, else the file alone/);
   assert.match(w, /A fact is what you read in a file or a command's output in this run/);
   assert.match(w, /source_git "ls-files <path>" for committed or ignored\. What you did not check stays out/);
   assert.match(BUILTINS.closer.defaults.prompt, /a section "Pitfalls found": what this build ran into that the next one must avoid/);
@@ -509,7 +511,7 @@ test('templates as shipped before PROJECT.md move on: Wiki (tools, description, 
   const { builtinOutdated } = await import('../src/services/agents.js');
   const root = temp();
   ensureBuiltinAgents(ENV, root);
-  const { tools, description, useWhen, prompt } = BUILTIN_PREVIOUS.wiki.at(-4);
+  const { tools, description, useWhen, prompt } = BUILTIN_PREVIOUS.wiki.at(-5);
   updateAgent('wiki', { tools, description, useWhen, prompt }, ENV, root);
   updateAgent('closer', { prompt: BUILTIN_PREVIOUS.closer.at(-1).prompt }, ENV, root);
   const all = listAgents(ENV, root);
@@ -522,11 +524,11 @@ test('Wiki as first shipped with PROJECT.md (ae2bca4) moves to the one that chec
   const { builtinOutdated } = await import('../src/services/agents.js');
   const root = temp();
   ensureBuiltinAgents(ENV, root);
-  updateAgent('wiki', { prompt: BUILTIN_PREVIOUS.wiki.at(-3).prompt, tools: BUILTIN_PREVIOUS.wiki.at(-2).tools }, ENV, root);
+  updateAgent('wiki', { prompt: BUILTIN_PREVIOUS.wiki.at(-4).prompt, tools: BUILTIN_PREVIOUS.wiki.at(-3).tools }, ENV, root);
   let all = listAgents(ENV, root);
   assert.deepEqual(builtinOutdated(all.find(a => a.id === 'wiki'), all).fields.sort(), ['prompt', 'tools']);
   // and the one before wiki_remove (git rm) moves to wiki_remove
-  updateAgent('wiki', { prompt: BUILTIN_PREVIOUS.wiki.at(-2).prompt }, ENV, root);
+  updateAgent('wiki', { prompt: BUILTIN_PREVIOUS.wiki.at(-3).prompt }, ENV, root);
   all = listAgents(ENV, root);
   assert.deepEqual(builtinOutdated(all.find(a => a.id === 'wiki'), all).fields.sort(), ['prompt', 'tools']);
 });
@@ -536,8 +538,18 @@ test('Wiki before Open discrepancies moves on to it', async () => {
   const { builtinOutdated } = await import('../src/services/agents.js');
   const root = temp();
   ensureBuiltinAgents(ENV, root);
+  updateAgent('wiki', { prompt: BUILTIN_PREVIOUS.wiki.at(-2).prompt }, ENV, root);
+  const all = listAgents(ENV, root);
+  assert.deepEqual(builtinOutdated(all.find(a => a.id === 'wiki'), all).fields, ['prompt']);
+  assert.doesNotMatch(BUILTIN_PREVIOUS.wiki.at(-2).prompt, /Open discrepancies/);
+});
+
+test('Wiki before the missing-section and line-number rules moves on to them', async () => {
+  const { BUILTIN_PREVIOUS } = await import('../src/services/builtinAgents.js');
+  const { builtinOutdated } = await import('../src/services/agents.js');
+  const root = temp();
+  ensureBuiltinAgents(ENV, root);
   updateAgent('wiki', { prompt: BUILTIN_PREVIOUS.wiki.at(-1).prompt }, ENV, root);
   const all = listAgents(ENV, root);
   assert.deepEqual(builtinOutdated(all.find(a => a.id === 'wiki'), all).fields, ['prompt']);
-  assert.doesNotMatch(BUILTIN_PREVIOUS.wiki.at(-1).prompt, /Open discrepancies/);
 });
