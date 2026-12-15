@@ -42,7 +42,14 @@ export function testLine(out) {
 
 /** One tool_use event → a timeline entry, or null for the calls that are not milestones. */
 function eventEntry(e) {
-  const r = parse(e.result);
+  // A result the run record dropped keeps a brief (agentRuns.briefOf): read that. With neither,
+  // say so — never read an absent result as a failure (2026-12-15: a passing test showed "failed").
+  const r = e.result != null ? parse(e.result) : e.brief ? { ...e.brief, stdout: e.brief.head } : null;
+  if (!r && e.result == null) {
+    if (e.name === 'source_test') return { kind: 'test', text: `test${e.args?.path ? ` ${e.args.path}` : ''} → result not kept` };
+    if (e.name === 'source_git' && /^commit\b/.test(oneLine(e.args?.command ?? ''))) return { kind: 'commit', text: `commit (result not kept): ${clip(oneLine(e.args.command), 120)}` };
+    return null;
+  }
   const cmd = oneLine(e.args?.command ?? '');
   if (e.name === 'source_test') {
     if (r?.error) return { kind: 'test', text: `test could not run: ${clip(oneLine(r.error), 160)}` };

@@ -79,3 +79,31 @@ test('GET /api/agents/timeline: the conversation\'s runs over the days since it 
     assert.equal((await fetch(`${base}/timeline`)).status, 400);
   } finally { server.close(); }
 });
+
+// 2026-12-15: an 80-round run passes the run record's 300 events and ends with every tool result
+// dropped; a passing test then read "failed". A dropped result keeps a brief; with none, say so.
+test('a long run keeps each dropped result\'s facts: the timeline still tells passed from failed, and names the commit', async () => {
+  const { startRun, recordEvent, getRun, _resetRunsForTests, MAX_EVENTS, briefOf } = await import('../src/services/agentRuns.js');
+  _resetRunsForTests();
+  const t0 = Date.parse(T0);
+  const run = startRun({ conversationId: 'c-long', agent: 'Coder', model: { kind: 'llama', model: 'q' }, task: 'Build it.' }, t0);
+  const big = (o) => JSON.stringify({ ...o, stdout: `${o.stdout || ''}\n${'line\n'.repeat(1500)}` });
+  recordEvent(run, { type: 'tool_use', call: 0, name: 'source_test', args: {}, result: big({ command: 'make test', exitCode: 0, passed: true, stdout: 'all ok' }) }, t0 + 1000);
+  recordEvent(run, { type: 'tool_use', call: 1, name: 'source_test', args: {}, result: big({ command: 'make test', exitCode: 2, passed: false, stdout: 'make: *** [test] Error 1' }) }, t0 + 2000);
+  recordEvent(run, { type: 'tool_use', call: 2, name: 'source_git', args: { command: "commit -m 'x'" }, result: JSON.stringify({ exitCode: 0, stdout: '[agent/coder-1 abc1234] x\n 1 file changed' }) }, t0 + 3000);
+  for (let i = 0; i < MAX_EVENTS + 10; i++) recordEvent(run, { type: 'round_start', round: i }, t0 + 4000 + i);
+  const r = getRun(run.id);
+  const uses = r.events.filter(e => e.type === 'tool_use');
+  assert.ok(uses.every(e => e.dropped && e.result == null), 'the results themselves are gone');
+  const e = runTimeline([{ ...r, status: 'done', ended: 'answer', durationMs: 9000 }]);
+  assert.deepEqual(e.filter(x => x.kind === 'test' || x.kind === 'commit').map(x => x.text), [
+    'test make test → passed',
+    'test make test → failed (exit 2): make: *** [test] Error 1',
+    'commit abc1234 "x"',
+  ]);
+  // Neither result nor brief: never "failed".
+  const none = runTimeline([{ id: 'r', agent: 'C', startedAt: T0, status: 'done', ended: 'answer', durationMs: 1, events: [{ type: 'tool_use', t: 1, name: 'source_test', args: {}, dropped: true }] }]);
+  assert.equal(none.find(x => x.kind === 'test').text, 'test → result not kept');
+  assert.equal(briefOf('not json at all'), undefined);
+  _resetRunsForTests();
+});

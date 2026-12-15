@@ -12,6 +12,7 @@
  *   /runs/:id); every finished run is also one line in logs/agent-runs_YYYY-MM-DD.jsonl, so it
  *   survives a restart. The `agent` tool's result carries the runId, tying the answer to its run.
  */
+import { parse } from './runTimeline.js';
 import { EventEmitter } from 'events';
 import { appendFile, mkdir, readFile, stat } from 'fs/promises';
 import { randomBytes } from 'crypto';
@@ -22,6 +23,18 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 export const RUN_LOG_DIR = resolve(__dirname, '../../logs');
 
 export const KEEP_FINISHED = 50;
+/** What stays of a dropped tool result: its leading fields and the output's first line, ~300 chars. Pure. */
+export function briefOf(result) {
+  const r = parse(result);
+  if (!r) return undefined;
+  const firstLine = String(r.stdout ?? '').split('\n').find(l => l.trim()) || '';
+  const out = {};
+  for (const k of ['command', 'exitCode', 'passed', 'timedOut']) if (r[k] !== undefined) out[k] = typeof r[k] === 'string' ? r[k].slice(0, 200) : r[k];
+  if (r.error) out.error = String(r.error).slice(0, 200);
+  if (firstLine) out.head = firstLine.slice(0, 160);
+  return Object.keys(out).length ? out : undefined;
+}
+
 export const MAX_EVENTS = 300;          // per run; past it the oldest tool results are dropped first
 export const RESULT_CHARS = 4000;       // of each tool result kept on the run
 export const ARG_CHARS = 500;           // of each argument value
@@ -111,8 +124,17 @@ export function recordEvent(run, e, now = Date.now()) {
   run.events.push(event);
   if (run.events.length > MAX_EVENTS) {
     const i = run.events.findIndex(x => x.type === 'tool_use' && x.result);
-    if (i >= 0) run.events[i] = { ...run.events[i], result: undefined, dropped: true };
-    else run.events.splice(1, 1);
+    // The facts stay (2026-12-15): command, exit code, passed, timed out, error, the output's first
+    // line — a test's verdict and a commit's "[branch sha] message". A long run passes 300 events and
+    // then drops one result per event, so an 80-round run ended with every result gone and the run
+    // timeline could not tell a passing test from a failing one.
+    if (i >= 0) run.events[i] = { ...run.events[i], result: undefined, dropped: true, brief: briefOf(run.events[i].result) };
+    else {
+      // No result left to drop: remove the oldest timing event (round start/end, first token…),
+      // keeping tool calls and status lines — the run's milestones — as long as there are others.
+      const k = run.events.findIndex((x, n) => n > 0 && x.type !== 'tool_use' && x.type !== 'status');
+      run.events.splice(k > 0 ? k : 1, 1);
+    }
   }
   // The page gets a light copy: no result text, it shows outcomes.
   const { result, ...light } = event;
