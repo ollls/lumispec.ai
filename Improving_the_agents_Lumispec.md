@@ -22,6 +22,7 @@ or rare.**
 | ~~P1~~ DONE | 9 | **Input limits in the spec**: Planner states what each input may contain (length, empty, separators) | abc1's silent key overwrite (`/a/x` vs `/a/y`); runb01's spec has the same gap |
 | ~~P1~~ DONE | 20 | **A run timeline** (Agents panel → Timeline; `GET /api/agents/timeline`; the Supervisor starts from it): who called whom with which brief, each test result, commit, ending — in one view | today's live reading went wrong twice (log order); the Supervisor needs it as input |
 | ~~P1~~ BUILT | — | **The Supervisor window** — first version built 2026-12-14 (What's new, one line per command, Clear) | |
+| **P1** | 41 | **A turn survives a page reload**: the agents keep going on the server, and the page picks the turn back up (details below) | the page's connection *is* the turn: a reload, a closed tab, a sleeping laptop or a browser crash stops the whole chain — and builds now run an hour or more (runb02, 2026-12-15) |
 | **P1** | — | **Read-only run tool for the Supervisor** (TODO below: no shell, program allowlist, path rules) | its commands run unasked and are not sandboxed |
 | ~~P1~~ DONE | 37 | **Agents read the wiki**: one line added by the app to every agent's prompt when its folder has `wiki/` | the wiki reaches the chat only; agents never learn it exists |
 | ~~P1~~ DONE | 38 | **Closer writes the as-built doc** on DONE (`docs/<name>.md` from the code, differences from the spec; marks the spec) — Wiki then indexes it | nothing records what was built; the next Planner specs against an old spec |
@@ -46,6 +47,28 @@ or rare.**
 **Done today (2026-12-14):** #1, #2, #5, #6 (+ Closer), #7 (+ job kills), #9, #12, #13, #14, #15, #17, #18, #19,
 #22, #23, #28 parts 1–2, #30, #31, #27's cause; the Supervisor window; the Wiki agent (after Closer); an After held back by a plugin that is off is skipped, not blocking; plugin dots and skipped steps in the panel; Agents only slider; no-workspace runs said in the editor and result; #20 run timeline, #37 wiki line in agents' prompts, #38 Closer's as-built doc. **No new file:** this list replaces the "Order" below and
 "What to do first" under Conclusions, which describe the abc1 plan.
+
+## 41. A turn survives a page reload (P1, 2026-12-15)
+
+**Seen:** during the runb02 build (Planner → Lead → Tester → Closer → Wiki, an hour or more) the
+user asked why the chat showed no report yet. It comes only when the chain ends — and the chain
+lives only as long as the page's connection: `routes/conversations.js` aborts the turn on
+`res.on('close')`, and the page has no way to reattach. A reload, a closed tab, a laptop lid or a
+browser crash ends every agent in the turn; the work done so far stays in the project, but the
+chain stops halfway and the chat never gets its answer.
+
+**Fix, in outline (to design before building):**
+- The turn's work is no longer tied to the request: closing the page does not abort it. **Stop**
+  stays the one way to end a turn on purpose (it already has its own route).
+- The server keeps each running turn's events in a buffer; a new `GET` lets a page subscribe to a
+  running turn (the events so far, then live). On load and on switching conversations, the page
+  asks whether the conversation has a turn running and, if so, attaches to it: the live block, the
+  agents' progress and the reply as it comes.
+- Approvals asked while no page is attached wait (or time out) as they do now; a reattached page
+  shows the one pending.
+- Applies to the chat loop in `conversations.js`, which agent work must not change — so this is a
+  chat-loop change of its own, reviewed as one, with the agents only benefiting from it.
+- A server restart (an edit with `--watch`) still ends turns: out of scope.
 
 ## Order (abc1 plan, 2026-12-13 — superseded by the list above)
 
