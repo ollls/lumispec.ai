@@ -4351,6 +4351,14 @@ async function pollPluginCards() {
   } catch {}
 }
 
+// The Agents icon shows only while the Agents plugin is on (2026-12-15): off, it opened a panel
+// for a feature that does nothing; the switch is in Plugins, the icon before it. The whole box,
+// not just the button, so no gap is left (as the Supervisor icon did before it became a tab).
+function syncAgentsIcon(plugins) {
+  const box = document.getElementById('agents-icon');
+  if (box) box.style.display = plugins.some(pl => pl.group === 'agents' && pl.enabled) ? '' : 'none';
+}
+
 function syncObsidianFlag(plugins) {
   const on = plugins.some(pl => pl.group === 'obsidian' && pl.enabled);
   if (on !== state.obsidianEnabled) {
@@ -4732,6 +4740,7 @@ function renderPluginFields(p, container) {
 function renderPluginConfig(plugins) {
   pluginLiveKey = pluginLiveSnapshot(plugins);
   syncObsidianFlag(plugins);
+  syncAgentsIcon(plugins);
   pluginConfigList.innerHTML = '';
   if (plugins.length === 0) {
     const empty = document.createElement('div');
@@ -5820,7 +5829,7 @@ saveCompactBtn.addEventListener('click', async () => {
   pollInternet();
   setInterval(pollInternet, 30000);
   initPluginStatuses();
-  fetch('/api/plugins').then(r => r.json()).then(syncObsidianFlag).catch(() => {});
+  fetch('/api/plugins').then(r => r.json()).then(plugins => { syncObsidianFlag(plugins); syncAgentsIcon(plugins); }).catch(() => {});
   refreshSlots();
   setInterval(refreshSlots, 5000);
 })();

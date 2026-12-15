@@ -190,8 +190,9 @@
           </svg>
         </button>
       </div>
-      <!-- Agents panel (src/public/js/agents-panel.js; the dot pulses while an agent runs) -->
-      <div class="relative flex items-center">
+      <!-- Agents panel (src/public/js/agents-panel.js; the dot pulses while an agent runs). Shown only
+           while the Agents plugin is on (app.js syncAgentsIcon); hidden until the plugin list says so. -->
+      <div id="agents-icon" class="relative flex items-center" style="display:none">
         <button id="agents-toggle" class="text-zinc-600 hover:text-zinc-400 transition-colors flex items-center" title="Agents — create and edit agents, watch their runs" aria-label="Agents">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="18" r="2.5"/><circle cx="19" cy="18" r="2.5"/>
@@ -517,7 +518,7 @@
 <script src="/js/applet-fit.js?v=1"></script>
 <script src="/js/troubleshoot.js?v=2"></script>
 <script src="/js/print.js?v=1"></script>
-<script src="/js/app.js?v=27"></script>
+<script src="/js/app.js?v=28"></script>
 <script src="/js/llama-dashboard.js?v=3"></script>
 <script src="/js/agent-runs.js?v=5"></script>
 <script src="/js/agents-panel.js?v=21"></script>

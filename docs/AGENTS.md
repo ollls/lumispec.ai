@@ -24,13 +24,13 @@ Design notes, decisions and measurements: [`AGENTS.MD`](../AGENTS.MD) at the rep
 
 ## Turning it on
 
-1. **Plugins** → **Agents** → switch it on (off by default). While it is off you can still create
-   and edit agents; the chat just cannot call them.
+1. **Plugins** → **Agents** → switch it on (off by default). While it is off the Agents icon is
+   hidden and the chat cannot call agents; the agents you made are kept.
    Switching it on also switches **Workspaces** on, so agents get their own copy each run. You can
    turn Workspaces off afterwards: Agents stays on, and agents set to a workspace work in the
    project folder instead (the editor says so under *Each run*).
-2. Open the **Agents panel**: the agents icon in the top bar, right after the Plugins icon (which follows Models)
-   icon.
+2. Open the **Agents panel**: the agents icon in the top bar, right after the Plugins icon (which
+   follows Models). The icon shows only while the Agents plugin is on.
 
 ## Agents belong to a project
 
