@@ -242,6 +242,16 @@
     return out;
   }
 
+  /** The plugins that are off among those agent `a`'s tools need (its tool-off warnings). */
+  function offPluginsIn(a) {
+    return [...new Set((a.warnings || []).filter(w => w.field === 'tools' && w.offPlugin).map(w => w.offPlugin))];
+  }
+
+  /** The Before / After steps agent `a` will skip because a plugin they need is off (checkStages marks them `skips`). */
+  function skipsOf(a) {
+    return (a.warnings || []).filter(w => w.skips);
+  }
+
   /** Why the chat does not offer this agent now, from the list entry (mirrors unavailableReason()). */
   function offerState(a) {
     if (!a.enabled) return { offered: false, text: 'switched off' };
@@ -252,6 +262,9 @@
     const off = (a.warnings || []).filter(x => x.field === 'tools');
     if (off.length) {
       const names = off.map(x => (x.message.match(/^"([^"]+)"/) || [])[1]).filter(Boolean);
+      // Run after another agent: say it is skipped there, and which plugin to turn on.
+      const plugins = [...new Set(off.map(x => x.offPlugin).filter(Boolean))];
+      if (plugins.length && a.stagedBy?.length) return { offered: false, text: `skipped after ${a.stagedBy.join(', ')} — the ${plugins.join(' and ')} plugin${plugins.length > 1 ? 's are' : ' is'} off`, tip: off.map(x => x.message).join('\n') };
       return { offered: false, text: `not offered — ${names.join(', ') || 'a tool'} ${names.length > 1 ? 'are' : 'is'} off`, tip: off.map(x => x.message).join('\n') };
     }
     const w = (a.warnings || []).find(x => x.field === 'model');
@@ -469,7 +482,7 @@
     }
   }
 
-  const helpers = { builtinFormChanges, revertBuiltinField, resolveBuiltinLinks, toolsIcon, BUILTIN_FIELDS, teamChoices, stageChoices, nestRuns, fieldRoutes, DESTS, NEEDS_TOOLS_RE, noToolsWarning, composePrompt, parsePrompt, PRESETS, formFromPreset, switchMode, promptOf, splitGroups, firstSentence, thinkState, formFromAgent, payloadFromForm, sameForm, toolGroups, errorsByField, offerState, runRows, runIcon, secs, FIELDS, OPEN_ACCESS };
+  const helpers = { skipsOf, offPluginsIn, builtinFormChanges, revertBuiltinField, resolveBuiltinLinks, toolsIcon, BUILTIN_FIELDS, teamChoices, stageChoices, nestRuns, fieldRoutes, DESTS, NEEDS_TOOLS_RE, noToolsWarning, composePrompt, parsePrompt, PRESETS, formFromPreset, switchMode, promptOf, splitGroups, firstSentence, thinkState, formFromAgent, payloadFromForm, sameForm, toolGroups, errorsByField, offerState, runRows, runIcon, secs, FIELDS, OPEN_ACCESS };
   if (typeof window !== 'undefined') window.AgentsPanel = helpers;
   if (typeof document === 'undefined' || (typeof window !== 'undefined' && window.__agentsPanelNoUI)) return;
 
@@ -542,6 +555,9 @@
   #agents-panel .ap-group{border:1px solid #27272a;border-radius:8px;padding:6px 10px;break-inside:avoid;display:inline-block;width:100%;margin-bottom:10px}
   #agents-panel details.ap-fold>summary{color:#a1a1aa;font-size:12px;padding:4px 0 8px;list-style:none}
   #agents-panel details.ap-fold>summary::before{content:'▸ ';color:#71717a} #agents-panel details.ap-fold[open]>summary::before{content:'▾ '}
+  #agents-panel .ap-pdot{display:inline-block;width:7px;height:7px;border-radius:999px;margin-right:6px;vertical-align:1px}
+  #agents-panel .ap-pdot.on{background:#22c55e}
+  #agents-panel .ap-pdot.off{background:#ef4444}
   #agents-panel .ap-group h4{margin:0 0 4px;font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:#71717a;font-weight:600}
   #agents-panel .ap-tool{display:flex;gap:6px;align-items:center;padding:2px 0;cursor:pointer;min-width:0}
   #agents-panel .ap-tool .ap-tline{display:flex;gap:6px;align-items:baseline;min-width:0;white-space:nowrap}
@@ -826,8 +842,8 @@
       const model = st.options?.models.find(m => m.id === a.model)?.label || a.model;
       return `<div class="ap-item ${a.id === st.selected ? 'on' : ''}" data-act="select" data-id="${esc(a.id)}">
         <div class="ap-name">${a.builtin ? `${toolsIcon(13)} ` : ''}${esc(a.name)}</div>
-        <div class="ap-meta">${esc(model)} · ${a.tools.length ? `${a.tools.length} tool${a.tools.length === 1 ? '' : 's'}` : 'no tools'}${a.team?.length ? ` · leads ${esc(st.agents.filter(m => a.team.includes(m.id)).map(m => m.name).join(', ') || a.team.join(', '))}` : ''}</div>
-        <div class="ap-meta ${o.offered && !o.warn ? 'ap-ok' : o.team ? 'ap-dim' : a.enabled ? 'ap-warn' : 'ap-dim'}" title="${esc(o.tip || o.text)}">${o.offered ? '● ' : '○ '}${esc(o.text)}</div>${a.builtin ? (a.builtinOutdated?.length || a.builtinMissing?.length ? `<div class="ap-meta ap-warn" title="Open it and click Update from template: your own changes stay">template updated — open to update</div>` : `<div class="ap-meta ap-dim">${a.builtinChanges?.length ? `differs from template: ${esc(a.builtinChanges.map(f => BUILTIN_LABELS[f] || f).join(', '))}` : 'as the template'}</div>`) : ''}</div>`;
+        <div class="ap-meta">${esc(model)} · ${a.tools.length ? `${a.tools.length} tool${a.tools.length === 1 ? '' : 's'}` : 'no tools'}${offPluginsIn(a).length ? ` <span class="ap-pdot off" title="${esc(offPluginsIn(a).join(', '))} plugin off"></span>` : ''}${a.team?.length ? ` · leads ${esc(st.agents.filter(m => a.team.includes(m.id)).map(m => m.name).join(', ') || a.team.join(', '))}` : ''}</div>
+        <div class="ap-meta ${o.offered && !o.warn ? 'ap-ok' : o.team ? 'ap-dim' : a.enabled ? 'ap-warn' : 'ap-dim'}" title="${esc(o.tip || o.text)}">${o.offered ? '● ' : '○ '}${esc(o.text)}</div>${skipsOf(a).map(w => `<div class="ap-meta ap-warn" title="${esc(w.message)}">⚠ skips ${esc(w.skips)} after it — the ${esc((w.offPlugins || []).join(' and '))} plugin${(w.offPlugins || []).length > 1 ? 's are' : ' is'} off</div>`).join('')}${a.builtin ? (a.builtinOutdated?.length || a.builtinMissing?.length ? `<div class="ap-meta ap-warn" title="Open it and click Update from template: your own changes stay">template updated — open to update</div>` : `<div class="ap-meta ap-dim">${a.builtinChanges?.length ? `differs from template: ${esc(a.builtinChanges.map(f => BUILTIN_LABELS[f] || f).join(', '))}` : 'as the template'}</div>`) : ''}</div>`;
     };
     const appSection = appRows ? `<div class="ap-sec" title="Agents the app's own features run. They belong to the app, not to a project; the chat never calls them.">App agents<small>run by the app's features, never offered to the chat</small></div>${appRows}` : '';
     const P = st.project || {};
@@ -839,7 +855,11 @@
     } else {
       const projectAgents = [...builtins, ...mine];
       const missing = (P.templates || []).filter(t => !projectAgents.some(a => a.builtin === t.kind));
-      projectPart = `<button class="ap-btn primary" data-act="select" data-id="new" style="width:100%;margin-bottom:10px">+ New agent</button>
+      // Self-check: every step that will be skipped, and what to turn on — before a run, not after.
+      const skips = projectAgents.flatMap(a => skipsOf(a).map(w => ({ by: a.name, ...w })));
+      const plugins = [...new Set(skips.flatMap(w => w.offPlugins || []))];
+      const skipBanner = skips.length ? `<div class="ap-banner warn" style="display:block;margin-bottom:10px"><b>Will be skipped:</b> ${skips.map(w => `${esc(w.skips)} after ${esc(w.by)}`).join('; ')} — the ${esc(plugins.join(' and '))} plugin${plugins.length > 1 ? 's are' : ' is'} off. Turn ${plugins.length > 1 ? 'them' : 'it'} on in Plugins for ${skips.length > 1 ? 'these steps' : 'this step'} to run.</div>` : '';
+      projectPart = `${skipBanner}<button class="ap-btn primary" data-act="select" data-id="new" style="width:100%;margin-bottom:10px">+ New agent</button>
         <div class="ap-sec" title="Saved in ${esc(P.folder || '')}: they are part of the project and go with it.">Agents in this project<small>the chat, or their coordinator, can hand them tasks</small></div>
         ${projectAgents.map(row).join('') || `<div class="ap-dim" style="padding:8px 2px">This project has no agents yet.</div>
           <button class="ap-btn primary" data-act="setup-open" style="width:100%;margin-top:4px">Set up agents for this project</button>
@@ -912,7 +932,9 @@
     const models = none + missing + o.models.map(m => `<option value="${esc(m.id)}" ${m.id === f.model ? 'selected' : ''}>${esc(m.label)}${m.model && m.id !== 'main' ? ` — ${esc(m.model)}` : ''}${m.configured === false ? ' (not set up)' : ''}</option>`).join('');
     const chosen = o.models.find(m => m.id === f.model);
     const modelNote = chosen?.dataRecipient ? `<div class="ap-fieldwarn">This agent's task, prompt and tool results are sent to ${esc(chosen.dataRecipient)}.</div>` : '';
-    const box = (g) => `<div class="ap-group"><h4>${esc(g.plugin)}</h4>${g.tools.map(t => `
+    // A dot per plugin: green while it is on, red while it is off (its tools are kept, unused until it is on).
+    const pluginDot = (g) => { const on = g.tools.some(t => t.available); return `<span class="ap-pdot ${on ? 'on' : 'off'}" title="${esc(g.plugin)} plugin ${on ? 'on' : 'off — turn it on in Plugins'}"></span>`; };
+    const box = (g) => `<div class="ap-group"><h4>${pluginDot(g)}${esc(g.plugin)}</h4>${g.tools.map(t => `
       <label class="ap-tool ${t.available ? '' : 'off'}" title="${esc(t.description)}">
         <input type="checkbox" data-tool="${esc(t.name)}" ${f.tools.includes(t.name) ? 'checked' : ''}>
         <span class="ap-tline"><span class="ap-tname">${esc(t.name)}${t.openAccess ? `<span class="ap-tag open" title="${esc(t.openAccess)}">open access</span>` : ''}${t.available ? '' : '<span class="ap-tag offp">plugin off</span>'}</span><small>${esc(firstSentence(t.description))}</small></span>

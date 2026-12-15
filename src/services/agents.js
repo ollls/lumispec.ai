@@ -537,7 +537,7 @@ export function checkStages(agents) {
         // with the Wiki plugin off, Wiki after Closer blocked Closer, then Tester, Lead and Planner.
         const off = field === 'after' && !a.afterReplaces ? pluginsOffOnly(o) : null;
         if (off) {
-          if (!(a.warnings || []).some(w => w.field === field)) (a.warnings ||= []).push({ field, message: `After: "${o.name}" is skipped while the ${off.join(' and ')} plugin${off.length === 1 ? ' is' : 's are'} off.` });
+          if (!(a.warnings || []).some(w => w.field === field)) (a.warnings ||= []).push({ field, message: `After: "${o.name}" is skipped while the ${off.join(' and ')} plugin${off.length === 1 ? ' is' : 's are'} off.`, skips: o.name, offPlugins: off });
           continue;
         }
         (a.warnings ||= []).push({ field, blocks: true, message: `${field === 'before' ? 'Before' : 'After'}: "${o.name}" cannot run now (${why}), so this agent is not offered.` });

@@ -272,3 +272,17 @@ test('built-in links: kinds resolved to this install\'s ids; Before and After co
   assert.deepEqual(plain(H.builtinFormChanges(H.revertBuiltinField(noAfter, 'after', d, links), d, links)), []);
   assert.deepEqual(plain(H.resolveBuiltinLinks(undefined, agents)), { team: [], before: '', after: '' });
 });
+
+// 2026-12-14: a step skipped because its plugin is off is visible before a run, on both agents.
+test('a skipped After: the agent it runs after says "skips Wiki", Wiki says "skipped after Closer"', () => {
+  const wiki = { enabled: true, errors: [], offeredTo: 'chat', stagedBy: ['Closer'], warnings: [
+    { field: 'tools', message: '"wiki_scan" is off (the Wiki plugin, or the tool itself): …', offPlugin: 'Wiki' },
+    { field: 'tools', message: '"wiki_index" is off (the Wiki plugin, or the tool itself): …', offPlugin: 'Wiki' }] };
+  assert.equal(H.offerState(wiki).text, 'skipped after Closer — the Wiki plugin is off');
+  assert.equal(H.offerState({ ...wiki, stagedBy: [] }).text, 'not offered — wiki_scan, wiki_index are off', 'run by nobody: as before');
+  const closer = { enabled: true, errors: [], warnings: [{ field: 'after', message: 'After: "Wiki" is skipped while the Wiki plugin is off.', skips: 'Wiki', offPlugins: ['Wiki'] }] };
+  assert.deepEqual(plain(H.skipsOf(closer)).map(w => w.skips), ['Wiki']);
+  assert.deepEqual(plain(H.skipsOf({ warnings: [{ field: 'after', message: 'x' }] })), []);
+  assert.deepEqual(plain(H.offPluginsIn(wiki)), ['Wiki'], 'the red dot on its row');
+  assert.deepEqual(plain(H.offPluginsIn(closer)), []);
+});

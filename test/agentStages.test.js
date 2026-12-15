@@ -177,7 +177,7 @@ test('an After that only adds, held back only by a plugin that is off, does not 
   assert.equal(cannotRunReason(byName(all, 'Tester')), null, 'Tester runs; Logger is skipped after it');
   assert.equal(cannotRunReason(byName(all, 'Solo')), null);
   const w = byName(all, 'Tester').warnings.find(x => x.field === 'after');
-  assert.deepEqual(w, { field: 'after', message: 'After: "Logger" is skipped while the Mail plugin is off.' });
+  assert.deepEqual(w, { field: 'after', message: 'After: "Logger" is skipped while the Mail plugin is off.', skips: 'Logger', offPlugins: ['Mail'] });
   assert.deepEqual(pluginsOffOnly(byName(all, 'Logger')), ['Mail']);
   // A replacing After still blocks: its answer is the one that goes back.
   made(createAgent(base('Judge', { after: 'logger', afterReplaces: true }), ENV, root));
