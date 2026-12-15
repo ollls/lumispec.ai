@@ -83,6 +83,8 @@ like and **Create agent**.
 | **Tools** | Tick what it may use. Tools of plugins that are off are folded away. "Open access" tools (`run_python`, `agent_source_run`) can do anything your account can. Agents run shell commands with `agent_source_run`, never `source_run` (an agent file that lists `source_run` is read as `agent_source_run`). |
 | **Prompt** | Its own instructions, in three boxes — **Role**, **How to work**, **What to return** — or as **Free text** (switching keeps what you typed). |
 
+Every limit — these fields, the chat's own, and the fixed guards — with what happens when it is reached and what the agent and its caller are told: [Limits](AGENTS_ARCHITECTURE.md#limits).
+
 **Preview prompt** shows exactly what the agent will read (its prompt plus the app's own sections)
 and the line the chat sees, before you save.
 

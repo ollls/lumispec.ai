@@ -325,7 +325,90 @@ look. Runs are also written to `logs/agent-runs_YYYY-MM-DD.jsonl`.
 
 ---
 
-## Limits, honestly
+## Limits
+
+Every run is bounded, so a confused model cannot loop or grow forever. The limits follow three
+rules:
+
+1. **The app holds the limit; the model is only told about it.** A limit is never left to the
+   model to respect.
+2. **Reaching a limit ends the work gracefully.** The agent is made to answer with what it has and
+   to say what it did not finish. Then the caller is told the run was cut short.
+3. **The limits you will want to change are settings.** The rest are fixed in code, as guards
+   against runaway runs.
+
+### Per agent: set in the editor or the agent's file
+
+| Limit | Default | Range | When it is reached |
+|---|---|---|---|
+| **Tool rounds** (`maxRounds`) | 8 (templates: 80; Explainer 40) | 1–140 | One last round without tools: the agent must answer now, honestly about what it did not finish. A coding agent first commits what it changed. |
+| **Answer length** (`resultChars`) | 8,000 characters | 500–40,000 | The answer is cut at the last full line, with a note to the caller: how much was kept out of how much. |
+| **Team calls per run** (`teamCalls`) | 6 (Lead: 30) | 1–100 | A further call to a member is refused: "write your answer now from what the team has reported". |
+| **Tell the agent its limits** (`tellLimits`) | on | on / off | Not a limit: it decides whether the prompt states the answer length and the rounds. The limits apply either way. |
+
+Fixed per-agent bounds, checked when the file is saved: at most **8 members** in a team, **30 tools**,
+a **20,000-character** prompt, a name of **40** characters, *What it does* **500**, *Use it when* and
+*Not for* **150** each. Teams are **one level** deep.
+
+### Per message: what the chat may do
+
+| Limit | Default | Where to change it | When it is reached |
+|---|---|---|---|
+| **Chat tool rounds** | 20 | `CHAT_MAX_TOOL_ROUNDS` in `.env` (1–100) | The chat must answer with what it has. |
+| **Follow-up agent rounds** | 2 | Plugins → Agents card (0–10) | After the first round of agent calls for your message, the chat may start this many more. Then the `agent` tool refuses, and the chat must tell you what was done, what is left and what it would run next. Agents called together in one round count once. A coordinator's team calls and Before/After runs are not counted. Your next message starts again. |
+
+### Inside every run: fixed in code
+
+These apply to the chat, the task pipeline and every agent alike. They catch a model that is stuck.
+
+| Limit | Value | What happens |
+|---|---|---|
+| Calls in one round | 4 | Further calls in the same answer do not run; the model is told which were dropped. Also caps how many agents the chat starts in one round. |
+| Same call, same arguments | 3 times | The tool is switched off for the rest of the run, and the model is told why. A team member's answer resets the count, so a coordinator may test again after each fix. |
+| Unreadable tool calls in a row | 3 | The run stops trying to use tools and answers. |
+| Context: room | 65% of the window | An agent's oldest file reads (of files not changed since) are cut down, keeping the 3 newest whole. |
+| Context: wind-down | 80% of the window | Older tool results are trimmed and the next round is the last: answer now. The window is the live slot's `n_ctx`; an agent plans with the smallest slot on offer. |
+| Questions to you (`STOP`) | 3 per run, never in the last round | Past that, the agent decides itself and lists what it assumed. |
+| Commit before the end | 3 rounds | A run cut short with uncommitted changes gets up to 3 rounds to commit them. |
+| Before/After nesting | 6 deep | A guard only: loops are refused when the file is saved. |
+| One tool result | 50,000 characters | Cut, with a note. Larger results are shortened before they reach the model. |
+| One file read | 15,000 characters | Long files are read in parts. |
+| Command output | 8,000 (stdout) / 4,000 (stderr) characters | The end and the failures are kept. |
+| Command time | 120 s | `TOOL_TIMEOUT_SEC` in `.env` (10–600). The whole process tree is stopped. |
+| Ports for one run's servers | a block of 100 | Each run gets its own block, so parallel runs do not collide. |
+| One answer's length in tokens | per model | Set in the **Models** menu (llama: 24,576 by default; Claude: its max tokens). A cut answer says so. |
+| PROJECT.md | 6,000 characters | Cut at a line; the agent is told to read the rest. |
+
+The task pipeline has two of its own: **20 tool rounds** per step (fixed), and **32,000
+characters** of the previous step's result passed on (`MAX_PREV_RESULT_CHARS` in `.env`).
+
+### What the agent is told
+
+| Always | Only with *Tell the agent its limits* |
+|---|---|
+| *Rounds left: N* after every round of tool results | Its answer length, and to aim for about 80% of it |
+| Its team calls, in the *Your team* section | Its round budget, and to plan its calls to fit |
+| *This is your LAST round* when the context is nearly full or the rounds are used up | |
+| To report honestly what it did not finish when a run is cut short | |
+| Who runs before and after it (with *Tell* on Before/After) | |
+
+### What the caller is told
+
+- **Answer cut:** the note in the answer — how many characters were kept, out of how many.
+- **Run cut short** (rounds, room, a repeated call, unreadable calls): the result's `ended` field
+  says why. With a workspace there is also a sentence naming what came into the project and what
+  was dropped, and asking for the rest as a new call. An After agent is always told that the run
+  before it ended early.
+- **Before agent failed:** the agent and its After do not run; the caller gets "‹Before› did not finish".
+- **Team or follow-up limit:** the refusal itself, with what to do instead.
+
+Known gap: an agent **without** a workspace that is cut short tells its caller only through the
+`ended` field (`"rounds"`, `"ctx-budget"`, …), not in a sentence as a workspace run does. Its own
+forced last answer is asked to say what it did not finish.
+
+---
+
+## Known gaps
 
 - **The chat writes an agent's answer out again** to show it to you, which costs time on long lists.
   Material travels by copy, not by reference. Both are on the to-do list.
@@ -335,6 +418,7 @@ look. Runs are also written to `logs/agent-runs_YYYY-MM-DD.jsonl`.
   *How to work*, or move the rule into the structure (a tool left out, an After agent).
 - **One level of teams.** A coordinator's members cannot coordinate. Deeper work is a chain of
   Before and After agents instead.
+- **The limits** are listed in full in [Limits](#limits) above.
 
 ---
 
