@@ -29,7 +29,7 @@ Design notes, decisions and measurements: [`AGENTS.MD`](../AGENTS.MD) at the rep
    Switching it on also switches **Workspaces** on, so agents get their own copy each run. You can
    turn Workspaces off afterwards: Agents stays on, and agents set to a workspace work in the
    project folder instead (the editor says so under *Each run*).
-2. Open the **Agents panel**: the agents icon in the top bar, right after the Models icon
+2. Open the **Agents panel**: the agents icon in the top bar, right after the Plugins icon (which follows Models)
    icon.
 
 ## Agents belong to a project
