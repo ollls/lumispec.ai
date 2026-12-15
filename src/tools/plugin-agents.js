@@ -202,6 +202,9 @@ export function exclusiveConflictNote(agentsOnly, bookOnlyOn) {
 
 export default {
   group: 'agents',
+  // Switched on with Agents, so agents get a workspace each run; turning it off later is fine
+  // (they then work in the project folder, and the editor says so under Each run).
+  alsoEnables: ['workspaces'],
   label: 'Agents',
   description: 'Lets the assistant hand a task to one of your agents — each with its own prompt, tools and model — and use its answer.',
   defaults: DEFAULTS,

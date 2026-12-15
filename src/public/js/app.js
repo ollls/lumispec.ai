@@ -4832,7 +4832,7 @@ function renderPluginConfig(plugins) {
           let msg = '';
           if (result.cascadedOn && result.cascadedOn.length > 0) {
             const names = result.cascadedOn.map(g => labelByGroup[g] || g).join(', ');
-            msg = `Enabled ${p.label}. Also enabled (dependency): ${names}.`;
+            msg = `Enabled ${p.label}. Also enabled with it: ${names}.`;
           } else if (result.cascadedOff && result.cascadedOff.length > 0) {
             const names = result.cascadedOff.map(g => labelByGroup[g] || g).join(', ');
             msg = `Disabled ${p.label}. Also disabled (depended on it): ${names}. Re-enable ${names} to restore both.`;

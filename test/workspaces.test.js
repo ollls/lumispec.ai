@@ -42,13 +42,13 @@ test('registry: git is found as a provider file; choices are off, auto and every
 test('resolveProvider: off, auto, a provider switched off, a folder that is not a repo or has no commit', async () => {
   const r = repo();
   assert.equal((await resolveProvider('off', r)).provider, null);
-  assert.equal((await resolveProvider('auto', r)).provider.id, 'git');
-  assert.equal((await resolveProvider('git', r)).provider.id, 'git');
+  assert.equal((await resolveProvider('auto', r, { enabled: ['git'] })).provider.id, 'git');
+  assert.equal((await resolveProvider('git', r, { enabled: ['git'] })).provider.id, 'git');
   assert.match((await resolveProvider('auto', r, { enabled: [] })).reason, /no workspace provider is switched on/);
   assert.match((await resolveProvider('git', r, { enabled: [] })).reason, /switched off/);
-  assert.match((await resolveProvider('hg', r)).reason, /no workspace provider "hg"/);
-  assert.match((await resolveProvider('auto', temp())).reason, /not a git repository/);
-  assert.match((await resolveProvider('auto', repo({ commit: false }))).reason, /no commit yet/);
+  assert.match((await resolveProvider('hg', r, { enabled: ['git'] })).reason, /no workspace provider "hg"/);
+  assert.match((await resolveProvider('auto', temp(), { enabled: ['git'] })).reason, /not a git repository/);
+  assert.match((await resolveProvider('auto', repo({ commit: false }), { enabled: ['git'] })).reason, /no commit yet/);
 });
 
 test('git provider: two runs of one agent at once get -1 and -2, each its own folder and branch', async () => {

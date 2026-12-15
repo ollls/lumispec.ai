@@ -295,6 +295,15 @@ function validateDependencyGraph() {
   return cycles;
 }
 
+/**
+ * The `alsoEnables` groups to switch on when `plugin` is switched on: only when it was off, only
+ * groups that exist, are off, are not paused by a superseder and are not already being enabled. Pure.
+ */
+export function companionsToEnable(plugin, { wasOn, isOn, known, blocked = () => false, already = [] }) {
+  if (wasOn) return [];
+  return [...new Set(plugin.alsoEnables || [])].filter(g => known(g) && !isOn(g) && !blocked(g) && !already.includes(g));
+}
+
 // Returns the transitive set of groups that must be enabled when GROUP is enabled,
 // including GROUP itself. Cycle-safe via visited set.
 function getCascadeEnableSet(group, visited = new Set()) {
@@ -612,6 +621,33 @@ export async function updatePluginConfig(groupName, updates) {
         cascadedOn.push(dep);
         console.log(`[plugins] cascade: enabled "${dep}" (required by "${groupName}")`);
       }
+    }
+  }
+
+  // One-way companions (2026-12-14): a plugin's `alsoEnables` groups are switched on with it — when
+  // it goes from off to on — and nothing more: switching a companion off later is fine and leaves
+  // this plugin on (unlike `dependencies`, which also cascade off). Agents brings Workspaces, so its
+  // agents get a workspace each run unless the user turns Workspaces off. Reported in cascadedOn.
+  const isOn = (g) => !!toolGroups[g] && cfg[g]?.enabled !== false;
+  const companions = updates.enabled === true ? companionsToEnable(cached.plugin, {
+    wasOn: isOn(groupName), isOn, known: (g) => !!pluginModules[g] && !ALWAYS_ON_GROUPS.has(g),
+    blocked: (g) => getActiveSuperseders(g).length > 0, already: cascadedOn,
+  }) : [];
+  {
+    for (const dep of companions) {
+      const depCached = pluginModules[dep];
+      const depCfg = cfg[dep] || { ...(depCached.plugin.defaults || { enabled: true }) };
+      depCfg.enabled = true;
+      cfg[dep] = depCfg;
+      if (!toolGroups[dep]) registerPlugin(depCached.plugin);
+      for (const d of getCascadeEnableSet(dep)) {
+        if (d === dep || ALWAYS_ON_GROUPS.has(d) || !pluginModules[d] || (toolGroups[d] && cfg[d]?.enabled !== false)) continue;
+        cfg[d] = { ...(cfg[d] || pluginModules[d].plugin.defaults || {}), enabled: true };
+        if (!toolGroups[d]) registerPlugin(pluginModules[d].plugin);
+        cascadedOn.push(d);
+      }
+      cascadedOn.push(dep);
+      console.log(`[plugins] also enabled "${dep}" (with "${groupName}")`);
     }
   }
 
