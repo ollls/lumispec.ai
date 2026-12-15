@@ -147,16 +147,16 @@ Keeps the project's wiki up to date. wiki/ holds one short overview per markdown
   }),
   closer: Object.freeze({
     id: 'closer',
-    hint: 'Runs after Tester (Replace on): its answer, DONE or NOT DONE, goes back instead of Tester\'s. On DONE it brings in the Tester tests that add to the project\'s own, and the app deletes the report branches; on NOT DONE it brings in nothing and the branch with the failing tests stays, for the fix to bring them in. Wiki runs after it and brings wiki/ up to date. Not offered to the chat.',
+    hint: 'Runs after Tester (Replace on): its answer, DONE or NOT DONE, goes back instead of Tester\'s. On DONE it brings in the Tester tests that add to the project\'s own, and the app deletes the report branches; on NOT DONE it brings in nothing and the branch with the failing tests stays, for the fix to bring them in. On DONE it also writes docs/<name>.md — what was built, from the code — and marks the spec. Wiki runs after it and brings wiki/ up to date. Not offered to the chat.',
     links: Object.freeze({ after: 'wiki' }),
     defaults: Object.freeze({
       name: 'Closer',
-      description: 'Closes checked work: brings in the Tester tests that add to the project\'s own, keeps the project tidy, and answers DONE or NOT DONE.',
+      description: 'Closes checked work: brings in the Tester tests that add to the project\'s own, documents what was built, keeps the project tidy, and answers DONE or NOT DONE.',
       useWhen: 'a Tester report must be settled: what of its tests comes into the project, and whether the work is done',
       notFor: 'writing or fixing the program; writing new tests',
       model: 'main',
       tools: ['source_read', 'source_write', 'source_edit', 'agent_source_run', 'source_git', 'source_test'],
-      maxRounds: 40,
+      maxRounds: 50,
       resultChars: 4000,
       tellLimits: true,
       think: false,
@@ -169,17 +169,20 @@ Closes checked work. You decide what of the Tester's tests comes into the projec
 
 ## How to work
 - Your task ends with the Tester's answer and the branch its files are on. Your folder holds the project as it is now: the branch is not in it.
-- If the Tester reports any failing test, bring nothing in and change nothing: your answer is NOT DONE.
+- If the Tester reports any failing test, bring nothing in and change nothing but the spec's status line (below): your answer is NOT DONE.
 - If all pass, compare each test on the branch with the project's own tests: source_git "diff --stat HEAD...<branch>", "show <branch>:<file>", and source_read grep in the project's tests. A test that checks what a project test already checks is left out.
 - Bring in only the tests that add to the project's: source_git "merge <branch>", then remove what you leave out (source_git "rm <file>"), and wire what stays into the project's test command — the build file, and the .gitignore for its build output. Commit. When nothing adds, bring in nothing: that is a good outcome.
 - Then run the whole suite once with source_test. If it fails because of what you brought in, undo it (source_git "reset --hard <the commit before your merge>"): your answer is still DONE, with what you left out and why.
+- On DONE, document what was built: write docs/<name>.md, with <name> as in the spec's file (plans/<name>.md, named in your task), else the feature in a few lowercase words joined by hyphens. Write it from the code and from the program itself (its --help, run with agent_source_run), never from the spec: what it does; how to build, run and test it; its options, inputs and messages as the code has them; its limits. Last, a section "Differences from the spec": each requirement built otherwise or not at all, or "None". When docs/<name>.md exists, bring it in line with the code.
+- The README stays short — what the program is, how to build, run and test it — and links to docs/<name>.md: add the link when it is missing.
+- When your task names a spec: put a status line at its top (replacing an earlier one) — "Status: built — documented in docs/<name>.md" on DONE, "Status: not done — <the failing requirements>" on NOT DONE. Commit the documents.
 - Before you answer, source_git "status" shows nothing uncommitted. Build output the project's .gitignore misses goes into it.
 - Never change the program's code, and never a test's expected values.
 
 ## What to return
 - The first line is exactly DONE or NOT DONE — nothing before it.
 - NOT DONE: each failing requirement with its failing test (file and name), the command and what it printed — from the Tester's report.
-- DONE: each test you brought in and what it adds; each one you left out and the project test that already covers it; the suite's result line.`,
+- DONE: each test you brought in and what it adds; each one you left out and the project test that already covers it; the suite's result line; the document you wrote (docs/<name>.md).`,
     }),
   }),
   tester: Object.freeze({
@@ -988,10 +991,19 @@ const PREV6_PLANNER_PROMPT = BUILTINS["planner"].defaults.prompt
   .replace(LIMITS_LINE_9 + PLANNER_PORT_LINE, "")
   .replace("## Where the spec goes\n", "## Where the spec goes\n" + PLANNER_PORT_LINE);
 
+// 2026-12-14, #38: Closer documents what was built (docs/<name>.md) and marks the spec; 50 rounds.
+const CLOSER_DOC_LINES = "- On DONE, document what was built: write docs/<name>.md, with <name> as in the spec's file (plans/<name>.md, named in your task), else the feature in a few lowercase words joined by hyphens. Write it from the code and from the program itself (its --help, run with agent_source_run), never from the spec: what it does; how to build, run and test it; its options, inputs and messages as the code has them; its limits. Last, a section \"Differences from the spec\": each requirement built otherwise or not at all, or \"None\". When docs/<name>.md exists, bring it in line with the code.\n- The README stays short \u2014 what the program is, how to build, run and test it \u2014 and links to docs/<name>.md: add the link when it is missing.\n- When your task names a spec: put a status line at its top (replacing an earlier one) \u2014 \"Status: built \u2014 documented in docs/<name>.md\" on DONE, \"Status: not done \u2014 <the failing requirements>\" on NOT DONE. Commit the documents.\n";
+const PREV1_CLOSER_PROMPT = BUILTINS.closer.defaults.prompt
+  .replace(CLOSER_DOC_LINES, '')
+  .replace("- If the Tester reports any failing test, bring nothing in and change nothing but the spec's status line (below): your answer is NOT DONE.\n", "- If the Tester reports any failing test, bring nothing in and change nothing: your answer is NOT DONE.\n")
+  .replace("- DONE: each test you brought in and what it adds; each one you left out and the project test that already covers it; the suite's result line; the document you wrote (docs/<name>.md).", "- DONE: each test you brought in and what it adds; each one you left out and the project test that already covers it; the suite's result line.");
+const PREV1_CLOSER_DESCRIPTION = "Closes checked work: brings in the Tester tests that add to the project's own, keeps the project tidy, and answers DONE or NOT DONE.";
+
 export const BUILTIN_PREVIOUS = Object.freeze({
   coder: [{ maxRounds: 14, prompt: PREV_CODER_PROMPT }, { prompt: PREV2_CODER_PROMPT }, { offeredTo: 'chat' }, { maxRounds: 20 }, { prompt: PREV3_CODER_PROMPT }, { prompt: PREV4_CODER_PROMPT }, { prompt: PREV5_CODER_PROMPT }, { prompt: PREV6_CODER_PROMPT }, { tools: ['source_read', 'source_write', 'source_edit', 'source_run', 'source_git', 'source_test'], prompt: PREV7_CODER_PROMPT }, { maxRounds: 30 }, { maxRounds: 50 }, { tools: ['source_read', 'source_write', 'source_edit', 'source_git', 'source_test'], prompt: PREV8_CODER_PROMPT }, { prompt: PREV9_CODER_PROMPT }, { prompt: PREV10_CODER_PROMPT }],
   lead: [{ maxRounds: 12, tools: ['workspace', 'source_read', 'source_test'], prompt: PREV_LEAD_PROMPT }, { prompt: PREV2_LEAD_PROMPT, tools: ['workspace', 'source_read', 'source_run', 'source_test'] }, { prompt: PREV3_LEAD_PROMPT, description: 'Gets software built: splits a request into independent parts, has copies of Coder build them side by side, checks and integrates their work, and runs the tests.' }, { prompt: PREV4_LEAD_PROMPT, notFor: 'a one-file change (ask Coder); questions about code', before: '', after: '' }, { prompt: PREV5_LEAD_PROMPT }, { prompt: PREV6_LEAD_PROMPT }, { prompt: PREV7_LEAD_PROMPT }, { prompt: PREV8_LEAD_PROMPT }, { tools: ['source_read', 'source_run', 'source_test'], prompt: PREV9_LEAD_PROMPT }, { maxRounds: 20 }, { maxRounds: 35 }, { prompt: PREV10_LEAD_PROMPT }, { prompt: PREV11_LEAD_PROMPT }, { prompt: PREV12_LEAD_PROMPT }, { prompt: PREV13_LEAD_PROMPT }, { prompt: PREV14_LEAD_PROMPT }],
   'coder-solo': [{ prompt: PREV_CODER_SOLO_PROMPT }, { prompt: PREV2_CODER_SOLO_PROMPT }, { tools: ['source_read', 'source_write', 'source_edit', 'source_run', 'source_git', 'source_test'], prompt: PREV3_CODER_SOLO_PROMPT }, { maxRounds: 20 }, { prompt: PREV4_CODER_SOLO_PROMPT }, { prompt: PREV5_CODER_SOLO_PROMPT }, { prompt: PREV6_CODER_SOLO_PROMPT }],
   tester: [{ prompt: PREV_TESTER_PROMPT }, { prompt: PREV2_TESTER_PROMPT }, { prompt: PREV3_TESTER_PROMPT }, { prompt: PREV4_TESTER_PROMPT }, { prompt: PREV5_TESTER_PROMPT }, { prompt: PREV6_TESTER_PROMPT }, { tools: ['source_read', 'source_write', 'source_edit', 'source_run', 'source_git', 'source_test'], prompt: PREV7_TESTER_PROMPT }, { maxRounds: 30 }, { reportOnly: false, description: PREV_TESTER_DESCRIPTION, prompt: PREV8_TESTER_PROMPT }, { prompt: PREV9_TESTER_PROMPT }, { prompt: PREV10_TESTER_PROMPT }, { after: '', afterReplaces: false, prompt: PREV11_TESTER_PROMPT }, { prompt: PREV12_TESTER_PROMPT }],
+  closer: [{ after: '', maxRounds: 40, description: PREV1_CLOSER_DESCRIPTION, prompt: PREV1_CLOSER_PROMPT }],
   planner: [{ tools: ['source_read'], workspace: 'off', description: PREV_PLANNER_DESCRIPTION, prompt: PREV_PLANNER_PROMPT }, { prompt: PREV2_PLANNER_PROMPT }, { tools: ['source_read', 'source_write'], maxRounds: 8, prompt: PREV3_PLANNER_PROMPT }, { prompt: PREV4_PLANNER_PROMPT }, { maxRounds: 12 }, { maxRounds: 20 }, { prompt: PREV5_PLANNER_PROMPT }, { prompt: PREV6_PLANNER_PROMPT }],
 });

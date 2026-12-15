@@ -164,6 +164,7 @@ export function supervisorTask({ conversation, from, to, first = false, runs = [
 
 ## Where to look
 - The app's API: ${apiBase} (GET only; replace <API> in your instructions with it)
+- Start here — the conversation's agent runs as one timeline (each brief, test, commit, refusal and ending, in order, times UTC): curl -s '${apiBase}/agents/timeline?conversation=${id}' | jq -r .text — then pick the lines of this period
 - Logs: ${logDir} — for this period: ${days.map(d => `tools_${d}.log, routes_${d}.jsonl, agent-runs_${d}.jsonl`).join('; ')}
 - App data: ${dataDir}
 - Project: ${project ? `${project} (its agents: ${join(project, '.lumispec', 'agents')})` : 'no project folder is set'}

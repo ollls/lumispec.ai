@@ -219,8 +219,14 @@ tick into the project.
 | **Coder Solo** | a one-part coding job straight from the request: code and tests, run and committed. Unattended. **Tester** runs after it | yes |
 | **Coder** | builds one part Lead briefs it on, runs its own test file and commits; runs a command its brief names (another compiler, a build) with `agent_source_run`, never tries the program by hand. Unattended. Each run in a workspace of its own | no — Lead calls it |
 | **Tester** | checks the finished change against the request alone: acceptance tests, the program tried from outside. **Report only**: its files are never brought into the project — they are kept on a branch `report/tester-<time>` (the newest 3 are kept), and it proposes build changes in its report. **Closer** runs after it. Brings Closer with it | no — runs after Lead and Coder Solo |
-| **Closer** | settles Tester's report; its answer replaces Tester's and starts **DONE** or **NOT DONE**. All pass: it brings in only the Tester tests that add to the project's own (wired into the test command, `.gitignore` for their build output), runs the suite, leaves the project tidy — and the app deletes Tester's report branches. Something fails: it brings in nothing, and the branch with the failing tests stays; the fix's Coder merges it first, so the tests come in with their fix and the project's tests always pass. **Wiki** runs after it. Without Closer, Tester's branch is left for you to decide. Brings Wiki with it | no — runs after Tester |
+| **Closer** | settles Tester's report; its answer replaces Tester's and starts **DONE** or **NOT DONE**. All pass: it brings in only the Tester tests that add to the project's own (wired into the test command, `.gitignore` for their build output), runs the suite, leaves the project tidy — and the app deletes Tester's report branches — and documents what was built: `docs/<name>.md` (named like the spec in `plans/`), written from the code and the program's own `--help`, ending with *Differences from the spec*; the README links to it, and the spec gets a status line (*Status: built — documented in docs/<name>.md*). Something fails: it marks the spec *Status: not done — …* and otherwise brings in nothing, and the branch with the failing tests stays; the fix's Coder merges it first, so the tests come in with their fix and the project's tests always pass. **Wiki** runs after it. Without Closer, Tester's branch is left for you to decide. Brings Wiki with it | no — runs after Tester |
 | **Wiki** | keeps `wiki/` up to date: indexes the markdown files that are new or changed since their entry, removes entries whose file is gone, commits `wiki/` — or answers "Wiki up to date". Works in the project folder (no workspace: in a copy every file looks new, and it would rebuild everything). Without Wiki, nothing runs after Closer; with the Wiki plugin off it is set up anyway (the setup dialog says so) and skipped after Closer with one line, *Wiki skipped: the Wiki plugin is off* — the rest of the chain is not affected. The Agents panel shows it before a run: a red dot for the plugin, *Will be skipped* over the list | yes — "build the wiki", "update the wiki", also with Agents only on; and after Closer |
+
+**The wiki reaches every agent**: when the project has a `wiki/`, the app adds a short *The
+project's wiki* section to the prompt of each agent that can read files (not Wiki itself): grep
+`wiki/` for the area first, follow *source:* to the full document when the overview is not enough,
+and trust the code where they disagree. Together with Closer's `docs/<name>.md` this closes the loop:
+code and its document → Wiki indexes it → the next Planner and Lead read what was really built.
 
 So new work goes **Planner → Lead (with its Coders) → Tester → Closer → Wiki**; a fix to built work goes
 **Lead → Tester → Closer → Wiki**; a small job goes **Coder Solo → Tester → Closer → Wiki**. You do not have to name an agent: the chat picks
@@ -324,6 +330,11 @@ the mailbox and llama-server checks ask even then. A run nobody watches wants bo
   run logs), newest first, with a timeline per run — rounds,
   waits, tokens, speed, each tool call and its result. A dot on the panel icon shows an agent
   is running.
+- **Timeline tab** in the Agents panel: the conversation open in the chat, all its agent runs as
+  one timeline in time order, indented by who called whom — each brief (▶, click for the whole
+  text), each test and its result, each commit, refused and timed-out commands, what came into the
+  project, and how each run ended (■, click for the answer). It stays current while open. The
+  Supervisor reads the same timeline (`GET /api/agents/timeline?conversation=ID`).
 - **Approvals** an agent's tools ask for (mail, memories, source writes) appear in the chat as
   usual, prefixed with the agent's name. Autorun does not skip the ones it never skips.
 - **Stop** ends the agent's run together with the turn.

@@ -655,6 +655,13 @@
     }
     if (plugins.ok) st.pluginOn = !!plugins.body.find(g => g.group === 'agents')?.enabled;
   }
+  // #20: the conversation open in the chat (app.js state), as one timeline.
+  async function loadTimeline() {
+    const id = typeof state !== 'undefined' ? state.currentConversationId : null;
+    if (!id) { st.timeline = { none: true }; return; }
+    const r = await api(`/api/agents/timeline?conversation=${encodeURIComponent(id)}`);
+    st.timeline = r.ok ? r.body : { error: r.body?.error || 'The timeline could not be read.' };
+  }
   async function loadRuns() {
     const r = await api('/api/agents/runs');
     if (r.ok) st.runs = r.body;
@@ -813,7 +820,7 @@
     const projLine = pj ? `<span class="ap-proj" title="Agents live in ${esc(st.project.folder)}">Project: ${esc(pj.split('/').filter(Boolean).pop() || pj)}<small>${esc(pj)}</small></span>`
       : '<span class="ap-proj ap-warn">No project open</span>';
     const head = `<div class="ap-head"><h2>Agents</h2>${projLine}
-      <div class="ap-tabs"><span class="ap-tab ${st.tab === 'agents' ? 'on' : ''}" data-act="tab" data-tab="agents">Agents</span><span class="ap-tab ${st.tab === 'runs' ? 'on' : ''}" data-act="tab" data-tab="runs">Runs</span></div>
+      <div class="ap-tabs"><span class="ap-tab ${st.tab === 'agents' ? 'on' : ''}" data-act="tab" data-tab="agents">Agents</span><span class="ap-tab ${st.tab === 'runs' ? 'on' : ''}" data-act="tab" data-tab="runs">Runs</span><span class="ap-tab ${st.tab === 'timeline' ? 'on' : ''}" data-act="tab" data-tab="timeline" title="This conversation's agent runs as one timeline: briefs, tests, commits, endings">Timeline</span></div>
       <button class="ap-close" data-act="close" title="Close (Esc)">×</button></div>`;
     const plug = st.pluginOn === false
       ? `<div class="ap-banner warn">The Agents plugin is off: you can edit agents here, but the chat cannot call them. <button class="ap-btn" data-act="plugin-on">Turn it on</button></div>` : '';
@@ -825,7 +832,7 @@
       ${st.app ? '' : pv.chatLine == null ? '<div class="ap-hint">Not offered to the chat: only its coordinators call it. They read the same kind of line under "Your team".</div>' : `<label class="ap-l">The line the chat reads to pick it</label><pre>${esc(pv.chatLine)}</pre>`}
       <label class="ap-l">Its system prompt</label><pre>${esc(pv.prompt)}</pre>
       <div class="ap-hint">${st.app ? `The task ${esc(st.feature || 'the app')} writes arrives as the user message, with the date and time.` : 'The task the chat writes arrives as the user message, with the date and time.'}${pv.missing?.length ? ` Left out because their plugin is off: ${esc(pv.missing.join(', '))}.` : ''}</div></div></div>` : '';
-    panel.innerHTML = `<div class="ap-wrap">${head}${plug}${note}${st.tab === 'agents' ? agentsTab() : runsTab()}</div>${modal}`;
+    panel.innerHTML = `<div class="ap-wrap">${head}${plug}${note}${st.tab === 'agents' ? agentsTab() : st.tab === 'timeline' ? timelineTab() : runsTab()}</div>${modal}`;
     if (st.tab === 'agents') { updateCounters(); renderActions(); }
   }
 
@@ -1157,6 +1164,25 @@
       ${st.run ? `<div class="ap-card" style="margin-top:14px">${runDetail(st.run)}</div>` : ''}`;
   }
 
+  /** One line per entry, indented by who called whom; a start or an end opens to the brief / the answer. */
+  function timelineTab() {
+    const T = st.timeline;
+    if (!T) return '<div class="ap-card ap-dim">Loading…</div>';
+    if (T.none) return '<div class="ap-card ap-dim">Open a conversation in the chat: the timeline shows its agent runs.</div>';
+    if (T.error) return `<div class="ap-card"><div class="ap-fielderr">${esc(T.error)}</div></div>`;
+    const tone = { start: 'ok', end: 'ok', refused: 'warn', timeout: 'warn', running: 'dim' };
+    const mark = { start: '▶', end: '■', refused: '!', timeout: '!', running: '…', test: '·', commit: '·', brought: '·' };
+    const rows = (T.entries || []).map(e => {
+      const failed = e.kind === 'test' && !/→ passed/.test(e.text);
+      const cls = failed ? 'warn' : tone[e.kind] || '';
+      const text = `${e.kind === 'start' || e.kind === 'end' || e.kind === 'running' ? '' : `${e.agent} · `}${e.text}`;
+      const body = e.detail ? `<details><summary>${esc(text)}</summary><pre>${esc(e.detail)}</pre></details>` : esc(text);
+      return `<tr><td>${esc(new Date(e.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }))}</td><td class="ap-${cls}" style="padding-left:${8 + 22 * e.depth}px">${mark[e.kind] || '·'} ${body}</td></tr>`;
+    }).join('');
+    return `<div class="ap-card"><div style="display:flex;gap:12px;align-items:baseline;margin-bottom:8px"><strong style="color:#e4e4e7">${esc(T.conversation?.title || 'This conversation')}</strong><span class="ap-dim">${plural(T.runs || 0, 'agent run')} · briefs, tests, commits, refused commands, what came into the project, endings — click a ▶ or ■ line for the brief or the answer</span></div>
+      ${rows ? `<table class="ap-tl">${rows}</table>` : '<div class="ap-dim">No agent ran in this conversation (in the run logs since it began).</div>'}</div>`;
+  }
+
   function runDetail(r) {
     const rows = runRows(r).map(row => `<tr><td>${esc(row.t)}</td><td class="ap-${row.tone}">${esc(row.text)}${row.result ? `<details><summary>result</summary><pre>${esc(row.result)}</pre></details>` : row.dropped ? ' <span class="ap-dim">(result dropped: the run had too many events)</span>' : ''}</td></tr>`).join('');
     return `<div style="display:flex;gap:12px;align-items:baseline;flex-wrap:wrap"><strong style="color:#e4e4e7">${runIcon(r)} ${esc(r.agent)}</strong>
@@ -1174,6 +1200,10 @@
     if (isOpen() && st.tab === 'runs') {
       const busy = st.runs.some(r => r.status === 'running');
       runsTimer = setInterval(async () => { await loadRuns(); render(); setRunsPolling(); }, busy ? 2000 : 10000);
+    } else if (isOpen() && st.tab === 'timeline') {
+      // Kept current while it is open: often while something runs, else now and then.
+      const busy = (st.timeline?.entries || []).some(e => e.kind === 'running');
+      runsTimer = setInterval(async () => { await loadTimeline(); render(); setRunsPolling(); }, busy ? 3000 : 15000);
     }
   }
 
@@ -1243,7 +1273,7 @@
     const act = t.dataset.act;
     if (t.tagName === 'A') e.preventDefault();
     if (act === 'close') return close();
-    if (act === 'tab') { st.tab = t.dataset.tab; st.notice = null; if (st.tab === 'runs') await loadRuns(); render(); setRunsPolling(); return; }
+    if (act === 'tab') { st.tab = t.dataset.tab; st.notice = null; if (st.tab === 'runs') await loadRuns(); if (st.tab === 'timeline') { st.timeline = null; render(); await loadTimeline(); } render(); setRunsPolling(); return; }
     if (act === 'select') return select(t.dataset.id);
     if (act === 'discard') return select(st.pending?.id, { force: true });
     if (act === 'keep') { st.pending = null; return render(); }

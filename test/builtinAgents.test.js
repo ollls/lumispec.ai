@@ -410,3 +410,16 @@ test('Wiki: wiki tools, offered to the chat, no workspace (a copy makes every en
   assert.deepEqual(BUILTINS.closer.links, { after: 'wiki' });
   assert.ok(BUILTIN_ORDER.indexOf('wiki') < BUILTIN_ORDER.indexOf('closer'), 'written before Closer, so Closer can name its id');
 });
+
+// #38 (2026-12-14): Closer documents what was built and marks the spec.
+test('Closer: on DONE writes docs/<name>.md from the code, with the differences from the spec; marks the spec either way', () => {
+  const p = BUILTINS.closer.defaults.prompt;
+  assert.match(p, /On DONE, document what was built: write docs\/<name>\.md, with <name> as in the spec's file \(plans\/<name>\.md, named in your task\)/);
+  assert.match(p, /Write it from the code and from the program itself \(its --help, run with agent_source_run\), never from the spec/);
+  assert.match(p, /a section "Differences from the spec": each requirement built otherwise or not at all, or "None"/);
+  assert.match(p, /The README stays short .* links to docs\/<name>\.md/);
+  assert.match(p, /"Status: built — documented in docs\/<name>\.md" on DONE, "Status: not done — <the failing requirements>" on NOT DONE/);
+  assert.match(p, /change nothing but the spec's status line \(below\): your answer is NOT DONE/);
+  assert.match(p, /the document you wrote \(docs\/<name>\.md\)\.$/m);
+  assert.equal(BUILTINS.closer.defaults.maxRounds, 50);
+});

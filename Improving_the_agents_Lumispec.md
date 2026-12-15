@@ -20,11 +20,11 @@ or rare.**
 | ~~P1~~ DONE | 31 | **Tests with the code**: a code part and its test part in the same round; a test target that runs the test files that exist; tests through the real functions | runb01: tests came 30 min after the code and found 3 bugs at once; `make test` failed most of the run; a unit test skipped the broken path |
 | ~~P1~~ DONE | 17 | **Stale agent copies**: the panel says when a project's agent is behind its template, with Reset next to it | every template fix today needed a hand reset in runb01 (3 times); without it fixes silently do not reach projects |
 | ~~P1~~ DONE | 9 | **Input limits in the spec**: Planner states what each input may contain (length, empty, separators) | abc1's silent key overwrite (`/a/x` vs `/a/y`); runb01's spec has the same gap |
-| **P1** | 20 | **A run timeline**: who called whom with which brief, each test result, commit, ending — in one view | today's live reading went wrong twice (log order); the Supervisor needs it as input |
+| ~~P1~~ DONE | 20 | **A run timeline** (Agents panel → Timeline; `GET /api/agents/timeline`; the Supervisor starts from it): who called whom with which brief, each test result, commit, ending — in one view | today's live reading went wrong twice (log order); the Supervisor needs it as input |
 | ~~P1~~ BUILT | — | **The Supervisor window** — first version built 2026-12-14 (What's new, one line per command, Clear) | |
 | **P1** | — | **Read-only run tool for the Supervisor** (TODO below: no shell, program allowlist, path rules) | its commands run unasked and are not sandboxed |
-| **P1** | 37 | **Agents read the wiki**: one line added by the app to every agent's prompt when its folder has `wiki/` | the wiki reaches the chat only; agents never learn it exists |
-| **P1** | 38 | **Closer writes the as-built doc** on DONE (`docs/<name>.md` from the code, differences from the spec; marks the spec) — Wiki then indexes it | nothing records what was built; the next Planner specs against an old spec |
+| ~~P1~~ DONE | 37 | **Agents read the wiki**: one line added by the app to every agent's prompt when its folder has `wiki/` | the wiki reaches the chat only; agents never learn it exists |
+| ~~P1~~ DONE | 38 | **Closer writes the as-built doc** on DONE (`docs/<name>.md` from the code, differences from the spec; marks the spec) — Wiki then indexes it | nothing records what was built; the next Planner specs against an old spec |
 | P2 | 39 | Supervisor: a short comment per command line (the model's text between calls, streamed) | the window shows commands only |
 | P3 | 40 | Wiki staleness by content hash, so Wiki could use a workspace | today: file mtime, so Wiki works in the project folder |
 | ~~P2~~ DONE | 18 | Parallel workspaces fight over fixed test ports | not seen in runb01 (parts ran one by one), but #31 makes parts run side by side: do it with #31 |
@@ -44,7 +44,7 @@ or rare.**
 | P3 | 36 | Tester edits the build file despite its prompt | harmless now: its branch is settled by Closer, which may bring the edit in |
 
 **Done today (2026-12-14):** #1, #2, #5, #6 (+ Closer), #7 (+ job kills), #9, #12, #13, #14, #15, #17, #18, #19,
-#22, #23, #28 parts 1–2, #30, #31, #27's cause; the Supervisor window; the Wiki agent (after Closer); an After held back by a plugin that is off is skipped, not blocking; plugin dots and skipped steps in the panel; Agents only slider; no-workspace runs said in the editor and result. **No new file:** this list replaces the "Order" below and
+#22, #23, #28 parts 1–2, #30, #31, #27's cause; the Supervisor window; the Wiki agent (after Closer); an After held back by a plugin that is off is skipped, not blocking; plugin dots and skipped steps in the panel; Agents only slider; no-workspace runs said in the editor and result; #20 run timeline, #37 wiki line in agents' prompts, #38 Closer's as-built doc. **No new file:** this list replaces the "Order" below and
 "What to do first" under Conclusions, which describe the abc1 plan.
 
 ## Order (abc1 plan, 2026-12-13 — superseded by the list above)

@@ -206,6 +206,20 @@ export async function findRuns({ conversationId, days = [] }, { logDir = RUN_LOG
   return [...seen.values()].sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)));
 }
 
+/**
+ * A conversation's runs in full — events, task and answer — from memory and the run logs of the
+ * given UTC days, oldest first (the run timeline, #20). Memory wins over the log for the same id.
+ */
+export async function findFullRuns({ conversationId, days = [] }, { logDir = RUN_LOG_DIR } = {}) {
+  const seen = new Map([...runs.values()].filter(r => r.conversationId === conversationId).map(r => [r.id, publicRun(r)]));
+  for (const day of [...new Set(days)].slice(0, 31)) {
+    for (const r of await loggedRuns(day, logDir)) {
+      if (r.conversationId === conversationId && !seen.has(r.id)) seen.set(r.id, r);
+    }
+  }
+  return [...seen.values()].sort((a, b) => String(a.startedAt).localeCompare(String(b.startedAt)));
+}
+
 /** One run with its events: from memory, else from the log of the day its id names. */
 export async function findRun(id, { logDir = RUN_LOG_DIR } = {}) {
   const live = getRun(id);

@@ -8,6 +8,7 @@
  *                               first a { type: 'snapshot', runs } of the runs in progress
  *   GET    /api/agents/runs     recent runs, newest first (?conversation=ID, ?running=1)
  *   GET    /api/agents/runs/:runId  one run with its events and clipped tool results
+ *   GET    /api/agents/timeline?conversation=ID  its agent runs as one timeline (#20): { entries, text }
  *   POST   /api/agents/draft    run the Agent designer on { description } → an unsaved draft
  *                               (services/agentDesigner.js); nothing is stored but the run record
  *   GET    /api/agents/:id      one agent in full
@@ -32,10 +33,13 @@ import { DESIGNER_DEFAULTS, MAX_DESCRIPTION_INPUT, designerTask, parseDesignerAn
 import { runAgent } from '../services/agentLoop.js';
 import { startRun, recordEvent, finishRun } from '../services/agentRuns.js';
 import { toolCatalog, describeTools } from '../tools/index.js';
-import { normalizeAgent, buildAgentPrompt } from '../services/agentLoop.js';
+import { normalizeAgent, buildAgentPrompt, hasWikiAt } from '../services/agentLoop.js';
 import { agentLine, resolveTeam } from '../tools/plugin-agents.js';
 import { clientFor, backendOptions } from '../services/models/index.js';
-import { subscribe as subscribeRuns, listRuns, getRun, findRuns, findRun } from '../services/agentRuns.js';
+import { subscribe as subscribeRuns, listRuns, getRun, findRuns, findRun, findFullRuns } from '../services/agentRuns.js';
+import { runTimeline, timelineText } from '../services/runTimeline.js';
+import { daysOf as daysBetween } from '../services/supervisor.js';
+import conversations from '../services/conversations.js';
 import config from '../config.js';
 
 import { registeredProviders, enabledProviderIds } from '../workspaces/index.js';
@@ -86,7 +90,8 @@ export function createAgentRouter(opts = {}) {
     appRoot = root || APP_AGENTS_ROOT,
     tools = () => toolCatalog(),
     models = () => modelOptions(),
-    runs = { subscribe: subscribeRuns, listRuns, getRun, findRuns, findRun },
+    runs = { subscribe: subscribeRuns, listRuns, getRun, findRuns, findRun, findFullRuns },
+    conversation = (id) => conversations.get(id),
     heartbeatMs = 25000,
     // Re-read each model's /props (at most once a minute, 3 s) so canThink() is current. Injected
     // models (tests) get no refresh.
@@ -174,7 +179,7 @@ export function createAgentRouter(opts = {}) {
     const agent = normalizeAgent({ ...runnableAgent(v.agent), team, stages: resolveStages({ ...v.agent, id: body.id }, others) });
     const model = client(agent.target);
     const fmt = agent.tools.length || team ? await model.refreshToolFormat().catch(() => 'json') : 'json';
-    const { prompt, missing } = buildAgentPrompt(agent, { fmt, model, describe });
+    const { prompt, missing } = buildAgentPrompt(agent, { fmt, model, describe, hasWiki: hasWikiAt(agent.project || project()) });
     const members = team ? others.filter(a => team.ids.has(a.id)) : [];
     const chatLine = v.agent.offeredTo === 'team' ? null
       : agentLine({ ...v.agent, id: body.id, members: members.map(m => m.id) }, models(), others);
@@ -237,6 +242,20 @@ export function createAgentRouter(opts = {}) {
     const run = await runs.findRun(req.params.runId);
     if (!run) return res.status(404).json({ error: `No run "${req.params.runId}" (not in memory, nor in the run log of its day).` });
     res.json(run);
+  });
+
+  // #20: one conversation's agent runs as one timeline (services/runTimeline.js) — briefs, tests,
+  // commits, refusals, what came into the project, endings — over the days since it began.
+  router.get('/timeline', async (req, res) => {
+    const id = String(req.query.conversation || '');
+    if (!id) return res.status(400).json({ error: 'Name a conversation: ?conversation=ID.' });
+    const conv = conversation(id);
+    const today = new Date().toISOString().slice(0, 10);
+    const from = String(conv?.createdAt || '').slice(0, 10) || today;
+    const days = req.query.days ? String(req.query.days).split(',') : daysBetween(from, today);
+    const full = await runs.findFullRuns({ conversationId: id, days });
+    const entries = runTimeline(full);
+    res.json({ conversation: { id, title: conv?.title || '' }, runs: full.length, entries, text: timelineText(entries) });
   });
 
   router.get('/:id', (req, res) => {

@@ -66,6 +66,7 @@ test('supervisorTask: the question with its period, where to look, the messages 
   assert.match(t, /Id: c-1 — "Key-value store"/);
   assert.match(t, /This is the first look at it/);
   assert.match(t, /The app's API: http:\/\/127\.0\.0\.1:3000\/api \(GET only/);
+  assert.match(t, /Start here — the conversation's agent runs as one timeline .*: curl -s 'http:\/\/127\.0\.0\.1:3000\/api\/agents\/timeline\?conversation=c-1' \| jq -r \.text/);
   assert.match(t, /Logs: \/app\/logs — for this period: tools_2026-12-14\.log, routes_2026-12-14\.jsonl, agent-runs_2026-12-14\.jsonl/);
   assert.match(t, /Project: \/home\/u\/kv \(its agents: \/home\/u\/kv\/\.lumispec\/agents\)/);
   assert.match(t, /- 17:24:03 user: "Build a key-value store with tests"/);
