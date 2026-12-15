@@ -30,6 +30,9 @@ export default {
   group: 'travel',
   label: 'Travel & Hotels',
   description: 'Hotel search, travel info, weather, bookings via LiteAPI.',
+  // Off until the user turns it on (2026-12-15): it needs a LiteAPI key in .env first, so a fresh
+  // clone does not start with a plugin that cannot work yet.
+  defaults: { enabled: false },
   status: {
     label: 'LiteAPI',
     interval: 60000,

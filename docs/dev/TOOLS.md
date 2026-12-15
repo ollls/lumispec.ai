@@ -108,7 +108,7 @@ export default {
 | `web` | plugin-web.js | `web_search`, `web_fetch` | — | — |
 | `execution` | plugin-execution.js | `run_python` | — | — |
 | `source` | plugin-source.js | 8 source tools + `template_save` | `config.sourceDir` set | — |
-| `travel` | plugin-travel.js | `hotel`, `travel`, `booking` | — | — |
+| `travel` | plugin-travel.js | `hotel`, `travel`, `booking` | off by default (2026-12-15: needs a LiteAPI key in .env first) | — |
 | `finance` | plugin-etrade.js | `etrade_account` | `etrade.isAuthenticated()`; off by default (2026-12-15: needs keys and a sign-in first) | — |
 | `wiki` | plugin-wiki.js | `wiki_scan`, `wiki_index`, `wiki_remove` | `config.sourceDir` set | `source` |
 | `browser` | plugin-browser.js | `web_search`, `web_fetch`, `browser_tabs` (via Chrome extension) | off by default; supersedes `web` | — |

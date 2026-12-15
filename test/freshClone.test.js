@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execSync } from 'child_process';
 
-test('fresh clone: data/plugins.json is never committed; Agents, Workspaces and Finance default to off', async () => {
+test('fresh clone: data/plugins.json is never committed; Agents, Workspaces, Finance and Travel default to off', async () => {
   const tracked = execSync('git ls-files data/', { encoding: 'utf-8' }).split('\n');
   assert.ok(!tracked.includes('data/plugins.json'), 'data/plugins.json is not in the repository');
   assert.match(execSync('git check-ignore -v data/plugins.json', { encoding: 'utf-8' }), /data\/\*/, 'git ignores it');
@@ -15,4 +15,6 @@ test('fresh clone: data/plugins.json is never committed; Agents, Workspaces and 
   assert.equal(workspaces.defaults?.enabled, false, 'Workspaces is off by default');
   const finance = (await import('../src/tools/plugin-etrade.js')).default;
   assert.equal(finance.defaults?.enabled, false, 'Finance (E*TRADE) is off by default: it needs keys and a sign-in first');
+  const travel = (await import('../src/tools/plugin-travel.js')).default;
+  assert.equal(travel.defaults?.enabled, false, 'Travel is off by default: it needs a LiteAPI key first');
 });
