@@ -345,17 +345,17 @@ the mailbox and llama-server checks ask even then. A run nobody watches wants bo
 
 ## The Supervisor: "What's new" since you last looked
 
-The eye icon in the top bar (right after the Agents icon; shown while the Agents plugin is on)
-opens the **Supervisor window** of the conversation open now — a separate browser window, one per
-conversation, to keep beside the chat or on another screen. Its dot shows while that conversation's
-turn runs.
+**Agents panel → Supervisor** (the tab next to Timeline: the review next to the facts it reviews)
+shows the Supervisor of the conversation open in the chat. A look that runs keeps going while you
+switch tabs or close the panel. **⧉** opens it in its own window — one per conversation, to keep
+beside the chat or on another screen; both show the same reports.
 
 - **What's new**: one click, one look. The Supervisor — an app agent — reads what happened since
   its last answer (the first time: since the conversation began): the chat's messages, every agent
   run, its brief, rounds, tool calls and tests, the commits and branches in the project. It answers
   in a fixed shape: **Now**, **What happened**, **Going well**, **Worth a look**, **Evidence**.
 - **No memory between clicks**: each click looks only at its own period. Every answer stays in the
-  window, oldest at the top, with its period and the commands it ran — scroll back
+  tab (and the window), oldest at the top, with its period and the commands it ran — scroll back
   after the run, or reopen the window after a restart (`data/supervisor/<conversation>.json`).
 - **Commands run without asking**, whatever the chat's Autorun; each one shows in the window as
   one short line while it runs (✓, or ✗ with exit code / refused / timed out; hover for the whole

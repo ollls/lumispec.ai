@@ -191,15 +191,6 @@
           </svg>
         </button>
       </div>
-      <!-- Supervisor window (src/public/js/supervisor-icon.js): part of the Agents plugin, hidden while it is off; the dot shows while this conversation's turn runs -->
-      <div id="supervisor-icon" class="relative flex items-center" style="display:none">
-        <button id="supervisor-toggle" class="text-zinc-600 hover:text-zinc-400 transition-colors flex items-center" title="Supervisor — what the chat and its agents did since you last looked (this conversation)" aria-label="Supervisor">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>
-          </svg>
-          <span class="sv-dot"></span>
-        </button>
-      </div>
       <!-- Plugins panel (app.js) -->
       <div class="relative flex items-center">
         <button id="plugins-toggle" class="text-zinc-600 hover:text-zinc-400 transition-colors flex items-center" title="Plugins — turn plugin groups on and off, and set them up" aria-label="Plugins">
@@ -529,8 +520,8 @@
 <script src="/js/app.js?v=27"></script>
 <script src="/js/llama-dashboard.js?v=3"></script>
 <script src="/js/agent-runs.js?v=5"></script>
-<script src="/js/agents-panel.js?v=20"></script>
+<script src="/js/agents-panel.js?v=21"></script>
 <script src="/js/models-panel.js?v=2"></script>
-<script src="/js/supervisor-icon.js?v=2"></script>
+<script src="/js/supervisor.js?v=4"></script>
 <script src="/js/agents-only-toggle.js?v=1"></script>
 </html>

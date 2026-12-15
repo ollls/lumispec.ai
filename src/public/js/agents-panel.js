@@ -820,7 +820,7 @@
     const projLine = pj ? `<span class="ap-proj" title="Agents live in ${esc(st.project.folder)}">Project: ${esc(pj.split('/').filter(Boolean).pop() || pj)}<small>${esc(pj)}</small></span>`
       : '<span class="ap-proj ap-warn">No project open</span>';
     const head = `<div class="ap-head"><h2>Agents</h2>${projLine}
-      <div class="ap-tabs"><span class="ap-tab ${st.tab === 'agents' ? 'on' : ''}" data-act="tab" data-tab="agents">Agents</span><span class="ap-tab ${st.tab === 'runs' ? 'on' : ''}" data-act="tab" data-tab="runs">Runs</span><span class="ap-tab ${st.tab === 'timeline' ? 'on' : ''}" data-act="tab" data-tab="timeline" title="This conversation's agent runs as one timeline: briefs, tests, commits, endings">Timeline</span></div>
+      <div class="ap-tabs"><span class="ap-tab ${st.tab === 'agents' ? 'on' : ''}" data-act="tab" data-tab="agents">Agents</span><span class="ap-tab ${st.tab === 'runs' ? 'on' : ''}" data-act="tab" data-tab="runs">Runs</span><span class="ap-tab ${st.tab === 'timeline' ? 'on' : ''}" data-act="tab" data-tab="timeline" title="This conversation's agent runs as one timeline: briefs, tests, commits, endings">Timeline</span><span class="ap-tab ${st.tab === 'supervisor' ? 'on' : ''}" data-act="tab" data-tab="supervisor" title="What's new: the Supervisor reads this conversation's logs and comments on what its agents did">Supervisor</span></div>
       <button class="ap-close" data-act="close" title="Close (Esc)">×</button></div>`;
     const plug = st.pluginOn === false
       ? `<div class="ap-banner warn">The Agents plugin is off: you can edit agents here, but the chat cannot call them. <button class="ap-btn" data-act="plugin-on">Turn it on</button></div>` : '';
@@ -832,7 +832,8 @@
       ${st.app ? '' : pv.chatLine == null ? '<div class="ap-hint">Not offered to the chat: only its coordinators call it. They read the same kind of line under "Your team".</div>' : `<label class="ap-l">The line the chat reads to pick it</label><pre>${esc(pv.chatLine)}</pre>`}
       <label class="ap-l">Its system prompt</label><pre>${esc(pv.prompt)}</pre>
       <div class="ap-hint">${st.app ? `The task ${esc(st.feature || 'the app')} writes arrives as the user message, with the date and time.` : 'The task the chat writes arrives as the user message, with the date and time.'}${pv.missing?.length ? ` Left out because their plugin is off: ${esc(pv.missing.join(', '))}.` : ''}</div></div></div>` : '';
-    panel.innerHTML = `<div class="ap-wrap">${head}${plug}${note}${st.tab === 'agents' ? agentsTab() : st.tab === 'timeline' ? timelineTab() : runsTab()}</div>${modal}`;
+    panel.innerHTML = `<div class="ap-wrap">${head}${plug}${note}${st.tab === 'agents' ? agentsTab() : st.tab === 'timeline' ? timelineTab() : st.tab === 'supervisor' ? '<div class="ap-card" id="ap-sv-slot"></div>' : runsTab()}</div>${modal}`;
+    placeSupervisor();
     if (st.tab === 'agents') { updateCounters(); renderActions(); }
   }
 
@@ -1164,6 +1165,19 @@
       ${st.run ? `<div class="ap-card" style="margin-top:14px">${runDetail(st.run)}</div>` : ''}`;
   }
 
+  // The Supervisor tab (js/supervisor.js). The panel redraws its HTML often; the Supervisor is one
+  // element made once and moved into the tab on each redraw, so a look that runs, its lines and the
+  // reports survive redraws and tab switches. It follows the conversation open in the chat.
+  let svHost = null, svView = null;
+  function placeSupervisor() {
+    const slot = panel.querySelector('#ap-sv-slot');
+    if (!slot || !window.SupervisorView) return;
+    const id = typeof state !== 'undefined' ? state.currentConversationId || '' : '';
+    if (!svHost) { svHost = document.createElement('div'); svView = SupervisorView.mount(svHost, { conversationId: id, popOut: true }); }
+    else svView.setConversation(id);
+    slot.appendChild(svHost);
+  }
+
   /** One line per entry, indented by who called whom; a start or an end opens to the brief / the answer. */
   function timelineTab() {
     const T = st.timeline;
@@ -1273,7 +1287,7 @@
     const act = t.dataset.act;
     if (t.tagName === 'A') e.preventDefault();
     if (act === 'close') return close();
-    if (act === 'tab') { st.tab = t.dataset.tab; st.notice = null; if (st.tab === 'runs') await loadRuns(); if (st.tab === 'timeline') { st.timeline = null; render(); await loadTimeline(); } render(); setRunsPolling(); return; }
+    if (act === 'tab') { st.tab = t.dataset.tab; st.notice = null; if (st.tab === 'runs') await loadRuns(); if (st.tab === 'timeline') { st.timeline = null; render(); await loadTimeline(); } render(); if (st.tab === 'supervisor') svView?.reload(); setRunsPolling(); return; }
     if (act === 'select') return select(t.dataset.id);
     if (act === 'discard') return select(st.pending?.id, { force: true });
     if (act === 'keep') { st.pending = null; return render(); }
