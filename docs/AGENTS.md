@@ -122,7 +122,9 @@ often does the work itself: reads the code, edits files, commits — and then no
 
 ### Agents only: the chat only delegates
 
-**Plugins → Agents → Agents only** makes every request go through an agent. While it is on, the
+**Plugins → Agents → Agents only** — or the **Agents only** slider beside the message box, the same
+setting (shown while the Agents plugin is on; it holds for every conversation until switched again) —
+makes every request go through an agent. While it is on, the
 chat's only tool is `agent` (the current time, LLM status, reading this conversation and Memories
 stay): it picks the agent, writes its task, waits, and reports the answer. When your items are
 done and the agent's answer shows it, it reports and stops; it calls an agent again only for a

@@ -413,6 +413,12 @@
               <span class="slider-track"></span>
               <span class="slider-label">Unattended</span>
             </label>
+            <label id="agents-only-toggle-label" title="Agents only — the chat hands every request to an agent and reports its answer (the same setting as on the Agents card in Plugins)"
+              class="slider-toggle flex items-center gap-1.5 px-1 text-xs cursor-pointer select-none" style="--slider-color:#818cf8;display:none">
+              <input type="checkbox" id="agents-only-toggle" class="hidden">
+              <span class="slider-track"></span>
+              <span class="slider-label">Agents only</span>
+            </label>
             <label id="think-toggle-label" title="Show thinking process and tool usage"
               class="slider-toggle flex items-center gap-1.5 px-1 text-xs cursor-pointer select-none" style="--slider-color:#6366f1">
               <input type="checkbox" id="think-toggle" class="hidden" checked>
@@ -526,4 +532,5 @@
 <script src="/js/agents-panel.js?v=15"></script>
 <script src="/js/models-panel.js?v=2"></script>
 <script src="/js/supervisor-icon.js?v=1"></script>
+<script src="/js/agents-only-toggle.js?v=1"></script>
 </html>

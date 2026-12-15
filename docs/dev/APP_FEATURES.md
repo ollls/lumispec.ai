@@ -9,6 +9,9 @@ Prompt-based interactive HTML visualizations rendered in sandboxed iframes withi
 
 **Toggle**: Checkbox in input form next to attach button. State in `state.appletsEnabled`, persisted to localStorage (default: on). Sent as `applets: true|false` in message POST body. Backend conditionally injects applet prompt section into system prompt via `getSystemPrompt({ applets })`.
 
+### Agents only (slider)
+Slider beside the message box, between Unattended and Think (2026-12-14, `public/js/agents-only-toggle.js`). Not a per-turn flag like the others: it reads and writes the Agents plugin's `agentsOnly` (`POST /api/plugins/agents/toggle { config: { agentsOnly } }`, saved in `data/plugins.json`), the same setting as the Agents card. Hidden while the Agents plugin is off; read again on focus and after a click in the Plugins panel. Why: switching it meant opening Plugins every time.
+
 ### Autorun
 Checkbox labeled "Autorun" next to the Applets checkbox. When enabled, `run_python`, `source_run`, and source tools (`source_write`, `source_edit`, `source_delete`, `source_git` local writes) skip the confirmation prompt and run immediately. Exception: `source_project` always requires confirmation regardless of autorun.
 
