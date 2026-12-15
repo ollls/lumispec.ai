@@ -23,6 +23,7 @@ or rare.**
 | ~~P1~~ DONE | 20 | **A run timeline** (Agents panel → Timeline; `GET /api/agents/timeline`; the Supervisor starts from it): who called whom with which brief, each test result, commit, ending — in one view | today's live reading went wrong twice (log order); the Supervisor needs it as input |
 | ~~P1~~ BUILT | — | **The Supervisor window** — first version built 2026-12-14 (What's new, one line per command, Clear) | |
 | **P1** | 41 | **A turn survives a page reload**: the agents keep going on the server, and the page picks the turn back up (details below) | the page's connection *is* the turn: a reload, a closed tab, a sleeping laptop or a browser crash stops the whole chain — and builds now run an hour or more (runb02, 2026-12-15) |
+| **P1** | 42 | **Lead keeps a progress file**: `plans/<name>.progress.md` — its parts, each one's state and commit — written as parts come in, read first by any Lead that starts on the same spec (details below) | after a Stop, a crash or a reload (#41) the plan is gone with Lead's conversation: the next Lead re-derives it from the code, and a part may be redone or missed |
 | **P1** | — | **Read-only run tool for the Supervisor** (TODO below: no shell, program allowlist, path rules) | its commands run unasked and are not sandboxed |
 | ~~P1~~ DONE | 37 | **Agents read the wiki**: one line added by the app to every agent's prompt when its folder has `wiki/` | the wiki reaches the chat only; agents never learn it exists |
 | ~~P1~~ DONE | 38 | **Closer writes the as-built doc** on DONE (`docs/<name>.md` from the code, differences from the spec; marks the spec) — Wiki then indexes it | nothing records what was built; the next Planner specs against an old spec |
@@ -71,6 +72,31 @@ chain stops halfway and the chat never gets its answer.
 - Applies to the chat loop in `conversations.js`, which agent work must not change — so this is a
   chat-loop change of its own, reviewed as one, with the agents only benefiting from it.
 - A server restart (an edit with `--watch`) still ends turns: out of scope.
+
+## 42. Lead keeps a progress file (P1, 2026-12-15)
+
+**Seen:** asked "if I stop the runb02 build now, how do I continue?", the answer was: what came into
+master stays (spec, Part 1), the part a Coder is on is dropped (a stopped run brings nothing in), and
+Lead's plan is lost — it lives only in Lead's conversation. A new Lead must re-derive the parts from
+the spec and the code, and may redo a part or miss one.
+
+**Fix, in outline (Lead's prompt; little or no code):**
+- Before it hands out the first part, Lead writes `plans/<name>.progress.md` next to the spec (or
+  `plans/progress.md` with no spec): one line per part — its name, the files it owns, its state
+  (`todo` / `doing` / `done <commit>` / `failed: <why>`) — and commits it.
+- After each Coder answers, Lead updates the part's line (the commit the timeline shows as brought
+  in) and commits; at the end, the suite's result line.
+- A Lead that starts on a spec with a progress file reads it first, checks each `done` part against
+  the code (the commit exists, the files are there), and hands out only what is not done. "Continue
+  the build" then needs no description of what exists.
+- Closer may delete or keep the file on DONE (to decide: it is a record of how the build went; the
+  as-built doc of #38 is the record of what was built).
+- Lead has no source_write today (tools: source_read, source_test + team): it needs it, limited to
+  `plans/` by its prompt, or the app writes the file from the run records (`agentRuns` already
+  knows each Coder's part brief and what it brought in) — the second needs no new Lead tool and
+  cannot be forgotten. Decide when building.
+- Pairs with #41: #41 keeps a turn alive through a reload; #42 lets a new turn resume when it was
+  stopped anyway.
 
 ## Order (abc1 plan, 2026-12-13 — superseded by the list above)
 
