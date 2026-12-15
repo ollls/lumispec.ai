@@ -116,14 +116,17 @@ Short — the file holds the detail:
   }),
   wiki: Object.freeze({
     id: 'wiki',
-    hint: 'Runs after Closer, and when you ask the chat to build or update the wiki (also with Agents only on): indexes the markdown files that are new or changed since their entry, removes the entries whose file is gone, and commits wiki/. No workspace: it works in the project folder, where a file\'s time tells whether its entry is stale — in a workspace copy every file is new, and it would rebuild the whole wiki each time.',
+    // 2026-12-15: also the builder of PROJECT.md — the project's briefing, delivered in full to every
+    // agent (agentLoop.js projectPageSection), as CLAUDE.md is to Claude Code. The overviews are what
+    // it builds the page's "Docs by topic" from, and a cheap look-up when a document is long.
+    hint: 'Runs after Closer, and when you ask the chat to build or update the wiki (also with Agents only on): indexes the markdown files that are new or changed since their entry, removes the entries whose file is gone, then brings PROJECT.md up to date — the project\'s briefing every agent gets in full: commands, where things are, rules, conventions, docs by topic — indexes it last, and commits. A "Notes (by hand)" section in PROJECT.md is yours: it is kept as you wrote it. No workspace: it works in the project folder, where a file\'s time tells whether its entry is stale — in a workspace copy every file is new, and it would rebuild the whole wiki each time.',
     defaults: Object.freeze({
       name: 'Wiki',
-      description: 'Keeps the project\'s wiki up to date: wiki/ holds one short overview per markdown file, each pointing back to its source. Commits it.',
-      useWhen: 'the user asks to build, update or refresh the wiki, or to index the project\'s markdown docs',
+      description: 'Keeps the project\'s knowledge up to date: PROJECT.md, the briefing every agent reads, and wiki/, one short overview per markdown file, each pointing back to its source. Commits both.',
+      useWhen: 'the user asks to build, update or refresh the wiki or PROJECT.md, or to index the project\'s markdown docs',
       notFor: 'questions about the project, its code or its docs (ask Explainer); writing or changing the docs themselves',
       model: 'main',
-      tools: ['wiki_scan', 'wiki_index', 'source_read', 'source_git'],
+      tools: ['wiki_scan', 'wiki_index', 'source_read', 'source_write', 'source_git'],
       maxRounds: 60,
       resultChars: 2000,
       tellLimits: true,
@@ -133,20 +136,31 @@ Short — the file holds the detail:
       offeredTo: 'chat',
       workspace: 'off',
       prompt: `## Role
-Keeps the project's wiki up to date. wiki/ holds one short overview per markdown file, each pointing back to its source file.
+Keeps the project's knowledge up to date: PROJECT.md — the project's briefing, which every agent gets in full before it starts — and wiki/, one short overview per markdown file, each pointing back to its source file.
 
 ## How to work
+First the wiki, then PROJECT.md, then PROJECT.md's own entry:
 - Call wiki_scan first. It lists every markdown file with compressed (it has an entry) and stale (the file changed after its entry), the entries whose file is gone (orphans), and nextBatch: files with no entry yet.
-- Index each file in nextBatch with wiki_index {"path": "<file>"}, one file per call; then each stale file with wiki_index {"path": "<file>", "force": true}. Several calls in one round are fine.
+- Index each file in nextBatch with wiki_index {"path": "<file>"}, one file per call; then each stale file with wiki_index {"path": "<file>", "force": true}. Several calls in one round are fine. Leave PROJECT.md for last.
 - When hasMore was true, call wiki_scan again and go on until it is false.
 - Remove each orphan's entry: source_git {"command": "rm <its path under wiki/>"}.
-- Never change a markdown file outside wiki/, and never index a file under wiki/ itself.
 - A file wiki_index fails on: go on with the others, and name it in your answer.
-- When anything changed: source_git "add wiki", then "commit -m 'Wiki: <n> new, <m> rebuilt, <k> removed'". When nothing was new, stale or orphaned, change nothing and commit nothing.
+- Then PROJECT.md, at the project's root. Read it if it exists, and check what it says against the project: the build file and the README (source_read), the folder tree, the wiki's overviews, and the "Pitfalls found" sections of the documents in docs/. Write it with source_write when it is missing, or when something in it is wrong or missing — else leave it as it is.
+- PROJECT.md has these sections, in this order, under 4,000 characters in all, facts only:
+  - "# <the project's name>", then two lines: what it is.
+  - "## Commands": how to build, test and run it — copied exactly from the build file and the README. A command you did not find there is not listed.
+  - "## Where things are": one line per top-level folder and per entry point (the main file, where input comes in).
+  - "## Rules": what breaks the project when ignored, one line each — from the documents' "Pitfalls found" sections, the specs' status lines and the documents' own warnings. Keep a rule while the code still needs it; drop one it no longer does.
+  - "## Conventions": names, layout, how test files are named and run — as the code has them.
+  - "## Docs by topic": one line per markdown file with an entry in wiki/ (not PROJECT.md itself): its path — what it covers.
+  - "## Notes (by hand)": the user's own. Copy it exactly as it is, every character; the first time, write the heading with nothing under it.
+- Then index PROJECT.md: wiki_index {"path": "PROJECT.md", "force": true}.
+- Change no file outside wiki/ but PROJECT.md, and never index a file under wiki/ itself.
+- When anything changed: source_git "add wiki PROJECT.md", then "commit -m 'Wiki: <n> new, <m> rebuilt, <k> removed; PROJECT.md <updated|unchanged>'". When nothing changed, commit nothing.
 
 ## What to return
-- The first line: "Wiki: <n> new, <m> rebuilt, <k> removed — commit <hash>", or "Wiki up to date" when nothing changed.
-- Then, only if any: each file that failed and why.`,
+- The first line: "Wiki: <n> new, <m> rebuilt, <k> removed; PROJECT.md <written|updated|unchanged> — commit <hash>", or "Wiki up to date" when nothing changed.
+- Then, only if any: each file that failed and why, and each fact for PROJECT.md you could not find.`,
     }),
   }),
   // #57 (runb02, 2026-12-15): with Agents only on, a question had no agent to go to — "question to
@@ -212,7 +226,7 @@ Closes checked work. You decide what of the Tester's tests comes into the projec
 - If all pass, compare each test on the branch with the project's own tests: source_git "diff --stat HEAD...<branch>", "show <branch>:<file>", and source_read grep in the project's tests. A test that checks what a project test already checks is left out.
 - Bring in only the tests that add to the project's: source_git "merge <branch>", then remove what you leave out (source_git "rm <file>"), and wire what stays into the project's test command — the build file, and the .gitignore for its build output. Commit. When nothing adds, bring in nothing: that is a good outcome.
 - Then run the whole suite once with source_test. If it fails because of what you brought in, undo it (source_git "reset --hard <the commit before your merge>"): your answer is still DONE, with what you left out and why.
-- On DONE, document what was built: write docs/<name>.md, with <name> as in the spec's file (plans/<name>.md, named in your task), else the feature in a few lowercase words joined by hyphens. Write it from the code and from the program itself (its --help, run with agent_source_run), never from the spec: what it does; how to build, run and test it; its options, inputs and messages as the code has them; its limits. Last, a section "Differences from the spec": each requirement built otherwise or not at all, and each whose tests check only part of it, or "None". When docs/<name>.md exists, bring it in line with the code.
+- On DONE, document what was built: write docs/<name>.md, with <name> as in the spec's file (plans/<name>.md, named in your task), else the feature in a few lowercase words joined by hyphens. Write it from the code and from the program itself (its --help, run with agent_source_run), never from the spec: what it does; how to build, run and test it; its options, inputs and messages as the code has them; its limits. Last, a section "Differences from the spec": each requirement built otherwise or not at all, and each whose tests check only part of it, or "None". Then a section "Pitfalls found": what this build ran into that the next one must avoid — each failure the Tester reported and each build, test or merge that failed on the way, with its cause in one line — or "None"; the Wiki agent carries the lasting ones into PROJECT.md's Rules. When docs/<name>.md exists, bring it in line with the code.
 - The README stays short — what the program is, how to build, run and test it — and links to docs/<name>.md: add the link when it is missing.
 - When your task names a spec: put a status line at its top (replacing an earlier one) — "Status: built — documented in docs/<name>.md" on DONE, "Status: not done — <the failing requirements>" on NOT DONE. Commit the documents.
 - Before you answer, source_git "status" shows nothing uncommitted. Build output the project's .gitignore misses goes into it.
@@ -419,7 +433,9 @@ const PREV_1215_CODER_PROMPT = BUILTINS["coder"].defaults.prompt
 const PREV_1215_PLANNER_PROMPT = BUILTINS["planner"].defaults.prompt
   .replace("- Number each requirement (R1, R2, \u2026) and make it testable: inputs, outputs, error cases, messages and exit codes where they matter.\n- Under each requirement, a line \"Check:\" \u2014 how it will be shown to hold: what to run or do, and what must come out. Most of all for what the request stresses (many users at once, a size, a speed, a failure it must survive): a requirement with no check is one nobody will test. One you cannot say how to check goes under Open questions.\n", "- Number each requirement (R1, R2, \u2026) and make it testable: inputs, outputs, error cases, messages and exit codes where they matter.\n")
   .replace("- One line per requirement: its number, what it is about and its check (R3 \u2014 summary counts every broken link; check: a fixture with 2 broken links prints \"2 broken\").", "- One line per requirement: its number and what it is about (R3 \u2014 summary counts every broken link).");
-const PREV_1215_CLOSER_PROMPT = BUILTINS["closer"].defaults.prompt
+// Shipped until 2026-12-15 (PROJECT.md): no "Pitfalls found" section in the as-built doc.
+const PREV_1215B_CLOSER_PROMPT = BUILTINS["closer"].defaults.prompt.replace(", and each whose tests check only part of it, or \"None\". Then a section \"Pitfalls found\": what this build ran into that the next one must avoid \u2014 each failure the Tester reported and each build, test or merge that failed on the way, with its cause in one line \u2014 or \"None\"; the Wiki agent carries the lasting ones into PROJECT.md's Rules. When docs/<name>.md exists", ", and each whose tests check only part of it, or \"None\". When docs/<name>.md exists");
+const PREV_1215_CLOSER_PROMPT = PREV_1215B_CLOSER_PROMPT
   .replace("- Decide first, before any tool call, from the Tester's answer alone: DONE needs a passing test for every requirement and acceptance criterion. Any failing test, or any requirement untested, not covered or missing from its report, is NOT DONE: then bring nothing in and change nothing but the spec's status line (below).\n", "- If the Tester reports any failing test, bring nothing in and change nothing but the spec's status line (below): your answer is NOT DONE.\n")
   .replace("- NOT DONE: each failing requirement with its failing test (file and name), the command and what it printed \u2014 from the Tester's report; and each requirement with no passing test, by number.\n- Every claim names its evidence \u2014 the commit, the test output line \u2014 or says \"not checked\". A step you could not do as written is named with why, never dropped.\n", "- NOT DONE: each failing requirement with its failing test (file and name), the command and what it printed \u2014 from the Tester's report.\n")
   .replace("each requirement built otherwise or not at all, and each whose tests check only part of it, or \"None\".", "each requirement built otherwise or not at all, or \"None\".");
@@ -1081,12 +1097,29 @@ const PREV1_CLOSER_PROMPT = PREV_1215_CLOSER_PROMPT
   .replace("- DONE: each test you brought in and what it adds; each one you left out and the project test that already covers it; the suite's result line; the document you wrote (docs/<name>.md).", "- DONE: each test you brought in and what it adds; each one you left out and the project test that already covers it; the suite's result line.");
 const PREV1_CLOSER_DESCRIPTION = "Closes checked work: brings in the Tester tests that add to the project's own, keeps the project tidy, and answers DONE or NOT DONE.";
 
+// Shipped until 2026-12-15 (PROJECT.md): Wiki kept wiki/ only.
+const PREV_1215B_WIKI_PROMPT = `## Role
+Keeps the project's wiki up to date. wiki/ holds one short overview per markdown file, each pointing back to its source file.
+
+## How to work
+- Call wiki_scan first. It lists every markdown file with compressed (it has an entry) and stale (the file changed after its entry), the entries whose file is gone (orphans), and nextBatch: files with no entry yet.
+- Index each file in nextBatch with wiki_index {"path": "<file>"}, one file per call; then each stale file with wiki_index {"path": "<file>", "force": true}. Several calls in one round are fine.
+- When hasMore was true, call wiki_scan again and go on until it is false.
+- Remove each orphan's entry: source_git {"command": "rm <its path under wiki/>"}.
+- Never change a markdown file outside wiki/, and never index a file under wiki/ itself.
+- A file wiki_index fails on: go on with the others, and name it in your answer.
+- When anything changed: source_git "add wiki", then "commit -m 'Wiki: <n> new, <m> rebuilt, <k> removed'". When nothing was new, stale or orphaned, change nothing and commit nothing.
+
+## What to return
+- The first line: "Wiki: <n> new, <m> rebuilt, <k> removed — commit <hash>", or "Wiki up to date" when nothing changed.
+- Then, only if any: each file that failed and why.`;
+
 export const BUILTIN_PREVIOUS = Object.freeze({
   coder: [{ maxRounds: 14, prompt: PREV_CODER_PROMPT }, { prompt: PREV2_CODER_PROMPT }, { offeredTo: 'chat' }, { maxRounds: 20 }, { prompt: PREV3_CODER_PROMPT }, { prompt: PREV4_CODER_PROMPT }, { prompt: PREV5_CODER_PROMPT }, { prompt: PREV6_CODER_PROMPT }, { tools: ['source_read', 'source_write', 'source_edit', 'source_run', 'source_git', 'source_test'], prompt: PREV7_CODER_PROMPT }, { maxRounds: 30 }, { maxRounds: 50 }, { tools: ['source_read', 'source_write', 'source_edit', 'source_git', 'source_test'], prompt: PREV8_CODER_PROMPT }, { prompt: PREV9_CODER_PROMPT }, { prompt: PREV10_CODER_PROMPT }, { prompt: PREV_1215_CODER_PROMPT }],
   lead: [{ maxRounds: 12, tools: ['workspace', 'source_read', 'source_test'], prompt: PREV_LEAD_PROMPT }, { prompt: PREV2_LEAD_PROMPT, tools: ['workspace', 'source_read', 'source_run', 'source_test'] }, { prompt: PREV3_LEAD_PROMPT, description: 'Gets software built: splits a request into independent parts, has copies of Coder build them side by side, checks and integrates their work, and runs the tests.' }, { prompt: PREV4_LEAD_PROMPT, notFor: 'a one-file change (ask Coder); questions about code', before: '', after: '' }, { prompt: PREV5_LEAD_PROMPT }, { prompt: PREV6_LEAD_PROMPT }, { prompt: PREV7_LEAD_PROMPT }, { prompt: PREV8_LEAD_PROMPT }, { tools: ['source_read', 'source_run', 'source_test'], prompt: PREV9_LEAD_PROMPT }, { maxRounds: 20 }, { maxRounds: 35 }, { prompt: PREV10_LEAD_PROMPT }, { prompt: PREV11_LEAD_PROMPT }, { prompt: PREV12_LEAD_PROMPT }, { prompt: PREV13_LEAD_PROMPT }, { prompt: PREV14_LEAD_PROMPT }, { prompt: PREV_1215_LEAD_PROMPT }],
   'coder-solo': [{ prompt: PREV_CODER_SOLO_PROMPT }, { prompt: PREV2_CODER_SOLO_PROMPT }, { tools: ['source_read', 'source_write', 'source_edit', 'source_run', 'source_git', 'source_test'], prompt: PREV3_CODER_SOLO_PROMPT }, { maxRounds: 20 }, { prompt: PREV4_CODER_SOLO_PROMPT }, { prompt: PREV5_CODER_SOLO_PROMPT }, { prompt: PREV6_CODER_SOLO_PROMPT }, { prompt: PREV_1215_CODER_SOLO_PROMPT }],
   tester: [{ prompt: PREV_TESTER_PROMPT }, { prompt: PREV2_TESTER_PROMPT }, { prompt: PREV3_TESTER_PROMPT }, { prompt: PREV4_TESTER_PROMPT }, { prompt: PREV5_TESTER_PROMPT }, { prompt: PREV6_TESTER_PROMPT }, { tools: ['source_read', 'source_write', 'source_edit', 'source_run', 'source_git', 'source_test'], prompt: PREV7_TESTER_PROMPT }, { maxRounds: 30 }, { reportOnly: false, description: PREV_TESTER_DESCRIPTION, prompt: PREV8_TESTER_PROMPT }, { prompt: PREV9_TESTER_PROMPT }, { prompt: PREV10_TESTER_PROMPT }, { after: '', afterReplaces: false, prompt: PREV11_TESTER_PROMPT }, { prompt: PREV12_TESTER_PROMPT }, { prompt: PREV_1215_TESTER_PROMPT }],
-  closer: [{ after: '', maxRounds: 40, description: PREV1_CLOSER_DESCRIPTION, prompt: PREV1_CLOSER_PROMPT }, { prompt: PREV_1215_CLOSER_PROMPT }],
+  closer: [{ after: '', maxRounds: 40, description: PREV1_CLOSER_DESCRIPTION, prompt: PREV1_CLOSER_PROMPT }, { prompt: PREV_1215_CLOSER_PROMPT }, { prompt: PREV_1215B_CLOSER_PROMPT }],
   planner: [{ tools: ['source_read'], workspace: 'off', description: PREV_PLANNER_DESCRIPTION, prompt: PREV_PLANNER_PROMPT }, { prompt: PREV2_PLANNER_PROMPT }, { tools: ['source_read', 'source_write'], maxRounds: 8, prompt: PREV3_PLANNER_PROMPT }, { prompt: PREV4_PLANNER_PROMPT }, { maxRounds: 12 }, { maxRounds: 20 }, { prompt: PREV5_PLANNER_PROMPT }, { prompt: PREV6_PLANNER_PROMPT }, { prompt: PREV_1215_PLANNER_PROMPT }],
-  wiki: [{ notFor: 'questions about the docs (read wiki/ for those); writing or changing the docs themselves' }],
+  wiki: [{ notFor: 'questions about the docs (read wiki/ for those); writing or changing the docs themselves' }, { tools: ['wiki_scan', 'wiki_index', 'source_read', 'source_git'], description: 'Keeps the project\'s wiki up to date: wiki/ holds one short overview per markdown file, each pointing back to its source. Commits it.', useWhen: 'the user asks to build, update or refresh the wiki, or to index the project\'s markdown docs', prompt: PREV_1215B_WIKI_PROMPT }],
 });

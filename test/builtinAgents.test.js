@@ -399,14 +399,14 @@ test('Planner states each input\'s limits and what happens outside them; the por
 // The Wiki agent (2026-12-14): runs after Closer and for the chat; works in the project folder.
 test('Wiki: wiki tools, offered to the chat, no workspace (a copy makes every entry stale), Closer runs it after', () => {
   const w = BUILTINS.wiki.defaults;
-  assert.deepEqual(w.tools, ['wiki_scan', 'wiki_index', 'source_read', 'source_git']);
+  assert.deepEqual(w.tools, ['wiki_scan', 'wiki_index', 'source_read', 'source_write', 'source_git'], 'source_write for PROJECT.md (2026-12-15)');
   assert.equal(w.offeredTo, 'chat');
   assert.equal(w.workspace, 'off');
   assert.equal(w.unattended, true);
   assert.match(w.prompt, /Call wiki_scan first/);
   assert.match(w.prompt, /then each stale file with wiki_index \{"path": "<file>", "force": true\}/);
   assert.match(w.prompt, /Remove each orphan's entry: source_git/);
-  assert.match(w.prompt, /When nothing was new, stale or orphaned, change nothing and commit nothing/);
+  assert.match(w.prompt, /When nothing changed, commit nothing/);
   assert.match(w.prompt, /"Wiki up to date" when nothing changed/);
   assert.deepEqual(BUILTINS.closer.links, { after: 'wiki' });
   assert.ok(BUILTIN_ORDER.indexOf('wiki') < BUILTIN_ORDER.indexOf('closer'), 'written before Closer, so Closer can name its id');
@@ -479,7 +479,7 @@ test('templates as shipped until 2026-12-15 move to the runb02 ones; a prompt th
   const root = temp();
   ensureBuiltinAgents(ENV, root);
   for (const k of ['coder', 'coder-solo', 'lead', 'tester', 'closer', 'planner']) updateAgent(k, { prompt: BUILTIN_PREVIOUS[k].at(-1).prompt }, ENV, root);
-  updateAgent('wiki', { notFor: BUILTIN_PREVIOUS.wiki.at(-1).notFor }, ENV, root);
+  updateAgent('wiki', { notFor: BUILTIN_PREVIOUS.wiki.find(o => o.notFor).notFor }, ENV, root);
   updateAgent('tester', { prompt: `${BUILTIN_PREVIOUS.tester.at(-1).prompt}\n- my own line` }, ENV, root);
   const all = listAgents(ENV, root);
   for (const k of ['coder', 'coder-solo', 'lead', 'closer', 'planner']) assert.deepEqual(builtinOutdated(all.find(a => a.id === k), all).fields, ['prompt'], k);
@@ -487,4 +487,29 @@ test('templates as shipped until 2026-12-15 move to the runb02 ones; a prompt th
   assert.deepEqual(builtinOutdated(all.find(a => a.id === 'tester'), all).fields, [], 'the user\'s own prompt is never listed');
   assert.deepEqual(updateFromTemplate('lead', ENV, root).updated, ['prompt']);
   assert.equal(listAgents(ENV, root).find(a => a.id === 'lead').prompt, BUILTINS.lead.defaults.prompt);
+});
+
+// PROJECT.md (2026-12-15): the project's briefing, built by Wiki, delivered in full to every agent.
+test('PROJECT.md: Wiki builds it after the wiki and indexes it last, keeps the hand notes; Closer records pitfalls', () => {
+  const w = BUILTINS.wiki.defaults.prompt;
+  assert.match(w, /First the wiki, then PROJECT\.md, then PROJECT\.md's own entry/);
+  for (const h of ['## Commands', '## Where things are', '## Rules', '## Conventions', '## Docs by topic', '## Notes (by hand)']) assert.ok(w.includes(`"${h}`), h);
+  assert.match(w, /copied exactly from the build file and the README\. A command you did not find there is not listed/);
+  assert.match(w, /Copy it exactly as it is, every character/);
+  assert.match(w, /wiki_index \{"path": "PROJECT\.md", "force": true\}/);
+  assert.match(w, /under 4,000 characters/);
+  assert.match(BUILTINS.closer.defaults.prompt, /a section "Pitfalls found": what this build ran into that the next one must avoid/);
+});
+
+test('templates as shipped before PROJECT.md move on: Wiki (tools, description, prompt) and Closer', async () => {
+  const { BUILTIN_PREVIOUS } = await import('../src/services/builtinAgents.js');
+  const { builtinOutdated } = await import('../src/services/agents.js');
+  const root = temp();
+  ensureBuiltinAgents(ENV, root);
+  const { tools, description, useWhen, prompt } = BUILTIN_PREVIOUS.wiki.at(-1);
+  updateAgent('wiki', { tools, description, useWhen, prompt }, ENV, root);
+  updateAgent('closer', { prompt: BUILTIN_PREVIOUS.closer.at(-1).prompt }, ENV, root);
+  const all = listAgents(ENV, root);
+  assert.deepEqual(builtinOutdated(all.find(a => a.id === 'wiki'), all).fields.sort(), ['description', 'prompt', 'tools', 'useWhen']);
+  assert.deepEqual(builtinOutdated(all.find(a => a.id === 'closer'), all).fields, ['prompt']);
 });

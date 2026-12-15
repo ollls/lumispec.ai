@@ -33,7 +33,7 @@ import { DESIGNER_DEFAULTS, MAX_DESCRIPTION_INPUT, designerTask, parseDesignerAn
 import { runAgent } from '../services/agentLoop.js';
 import { startRun, recordEvent, finishRun } from '../services/agentRuns.js';
 import { toolCatalog, describeTools } from '../tools/index.js';
-import { normalizeAgent, buildAgentPrompt, hasWikiAt } from '../services/agentLoop.js';
+import { normalizeAgent, buildAgentPrompt, hasWikiAt, projectPageAt } from '../services/agentLoop.js';
 import { agentLine, resolveTeam } from '../tools/plugin-agents.js';
 import { clientFor, backendOptions } from '../services/models/index.js';
 import { subscribe as subscribeRuns, listRuns, getRun, findRuns, findRun, findFullRuns } from '../services/agentRuns.js';
@@ -179,7 +179,8 @@ export function createAgentRouter(opts = {}) {
     const agent = normalizeAgent({ ...runnableAgent(v.agent), team, stages: resolveStages({ ...v.agent, id: body.id }, others) });
     const model = client(agent.target);
     const fmt = agent.tools.length || team ? await model.refreshToolFormat().catch(() => 'json') : 'json';
-    const { prompt, missing } = buildAgentPrompt(agent, { fmt, model, describe, hasWiki: hasWikiAt(agent.project || project()) });
+    const folder = agent.project || project();
+    const { prompt, missing } = buildAgentPrompt(agent, { fmt, model, describe, hasWiki: hasWikiAt(folder), projectPage: projectPageAt(folder) });
     const members = team ? others.filter(a => team.ids.has(a.id)) : [];
     const chatLine = v.agent.offeredTo === 'team' ? null
       : agentLine({ ...v.agent, id: body.id, members: members.map(m => m.id) }, models(), others);

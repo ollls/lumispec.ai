@@ -26,7 +26,7 @@
  *   CLAUDE.md "Slots, window and VRAM"). That is a speed question, never a correctness one.
  * - Several agents asked in one round run side by side; with fewer slots the server queues them.
  */
-import { statSync } from 'fs';
+import { statSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { stagesSection, stopModeSection, asksToStop, stopQuestions } from './agentStages.js';
 import { clientFor } from './models/index.js';
@@ -172,6 +172,32 @@ export function wikiSection(agent, hasWiki) {
   if (!hasWiki || !agent.tools?.includes('source_read') || agent.tools.includes('wiki_index')) return '';
   return WIKI_LINE;
 }
+/**
+ * The project page (2026-12-15): PROJECT.md at the root of the agent's folder — what the project is,
+ * its commands, where things are, the rules that cause a bug when broken, conventions, which document
+ * holds what. Written and kept up to date by the Wiki agent (or by hand); delivered IN FULL to every
+ * agent that works with the project's files (has source_read), the way CLAUDE.md reaches Claude Code:
+ * the wiki line alone only told agents where to search, and small models seldom did. Capped at
+ * PROJECT_PAGE_CHARS (cut at a line break, the cut said). Pure apart from the read in projectPageAt.
+ */
+export const PROJECT_PAGE = 'PROJECT.md';
+export const PROJECT_PAGE_CHARS = 6000;
+export function projectPageSection(agent, page) {
+  const text = String(page || '').trim();
+  if (!text || !agent.tools?.includes('source_read')) return '';
+  let body = text;
+  if (body.length > PROJECT_PAGE_CHARS) {
+    const cut = body.lastIndexOf('\n', PROJECT_PAGE_CHARS);
+    body = `${body.slice(0, cut > PROJECT_PAGE_CHARS / 2 ? cut : PROJECT_PAGE_CHARS)}\n\n[… cut at ${PROJECT_PAGE_CHARS.toLocaleString('en-US')} characters: read ${PROJECT_PAGE} for the rest]`;
+  }
+  return `\n\n## The project (${PROJECT_PAGE})\nThe project's own briefing, as it is in your folder. Where it and the code disagree, the code is right.\n\n${body}`;
+}
+/** PROJECT.md at the root of `folder`, or ''. */
+export function projectPageAt(folder) {
+  if (!folder) return '';
+  try { return readFileSync(join(folder, PROJECT_PAGE), 'utf-8'); } catch { return ''; }
+}
+
 /** Does `folder` have a wiki/ folder (the wiki plugin's)? */
 export function hasWikiAt(folder) {
   if (!folder) return false;
@@ -216,12 +242,12 @@ export function limitsSection(agent, { tools = false } = {}) {
 /** An agent given no tools is told so, so it never claims to have fetched or looked anything up. */
 export const NO_TOOLS_LINE = `\n\nYou have no tools: you cannot fetch pages, search or look anything up. Work only from the task text, and if the task needs more than that, say so plainly.`;
 
-export function buildAgentPrompt(agent, { fmt = 'json', model, describe = describeTools, hasWiki = false } = {}) {
+export function buildAgentPrompt(agent, { fmt = 'json', model, describe = describeTools, hasWiki = false, projectPage = '' } = {}) {
   const own = agent.prompt || `You are "${agent.name}", an assistant that completes one task and reports the result.`;
   const role = `\n\n## Where your answer goes
 You were called by another assistant to do one task. Your final answer goes back to it, not to the user, and it is all that assistant will see of your work: make it complete and self-contained — facts, figures, names, sources — with no questions back and no offers of further help.`;
   const limits = (tools) => stagesSection(agent.stages) + stopModeSection(agent.stopMode) + (agent.tellLimits ? limitsSection(agent, { tools }) : '');
-  const team = teamSection(agent.team) + projectSection(agent) + wikiSection(agent, hasWiki);
+  const team = teamSection(agent.team) + projectSection(agent) + projectPageSection(agent, projectPage) + wikiSection(agent, hasWiki);
   if (!agent.tools.length && !agent.team) return { prompt: own + role + limits(false) + NO_TOOLS_LINE, missing: [] };
   const { lines, missing, tools: defs } = agent.team ? describeWithTeam(agent, describe) : describe(agent.tools);
   if (!lines) return { prompt: own + role + limits(false) + `\n\nYou have no tools available right now; answer from what you know and say so.`, missing };
@@ -312,7 +338,8 @@ export async function runAgent(agentDef, task, opts = {}) {
   const listed = describeWithTeam(agent, () => own);
   const hasTools = !!listed.lines;
   const fmt = hasTools ? await model.refreshToolFormat() : 'json';
-  const { prompt, missing } = buildAgentPrompt(agent, { fmt, model, describe: () => own, hasWiki: hasWikiAt(agent.project || context.projectDir) });
+  const folder = agent.project || context.projectDir;
+  const { prompt, missing } = buildAgentPrompt(agent, { fmt, model, describe: () => own, hasWiki: hasWikiAt(folder), projectPage: projectPageAt(folder) });
   const messages = [
     { role: 'system', content: prompt },
     { role: 'user', content: `${String(task || '').trim()}\n\n${getDatetimeStamp(now())}` },
