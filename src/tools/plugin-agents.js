@@ -1,5 +1,5 @@
 /**
- * Agents, step 5 (AGENTS.MD): the `agent` tool and the `## Agents` block of the chat's prompt.
+ * Agents, step 5 (docs/dev/AGENTS_DESIGN.md): the `agent` tool and the `## Agents` block of the chat's prompt.
  *
  * The chat hands a task to one of the agents stored in data/agents/ (services/agents.js); the agent
  * runs its own loop (services/agentLoop.js) with its own prompt, tools and model, and its answer
@@ -153,7 +153,7 @@ export function folderLine(folder, isRepo) {
 }
 
 /** The `## Agents` block: one line per agent the chat may call now. Pure over the list. */
-// Agents only (AGENTIC_CHAT_SWITCH.md, 2026-12-13): the line that replaces "answer simple questions
+// Agents only (docs/archive/AGENTIC_CHAT_SWITCH.md, 2026-12-13): the line that replaces "answer simple questions
 // yourself" while the chat's other tools are withheld.
 export const AGENTS_ONLY_LINE = '- Agents only is on: you do no work yourself, and the agent tool is your only way to act. Hand every request to the agent whose description fits — new work, fixes, follow-ups, questions about the project — write its task, and report its answer. When the user\'s items are done and the agent\'s answer shows it (tests pass, each item named), report to the user and stop. Call an agent again only for a failure or contradiction you can name, and say which — never to verify, adjudicate or clean up work already reported done. With no agent that fits, say so and ask the user.';
 
@@ -342,7 +342,7 @@ function toolDeps(deps) {
 const MAX_STAGE_DEPTH = 6;
 
 /**
- * One call of `agent` with its Before and After (AGENTS.MD, "Design 2026-12-11: Before and
+ * One call of `agent` with its Before and After (docs/dev/AGENTS_DESIGN.md, "Design 2026-12-11: Before and
  * After"): B on the task as written → the agent on the task (followed by B's answer, or B's answer
  * alone with Replace) → A on the same task (and the agent's answer, with Replace). The runner knows
  * no roles: it runs what the fields name and passes text along. What stops what:
@@ -505,7 +505,7 @@ async function runSingle(agent, task, context, d, opts) {
   // A workspace of its own for this run (src/workspaces/), made before it starts from its project
   // folder — else the caller's, else SOURCE_DIR — and closed by the machine when it ends: the work
   // brought into the project, the workspace removed. Invisible to the agent and its caller
-  // (AGENTS.MD, "Decision 2026-12-11: workspaces are invisible"): the agent is told only the folder,
+  // (docs/dev/AGENTS_DESIGN.md, "Decision 2026-12-11: workspaces are invisible"): the agent is told only the folder,
   // the caller only what came into the project. No workspace possible (setting on, no provider
   // fits): it works in the project folder, and its runs take turns there.
   let workspace = null;

@@ -106,7 +106,7 @@ docs:
 
 ## Agents: pass material to an agent by reference
 
-Added 2026-12-10 (`dev2`, Agents — see `AGENTS.MD`).
+Added 2026-12-10 (`dev2`, Agents — see `docs/dev/AGENTS_DESIGN.md`).
 
 **Problem.** An agent's only input is the `task` text the chat writes (`agent { name, task }`;
 `runAgent()` sends the agent's prompt plus that one user message). To give an agent material the
@@ -155,7 +155,7 @@ longer "sees only its task" — that stays a per-agent choice, stated in the edi
 
 ## Agents: let the chat show an agent's answer as it is
 
-Added 2026-12-10 (`dev2`, Agents — see `AGENTS.MD`).
+Added 2026-12-10 (`dev2`, Agents — see `docs/dev/AGENTS_DESIGN.md`).
 
 **Problem.** An agent's answer reaches the user only through the chat's final answer, so the chat
 generates it again. Measured on 2026-12-10, 3 slots, local Qwen: CNN HEADLINES and BBC HEADLINES ran

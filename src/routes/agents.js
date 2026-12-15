@@ -1,5 +1,5 @@
 /**
- * Agents, step 4 (AGENTS.MD): REST over the agent store (services/agents.js).
+ * Agents, step 4 (docs/dev/AGENTS_DESIGN.md): REST over the agent store (services/agents.js).
  *
  *   GET    /api/agents          list: every field but the prompt, plus errors / warnings
  *   POST   /api/agents          create (missing fields take the form defaults) → 201

@@ -1,4 +1,4 @@
-// Agents panel — step 6 of AGENTS.MD. The chip after the Llama Dashboard chip opens a full-area
+// Agents panel — step 6 of docs/dev/AGENTS_DESIGN.md. The chip after the Llama Dashboard chip opens a full-area
 // panel with two tabs:
 //   Agents — the list (left) and an editor (right) with every field an agent has: name,
 //            description (what the chat reads), model, limits, tools, prompt, on/off. It works

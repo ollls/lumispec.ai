@@ -172,7 +172,7 @@ export function agentGitProblem(command) {
  * PID it started: `killall`, `pkill`, `kill $(pgrep|pidof|ps|lsof|fuser …)`, `… | xargs kill`,
  * `fuser -k`, `kill … -1`. → the reason, or null. Allowed: `kill <pid>` / `$PID` / `$!` / `%job`, and
  * `pkill -f` / `pgrep -f` with an absolute path inside its own folder. Text recognition, like
- * agentGitProblem — not a sandbox. Why (2026-12-14, abc1 run, #7 in Improving_the_agents_Lumispec.md):
+ * agentGitProblem — not a sandbox. Why (2026-12-14, abc1 run, #7 in docs/dev/AGENTS_IMPROVING.md):
  * Tester and Coders ran `pkill -f test`, `pkill -9 -f test`, `kill $(pgrep -f test)` and
  * `pkill -9 -f kvstore` — any process with "test" or "kvstore" in its command line, which could be
  * the dev server, llama-server, the user's own programs or another agent's server in its worktree.

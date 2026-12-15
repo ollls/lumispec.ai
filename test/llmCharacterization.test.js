@@ -1,4 +1,4 @@
-// Phase 0 of the ModelClient migration (modelclient.md): the behaviour of the old services/llm.js (retired in phase 6),
+// Phase 0 of the ModelClient migration (docs/dev/MODEL_CLIENT.md): the behaviour of the old services/llm.js (retired in phase 6),
 // pinned before it moves into services/models/. Every later phase must keep this file passing
 // unchanged — request bodies, URLs, headers, chunk sequences, token counts, caches and error
 // wording. fetch is stubbed: nothing leaves the machine.

@@ -1,4 +1,4 @@
-// The abstract model client (modelclient.md). One subclass per model type knows everything
+// The abstract model client (docs/dev/MODEL_CLIENT.md). One subclass per model type knows everything
 // specific to that type; the rest of the app calls these methods and never asks which kind of
 // model it is talking to. `kind` and `label` are for display and logging only — never compared
 // outside services/models/.

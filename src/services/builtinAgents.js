@@ -5,7 +5,7 @@
  * `builtin: <kind>`; the panel lists them under "Built-in agents" and says which fields differ from
  * the default, which it can show (GET /api/agents/options → builtins).
  *
- * Together they are the shape the Agents machinery is built for (AGENTS.MD, "Presets shipped"):
+ * Together they are the shape the Agents machinery is built for (docs/dev/AGENTS_DESIGN.md, "Presets shipped"):
  * Planner (offered to the chat) has Lead after it, Replace on: Lead builds from the request and
  * Planner's answer, and its answer goes back instead of Planner's. Lead (offered to the chat too, for
  * follow-ups) has Tester after it, and hands parts to copies of Coder (other agents only), each run
@@ -424,7 +424,7 @@ export function builtinChanges(agent, defaults, links = {}) {
 }
 
 // Shipped until 2026-12-15 (runb02 lessons, #54 #55 #43 #44 #45 #42 #46 #56 #33 #3 #4 in
-// Improving_the_agents_Lumispec.md). Every older entry below is derived from these, not from the current
+// docs/dev/AGENTS_IMPROVING.md). Every older entry below is derived from these, not from the current
 // prompts, so each stays exactly the text it names: a later edit to a template cannot change its history.
 // wiki notFor changed: "questions about the docs (read wiki/ for those); writing or changing the docs themselves"
 const PREV_1215_CODER_PROMPT = BUILTINS["coder"].defaults.prompt
@@ -1030,7 +1030,7 @@ A careful developer who builds what the request asks, in its own folder, and lea
 - The commit hash.
 - Anything left open.`;
 
-// Shipped until 2026-12-14 (abc1 kvstore run, #12 in Improving_the_agents_Lumispec.md): Coder had no
+// Shipped until 2026-12-14 (abc1 kvstore run, #12 in docs/dev/AGENTS_IMPROVING.md): Coder had no
 // run tool, so Lead's "run make CC=gcc test" briefs failed and Coders edited the Makefile instead.
 const ONCE = ' One passing run after your last change is enough: never run the same tests again to be sure.';
 const PREV8_CODER_PROMPT = PREV_1215_CODER_PROMPT.replace(' agent_source_run is for what tests cannot do — installing, building, generating files, and a command your task names (another compiler, a check it asks you to run).', '').replace(ONCE, '');

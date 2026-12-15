@@ -3,7 +3,7 @@
 Status (2026-12-12, `dev4`): **built and in use.** Steps 1–6 and 5b (engine, store, `agent` tool,
 live runs, panel), app agents and Draft from description, teams (coordinators), Before and After,
 invisible workspaces, the Unattended switch, the coding templates, and agents per project. User
-guide: [`docs/AGENTS.md`](docs/AGENTS.md); release notes: [`releases/1.8.0.md`](releases/1.8.0.md).
+guide: [`docs/AGENTS.md`](../AGENTS.md); release notes: [`releases/1.8.0.md`](../../releases/2.0.0.md).
 
 The sections below are the discussion in the order it happened; later decisions override
 earlier ones (marked *Superseded* where noticed — when two sections disagree, the later one holds).
@@ -626,7 +626,7 @@ model-specific, it belongs to an adapter for that model type.
   `llm.js`, i.e. a second layer. This is `llm.js` itself restructured: the subclasses
   replace the `if (kind === 'claude')` branches, and `target` becomes "which client". It is
   the per-kind table, written as classes.
-- **Plan:** `modelclient.md` (phases 0–6, inventory of every model-specific place).
+- **Plan:** `docs/dev/MODEL_CLIENT.md` (phases 0–6, inventory of every model-specific place).
 - **When:** decided 2026-12-09 — `ModelClient` is introduced when the ChatGPT / OpenAI
   interface work starts, as its first step, before any OpenAI code. It touches code the chat
   runs on, so it needs its own step and tests that compare before and after.
@@ -641,7 +641,7 @@ Done on `dev2`:
    ModelClient**: the migration turns `target` into `clientFor(target)` and retires the free
    functions.
 
-Then the ModelClient migration (`modelclient.md`, phases 0–4 and 6, done 2026-12-09).
+Then the ModelClient migration (`docs/dev/MODEL_CLIENT.md`, phases 0–4 and 6, done 2026-12-09).
 
 3. **`services/agentLoop.js`** (done 2026-12-09) — `runAgent(agent, task, { context, model,
    signal, onEvent, slotId })` → `{ text, truncated, toolUses, rounds, ended, usage,

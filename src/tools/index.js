@@ -952,7 +952,7 @@ function exclusiveGroup() {
  * Is a call withheld by exclusive mode? Only the chat's calls: an agent's call (context.allowedTools)
  * is bounded by its own tool list (resolveAgentTool), so exclusive mode narrows the chat, never the
  * agents it calls. Before 2026-12-13 an agent's tools were refused under Books' "Book only" while its
- * prompt still listed them; Agents only (AGENTIC_CHAT_SWITCH.md) would have left every agent with
+ * prompt still listed them; Agents only (docs/archive/AGENTIC_CHAT_SWITCH.md) would have left every agent with
  * none. Pure.
  */
 export function withheldByExclusive(name, context, exclusive, offered) {
@@ -1716,7 +1716,7 @@ export function droppedCallsNote(dropped, max) {
 
 // ── Execute a tool by name ──────────────────────────
 /**
- * Agent isolation (AGENTS.MD). An agent's loop puts the agent's tools on the context it builds
+ * Agent isolation (docs/dev/AGENTS_DESIGN.md). An agent's loop puts the agent's tools on the context it builds
  * (`context.allowedTools`, a Set; `context.agent`, its name) — per call, no shared state, so a
  * tool the main chat runs in the same round is unaffected. The name is resolved against the
  * agent's own tools only, with the same auto-correct rule executeTool() applies, so a sloppy

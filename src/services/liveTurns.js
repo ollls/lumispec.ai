@@ -1,6 +1,6 @@
 /**
  * Chat turns in flight, kept apart from the page's connection (#41 in
- * Improving_the_agents_Lumispec.md, 2026-12-15).
+ * docs/dev/AGENTS_IMPROVING.md, 2026-12-15).
  *
  * Before, the page's connection WAS the turn: routes/conversations.js aborted it on
  * res.on('close'), so a reload, a closed tab, a sleeping laptop or a browser crash ended the chat

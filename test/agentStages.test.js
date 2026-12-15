@@ -1,4 +1,4 @@
-// Before and After (AGENTS.MD, "Design 2026-12-11: Before and After"), build step 1: the fields,
+// Before and After (docs/dev/AGENTS_DESIGN.md, "Design 2026-12-11: Before and After"), build step 1: the fields,
 // the store, validation (self, app agents, missing, loops over Before / After / Team edges,
 // blocking when a Before or After cannot run) and "Other agents only". The runner is step 2.
 import { test, after } from 'node:test';

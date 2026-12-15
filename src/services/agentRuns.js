@@ -1,5 +1,5 @@
 /**
- * Agents, step 5b (AGENTS.MD): every agent run is observable while it runs and traceable after.
+ * Agents, step 5b (docs/dev/AGENTS_DESIGN.md): every agent run is observable while it runs and traceable after.
  *
  * - A run record per `agent` call: id, conversation, agent, model, task, start, status, and the
  *   events runAgent() emits — round_start (prompt tokens, server load), first_token (the wait:

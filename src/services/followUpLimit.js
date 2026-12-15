@@ -1,5 +1,5 @@
 // How many rounds of agent calls the chat may make for one user message (#28 in
-// Improving_the_agents_Lumispec.md).
+// docs/dev/AGENTS_IMPROVING.md).
 //
 // Why (2026-12-14, abc1 kvstore run, Agents only): after the user's five items were done, the chat
 // went on by itself — "final verification", "final adjudication", "final cleanup", each a Lead run

@@ -41,15 +41,15 @@ src/
     llama.js               # Llama Dashboard: GET /dashboard, POST /check-updates, POST /speed/reset
   services/
     conversations.js       # Conversation store (Map-based, pinned convs persisted to data/pinned/)
-    models/                # Model clients (modelclient.md): ModelClient.js (abstract), llama.js, claude.js, index.js (clientFor, backend switch). Callers hold a client: `clientFor()` once per turn / run / request
+    models/                # Model clients (docs/dev/MODEL_CLIENT.md): ModelClient.js (abstract), llama.js, claude.js, index.js (clientFor, backend switch). Callers hold a client: `clientFor()` once per turn / run / request
     tools.js               # Backward-compat barrel (re-exports from ../tools/index.js)
     slots.js               # Slot monitor (polling, assignment, pin/unpin, per-slot n_ctx lookup)
     llamaDashboard.js      # Llama Dashboard: server/process/GPU/Xid/updates collectors, per-answer speed recorder (pure parsers tested)
-    agentLoop.js           # Agents (AGENTS.MD), step 3: runAgent() — one agent's own prompt, tool allow-list, model client and tool loop; names no slot (server picks), budgets on the smallest window
+    agentLoop.js           # Agents (docs/dev/AGENTS_DESIGN.md), step 3: runAgent() — one agent's own prompt, tool allow-list, model client and tool loop; names no slot (server picks), budgets on the smallest window
     projectAgents.js       # Agents: where a project's agents live (<project>/.lumispec/agents), how many, the "no agents yet" note (fs only)
     agentDesigner.js       # App agent "designer": Draft from description — default agent, task, answer parsing and checks (pure, tested)
     builtinAgents.js       # Built-in agents = templates (Coder, Planner, Tester, Coder Solo, Lead): defaults, hints, links, builtinChanges() — pure
-    agents.js              # Agents (AGENTS.MD), the store — the current project's .lumispec/agents/<id>.md (app agents: data/agents/), validateAgent(), setupProjectAgents(), retireAppWideAgents(), runnableAgent() → runAgent()
+    agents.js              # Agents (docs/dev/AGENTS_DESIGN.md), the store — the current project's .lumispec/agents/<id>.md (app agents: data/agents/), validateAgent(), setupProjectAgents(), retireAppWideAgents(), runnableAgent() → runAgent()
     agentRuns.js           # Agents step 5b: a record per agent run (rounds, waits, tokens, tool calls with outcomes and timing), live event bus, logs/agent-runs_YYYY-MM-DD.jsonl
     browserBridge.js       # WebSocket endpoint /ws/browser for the Chrome extension (search/fetch requests, heartbeat, token)
     pdfToMarkdown.js       # Books: runs scripts/pdf_to_md.py (PyMuPDF) with page progress

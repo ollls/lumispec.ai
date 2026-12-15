@@ -1,5 +1,5 @@
 /**
- * Agents, step 3 (AGENTS.MD): the engine that runs ONE agent on one task and returns its answer.
+ * Agents, step 3 (docs/dev/AGENTS_DESIGN.md): the engine that runs ONE agent on one task and returns its answer.
  *
  * An agent is a delegate: its own prompt, its own tools (an allow-list, enforced by executeTool()
  * through `context.allowedTools`), its own model (`clientFor(agent.target)`), its own context that
@@ -318,7 +318,7 @@ export function agentToolResultText(name, result) {
  * @param opts.onEvent  ({ type: 'reasoning' | 'tool_use' | 'status', … }) — progress for the page
  * @param opts.slotId   default null: the server picks (see the header)
  * @param opts.execute  default executeTool
- * @param opts.emptyAnswerOk  an After that may add nothing (AGENTS.MD, Before and After): a run that
+ * @param opts.emptyAnswerOk  an After that may add nothing (docs/dev/AGENTS_DESIGN.md, Before and After): a run that
  *   ends normally with an empty answer is accepted as it is — no forced answer, no error. A run that
  *   ran out of rounds or context still gets both.
  * → { text, truncated, toolUses, rounds, ended, usage, promptTokens, contextLimit, missing, error? }

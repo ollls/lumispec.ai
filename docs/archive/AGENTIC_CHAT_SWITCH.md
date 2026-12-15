@@ -1,6 +1,6 @@
 # Agentic chat switch ("Agents only")
 
-Status: **steps 1–4 and 6 built** (2026-12-13, dev4), with the proposed answers to decisions 1–3 (app-wide switch; the chat keeps its tools while no agent is offered; a warning on both cards). Step 5 (Reader template) is not built: decision 4 is still open. **2026-12-14:** a stop rule in the Agents only line and a limit of follow-up agent rounds per message (card field, default 2) — the abc1 chat kept starting verification rounds by itself; see `docs/dev/PLUGINS.md` and #28 in `Improving_the_agents_Lumispec.md`.
+Status: **steps 1–4 and 6 built** (2026-12-13, dev4), with the proposed answers to decisions 1–3 (app-wide switch; the chat keeps its tools while no agent is offered; a warning on both cards). Step 5 (Reader template) is not built: decision 4 is still open. **2026-12-14:** a stop rule in the Agents only line and a limit of follow-up agent rounds per message (card field, default 2) — the abc1 chat kept starting verification rounds by itself; see `docs/dev/PLUGINS.md` and #28 in `docs/dev/AGENTS_IMPROVING.md`.
 
 ## Why
 
@@ -153,7 +153,7 @@ Each step: its tests, `npm test` green, committed on its own.
    no one, tools `source_read` only).
 6. **Docs**: user guide `docs/AGENTS.md` (a section "Agents only: the chat only delegates", what stays,
    when to use it, Reader and Coder Solo recommended), `docs/HELP.md` line, `docs/dev/PLUGINS.md`
-   (design + the why: the abc run), `releases/1.8.0.md`.
+   (design + the why: the abc run), `releases/2.0.0.md`.
 
 ## How to test it live
 

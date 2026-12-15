@@ -25,7 +25,7 @@
  *   discard({ folder, workspace, keepBranch? }) → { discarded } | { error }
  * First provider: git worktrees (provider-git.js).
  *
- * Workspaces are invisible to the model and the chat (AGENTS.MD, "Decision 2026-12-11: workspaces
+ * Workspaces are invisible to the model and the chat (docs/dev/AGENTS_DESIGN.md, "Decision 2026-12-11: workspaces
  * are invisible"): the app makes one before a run, and closeWorkspace() brings the work into the
  * project and removes it when the run ends. The Workspaces card still shows the providers and the
  * workspaces in use.
@@ -211,7 +211,7 @@ export async function closeWorkspace({ folder, workspace, ok, leftovers = true, 
       await provider.discard({ folder, workspace: now });
       return withCompiled({ applied: false, nothing: true, ...(dropped ? { dropped } : {}) });
     }
-    // Report only (Tester, #6 in Improving_the_agents_Lumispec.md): never merged. In the abc1 run
+    // Report only (Tester, #6 in docs/dev/AGENTS_IMPROVING.md): never merged. In the abc1 run
     // every Tester's test file, Makefile edit and binaries merged into master; each next round
     // spent a call wiring in or deleting the orphan, and that kept the chat going round after round.
     if (reportOnly) {

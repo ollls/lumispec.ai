@@ -1,4 +1,4 @@
-// Agent isolation: the allow-list an agent's loop puts on its tool context (AGENTS.MD,
+// Agent isolation: the allow-list an agent's loop puts on its tool context (docs/dev/AGENTS_DESIGN.md,
 // "the allow-list travels in context"). resolveAgentTool() is the whole decision; executeTool()
 // only applies it when context.allowedTools is present.
 import { test } from 'node:test';

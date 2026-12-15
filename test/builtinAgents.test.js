@@ -425,7 +425,7 @@ test('Closer: on DONE writes docs/<name>.md from the code, with the differences 
   assert.equal(BUILTINS.closer.defaults.maxRounds, 50);
 });
 
-// runb02 lessons (2026-12-15, Improving_the_agents_Lumispec.md #54 #55 #43 #44 #45 #42 #46 #56 #33):
+// runb02 lessons (2026-12-15, docs/dev/AGENTS_IMPROVING.md #54 #55 #43 #44 #45 #42 #46 #56 #33):
 // the process, not the code — nobody owned the result against the request.
 test('runb02: requirement coverage, evidence, honest tests, commit points, a shared build file, a repeated request continues', () => {
   const p = (k) => BUILTINS[k].defaults.prompt;

@@ -1,5 +1,5 @@
 /*
- * Agents, step 5b — live progress of agent runs in the chat (AGENTS.MD).
+ * Agents, step 5b — live progress of agent runs in the chat (docs/dev/AGENTS_DESIGN.md).
  *
  * Listens to GET /api/agents/events (services/agentRuns.js) and draws each run that belongs to a
  * conversation with a turn in flight as a block at the end of that turn's assistant bubble:

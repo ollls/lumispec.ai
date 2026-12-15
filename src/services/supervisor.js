@@ -1,5 +1,5 @@
 /**
- * The Supervisor window (agreed 2026-12-14; Improving_the_agents_Lumispec.md, "The Supervisor
+ * The Supervisor window (agreed 2026-12-14; docs/dev/AGENTS_IMPROVING.md, "The Supervisor
  * window"): what the user did all through the runb01 run — ask "what's new?" and get the chat's and
  * its agents' actions read from the logs and commented on — as a feature of the app.
  *

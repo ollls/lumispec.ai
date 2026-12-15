@@ -629,17 +629,17 @@ The README is a launchpad. Detailed docs live under [`docs/`](docs/) and are mir
 | [`docs/PLUGIN.md`](docs/PLUGIN.md) | Plugin interface and how to add a new tool group |
 | [`docs/HELP.md`](docs/HELP.md) | User-facing help in plain language |
 | [`docs/FEATURES.md`](docs/FEATURES.md) | Full feature list |
-| [`docs/AUTO_DEPENDECY_FOR_PLUGINS.md`](docs/AUTO_DEPENDECY_FOR_PLUGINS.md) | Cross-plugin dependency cascade design |
-| [`docs/TOOL_MODULARIZATION.md`](docs/TOOL_MODULARIZATION.md) | History of the prompt-modularization refactor |
+| [`docs/archive/AUTO_DEPENDECY_FOR_PLUGINS.md`](docs/archive/AUTO_DEPENDECY_FOR_PLUGINS.md) | Cross-plugin dependency cascade design |
+| [`docs/archive/TOOL_MODULARIZATION.md`](docs/archive/TOOL_MODULARIZATION.md) | History of the prompt-modularization refactor |
 | [`docs/KNOWLEDGE_HARDENING.md`](docs/KNOWLEDGE_HARDENING.md) | Cite mode design — documentation-hallucination guardrails |
 | [`docs/RETAIN.md`](docs/RETAIN.md) | Retain toggle design note — reasoning fed back as context, KV-prefix measurements |
 | [`docs/OBSIDIAN.md`](docs/OBSIDIAN.md) | Obsidian export — vault discovery, note format, triggers, no-vault behaviour |
 | [`docs/TROUBLESHOOT.md`](docs/TROUBLESHOOT.md) | **Troubleshoot** — revise any earlier answer against its own tool results; the turn report, your own wording, and using `conversation_read` to inspect, comment and correct |
-| [`docs/SERVICE_LIBRARY.md`](docs/SERVICE_LIBRARY.md) | Service library proposal — per-plugin saved data calls, card list, applet endpoint (not started) |
+| [`docs/archive/SERVICE_LIBRARY.md`](docs/archive/SERVICE_LIBRARY.md) | Service library proposal — per-plugin saved data calls, card list, applet endpoint (not started) |
 | [`docs/BOOKS.md`](docs/BOOKS.md) | **Books** — add a folder, file or PDF as a book, open it, chat against it; Book only, sections, limits |
 | [`docs/MEMORY.md`](docs/MEMORY.md) | **Memories** — facts kept across conversations: saving, approval, colors, list size, files |
 | [`docs/MAIL.md`](docs/MAIL.md) | **Mail** — drafts that are never sent, reading, inbox and archive clean-up in approved batches; the app password, what is and is not verified |
-| [`docs/AGENTS.md`](docs/AGENTS.md) | **Agents** — agents per project, templates (Lead, Coder, Planner, Tester, Coder Solo), teams, Before and After, workspaces, Unattended, what the chat and the agent each see, Think per model, runs, slots, safeguards; design in [`AGENTS.MD`](AGENTS.MD) |
+| [`docs/AGENTS.md`](docs/AGENTS.md) | **Agents** — agents per project, templates (Lead, Coder, Planner, Tester, Coder Solo), teams, Before and After, workspaces, Unattended, what the chat and the agent each see, Think per model, runs, slots, safeguards; design in [`docs/dev/AGENTS_DESIGN.md`](docs/dev/AGENTS_DESIGN.md) |
 | [`docs/AMAZON_CART.md`](docs/AMAZON_CART.md) | **Amazon Cart** *(experimental)* — search, product, cart and add in your own Chrome; approvals, pacing, what it cannot do |
 | [`releases/1.8.0.md`](releases/1.8.0.md) | v1.8.0 release notes (latest) — Agents plugin and panel, agents per project, templates, teams, workspaces, Think per agent, agents on several slots; model clients for llama-server and Claude |
 | [`releases/1.7.2.md`](releases/1.7.2.md) | v1.7.2 release notes — tool calls in each model's own syntax (Qwen4), AMD / ROCm on the Llama Dashboard, long files read in parts, file addresses fetched directly |

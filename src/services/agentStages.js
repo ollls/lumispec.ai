@@ -1,5 +1,5 @@
 /**
- * Before and After (AGENTS.MD, "Design 2026-12-11: Before and After"), build step 3: what an agent
+ * Before and After (docs/dev/AGENTS_DESIGN.md, "Design 2026-12-11: Before and After"), build step 3: what an agent
  * and its caller are told about the agents that run before and after it. Built from the
  * configuration only — the neighbours' names, descriptions and tools, the two
  * Replace boxes — and the runner's own data flow. No role words: the runner knows no planners or

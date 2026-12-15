@@ -34,7 +34,7 @@ in `data/pinned/`.
 | Agents, Mail, Memories, Books, Amazon Cart, Browser Search / Tab Fetch | `docs/dev/PLUGINS.md` |
 | Applets, toggles (Autorun/Think/Retain/Precision), pipeline, Taskmaster, sessions, Troubleshoot, Print, Llama Dashboard, templates, Obsidian, UI | `docs/dev/APP_FEATURES.md` |
 | Cross-cutting details and conventions | `docs/dev/ARCHITECTURE.md` |
-| Agents design + measurements · model client design | `AGENTS.MD` · `modelclient.md` |
+| Agents design + measurements · model client design | `docs/dev/AGENTS_DESIGN.md` · `docs/dev/MODEL_CLIENT.md` |
 | User guides per feature | `docs/*.md`, `docs/HELP.md`, `README.md` |
 
 ## Rules that are easy to break

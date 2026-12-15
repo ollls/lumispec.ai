@@ -1,5 +1,5 @@
 /**
- * Agents, step 4 (AGENTS.MD): the agent store. One markdown file per agent under data/agents/,
+ * Agents, step 4 (docs/dev/AGENTS_DESIGN.md): the agent store. One markdown file per agent under data/agents/,
  * editable by hand:
  *
  *   ---
@@ -115,7 +115,7 @@ export const NEW_AGENT_DEFAULTS = Object.freeze({
   tellBeforeAfter: true,
 });
 
-/** The Before / After fields (AGENTS.MD, "Design 2026-12-11: Before and After"): each an agent id or blank. */
+/** The Before / After fields (docs/dev/AGENTS_DESIGN.md, "Design 2026-12-11: Before and After"): each an agent id or blank. */
 export const STAGES = Object.freeze(['before', 'after']);
 
 /** `~` and `~/…` expanded; anything else as typed. Pure apart from the home directory. */
@@ -195,7 +195,7 @@ export function isAgentId(id) { return ID_RE.test(String(id || '')); }
 /** A tool list from an array or a comma / newline separated string, trimmed and de-duplicated. */
 /**
  * Tools that no longer exist for agents. `workspace` (2026-12-11): workspaces are closed by the
- * machine (AGENTS.MD, "workspaces are invisible"). Dropped when a file is read or a save checked,
+ * machine (docs/dev/AGENTS_DESIGN.md, "workspaces are invisible"). Dropped when a file is read or a save checked,
  * so an agent that listed one stays offered; its file loses it at the next save.
  */
 export const RETIRED_TOOLS = new Set(['workspace']);
@@ -517,7 +517,7 @@ export function pluginsOffOnly(a) {
 /**
  * The Before / After rules that need every agent at once, added in place: `stagedBy` on each agent
  * (the agents that run it before or after themselves), and a blocking warning on an agent whose
- * Before or After cannot run now — it is then not offered (AGENTS.MD, open point 5). Run until
+ * Before or After cannot run now — it is then not offered (docs/dev/AGENTS_DESIGN.md, open point 5). Run until
  * nothing changes, so a chain blocks from its end. → true when a warning was added.
  */
 export function checkStages(agents) {
@@ -881,7 +881,7 @@ function upgradeBuiltin(agent, kind, env, root, now) {
 }
 
 /**
- * Is a project's agent made from a template behind it (#17 in Improving_the_agents_Lumispec.md)?
+ * Is a project's agent made from a template behind it (#17 in docs/dev/AGENTS_IMPROVING.md)?
  * `fields`: those still holding an earlier template's value — the user never changed them, so an
  * update takes the new one; `missing`: templates the current one names (team, Before, After) that
  * the project lacks (Tester → Closer). A field the user changed is never listed. Why: a template fix

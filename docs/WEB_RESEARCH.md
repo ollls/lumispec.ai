@@ -104,7 +104,7 @@ kept) and `web_search` / `web_fetch` are served through a Chrome extension inste
   `runWebFetch()` from `plugin-web.js` run with the saved Web Search & Fetch settings, and the
   result carries `fallback: "<reason>"` plus a suffix on `sources` / `_tier`.
 
-Why: a real Chrome carries the attestation headers, TLS fingerprint and cookies that `docs/google.md`
+Why: a real Chrome carries the attestation headers, TLS fingerprint and cookies that `docs/archive/google.md`
 shows no HTTP client can fake, and Puppeteer's headless Chrome is detectable and heavy.
 
 ## Fetch Modes

@@ -1,4 +1,4 @@
-// Agents only (AGENTIC_CHAT_SWITCH.md, 2026-12-13): a card switch that leaves the chat only the
+// Agents only (docs/archive/AGENTIC_CHAT_SWITCH.md, 2026-12-13): a card switch that leaves the chat only the
 // agent tool. The exclusive hook narrows the chat (tools/index.js); these are its pure parts.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

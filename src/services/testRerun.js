@@ -1,7 +1,7 @@
 // "Unchanged since the last run": an agent's source_test that would run the same command on a folder
 // that has not changed since that command last ran gets the last result back instead.
 //
-// Why (2026-12-14, abc1 kvstore run, #13 in Improving_the_agents_Lumispec.md): Lead, Coders and the
+// Why (2026-12-14, abc1 kvstore run, #13 in docs/dev/AGENTS_IMPROVING.md): Lead, Coders and the
 // final Lead all ended at the repeat limit on `source_test {}` — the same full suite, nothing changed
 // since the last run, "to be sure". Each rerun cost minutes and rounds, and the run ended with a
 // forced answer instead of a written one.

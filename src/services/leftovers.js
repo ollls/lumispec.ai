@@ -1,4 +1,4 @@
-// Processes an agent run left running, stopped when the run ends (#19 in Improving_the_agents_Lumispec.md).
+// Processes an agent run left running, stopped when the run ends (#19 in docs/dev/AGENTS_IMPROVING.md).
 //
 // Why (2026-12-14, abc1 kvstore run): servers agents started (`./kvstore --port 19899 … &`) kept running
 // after their runs ended — one all evening. Stale servers held the tests' fixed ports, tests failed

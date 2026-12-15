@@ -1,4 +1,4 @@
-// The rule of the ModelClient migration (modelclient.md, "Rule: never ask which model it is —
+// The rule of the ModelClient migration (docs/dev/MODEL_CLIENT.md, "Rule: never ask which model it is —
 // call the method"): no code outside src/services/models/ asks what kind of model it talks to and
 // branches on the answer. Every difference between model types is a method or property of the
 // client (promptRules(), dataRecipient, contextLimit(), toolFormat(), …); `kind` and `label` are
@@ -104,7 +104,7 @@ test('no code outside services/models/ asks which model it is', () => {
       }
     });
   }
-  assert.deepEqual(found, [], `\nCall a client method instead (modelclient.md, "Rule: never ask which model it is"):\n${found.join('\n')}\n`);
+  assert.deepEqual(found, [], `\nCall a client method instead (docs/dev/MODEL_CLIENT.md, "Rule: never ask which model it is"):\n${found.join('\n')}\n`);
 });
 
 test('every allowance still matches something (stale entries are removed, pending ones done)', () => {

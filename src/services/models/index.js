@@ -1,6 +1,6 @@
 // Which model client a call goes to, and the model switch. The models are the entries of `.models`
 // (store.js, the Models menu); this is the only place that turns one into a client
-// (modelclient.md, "Rule: never ask which model it is").
+// (docs/dev/MODEL_CLIENT.md, "Rule: never ask which model it is").
 import { modelStore } from './current.js';
 import { normalizeModel, destinationOf, MODEL_KINDS } from './store.js';
 import { LlamaClient } from './llama.js';

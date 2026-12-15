@@ -1,4 +1,4 @@
-// Calls with a `target` (AGENTS.MD) — now clientFor(target), spelled through test/helpers/selectedModel.js: no target =
+// Calls with a `target` (docs/dev/AGENTS_DESIGN.md) — now clientFor(target), spelled through test/helpers/selectedModel.js: no target =
 // the model in use (Models), a target = that model for this call only.
 // fetch is stubbed: nothing leaves the machine.
 import { test, beforeEach, afterEach, after } from 'node:test';

@@ -243,7 +243,7 @@ then symlink `node_modules` and `.env`): an edit in the main repo restarts the d
 running turns. In a worktree, two tests fail that pass in the main repo (a mail scan test and
 "resolveProvider: off, auto…"). Run `npm test` after each change; update
 `test/builtinAgents.test.js`, `test/systemPromptSnapshot.test.js` where prompts change, and the
-docs (`docs/AGENTS.md`, `docs/dev/PLUGINS.md`, `releases/1.8.0.md`).
+docs (`docs/AGENTS.md`, `docs/dev/PLUGINS.md`, `releases/2.0.0.md`).
 
 Existing projects keep their own copy of each agent (`<project>/.lumispec/agents/*.md`): a template
 change reaches them only when the agent is set up again from the template.
@@ -916,7 +916,7 @@ CRC32 for lost data, and a pointer bug for the deadlock).
   or `taskProcessor.js`.
 - Supervisor = a built-in template like Tester, read-only tools plus a "verify in a scratch copy"
   tool. New plugin/settings `defaults: { enabled: false }`.
-- Docs: `docs/AGENTS.md`, `docs/dev/PLUGINS.md` (with date and why), `AGENTS.MD` design notes.
+- Docs: `docs/AGENTS.md`, `docs/dev/PLUGINS.md` (with date and why), `docs/dev/AGENTS_DESIGN.md` design notes.
 
 ## Order
 

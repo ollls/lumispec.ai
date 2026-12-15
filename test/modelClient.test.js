@@ -1,4 +1,4 @@
-// services/models/ (modelclient.md, phase 1): clientFor() and what each client knows about its
+// services/models/ (docs/dev/MODEL_CLIENT.md, phase 1): clientFor() and what each client knows about its
 // own model type. The request/response details are pinned in test/llmCharacterization.test.js
 // through the free functions, which delegate here. fetch is stubbed.
 import { test, beforeEach, afterEach, after } from 'node:test';

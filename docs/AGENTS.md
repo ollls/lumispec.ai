@@ -18,7 +18,7 @@ Typical uses:
   copies of *Coder* build the parts side by side and runs the tests, and *Tester* checks the
   result (see **Templates** below).
 
-Design notes, decisions and measurements: [`AGENTS.MD`](../AGENTS.MD) at the repository root.
+Design notes, decisions and measurements: [`docs/dev/AGENTS_DESIGN.md`](dev/AGENTS_DESIGN.md) at the repository root.
 
 ---
 

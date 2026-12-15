@@ -5,7 +5,7 @@
  * The provider is never the model's choice: an agent's `workspace` setting (off / auto / a provider
  * id) and this card decide it. The app makes a workspace before a run starts and closes it when the
  * run ends — the work brought into the project, the workspace removed (plugin-agents.js,
- * closeWorkspace()). Neither the model nor the user handles one (AGENTS.MD, "Decision 2026-12-11:
+ * closeWorkspace()). Neither the model nor the user handles one (docs/dev/AGENTS_DESIGN.md, "Decision 2026-12-11:
  * workspaces are invisible"); until that day this plugin also gave the model a `workspace` tool
  * (list / diff / integrate / release).
  *

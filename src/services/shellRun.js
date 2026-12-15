@@ -37,13 +37,13 @@ export function killTree(child, signal = 'SIGTERM') {
   }
 }
 
-// The process groups an agent run's commands made, by run id (#19 in Improving_the_agents_Lumispec.md):
+// The process groups an agent run's commands made, by run id (#19 in docs/dev/AGENTS_IMPROVING.md):
 // a command that ends normally leaves its background jobs running in its group (`./server &`), and
 // nothing else stops them — in the abc1 run a kvstore server an agent started ran all evening.
 // services/leftovers.js stops a run's groups when the run ends.
 const runGroups = new Map();   // run id → Set<pgid>
 
-// A block of ports per agent run (#18 in Improving_the_agents_Lumispec.md): its commands get
+// A block of ports per agent run (#18 in docs/dev/AGENTS_IMPROVING.md): its commands get
 // LUMISPEC_PORT_BASE / LUMISPEC_PORT_COUNT, and a test that starts a server takes its port from them.
 // Runs side by side (a code part and its test part, #31) then never meet on one port — with fixed
 // ports, abc1's tests hit each other's servers and the agents learned to pkill before every run.

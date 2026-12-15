@@ -1,4 +1,4 @@
-// Phase 0 of the ModelClient migration (modelclient.md, "Risks: KV prefix"): the system prompt,
+// Phase 0 of the ModelClient migration (docs/dev/MODEL_CLIENT.md, "Risks: KV prefix"): the system prompt,
 // byte for byte, per backend and tool-call format. Phases 2–3 move the code that picks the format
 // and the backend-only Tool rules into the model clients; a change to this text would make every
 // local conversation re-read its whole prompt. No plugins are loaded, so what is pinned is the

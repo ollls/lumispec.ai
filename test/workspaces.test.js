@@ -1,6 +1,6 @@
 // Workspace providers (dev3): src/workspaces/ (registry + git provider against a real temp repo),
 // and the agent tool making a workspace per run and closing it when the run ends (invisible
-// workspaces, AGENTS.MD "Decision 2026-12-11").
+// workspaces, docs/dev/AGENTS_DESIGN.md "Decision 2026-12-11").
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, mkdirSync } from 'fs';
