@@ -58,8 +58,10 @@ browser crash ends every agent in the turn; the work done so far stays in the pr
 chain stops halfway and the chat never gets its answer.
 
 **Fix, in outline (to design before building):**
-- The turn's work is no longer tied to the request: closing the page does not abort it. **Stop**
-  stays the one way to end a turn on purpose (it already has its own route).
+- The turn's work is no longer tied to the request: closing the page does not abort it. Today
+  **Stop** works the same way a reload does — the page aborts its fetch (`liveStreams…controller.abort()`
+  in `app.js`) and the server sees the connection close — so Stop needs a route of its own
+  (`POST /api/conversations/:id/stop`) that ends the turn on purpose.
 - The server keeps each running turn's events in a buffer; a new `GET` lets a page subscribe to a
   running turn (the events so far, then live). On load and on switching conversations, the page
   asks whether the conversation has a turn running and, if so, attaches to it: the live block, the
