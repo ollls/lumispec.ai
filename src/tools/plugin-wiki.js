@@ -9,7 +9,14 @@ import { parseFrontmatter, enforceFrontmatterFields } from '../services/frontmat
 // ── Constants ────────────────────────────────────────────
 
 const WIKI_SUBDIR = 'wiki';
-const IGNORE_DIRS = ['node_modules', '.git', 'data', 'logs', 'dist', 'build', '.next', 'venv', '__pycache__'];
+// .lumispec (#53, 2026-12-15): the project's agents are committed there, so the git listing indexed
+// their prompts — 7 of runb02's 8 wiki entries — and every agent's wiki grep found the others' prompts.
+const IGNORE_DIRS = ['node_modules', '.git', 'data', 'logs', 'dist', 'build', '.next', 'venv', '__pycache__', '.lumispec'];
+
+/** The paths not inside an ignored folder — the same skip list for the git listing and the find fallback. Pure. */
+export function skipIgnoredDirs(paths) {
+  return paths.filter(p => !p.split('/').slice(0, -1).some(d => IGNORE_DIRS.includes(d)));
+}
 
 // Reserved top-level subdirs under wiki/ for non-file-derived entries.
 // These are NOT matched against source files — they hold standalone wiki entries.
@@ -48,13 +55,13 @@ async function listMarkdownFiles(sourceRoot) {
     const out = execSync('git ls-files "*.md" "*.markdown"', {
       cwd: sourceRoot, encoding: 'utf-8', timeout: 5000,
     });
-    return out.split('\n').filter(Boolean);
+    return skipIgnoredDirs(out.split('\n').filter(Boolean));
   } catch {
     const excludes = IGNORE_DIRS.map(d => `-not -path "*/${d}/*"`).join(' ');
     const out = execSync(`find . -type f \\( -name "*.md" -o -name "*.markdown" \\) ${excludes}`, {
       cwd: sourceRoot, encoding: 'utf-8', timeout: 10000, maxBuffer: 4 * 1024 * 1024,
     });
-    return out.split('\n').filter(Boolean).map(s => s.replace(/^\.\//, ''));
+    return skipIgnoredDirs(out.split('\n').filter(Boolean).map(s => s.replace(/^\.\//, '')));
   }
 }
 

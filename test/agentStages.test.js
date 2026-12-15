@@ -656,3 +656,29 @@ test('no workspace for a report-only Tester: it works in the project, says so, a
   assert.doesNotMatch(calls[1].task, /on branch report\//);
   assert.equal(r.answer, 'DONE');
 });
+
+// #47 (runb02, 2026-12-15): Lead ended on its round limit ("NOT COMPLETE") and Tester and Closer
+// were handed its work as finished. The After agent still runs, and is told.
+test('an agent cut short by a limit: its After agent is told so, appending or replacing; a finished one is not', async () => {
+  const early = { text: 'NOT COMPLETE: part 3 left', ended: 'rounds' };
+  {
+    const agents = agentsOf([['Tester'], ['Lead', { after: 'tester' }]]);
+    const { deps, calls } = stageDeps(agents, { Lead: early });
+    await runAgentTool({ name: 'Lead', task: 'Build it.' }, { conversationId: 'c' }, deps);
+    assert.deepEqual(calls.map(c => c.name), ['Lead', 'Tester'], 'the After agent still runs');
+    assert.match(calls[1].task, /^Lead ran out of rounds before finishing the request below: what it did is in your folder, and it may be incomplete\. .*is Lead's work — not yours\./);
+    assert.doesNotMatch(calls[1].task, /already done|has finished/);
+  }
+  {
+    const agents = agentsOf([['Closer'], ['Tester', { after: 'closer', afterReplaces: true }]]);
+    const { deps, calls } = stageDeps(agents, { Tester: { ...early, ended: 'ctx-budget' } });
+    await runAgentTool({ name: 'Tester', task: 'Check it.' }, { conversationId: 'c' }, deps);
+    assert.match(calls[1].task, /Tester's answer:\nNOT COMPLETE: part 3 left\n\nTester ran out of room before finishing: its work may be incomplete\.$/);
+  }
+  {
+    const agents = agentsOf([['Closer'], ['Tester', { after: 'closer', afterReplaces: true }]]);
+    const { deps, calls } = stageDeps(agents, { Tester: 'all pass' });
+    await runAgentTool({ name: 'Tester', task: 'Check it.' }, { conversationId: 'c' }, deps);
+    assert.doesNotMatch(calls[1].task, /before finishing/);
+  }
+});

@@ -40,7 +40,7 @@ shows the project the chat is working in (the **Project** button) and that proje
 project and you see, and the chat uses, that project's agents.
 
 **A new project has none.** The panel then offers **Set up agents for this project**: tick the
-templates you want — *Planner*, *Lead*, *Coder*, *Tester*, *Coder Solo* (Planner brings Lead, Coder
+templates you want — *Planner*, *Lead*, *Coder*, *Tester*, *Coder Solo*, *Explainer* (Planner brings Lead, Coder
 and Tester with it; Lead brings Coder and Tester; Coder Solo brings Tester) — and, if you like,
 **Keep them out of git** (adds `.lumispec/agents/` to the project's `.gitignore`).
 
@@ -211,31 +211,34 @@ Reset to template).
 
 ### Templates: Planner, Lead, Coder Solo, and their helpers
 
-The app ships five **templates**. They are never offered to the chat by themselves: **Set up agents
+The app ships eight **templates**. They are never offered to the chat by themselves: **Set up agents
 for this project** (or **Add from templates** in a project that has some agents) copies the ones you
 tick into the project.
 
 | Template | Does | The chat can call it |
 |---|---|---|
-| **Planner** | for new work in several parts: turns the request into numbered, testable requirements, writes them to `plans/<name>.md` in the project and commits it at once, ending with facts about the code the request touches; answers with that path and one line per requirement. Writes no code. May stop and ask you first (see **Questions**). **Lead** runs after it, with the request and Planner's answer. Brings Lead, Coder and Tester with it | yes — for new work |
-| **Lead** | splits the work into parts, briefs copies of Coder in one round, runs the tests, sends fixes. Changes no files itself (tools: `source_read`, `source_test`). Reads Planner's spec when there is one; copies the request's rules into every brief word for word; before answering, names the test for each acceptance criterion and greps the changed files for stubs. **Tester** runs after it. Brings Coder and Tester with it | yes — for a fix or follow-up to work already built; after Planner for new work |
+| **Planner** | for new work in several parts: turns the request into numbered, testable requirements — each with a *Check:* line saying how it will be shown to hold — writes them to `plans/<name>.md` in the project and commits it at once, ending with facts about the code the request touches; answers with that path and one line per requirement. Writes no code. May stop and ask you first (see **Questions**). **Lead** runs after it, with the request and Planner's answer. Brings Lead, Coder and Tester with it | yes — for new work |
+| **Lead** | splits the work into parts, briefs copies of Coder in one round, runs the tests, sends fixes. Changes no files itself (tools: `source_read`, `source_test`). Reads Planner's spec when there is one; copies the request's rules into every brief word for word; before answering, names the test for each acceptance criterion and greps the changed files for stubs; every claim in its answer names its evidence or says *not checked*. Asked again after a Stop, it checks what the project already has and sends only what is missing — so **to continue a stopped build, send the request again**. **Tester** runs after it. Brings Coder and Tester with it | yes — for a fix or follow-up to work already built; after Planner for new work |
 | **Coder Solo** | a one-part coding job straight from the request: code and tests, run and committed. Unattended. **Tester** runs after it | yes |
 | **Coder** | builds one part Lead briefs it on, runs its own test file and commits; runs a command its brief names (another compiler, a build) with `agent_source_run`, never tries the program by hand. Unattended. Each run in a workspace of its own | no — Lead calls it |
-| **Tester** | checks the finished change against the request alone: acceptance tests, the program tried from outside. **Report only**: its files are never brought into the project — they are kept on a branch `report/tester-<time>` (the newest 3 are kept), and it proposes build changes in its report. **Closer** runs after it. Brings Closer with it | no — runs after Lead and Coder Solo |
-| **Closer** | settles Tester's report; its answer replaces Tester's and starts **DONE** or **NOT DONE**. All pass: it brings in only the Tester tests that add to the project's own (wired into the test command, `.gitignore` for their build output), runs the suite, leaves the project tidy — and the app deletes Tester's report branches — and documents what was built: `docs/<name>.md` (named like the spec in `plans/`), written from the code and the program's own `--help`, ending with *Differences from the spec*; the README links to it, and the spec gets a status line (*Status: built — documented in docs/<name>.md*). Something fails: it marks the spec *Status: not done — …* and otherwise brings in nothing, and the branch with the failing tests stays; the fix's Coder merges it first, so the tests come in with their fix and the project's tests always pass. **Wiki** runs after it. Without Closer, Tester's branch is left for you to decide. Brings Wiki with it | no — runs after Tester |
+| **Tester** | checks the finished change against the request alone: acceptance tests, the program tried from outside; reports a table with a row per requirement — pass, fail or *untested*. **Report only**: its files are never brought into the project — they are kept on a branch `report/tester-<time>` (the newest 3 are kept), and it proposes build changes in its report. **Closer** runs after it. Brings Closer with it | no — runs after Lead and Coder Solo |
+| **Closer** | settles Tester's report; its answer replaces Tester's and starts **DONE** or **NOT DONE** — DONE only when every requirement has a passing test; one failing or untested is NOT DONE. All pass: it brings in only the Tester tests that add to the project's own (wired into the test command, `.gitignore` for their build output), runs the suite, leaves the project tidy — and the app deletes Tester's report branches — and documents what was built: `docs/<name>.md` (named like the spec in `plans/`), written from the code and the program's own `--help`, ending with *Differences from the spec*; the README links to it, and the spec gets a status line (*Status: built — documented in docs/<name>.md*). Something fails: it marks the spec *Status: not done — …* and otherwise brings in nothing, and the branch with the failing tests stays; the fix's Coder merges it first, so the tests come in with their fix and the project's tests always pass. **Wiki** runs after it. Without Closer, Tester's branch is left for you to decide. Brings Wiki with it | no — runs after Tester |
 | **Wiki** | keeps `wiki/` up to date: indexes the markdown files that are new or changed since their entry, removes entries whose file is gone, commits `wiki/` — or answers "Wiki up to date". Works in the project folder (no workspace: in a copy every file looks new, and it would rebuild everything). Without Wiki, nothing runs after Closer; with the Wiki plugin off it is set up anyway (the setup dialog says so) and skipped after Closer with one line, *Wiki skipped: the Wiki plugin is off* — the rest of the chain is not affected. The Agents panel shows it before a run: a red dot for the plugin, *Will be skipped* over the list | yes — "build the wiki", "update the wiki", also with Agents only on; and after Closer |
+| **Explainer** | answers questions about the project — how something works, where it is, what calls what — from its code and docs (the wiki first, when there is one), each fact with its `file:line`. Reads only (`source_read`): changes nothing. No workspace | yes — questions, also with Agents only on (where the chat must hand every request to an agent) |
 
 **The wiki reaches every agent**: when the project has a `wiki/`, the app adds a short *The
 project's wiki* section to the prompt of each agent that can read files (not Wiki itself): grep
 `wiki/` for the area first, follow *source:* to the full document when the overview is not enough,
 and trust the code where they disagree. Together with Closer's `docs/<name>.md` this closes the loop:
 code and its document → Wiki indexes it → the next Planner and Lead read what was really built.
+The wiki indexes the project's own markdown only: `.lumispec/` (the agents' prompt files) is skipped,
+like `node_modules/` and build folders, with git or without.
 
 So new work goes **Planner → Lead (with its Coders) → Tester → Closer → Wiki**; a fix to built work goes
-**Lead → Tester → Closer → Wiki**; a small job goes **Coder Solo → Tester → Closer → Wiki**. You do not have to name an agent: the chat picks
+**Lead → Tester → Closer → Wiki**; a small job goes **Coder Solo → Tester → Closer → Wiki**. A question goes to **Explainer**. You do not have to name an agent: the chat picks
 by what each one is for.
 
-All five run on **Main** with Think off and up to 80 tool rounds. An agent made from a template is
+All run on **Main** with Think off and up to 80 tool rounds (Explainer 40). An agent made from a template is
 marked with a hammer-and-wrench icon and is the project's: edit it, lower its rounds, delete it.
 The editor lists the fields that differ from the template as small **↺** buttons — click one to put
 that field back, then Save — and **Reset to template** puts everything back at once (your On switch

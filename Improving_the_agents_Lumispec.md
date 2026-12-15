@@ -22,48 +22,71 @@ or rare.**
 | ~~P1~~ DONE | 9 | **Input limits in the spec**: Planner states what each input may contain (length, empty, separators) | abc1's silent key overwrite (`/a/x` vs `/a/y`); runb01's spec has the same gap |
 | ~~P1~~ DONE | 20 | **A run timeline** (Agents panel → Timeline; `GET /api/agents/timeline`; the Supervisor starts from it): who called whom with which brief, each test result, commit, ending — in one view | today's live reading went wrong twice (log order); the Supervisor needs it as input |
 | ~~P1~~ BUILT | — | **The Supervisor window** — first version built 2026-12-14 (What's new, one line per command, Clear) | |
-| **P1** | 41 | **A turn survives a page reload**: the agents keep going on the server, and the page picks the turn back up (details below) | the page's connection *is* the turn: a reload, a closed tab, a sleeping laptop or a browser crash stops the whole chain — and builds now run an hour or more (runb02, 2026-12-15) |
-| **P1** | 42 | **Lead keeps a progress file**: `plans/<name>.progress.md` — its parts, each one's state and commit — written as parts come in, read first by any Lead that starts on the same spec (details below) | after a Stop, a crash or a reload (#41) the plan is gone with Lead's conversation: the next Lead re-derives it from the code, and a part may be redone or missed |
-| **P1** | 54 | **Requirement coverage**: Planner numbers each requirement with how it will be checked; Tester fills in a table (requirement → test → result, or "untested"); Closer may say DONE only when every row has a passing test, else NOT DONE naming the gaps | runb02: concurrency — the core of the request — never tested; Closer wrote "Differences from the spec: None"; the server serves one request at a time |
-| **P1** | 55 | **Evidence for every claim, and no silent skips**: a report states each result with its evidence (commit id, test output line) or "not checked"; a step that cannot be done as written is reported, never dropped | Lead: "36/36 pass" with no acceptance tests, "nothing to merge" for a merged-and-reverted branch → the user's step 3 vanished |
-| **P1** | 43 | **Tests that cannot reach what they test must fail**, never `return` early: Tester's 22 acceptance tests counted 9 server tests as PASS while the server crashed on every request | the report and Closer saw "10 of 11 pass" for an untested HTTP side |
-| **P1** | 44 | **Commit points**: commit whenever it compiles and its tests pass, and before any rewrite; the app warns when 10 rounds are left | Parts 2, 4 and the fix ran 25+ rounds uncommitted, two of them rewrites; each was saved only by the end-of-run commit |
-| **P1** | 45 | **The build file is shared**: any part may add its own objects and test targets; the ownership rule is about source files. Lead's review checks that tests link the project's objects | three parts' tests `#include "../src/x.c"` instead of extending `LIB_OBJS` |
-| P2 | 46 | **Closer: the NOT DONE path first** — read Tester's result before anything else; the app could keep Closer's work out when Tester reported failures | runb02: once no tool calls and no spec status line; once a merge of the failing branch, a refused `reset --hard`, a revert — 38 rounds |
-| P2 | 47 | **After stages on work its agent called incomplete**: skip them, or tell them so, when the agent ended on a limit with "NOT COMPLETE" | Tester and Closer spent ~6 min on a build Lead had said lacked its HTTP part |
-| P2 | 48 | **Lead sends parts one at a time**, never side by side, despite "all in the SAME round": a batch form of the team tool, or a prompt line | 3 of ~36 Lead team calls in 12 runs were batched; costs nothing on one slot, a lot on several or on Claude |
-| P2 | 49 | **Many small reads** of a file the agent wrote itself (15–80-line slices, ~50 of the fix run's 71 rounds) | rounds; a whole read or `grep -n` does it in one |
+| ~~P1~~ NOT BUILT | 41 | **A turn survives a page reload**: the agents keep going on the server, and the page picks the turn back up (details below) | the page's connection *is* the turn: a reload, a closed tab, a sleeping laptop or a browser crash stops the whole chain — and builds now run an hour or more (runb02, 2026-12-15) — **2026-12-15:** no change to the chat loop. After a reload or a Stop, send the request again: #42 makes it continue |
+| ~~P1~~ DONE | 42 | **Lead keeps a progress file**: `plans/<name>.progress.md` — its parts, each one's state and commit — written as parts come in, read first by any Lead that starts on the same spec (details below) | after a Stop, a crash or a reload (#41) the plan is gone with Lead's conversation: the next Lead re-derives it from the code, and a part may be redone or missed — **2026-12-15:** as a Lead line, no progress file: a repeated request checks what the project has and sends only what is missing |
+| ~~P1~~ DONE | 54 | **Requirement coverage**: Planner numbers each requirement with how it will be checked; Tester fills in a table (requirement → test → result, or "untested"); Closer may say DONE only when every row has a passing test, else NOT DONE naming the gaps | runb02: concurrency — the core of the request — never tested; Closer wrote "Differences from the spec: None"; the server serves one request at a time — **2026-12-15:** Planner *Check:* lines, Tester row per requirement, Closer DONE only with a passing test for each |
+| ~~P1~~ DONE | 55 | **Evidence for every claim, and no silent skips**: a report states each result with its evidence (commit id, test output line) or "not checked"; a step that cannot be done as written is reported, never dropped | Lead: "36/36 pass" with no acceptance tests, "nothing to merge" for a merged-and-reverted branch → the user's step 3 vanished — **2026-12-15:** Lead, Closer, Coder, Coder Solo, Tester |
+| ~~P1~~ DONE | 43 | **Tests that cannot reach what they test must fail**, never `return` early: Tester's 22 acceptance tests counted 9 server tests as PASS while the server crashed on every request | the report and Closer saw "10 of 11 pass" for an untested HTTP side — **2026-12-15:** prompt line in Tester, Coder, Coder Solo; no Layer 1 check |
+| ~~P1~~ DONE | 44 | **Commit points**: commit whenever it compiles and its tests pass, and before any rewrite; the app warns when 10 rounds are left | Parts 2, 4 and the fix ran 25+ rounds uncommitted, two of them rewrites; each was saved only by the end-of-run commit — **2026-12-15:** Coder / Coder Solo prompt (with #32); no app warning — every tool result already says "Rounds left: N" |
+| ~~P1~~ DONE | 45 | **The build file is shared**: any part may add its own objects and test targets; the ownership rule is about source files. Lead's review checks that tests link the project's objects | three parts' tests `#include "../src/x.c"` instead of extending `LIB_OBJS` — **2026-12-15:** Lead and Coder prompts |
+| ~~P2~~ DONE | 46 | **Closer: the NOT DONE path first** — read Tester's result before anything else; the app could keep Closer's work out when Tester reported failures | runb02: once no tool calls and no spec status line; once a merge of the failing branch, a refused `reset --hard`, a revert — 38 rounds — **2026-12-15:** Closer decides first, from Tester's answer; the app does not hold Closer back |
+| ~~P2~~ DONE | 47 | **After stages on work its agent called incomplete**: skip them, or tell them so, when the agent ended on a limit with "NOT COMPLETE" | Tester and Closer spent ~6 min on a build Lead had said lacked its HTTP part — **2026-12-15:** told, not skipped: the After agent's task says the agent before it stopped early (agent code, general) |
+| ~~P2~~ NOT BUILT | 48 | **Lead sends parts one at a time**, never side by side, despite "all in the SAME round": a batch form of the team tool, or a prompt line | 3 of ~36 Lead team calls in 12 runs were batched; costs nothing on one slot, a lot on several or on Claude — **2026-12-15:** no batch tool; Lead's prompt already asks for one round |
+| ~~P2~~ NOT BUILT | 49 | **Many small reads** of a file the agent wrote itself (15–80-line slices, ~50 of the fix run's 71 rounds) | rounds; a whole read or `grep -n` does it in one — **2026-12-15:** a small gain; no special handling |
 | ~~P2~~ EXISTS | 50 | ~~A chat agent-call cap per turn~~ — already there: **Follow-up agent rounds per message** (#28, Agents card, default 2). runb02's three chat calls were 1 + 2, the limit, and the chat stopped there | written in error on 2026-12-15 |
-| P2 | 53 | **The wiki indexes the agents' own prompt files**: skip `.lumispec/` (and apply the skip list on the git path too) | runb02: 7 of the wiki's 8 entries were `.lumispec/agents/*.md`; every agent's wiki grep finds the other agents' prompts (Tester read `wiki/.lumispec/agents/tester.md`) |
-| P2 | 56 | **Debug briefs**: a goal, a stop condition, and "report what you found with 15 rounds left" — never an open-ended "find the crash" | two Coders spent 83 rounds each and left only debug prints; the third, given steps, found the cause |
-| P2 | 57 | **A question agent and routing by description**: a built-in read-only "Explainer" (`source_read` only; reads wiki/ first; changes nothing); Wiki's description says "not for questions"; Wiki's prompt answers a question briefly and changes nothing; the Agents card notes when Agents only has no question agent | with Agents only on, "question to wiki, …" went to the Wiki agent three times (1 + 2 follow-ups) |
-| P3 | 58 | **Wiki pages for the code**: the wiki indexes markdown only, so it cannot answer "how does a request reach the hash table"; Wiki could keep one short "how it works" page per module (entry points, request path, locking), rebuilt when the module changes | the chat read 11 source files (~105K chars) for one question; the wiki contributed one line |
-| P3 | 51 | Tester debugs instead of reporting (gdb hunt, sanitizer builds, `find /`) | 30+ rounds beyond its job |
-| P3 | 52 | Shared names slip through briefs: `kv_error` typedef in one part's header, `enum kv_error` sed'ed into others, "TCC requires enum" stated as fact | Coder Solo fixed it in the shared header in the end |
+| ~~P2~~ DONE | 53 | **The wiki indexes the agents' own prompt files**: skip `.lumispec/` (and apply the skip list on the git path too) | runb02: 7 of the wiki's 8 entries were `.lumispec/agents/*.md`; every agent's wiki grep finds the other agents' prompts (Tester read `wiki/.lumispec/agents/tester.md`) — **2026-12-15:** `skipIgnoredDirs()` on both paths, `.lumispec` added |
+| ~~P2~~ DONE | 56 | **Debug briefs**: a goal, a stop condition, and "report what you found with 15 rounds left" — never an open-ended "find the crash" | two Coders spent 83 rounds each and left only debug prints; the third, given steps, found the cause — **2026-12-15:** Lead prompt line |
+| ~~P2~~ DONE | 57 | **A question agent and routing by description**: a built-in read-only "Explainer" (`source_read` only; reads wiki/ first; changes nothing); Wiki's description says "not for questions"; Wiki's prompt answers a question briefly and changes nothing; the Agents card notes when Agents only has no question agent | with Agents only on, "question to wiki, …" went to the Wiki agent three times (1 + 2 follow-ups) — **2026-12-15:** Explainer template; Wiki's *Not for* names it; no card note |
+| ~~P3~~ NOT BUILT | 58 | **Wiki pages for the code**: the wiki indexes markdown only, so it cannot answer "how does a request reach the hash table"; Wiki could keep one short "how it works" page per module (entry points, request path, locking), rebuilt when the module changes | the chat read 11 source files (~105K chars) for one question; the wiki contributed one line — **2026-12-15:** a new concept, not a fix: left for a decision of its own |
+| ~~P3~~ DONE | 51 | Tester debugs instead of reporting (gdb hunt, sanitizer builds, `find /`) | 30+ rounds beyond its job — **2026-12-15:** Tester prompt: report the failure, do not look for its cause |
+| ~~P3~~ NO CHANGE | 52 | Shared names slip through briefs: `kv_error` typedef in one part's header, `enum kv_error` sed'ed into others, "TCC requires enum" stated as fact | Coder Solo fixed it in the shared header in the end — **2026-12-15:** Lead already decides shared names |
 | **P1** | — | **Read-only run tool for the Supervisor** (TODO below: no shell, program allowlist, path rules) | its commands run unasked and are not sandboxed |
 | ~~P1~~ DONE | 37 | **Agents read the wiki**: one line added by the app to every agent's prompt when its folder has `wiki/` | the wiki reaches the chat only; agents never learn it exists |
 | ~~P1~~ DONE | 38 | **Closer writes the as-built doc** on DONE (`docs/<name>.md` from the code, differences from the spec; marks the spec) — Wiki then indexes it | nothing records what was built; the next Planner specs against an old spec |
-| P2 | 39 | Supervisor: a short comment per command line (the model's text between calls, streamed) | the window shows commands only |
-| P3 | 40 | Wiki staleness by content hash, so Wiki could use a workspace | today: file mtime, so Wiki works in the project folder |
+| ~~P2~~ NOT BUILT | 39 | Supervisor: a short comment per command line (the model's text between calls, streamed) | the window shows commands only — **2026-12-15:** the tool protocol has the model write no text between calls: nothing to show without changing the protocol |
+| ~~P3~~ NOT BUILT | 40 | Wiki staleness by content hash, so Wiki could use a workspace | today: file mtime, so Wiki works in the project folder — **2026-12-15:** no need while Wiki works in the project folder |
 | ~~P2~~ DONE | 18 | Parallel workspaces fight over fixed test ports | not seen in runb01 (parts ran one by one), but #31 makes parts run side by side: do it with #31 |
-| P2 | 32 | A cut-off Coder's debug output reaches the project (its WIP commit) | cost a fix call in runb01; a real leftover when nobody cleans it |
-| P2 | 33 | Lead's brief contains its own deliberation ("Actually… Better solution…") | noise in a 10,000-char brief to a small model |
-| P2 | 4, 11, 21 | Tests bent to the code; big deletions in tests | not seen in runb01; best caught by Layer 1 checks |
-| P2 | 3, 26 | Timing "fixes" (sleeps, retries) with no failure | not seen in runb01 (the #30 retry line helps); Layer 1 can flag new sleeps |
-| P2 | 24 | Reports overstate what happened | runb01: "seven suites, 376 assertions" with six in `master`; the #6 note fix covers that case; Layer 2 for the rest |
-| P2 | 29 | Tester re-checks everything every time | rounds on every check; with Closer each check also settles a branch |
+| ~~P2~~ DONE | 32 | A cut-off Coder's debug output reaches the project (its WIP commit) | cost a fix call in runb01; a real leftover when nobody cleans it — **2026-12-15:** Coder prompt: debug output out before each commit (with #44) |
+| ~~P2~~ DONE | 33 | Lead's brief contains its own deliberation ("Actually… Better solution…") | noise in a 10,000-char brief to a small model — **2026-12-15:** Lead prompt: a brief states decisions only |
+| ~~P2~~ PROMPT DONE | 4, 11, 21 | Tests bent to the code; big deletions in tests | not seen in runb01; best caught by Layer 1 checks — **2026-12-15:** Coder / Coder Solo: no expected value changed to fit the code, said when changed; Layer 1 not built |
+| ~~P2~~ PROMPT DONE | 3, 26 | Timing "fixes" (sleeps, retries) with no failure | not seen in runb01 (the #30 retry line helps); Layer 1 can flag new sleeps — **2026-12-15:** Coder / Coder Solo: a timing change only for a failing run it fixes |
+| ~~P2~~ DONE | 24 | Reports overstate what happened | runb01: "seven suites, 376 assertions" with six in `master`; the #6 note fix covers that case; Layer 2 for the rest — **2026-12-15:** with #55 |
+| ~~P2~~ NOT BUILT | 29 | Tester re-checks everything every time | rounds on every check; with Closer each check also settles a branch — **2026-12-15:** would need the app to diff checks per agent: situational |
 | ~~P3~~ DONE | 34 | Lead ended on the repeat limit — cause found in runb02: identical `source_test {}` after each part; a member's answer now resets the count (2026-12-15) | it stopped runb02's Lead at round 20 of 80 with a part unbuilt |
-| P3 | 35 | Planner reads the other agents' prompt files | 4 rounds in an empty project |
-| P3 | 16 | A missing agent name costs a round | one round per run at most |
-| P3 | 10 | Lead calls Coders for read-only checks | not seen since Coders and Lead run commands themselves |
-| P3 | 8 | Tester sends hand-escaped HTTP | not seen in runb01 (plain TCP protocol) |
-| P3 | 25 | Temporary build-file edits to get around a missing tool | mostly gone since Coder has the run tool |
-| P3 | 27 | A "background command" option in the run tool | the hang itself is fixed (`kill %1` refused) |
-| P3 | 36 | Tester edits the build file despite its prompt | harmless now: its branch is settled by Closer, which may bring the edit in |
+| ~~P3~~ NOT BUILT | 35 | Planner reads the other agents' prompt files | 4 rounds in an empty project — **2026-12-15:** #53 removes the common path (the wiki); the Supervisor reads `.lumispec` on purpose, so no read block |
+| ~~P3~~ NOT BUILT | 16 | A missing agent name costs a round | one round per run at most — **2026-12-15:** one round at most |
+| ~~P3~~ NOT BUILT | 10 | Lead calls Coders for read-only checks | not seen since Coders and Lead run commands themselves — **2026-12-15:** not seen since Lead runs tests itself |
+| ~~P3~~ NOT BUILT | 8 | Tester sends hand-escaped HTTP | not seen in runb01 (plain TCP protocol) — **2026-12-15:** not seen |
+| ~~P3~~ NOT BUILT | 25 | Temporary build-file edits to get around a missing tool | mostly gone since Coder has the run tool — **2026-12-15:** the cause is gone (Coder has the run tool) |
+| ~~P3~~ NOT BUILT | 27 | A "background command" option in the run tool | the hang itself is fixed (`kill %1` refused) — **2026-12-15:** the hang is fixed; no new run option |
+| ~~P3~~ NO CHANGE | 36 | Tester edits the build file despite its prompt | harmless now: its branch is settled by Closer, which may bring the edit in — **2026-12-15:** Closer settles it |
 
 **Done today (2026-12-14):** #1, #2, #5, #6 (+ Closer), #7 (+ job kills), #9, #12, #13, #14, #15, #17, #18, #19,
 #22, #23, #28 parts 1–2, #30, #31, #27's cause; the Supervisor window; the Wiki agent (after Closer); an After held back by a plugin that is off is skipped, not blocking; plugin dots and skipped steps in the panel; Agents only slider; no-workspace runs said in the editor and result; #20 run timeline, #37 wiki line in agents' prompts, #38 Closer's as-built doc. **No new file:** this list replaces the "Order" below and
 "What to do first" under Conclusions, which describe the abc1 plan.
+
+## Built 2026-12-15: the rest of the list, by three rules
+
+The user's rules for this round: **keep the concept; no situational patches for a small gain or one
+run's symptom; the app supports agents in general, not coding agents** — so nothing coding-specific
+in the app's code, **no change to the chat loop**, and in the agent-calling code only what is general
+and necessary. What a stopped turn needs is to **repeat the call**, not machinery to survive it.
+
+How that sorted the list:
+- **Templates (prompt text, the place for coding practice):** #54, #55, #43, #44 + #32, #45, #42,
+  #46, #56, #33, #3/#26, #4/#11 (the prompt half), #51. The history entries (`PREV_1215_*`) were
+  checked byte-for-byte against the shipped prompts, and the older derived entries now start from
+  them instead of the live templates, so a later edit cannot change them.
+- **Agent code, general:** #47 — the After agent is told the fact (the agent before it stopped early);
+  it is not skipped and nothing about Tester or Closer is coded. #53 — one skip list for both wiki
+  listings (a consistency bug).
+- **A new template:** #57 Explainer, for questions.
+- **Not built:** #41 (chat loop: send the request again instead, and #42 makes that continue), the
+  #48 batch tool, #49, #29, #39 (the tool protocol has no text between calls), #58 (a new concept,
+  for its own decision), the Layer 1 checks, and the P3 one-offs (#16, #10, #8, #25, #27, #35, #36,
+  #40, #52).
+- **Still open, P1:** the Supervisor's read-only run tool — security-sensitive, with open questions
+  for the user (may it read the project's source; is the refused list fixed or editable).
 
 ## 41. A turn survives a page reload (P1, 2026-12-15)
 

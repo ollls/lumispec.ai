@@ -36,3 +36,20 @@ test('wiki_index looks for the entry in the agent\'s folder', async () => {
   assert.equal(r.wikiPath, join('wiki', 'doc.md'));
   assert.match((await wiki.tools.wiki_index.execute({ path: '../x.md' }, { projectDir: agentDir })).error, /escapes/);
 });
+
+// #53 (runb02, 2026-12-15): the git listing skipped nothing, and the project's agents are committed
+// in .lumispec/agents — 7 of the wiki's 8 entries were agent prompts.
+test('wiki_scan skips the same folders with git as without: the agents\' .lumispec included', async () => {
+  const { execSync } = await import('child_process');
+  const { skipIgnoredDirs } = await import('../src/tools/plugin-wiki.js');
+  assert.deepEqual(skipIgnoredDirs(['README.md', '.lumispec/agents/lead.md', 'docs/node_modules/x.md', 'docs/build.md', 'a/b/c.md']), ['README.md', 'docs/build.md', 'a/b/c.md'], 'a folder name, never a file name');
+  for (const git of [true, false]) {
+    const dir = temp();
+    mkdirSync(join(dir, '.lumispec', 'agents'), { recursive: true });
+    writeFileSync(join(dir, '.lumispec', 'agents', 'lead.md'), '# lead\n');
+    writeFileSync(join(dir, 'README.md'), '# readme\n');
+    if (git) execSync('git init -q && git add -A', { cwd: dir });
+    const r = await wiki.tools.wiki_scan.execute({}, { projectDir: dir });
+    assert.deepEqual(r.fileEntries.map(e => e.path), ['README.md'], git ? 'git listing' : 'find fallback');
+  }
+});

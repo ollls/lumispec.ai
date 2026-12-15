@@ -410,7 +410,10 @@ async function runStaged(agent, task, context, d, opts) {
     : '';
   const branchLine = agent.afterReplaces && result.kept ? `\n\n${agent.name}'s files are not in the project: they are on branch ${result.kept.branch} (${(result.kept.files || []).slice(0, 20).join(', ')}${(result.kept.files || []).length > 20 ? ', …' : ''}).` : '';
   const keptLine = inProjectLine || branchLine;
-  const aTask = agent.afterReplaces ? `${xTask}\n\n${agent.name}'s answer:\n${result.answer}${keptLine}` : afterTask(agent.name, xTask);
+  // #47 (runb02, 2026-12-15): an agent cut short by a limit was handed on as finished — Tester and
+  // Closer checked a build Lead had called incomplete. The After agent is told; it still runs.
+  const earlyLine = x.endedEarly ? `\n\n${agent.name} ${x.endedEarly} before finishing: its work may be incomplete.` : '';
+  const aTask = agent.afterReplaces ? `${xTask}\n\n${agent.name}'s answer:\n${result.answer}${keptLine}${earlyLine}` : afterTask(agent.name, xTask, x.endedEarly);
   const rA = await runStagePart(A, aTask, stageCtx(x.folder, x.testCommand), d, { stage: 'after', stageOf: agent.name, parentRunId: result.runId, path, label, emptyAnswerOk: !agent.afterReplaces });
   result._markdown = `${result._markdown}\n\n${rA._markdown}`;
   const aFailed = rA.error ? `${A.name} did not finish: ${rA.error.replace(/^Agent "[^"]*": /, '')}` : null;
@@ -594,10 +597,11 @@ async function runSingle(agent, task, context, d, opts) {
   if (noWorkspace) result.inProject = `${agent.name} worked in the project folder (${noWorkspace}): what it wrote is in the project${def.reportOnly ? ' — Report only could not apply' : ''}.`;
   // Report only: what it wrote stays off the project, on a branch the caller can merge if a test is worth keeping.
   if (brought?.reportOnly && brought.keptBranch) result.kept = { branch: brought.keptBranch, files: brought.files, commits: brought.commits, note: reportNote(null, agent.name, brought.keptBranch) };
-  if (workspace && !finished && !out.error) {
-    const why = { rounds: 'ran out of rounds', 'ctx-budget': 'ran out of room', 'repeat-limit': 'repeated a call too often', 'repair-limit': 'kept writing calls that could not be read' }[out.ended] || 'did not finish';
+  // Cut short by a limit: said to the caller (with a workspace, what came in) and to an After agent.
+  const endedEarly = !finished && !out.error ? ({ rounds: 'ran out of rounds', 'ctx-budget': 'ran out of room', 'repeat-limit': 'repeated a call too often', 'repair-limit': 'kept writing calls that could not be read' }[out.ended] || 'did not finish') : null;
+  if (workspace && endedEarly) {
     const kept = brought?.reportOnly ? (brought.keptBranch ? `what it had committed is kept on branch ${brought.keptBranch} (report only)` : 'it had committed nothing') : brought?.applied ? `only what it had committed was brought into the project (${brought.files.length} file${brought.files.length === 1 ? '' : 's'})` : 'it had committed nothing, so nothing was brought into the project';
-    result.unfinished = `${agent.name} ${why} before finishing: ${kept}${brought?.dropped ? `; ${brought.dropped} file${brought.dropped === 1 ? ' it had not committed was' : 's it had not committed were'} dropped` : ''}. Send what is left as a new call, briefed on the project as it now is.`;
+    result.unfinished = `${agent.name} ${endedEarly} before finishing: ${kept}${brought?.dropped ? `; ${brought.dropped} file${brought.dropped === 1 ? ' it had not committed was' : 's it had not committed were'} dropped` : ''}. Send what is left as a new call, briefed on the project as it now is.`;
   }
   if (brought?.compiledLeftOut?.length) {
     const n = brought.compiledLeftOut.length;
@@ -616,5 +620,5 @@ async function runSingle(agent, task, context, d, opts) {
   // Its work could not be brought in (a conflict, or the project has uncommitted changes): an error
   // with its answer kept, so the caller sees both and nothing runs After on a project without it.
   if (brought?.error) return { ...done, result: { ...result, error: `${tag}: ${brought.error}`, ...(brought.conflicts?.length ? { conflicts: brought.conflicts } : {}), ...(brought.keptBranch ? { keptBranch: brought.keptBranch } : {}) } };
-  return { ...done, result };
+  return { ...done, endedEarly, result };
 }
