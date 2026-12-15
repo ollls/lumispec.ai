@@ -32,6 +32,7 @@ or rare.**
 | P2 | 48 | **Lead sends parts one at a time**, never side by side, despite "all in the SAME round": a batch form of the team tool, or a prompt line | 3 of ~36 Lead team calls in 12 runs were batched; costs nothing on one slot, a lot on several or on Claude |
 | P2 | 49 | **Many small reads** of a file the agent wrote itself (15–80-line slices, ~50 of the fix run's 71 rounds) | rounds; a whole read or `grep -n` does it in one |
 | P2 | 50 | **A chat agent-call cap per turn** (Agents settings, e.g. 3): then the chat must report and ask | runb02's chat called agents 3 times in one 100-min turn and would have gone on; nothing limits it but 40 tool rounds |
+| P2 | 53 | **The wiki indexes the agents' own prompt files**: skip `.lumispec/` (and apply the skip list on the git path too) | runb02: 7 of the wiki's 8 entries were `.lumispec/agents/*.md`; every agent's wiki grep finds the other agents' prompts (Tester read `wiki/.lumispec/agents/tester.md`) |
 | P3 | 51 | Tester debugs instead of reporting (gdb hunt, sanitizer builds, `find /`) | 30+ rounds beyond its job |
 | P3 | 52 | Shared names slip through briefs: `kv_error` typedef in one part's header, `enum kv_error` sed'ed into others, "TCC requires enum" stated as fact | Coder Solo fixed it in the shared header in the end |
 | **P1** | — | **Read-only run tool for the Supervisor** (TODO below: no shell, program allowlist, path rules) | its commands run unasked and are not sandboxed |
@@ -135,6 +136,23 @@ cause named by the fix Coder (`t->request_id` never set before `queue_push`).
   docs and the agents now get the wiki section (#37).
 - **To continue:** a new turn — "Lead: fix the crash on the first request…; merge Tester's branch
   first and make its tests fail instead of returning when the server is unreachable."
+
+## 53. The wiki indexes the agents' prompt files (P2, 2026-12-15)
+
+**Seen:** runb02's `wiki/` after two Wiki runs: `wiki/.lumispec/agents/{closer,coder,coder-solo,lead,
+planner,tester,wiki}.md` and `wiki/plans/kvstore-server.md` — 7 of 8 entries are agent definitions.
+Since #37 every agent is told to grep `wiki/` before it works on an area, so it finds the other
+agents' prompts (Tester read `wiki/.lumispec/agents/tester.md` in its first rounds). Noise in every
+search, and the same habit as #35 (agents reading each other's prompt files) made easier.
+
+**Cause:** `listMarkdownFiles()` in `plugin-wiki.js` uses `git ls-files "*.md"` in a git repository —
+and project agents are committed by design (`.lumispec/agents/`, project-agents decision). `IGNORE_DIRS`
+(`node_modules`, `.git`, `data`, `logs`, `dist`, `build`, …) is applied only on the `find` fallback.
+
+**Fix (small, one file and a test):** add `.lumispec` to `IGNORE_DIRS` and filter the git listing
+through the same list, so both paths skip the same folders. The next `wiki_scan` reports the agent
+entries as gone (their source no longer listed) and `wiki_index` removes them. Not while a run is
+going: a source edit restarts the dev server.
 
 ## Order (abc1 plan, 2026-12-13 — superseded by the list above)
 
