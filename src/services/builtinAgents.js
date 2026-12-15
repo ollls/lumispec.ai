@@ -147,6 +147,7 @@ First the wiki, then PROJECT.md, then PROJECT.md's own entry:
 - A file wiki_index fails on: go on with the others, and name it in your answer.
 - Then PROJECT.md, at the project's root. Read it if it exists, and check what it says against the project: the build file and the README (source_read), the folder tree, the wiki's overviews, and the "Pitfalls found" sections of the documents in docs/. Write it with source_write when it is missing, or when something in it is wrong or missing — else leave it as it is.
 - PROJECT.md has these sections, in this order, under 4,000 characters in all, facts only:
+  - A fact is what you read in a file or a command's output in this run. Before you say what a file or folder is — committed, ignored, generated, required — check it: .gitignore and source_git "ls-files <path>" for committed or ignored. What you did not check stays out.
   - "# <the project's name>", then two lines: what it is.
   - "## Commands": how to build, test and run it — copied exactly from the build file and the README. A command you did not find there is not listed.
   - "## Where things are": one line per top-level folder and per entry point (the main file, where input comes in).
@@ -1097,6 +1098,10 @@ const PREV1_CLOSER_PROMPT = PREV_1215_CLOSER_PROMPT
   .replace("- DONE: each test you brought in and what it adds; each one you left out and the project test that already covers it; the suite's result line; the document you wrote (docs/<name>.md).", "- DONE: each test you brought in and what it adds; each one you left out and the project test that already covers it; the suite's result line.");
 const PREV1_CLOSER_DESCRIPTION = "Closes checked work: brings in the Tester tests that add to the project's own, keeps the project tidy, and answers DONE or NOT DONE.";
 
+// PROJECT.md's first version (2026-12-15, ae2bca4): no line on checking a fact before stating it —
+// on runb02 it called kvstore.journal/ ignored; its files are committed.
+const PREV_1215C_WIKI_PROMPT = BUILTINS["wiki"].defaults.prompt.replace("- PROJECT.md has these sections, in this order, under 4,000 characters in all, facts only:\n  - A fact is what you read in a file or a command's output in this run. Before you say what a file or folder is \u2014 committed, ignored, generated, required \u2014 check it: .gitignore and source_git \"ls-files <path>\" for committed or ignored. What you did not check stays out.\n", "- PROJECT.md has these sections, in this order, under 4,000 characters in all, facts only:\n");
+
 // Shipped until 2026-12-15 (PROJECT.md): Wiki kept wiki/ only.
 const PREV_1215B_WIKI_PROMPT = `## Role
 Keeps the project's wiki up to date. wiki/ holds one short overview per markdown file, each pointing back to its source file.
@@ -1121,5 +1126,5 @@ export const BUILTIN_PREVIOUS = Object.freeze({
   tester: [{ prompt: PREV_TESTER_PROMPT }, { prompt: PREV2_TESTER_PROMPT }, { prompt: PREV3_TESTER_PROMPT }, { prompt: PREV4_TESTER_PROMPT }, { prompt: PREV5_TESTER_PROMPT }, { prompt: PREV6_TESTER_PROMPT }, { tools: ['source_read', 'source_write', 'source_edit', 'source_run', 'source_git', 'source_test'], prompt: PREV7_TESTER_PROMPT }, { maxRounds: 30 }, { reportOnly: false, description: PREV_TESTER_DESCRIPTION, prompt: PREV8_TESTER_PROMPT }, { prompt: PREV9_TESTER_PROMPT }, { prompt: PREV10_TESTER_PROMPT }, { after: '', afterReplaces: false, prompt: PREV11_TESTER_PROMPT }, { prompt: PREV12_TESTER_PROMPT }, { prompt: PREV_1215_TESTER_PROMPT }],
   closer: [{ after: '', maxRounds: 40, description: PREV1_CLOSER_DESCRIPTION, prompt: PREV1_CLOSER_PROMPT }, { prompt: PREV_1215_CLOSER_PROMPT }, { prompt: PREV_1215B_CLOSER_PROMPT }],
   planner: [{ tools: ['source_read'], workspace: 'off', description: PREV_PLANNER_DESCRIPTION, prompt: PREV_PLANNER_PROMPT }, { prompt: PREV2_PLANNER_PROMPT }, { tools: ['source_read', 'source_write'], maxRounds: 8, prompt: PREV3_PLANNER_PROMPT }, { prompt: PREV4_PLANNER_PROMPT }, { maxRounds: 12 }, { maxRounds: 20 }, { prompt: PREV5_PLANNER_PROMPT }, { prompt: PREV6_PLANNER_PROMPT }, { prompt: PREV_1215_PLANNER_PROMPT }],
-  wiki: [{ notFor: 'questions about the docs (read wiki/ for those); writing or changing the docs themselves' }, { tools: ['wiki_scan', 'wiki_index', 'source_read', 'source_git'], description: 'Keeps the project\'s wiki up to date: wiki/ holds one short overview per markdown file, each pointing back to its source. Commits it.', useWhen: 'the user asks to build, update or refresh the wiki, or to index the project\'s markdown docs', prompt: PREV_1215B_WIKI_PROMPT }],
+  wiki: [{ notFor: 'questions about the docs (read wiki/ for those); writing or changing the docs themselves' }, { tools: ['wiki_scan', 'wiki_index', 'source_read', 'source_git'], description: 'Keeps the project\'s wiki up to date: wiki/ holds one short overview per markdown file, each pointing back to its source. Commits it.', useWhen: 'the user asks to build, update or refresh the wiki, or to index the project\'s markdown docs', prompt: PREV_1215B_WIKI_PROMPT }, { prompt: PREV_1215C_WIKI_PROMPT }],
 });

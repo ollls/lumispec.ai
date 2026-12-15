@@ -498,6 +498,8 @@ test('PROJECT.md: Wiki builds it after the wiki and indexes it last, keeps the h
   assert.match(w, /Copy it exactly as it is, every character/);
   assert.match(w, /wiki_index \{"path": "PROJECT\.md", "force": true\}/);
   assert.match(w, /under 4,000 characters/);
+  assert.match(w, /A fact is what you read in a file or a command's output in this run/);
+  assert.match(w, /source_git "ls-files <path>" for committed or ignored\. What you did not check stays out/);
   assert.match(BUILTINS.closer.defaults.prompt, /a section "Pitfalls found": what this build ran into that the next one must avoid/);
 });
 
@@ -506,10 +508,20 @@ test('templates as shipped before PROJECT.md move on: Wiki (tools, description, 
   const { builtinOutdated } = await import('../src/services/agents.js');
   const root = temp();
   ensureBuiltinAgents(ENV, root);
-  const { tools, description, useWhen, prompt } = BUILTIN_PREVIOUS.wiki.at(-1);
+  const { tools, description, useWhen, prompt } = BUILTIN_PREVIOUS.wiki.at(-2);
   updateAgent('wiki', { tools, description, useWhen, prompt }, ENV, root);
   updateAgent('closer', { prompt: BUILTIN_PREVIOUS.closer.at(-1).prompt }, ENV, root);
   const all = listAgents(ENV, root);
   assert.deepEqual(builtinOutdated(all.find(a => a.id === 'wiki'), all).fields.sort(), ['description', 'prompt', 'tools', 'useWhen']);
   assert.deepEqual(builtinOutdated(all.find(a => a.id === 'closer'), all).fields, ['prompt']);
+});
+
+test('Wiki as first shipped with PROJECT.md (ae2bca4) moves to the one that checks a fact before stating it', async () => {
+  const { BUILTIN_PREVIOUS } = await import('../src/services/builtinAgents.js');
+  const { builtinOutdated } = await import('../src/services/agents.js');
+  const root = temp();
+  ensureBuiltinAgents(ENV, root);
+  updateAgent('wiki', { prompt: BUILTIN_PREVIOUS.wiki.at(-1).prompt }, ENV, root);
+  const all = listAgents(ENV, root);
+  assert.deepEqual(builtinOutdated(all.find(a => a.id === 'wiki'), all).fields, ['prompt']);
 });
