@@ -15,7 +15,7 @@ Connect any [llama.cpp](https://github.com/ggerganov/llama.cpp)-compatible model
 
 ## 🆕 What's new in 2.0
 
-- **Agents** *(off by default)*. Assistants of your own that the chat hands one job to — each with its own instructions, tools and model, working in a context of its own and giving back only its answer. A project keeps its agents in `.lumispec/agents/`, committed with it. Ready-made templates build software as a team: **Planner** writes the spec, **Lead** has several **Coders** build the parts side by side in their own git worktrees, **Tester** checks the result against the request, **Closer** settles it and documents what was built, **Wiki** keeps the project's knowledge current, and **Explainer** answers questions. Guide: [`docs/AGENTS.md`](docs/AGENTS.md).
+- **Agents** *(off by default)*. Assistants of your own that the chat hands one job to — each with its own instructions, tools and model, working in a context of its own and giving back only its answer. A project keeps its agents in `.lumispec/agents/`, committed with it. Ready-made templates build software as a team: **Planner** writes the spec, **Lead** has several **Coders** build the parts side by side in their own git worktrees, **Tester** checks the result against the request, **Closer** settles it and documents what was built, **Wiki** keeps the project's knowledge current, and **Explainer** answers questions. Not only for code: agents are plain files, and the app — not the model — enforces their tools, their team and the chain around them. How it works and how to write your own: [`docs/AGENTS_ARCHITECTURE.md`](docs/AGENTS_ARCHITECTURE.md) · Guide: [`docs/AGENTS.md`](docs/AGENTS.md).
 - **PROJECT.md** — a briefing every agent reads in full before it starts: commands, where things are, rules, conventions, docs by topic and open discrepancies between documents. The Wiki agent writes and corrects it from the project itself; your own notes in it are kept.
 - **Models menu.** Any number of llama-servers and Claude models, each tested and switched from one panel. API keys live in `.models` (readable only by you, ignored by git), are never shown again, and go only to the address they were typed for. On the first start the model settings in `.env` move there by themselves.
 - **A turn survives a page reload.** A chat answer or a task list keeps running on the server when you reload or close the page; come back and it carries on where it is, with any question still waiting for you. **Stop** stops it.
@@ -118,6 +118,7 @@ Models and their keys are set in the **Models** menu. Everything else is optiona
 |---|---|
 | [`docs/HELP.md`](docs/HELP.md) | Using the app: sessions, toggles, prompts and macros, the top bar |
 | [`docs/MODELS.md`](docs/MODELS.md) | Choosing and running a model; slots, launch scripts, flags |
+| [`docs/AGENTS_ARCHITECTURE.md`](docs/AGENTS_ARCHITECTURE.md) | **The agents' architecture**, and writing agents for any kind of work |
 | [`docs/AGENTS.md`](docs/AGENTS.md) | Agents: templates, teams, workspaces, PROJECT.md, runs, safeguards |
 | [`docs/TASKMASTER.md`](docs/TASKMASTER.md) | TaskMaster and the task pipeline |
 | [`docs/APPLET.md`](docs/APPLET.md) · [`docs/TEMPLATES.md`](docs/TEMPLATES.md) | Applets and applet templates |

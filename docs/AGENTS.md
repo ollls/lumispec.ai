@@ -18,7 +18,7 @@ Typical uses:
   copies of *Coder* build the parts side by side and runs the tests, and *Tester* checks the
   result (see **Templates** below).
 
-Design notes, decisions and measurements: [`docs/dev/AGENTS_DESIGN.md`](dev/AGENTS_DESIGN.md) at the repository root.
+How agents work underneath, and how to write agents for any kind of work: [`AGENTS_ARCHITECTURE.md`](AGENTS_ARCHITECTURE.md). Design notes, decisions and measurements: [`dev/AGENTS_DESIGN.md`](dev/AGENTS_DESIGN.md).
 
 ---
 
@@ -414,7 +414,7 @@ plans with the smallest slot window on offer.
 
 On some llama.cpp builds `--parallel N` splits `--ctx-size` between the slots (`kv_unified =
 'false'` in the startup log): three slots of a 128K window are 43K each, for the chat too. Check
-the log, and see [Choosing a slot layout](../README.md#-choosing-a-slot-layout-for-llama-server).
+the log, and see [the slot layouts](MODELS.md#slot-layout-one-large-window-or-four-slots).
 
 ## Safeguards
 
