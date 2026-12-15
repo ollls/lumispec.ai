@@ -456,6 +456,9 @@ export default {
   group: 'finance',
   label: 'E*TRADE Finance',
   description: 'Portfolio, quotes, option chains, orders, and account management via E*TRADE.',
+  // Off until the user turns it on (2026-12-15): it needs E*TRADE keys in .env and a sign-in first,
+  // so a fresh clone does not start with a plugin that cannot work yet.
+  defaults: { enabled: false },
   condition: () => etrade.isAuthenticated(),
   status: {
     label: 'E*TRADE',
