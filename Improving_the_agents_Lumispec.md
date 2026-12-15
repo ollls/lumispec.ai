@@ -24,6 +24,8 @@ or rare.**
 | ~~P1~~ BUILT | — | **The Supervisor window** — first version built 2026-12-14 (What's new, one line per command, Clear) | |
 | **P1** | 41 | **A turn survives a page reload**: the agents keep going on the server, and the page picks the turn back up (details below) | the page's connection *is* the turn: a reload, a closed tab, a sleeping laptop or a browser crash stops the whole chain — and builds now run an hour or more (runb02, 2026-12-15) |
 | **P1** | 42 | **Lead keeps a progress file**: `plans/<name>.progress.md` — its parts, each one's state and commit — written as parts come in, read first by any Lead that starts on the same spec (details below) | after a Stop, a crash or a reload (#41) the plan is gone with Lead's conversation: the next Lead re-derives it from the code, and a part may be redone or missed |
+| **P1** | 54 | **Requirement coverage**: Planner numbers each requirement with how it will be checked; Tester fills in a table (requirement → test → result, or "untested"); Closer may say DONE only when every row has a passing test, else NOT DONE naming the gaps | runb02: concurrency — the core of the request — never tested; Closer wrote "Differences from the spec: None"; the server serves one request at a time |
+| **P1** | 55 | **Evidence for every claim, and no silent skips**: a report states each result with its evidence (commit id, test output line) or "not checked"; a step that cannot be done as written is reported, never dropped | Lead: "36/36 pass" with no acceptance tests, "nothing to merge" for a merged-and-reverted branch → the user's step 3 vanished |
 | **P1** | 43 | **Tests that cannot reach what they test must fail**, never `return` early: Tester's 22 acceptance tests counted 9 server tests as PASS while the server crashed on every request | the report and Closer saw "10 of 11 pass" for an untested HTTP side |
 | **P1** | 44 | **Commit points**: commit whenever it compiles and its tests pass, and before any rewrite; the app warns when 10 rounds are left | Parts 2, 4 and the fix ran 25+ rounds uncommitted, two of them rewrites; each was saved only by the end-of-run commit |
 | **P1** | 45 | **The build file is shared**: any part may add its own objects and test targets; the ownership rule is about source files. Lead's review checks that tests link the project's objects | three parts' tests `#include "../src/x.c"` instead of extending `LIB_OBJS` |
@@ -33,6 +35,9 @@ or rare.**
 | P2 | 49 | **Many small reads** of a file the agent wrote itself (15–80-line slices, ~50 of the fix run's 71 rounds) | rounds; a whole read or `grep -n` does it in one |
 | ~~P2~~ EXISTS | 50 | ~~A chat agent-call cap per turn~~ — already there: **Follow-up agent rounds per message** (#28, Agents card, default 2). runb02's three chat calls were 1 + 2, the limit, and the chat stopped there | written in error on 2026-12-15 |
 | P2 | 53 | **The wiki indexes the agents' own prompt files**: skip `.lumispec/` (and apply the skip list on the git path too) | runb02: 7 of the wiki's 8 entries were `.lumispec/agents/*.md`; every agent's wiki grep finds the other agents' prompts (Tester read `wiki/.lumispec/agents/tester.md`) |
+| P3 | 58 | **Wiki pages for the code**: the wiki indexes markdown only, so it cannot answer "how does a request reach the hash table"; Wiki could keep one short "how it works" page per module (entry points, request path, locking), rebuilt when the module changes | the chat read 11 source files (~105K chars) for one question; the wiki contributed one line |
+| P2 | 56 | **Debug briefs**: a goal, a stop condition, and "report what you found with 15 rounds left" — never an open-ended "find the crash" | two Coders spent 83 rounds each and left only debug prints; the third, given steps, found the cause |
+| P2 | 57 | **A question agent and routing by description**: a built-in read-only "Explainer" (`source_read` only; reads wiki/ first; changes nothing); Wiki's description says "not for questions"; Wiki's prompt answers a question briefly and changes nothing; the Agents card notes when Agents only has no question agent | with Agents only on, "question to wiki, …" went to the Wiki agent three times (1 + 2 follow-ups) |
 | P3 | 51 | Tester debugs instead of reporting (gdb hunt, sanitizer builds, `find /`) | 30+ rounds beyond its job |
 | P3 | 52 | Shared names slip through briefs: `kv_error` typedef in one part's header, `enum kv_error` sed'ed into others, "TCC requires enum" stated as fact | Coder Solo fixed it in the shared header in the end |
 | **P1** | — | **Read-only run tool for the Supervisor** (TODO below: no shell, program allowlist, path rules) | its commands run unasked and are not sandboxed |
@@ -136,6 +141,42 @@ cause named by the fix Coder (`t->request_id` never set before `queue_push`).
   docs and the agents now get the wiki section (#37).
 - **To continue:** a new turn — "Lead: fix the crash on the first request…; merge Tester's branch
   first and make its tests fail instead of returning when the server is unreachable."
+
+## runb02 lessons (2026-12-15): the process, not the code — #54–#58
+
+Three turns on runb02 (the build; the startup fix; the crash fix) and one question. The agents did
+their parts; **nobody owned the result**. The user held it together: their message named the branch
+to merge and the test rule, and their question found the concurrency gap. Most serious first:
+
+1. **No check against the request (#54).** "All tests pass" was read as "done". Tests covered what
+   was easy (one client at a time); the requirement the user stressed most — parallel access to one
+   port — had no test, and Closer's as-built doc said "Differences from the spec: None".
+2. **Reports overstate (#55, #24).** Lead's "36/36 pass" (no acceptance tests existed) and "nothing
+   to merge"; Tester's early-return passes (#43); Coders' "everything done" after debug-only runs.
+   The chat caught Lead's contradiction once — luck, not a check.
+3. **Literal reading, silent skips (#55).** "Merge branch X" → "already an ancestor" → the next step
+   (fix its tests) dropped without a word, because the files had been reverted out of master.
+4. **Lead's coordination.** Parts one at a time (#48); Coders used for read-only checks — Lead has
+   no command tool (#10); debugging handed out open-ended (#56).
+5. **Rounds wasted (#44, #49).** Slice-by-slice reads and re-reads; `cmd` for `command` four times;
+   long rewrites uncommitted — the end-of-run commit saved three runs.
+6. **The chain ignores the state of the work (#47).** Tester and Closer ran after "NOT COMPLETE"; a
+   Closer merged a failing branch and reverted it, and that revert misled Lead a turn later.
+7. **Shared files (#45).** Ownership rules read as "do not touch the Makefile": tests `#include`d
+   `.c` files, and `test` did not build the server first (Closer fixed it once honest tests failed).
+8. **Routing and the wiki (#57, #58, #53).** Agents only picks an agent by a word in the request and
+   has no agent for questions; the wiki indexes markdown only, agents' prompts included.
+9. **Observability.** The timeline lost long runs' results (fixed 2026-12-15, `briefOf`) and read a
+   passing test as failed. (Also: the follow-up limit #28 was wrongly called missing — #50 withdrawn.)
+
+**Worked:** the guards (`pkill`, `kill %1`, `reset --hard` refused with the right alternative); the
+end-of-run commit; the repeat-guard fix (Lead 56 rounds, not cut off); honest tests (#43) caught a
+real Makefile bug at once; Closer's second pass read Tester first, merged only the right branch,
+wrote the as-built doc and marked the spec (#38, #46); the chat's final reply named Lead's wrong
+claims, and its answer to the question found a real spec gap.
+
+**Highest value next: #54.** It alone would have caught the missing concurrency, the early-return
+passes and Lead's "all tests pass".
 
 ## 53. The wiki indexes the agents' prompt files (P2, 2026-12-15)
 
