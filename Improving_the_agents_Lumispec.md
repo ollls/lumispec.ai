@@ -24,6 +24,16 @@ or rare.**
 | ~~P1~~ BUILT | — | **The Supervisor window** — first version built 2026-12-14 (What's new, one line per command, Clear) | |
 | **P1** | 41 | **A turn survives a page reload**: the agents keep going on the server, and the page picks the turn back up (details below) | the page's connection *is* the turn: a reload, a closed tab, a sleeping laptop or a browser crash stops the whole chain — and builds now run an hour or more (runb02, 2026-12-15) |
 | **P1** | 42 | **Lead keeps a progress file**: `plans/<name>.progress.md` — its parts, each one's state and commit — written as parts come in, read first by any Lead that starts on the same spec (details below) | after a Stop, a crash or a reload (#41) the plan is gone with Lead's conversation: the next Lead re-derives it from the code, and a part may be redone or missed |
+| **P1** | 43 | **Tests that cannot reach what they test must fail**, never `return` early: Tester's 22 acceptance tests counted 9 server tests as PASS while the server crashed on every request | the report and Closer saw "10 of 11 pass" for an untested HTTP side |
+| **P1** | 44 | **Commit points**: commit whenever it compiles and its tests pass, and before any rewrite; the app warns when 10 rounds are left | Parts 2, 4 and the fix ran 25+ rounds uncommitted, two of them rewrites; each was saved only by the end-of-run commit |
+| **P1** | 45 | **The build file is shared**: any part may add its own objects and test targets; the ownership rule is about source files. Lead's review checks that tests link the project's objects | three parts' tests `#include "../src/x.c"` instead of extending `LIB_OBJS` |
+| P2 | 46 | **Closer: the NOT DONE path first** — read Tester's result before anything else; the app could keep Closer's work out when Tester reported failures | runb02: once no tool calls and no spec status line; once a merge of the failing branch, a refused `reset --hard`, a revert — 38 rounds |
+| P2 | 47 | **After stages on work its agent called incomplete**: skip them, or tell them so, when the agent ended on a limit with "NOT COMPLETE" | Tester and Closer spent ~6 min on a build Lead had said lacked its HTTP part |
+| P2 | 48 | **Lead sends parts one at a time**, never side by side, despite "all in the SAME round": a batch form of the team tool, or a prompt line | 3 of ~36 Lead team calls in 12 runs were batched; costs nothing on one slot, a lot on several or on Claude |
+| P2 | 49 | **Many small reads** of a file the agent wrote itself (15–80-line slices, ~50 of the fix run's 71 rounds) | rounds; a whole read or `grep -n` does it in one |
+| P2 | 50 | **A chat agent-call cap per turn** (Agents settings, e.g. 3): then the chat must report and ask | runb02's chat called agents 3 times in one 100-min turn and would have gone on; nothing limits it but 40 tool rounds |
+| P3 | 51 | Tester debugs instead of reporting (gdb hunt, sanitizer builds, `find /`) | 30+ rounds beyond its job |
+| P3 | 52 | Shared names slip through briefs: `kv_error` typedef in one part's header, `enum kv_error` sed'ed into others, "TCC requires enum" stated as fact | Coder Solo fixed it in the shared header in the end |
 | **P1** | — | **Read-only run tool for the Supervisor** (TODO below: no shell, program allowlist, path rules) | its commands run unasked and are not sandboxed |
 | ~~P1~~ DONE | 37 | **Agents read the wiki**: one line added by the app to every agent's prompt when its folder has `wiki/` | the wiki reaches the chat only; agents never learn it exists |
 | ~~P1~~ DONE | 38 | **Closer writes the as-built doc** on DONE (`docs/<name>.md` from the code, differences from the spec; marks the spec) — Wiki then indexes it | nothing records what was built; the next Planner specs against an old spec |
@@ -36,7 +46,7 @@ or rare.**
 | P2 | 3, 26 | Timing "fixes" (sleeps, retries) with no failure | not seen in runb01 (the #30 retry line helps); Layer 1 can flag new sleeps |
 | P2 | 24 | Reports overstate what happened | runb01: "seven suites, 376 assertions" with six in `master`; the #6 note fix covers that case; Layer 2 for the rest |
 | P2 | 29 | Tester re-checks everything every time | rounds on every check; with Closer each check also settles a branch |
-| P3 | 34 | Lead's second round ended on the repeat limit | the answer was fine; look at what it repeated before changing anything |
+| ~~P3~~ DONE | 34 | Lead ended on the repeat limit — cause found in runb02: identical `source_test {}` after each part; a member's answer now resets the count (2026-12-15) | it stopped runb02's Lead at round 20 of 80 with a part unbuilt |
 | P3 | 35 | Planner reads the other agents' prompt files | 4 rounds in an empty project |
 | P3 | 16 | A missing agent name costs a round | one round per run at most |
 | P3 | 10 | Lead calls Coders for read-only checks | not seen since Coders and Lead run commands themselves |
@@ -97,6 +107,34 @@ the spec and the code, and may redo a part or miss one.
   cannot be forgotten. Decide when building.
 - Pairs with #41: #41 keeps a turn alive through a reload; #42 lets a new turn resume when it was
   stopped anyway.
+
+## runb02 (2026-12-15): what the kvstore build showed — #43–#52
+
+One chat turn, 01:16–02:58 UTC, 16 agent runs: Planner → Lead (Parts 1–4 by Coders, one at a time) →
+Tester → Closer → Wiki; then the chat itself called Coder Solo for Part 5 and again for a startup fix,
+each with Tester → Closer → Wiki; stopped by the user during the third Tester. Result: all five parts
+in master, unit tests green, the server starts and crashes (SIGSEGV) on its first request — a likely
+cause named by the fix Coder (`t->request_id` never set before `queue_push`).
+
+- **Repeat guard (#34, fixed 2026-12-15):** Lead's fifth `source_test {}` hit the run-wide limit of 3
+  identical calls; a member's answer now resets the count.
+- **Run records dropped every result of a long run** (fixed 2026-12-15, `briefOf`): the timeline
+  then showed a passing test as failed and lost commits.
+- **#43 tests that pass by returning:** `if (!is_server_alive()) { …; return; }` — the harness counts
+  a test with no failed assertion as PASS. Prompt line for Tester and Coder; a Layer 1 check can flag
+  a bare `return` after a reachability check in new test code.
+- **#44 commit points:** see the table. The end-of-run commit (`COMMIT_BEFORE_END`) saved three runs.
+- **#45 the build file:** the briefs' "a part must not create files another part owns" was read as
+  "do not touch the Makefile"; parts hacked around it.
+- **#46 Closer:** its NOT DONE path is the first rule but not the first thing it does.
+- **#47 After stages on incomplete work**, **#48 one part at a time**, **#49 small reads**, **#50 no
+  cap on the chat's agent calls** — see the table.
+- **Went well:** Tester's diagnosis of the startup bug was exact; the chat's fix brief was precise;
+  the guards worked (background job without PID refused, `pkill -f` refused with the fix it should use,
+  `reset --hard` refused → a revert commit); Closer wrote the spec status line once; Wiki indexed the
+  docs and the agents now get the wiki section (#37).
+- **To continue:** a new turn — "Lead: fix the crash on the first request…; merge Tester's branch
+  first and make its tests fail instead of returning when the server is unreachable."
 
 ## Order (abc1 plan, 2026-12-13 — superseded by the list above)
 
