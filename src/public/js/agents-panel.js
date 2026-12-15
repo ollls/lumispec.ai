@@ -859,8 +859,12 @@
       const l = t.links || {};
       const brings = [...(l.team || []), l.before, l.after].filter(Boolean).filter(k => !have.has(k));
       if (have.has(t.kind)) return `<label class="off"><input type="checkbox" checked disabled><span><b>${esc(t.name)}</b> <small>already in this project</small></span></label>`;
+      // A template whose plugin is off: set up anyway; said here so its skips are no surprise.
+      const off = t.offPlugins || [];
+      const runsAfter = (P.templates || []).filter(o => o.links?.after === t.kind).map(o => o.name);
+      const offNote = off.length ? `<small style="color:#fbbf24">Needs the ${esc(off.join(' and '))} plugin${off.length === 1 ? ', which is' : 's, which are'} off: it is set up anyway, and ${runsAfter.length ? `skipped after ${esc(runsAfter.join(', '))}` : 'not offered'} until you turn ${off.length === 1 ? 'it' : 'them'} on in Plugins.</small>` : '';
       return `<label><input type="checkbox" data-act="setup-kind" data-kind="${esc(t.kind)}" ${st.setup.kinds.has(t.kind) ? 'checked' : ''}>
-        <span><b>${esc(t.name)}</b><small>${esc(t.description)}${brings.length ? ` Brings ${esc(brings.map(nameOf).join(', '))} with it.` : ''}</small></span></label>`;
+        <span><b>${esc(t.name)}</b><small>${esc(t.description)}${brings.length ? ` Brings ${esc(brings.map(nameOf).join(', '))} with it.` : ''}</small>${offNote}</span></label>`;
     }).join('');
     return `<div class="ap-setup"><div class="ap-sec" style="border-top:0;margin-top:0;padding-top:0">Set up agents for this project<small>${esc(P.project || '')}</small></div>
       ${rows}

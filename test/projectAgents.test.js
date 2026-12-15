@@ -7,7 +7,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import express from 'express';
 import config from '../src/config.js';
-import { projectAgentsRoot, setupProjectAgents, projectAgentsStatus, builtinKindsWith, listAgents, createAgent, AGENTS_GITIGNORE_LINE } from '../src/services/agents.js';
+import { projectAgentsRoot, setupProjectAgents, projectAgentsStatus, builtinKindsWith, listAgents, createAgent, AGENTS_GITIGNORE_LINE, offPluginsOf } from '../src/services/agents.js';
 import { createAgentRouter } from '../src/routes/agents.js';
 import pluginAgents from '../src/tools/plugin-agents.js';
 
@@ -226,4 +226,13 @@ test('update from template: out-of-date fields and missing templates; the user\'
   updateAgent('tester', { prompt: 'My own tester prompt.' }, ENV, root);
   assert.deepEqual(builtinOutdated(t(), all()).fields, []);
   assert.match(updateFromTemplate('nobody', ENV, root).error, /was not made from a template/);
+});
+
+test('setup: a template whose plugin is off says so (it is set up anyway)', () => {
+  const tools = TOOLS.map(t => (t.name.startsWith('wiki_') ? { ...t, available: false, plugin: 'Wiki' } : t));
+  const p = temp();
+  const st = projectAgentsStatus({ tools, models: MODELS }, p, projectAgentsRoot(p));
+  assert.deepEqual(st.templates.find(t => t.kind === 'wiki').offPlugins, ['Wiki']);
+  assert.deepEqual(st.templates.find(t => t.kind === 'coder').offPlugins, []);
+  assert.deepEqual(offPluginsOf(['source_run', 'nope'], [{ name: 'agent_source_run', available: false, plugin: 'Source' }]), ['Source'], 'source_run is checked as agent_source_run; unknown tools left out');
 });

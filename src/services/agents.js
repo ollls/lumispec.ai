@@ -285,7 +285,7 @@ export function validateAgent(input = {}, { tools = [], models = [], others = []
     if (t === AGENT_TOOL) continue;
     const known = tools.find(c => c.name === t);
     if (!known) err('tools', `There is no tool called "${t}".`);
-    else if (!known.available) warn('tools', `"${t}" is off (the ${known.plugin} plugin, or the tool itself): the chat is not offered this agent until it is on again.`);
+    else if (!known.available) warnings.push({ field: 'tools', message: `"${t}" is off (the ${known.plugin} plugin, or the tool itself): the chat is not offered this agent until it is on again.`, offPlugin: known.plugin || '' });
   }
 
   // A no-tools agent asked to fetch or search: legal (it says it cannot), but almost always a missed tick.
@@ -506,6 +506,14 @@ export function unavailableReason(a) {
   return null;
 }
 
+/** The plugins that are off, when they alone keep agent `a` from running (on, no errors, model fine); else null. Pure. */
+export function pluginsOffOnly(a) {
+  if (!a?.enabled || a.errors?.length) return null;
+  const blocking = (a.warnings || []).filter(w => w.field === 'tools' || w.field === 'model' || w.blocks);
+  if (!blocking.length || !blocking.every(w => w.offPlugin !== undefined)) return null;
+  return [...new Set(blocking.map(w => w.offPlugin || 'its'))];
+}
+
 /**
  * The Before / After rules that need every agent at once, added in place: `stagedBy` on each agent
  * (the agents that run it before or after themselves), and a blocking warning on an agent whose
@@ -524,6 +532,14 @@ export function checkStages(agents) {
         if (!o) continue;   // a missing one is a plain warning (validateAgent)
         const why = o.app ? null : cannotRunReason(o);
         if (!why) continue;
+        // An After that only adds to the answer, held back only by a plugin that is off, is skipped
+        // at run time (plugin-agents.js runStagePart) — it does not block this agent. Why (2026-12-14):
+        // with the Wiki plugin off, Wiki after Closer blocked Closer, then Tester, Lead and Planner.
+        const off = field === 'after' && !a.afterReplaces ? pluginsOffOnly(o) : null;
+        if (off) {
+          if (!(a.warnings || []).some(w => w.field === field)) (a.warnings ||= []).push({ field, message: `After: "${o.name}" is skipped while the ${off.join(' and ')} plugin${off.length === 1 ? ' is' : 's are'} off.` });
+          continue;
+        }
         (a.warnings ||= []).push({ field, blocks: true, message: `${field === 'before' ? 'Before' : 'After'}: "${o.name}" cannot run now (${why}), so this agent is not offered.` });
         changed = added = true;
       }
@@ -813,6 +829,15 @@ export function retireAppWideAgents(root = APP_AGENTS_ROOT, oldRoot = `${root}.o
   return moved;
 }
 
+/**
+ * The plugins that are off among those a tool list needs (the setup dialog says so beside the
+ * template: it is set up anyway, and runs once they are on). Tools the catalog lacks are left out. Pure.
+ */
+export function offPluginsOf(toolNames = [], catalog = []) {
+  const off = (toolNames || []).map(t => (catalog || []).find(c => c.name === (AGENT_TOOL_FOR[t] || t))).filter(c => c && !c.available);
+  return [...new Set(off.map(c => c.plugin || c.group || c.name))];
+}
+
 /** What the Agents panel shows about the current project. → { project, folder, exists, count, isRepo, templates } */
 export function projectAgentsStatus(env = {}, project = config.sourceDir, root = projectAgentsRoot(project)) {
   if (!root || !project) return { project: null, folder: null, exists: false, count: 0, isRepo: false, templates: [] };
@@ -823,7 +848,7 @@ export function projectAgentsStatus(env = {}, project = config.sourceDir, root =
     exists: isDir(root),
     count: listAgents(env, root).filter(a => !a.app).length,
     isRepo: existsSync(join(dir, '.git')),
-    templates: BUILTIN_ORDER.map(kind => ({ kind, name: BUILTINS[kind].defaults.name, description: BUILTINS[kind].defaults.description, hint: BUILTINS[kind].hint || '', links: BUILTINS[kind].links || {} })),
+    templates: BUILTIN_ORDER.map(kind => ({ kind, name: BUILTINS[kind].defaults.name, description: BUILTINS[kind].defaults.description, hint: BUILTINS[kind].hint || '', links: BUILTINS[kind].links || {}, offPlugins: offPluginsOf(BUILTINS[kind].defaults.tools, env.tools) })),
   };
 }
 

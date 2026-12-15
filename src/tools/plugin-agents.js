@@ -24,7 +24,7 @@
  *   logs/agent-runs_*.jsonl; the result carries its `runId`. The chat loop is not changed.
  */
 import {
-  listAgents, findAgent, runnableAgent, ensureBuiltinAgents, unavailableReason, cannotRunReason, inTeam, modelOptions, MAIN_MODEL,
+  listAgents, findAgent, runnableAgent, ensureBuiltinAgents, unavailableReason, cannotRunReason, pluginsOffOnly, inTeam, modelOptions, MAIN_MODEL,
 } from '../services/agents.js';
 import { runAgent, MAX_TEAM_CALLS } from '../services/agentLoop.js';
 import { afterTask, stagesOf, resolveStages, stagesCallerNote } from '../services/agentStages.js';
@@ -416,7 +416,8 @@ async function runStaged(agent, task, context, d, opts) {
     if (rA.replaced) result.replaced.replaced = rA.replaced;
     return result;
   }
-  if (aFailed) result.after = { agent: A.name, runId: rA.runId ?? null, error: aFailed };
+  if (rA.skipped) result.after = { agent: A.name, skipped: rA.skipped };
+  else if (aFailed) result.after = { agent: A.name, runId: rA.runId ?? null, error: aFailed };
   else if (String(rA.answer || '').trim()) result.after = { agent: A.name, runId: rA.runId ?? null, answer: rA.answer, ...(rA.after ? { after: rA.after } : {}), ...(rA.replaced ? { replaced: rA.replaced } : {}), ...(rA.kept ? { kept: rA.kept } : {}), ...(rA.settled ? { settled: rA.settled } : {}) };
   return result;
 }
@@ -445,6 +446,15 @@ async function settleReport(result, A, folder, d) {
 async function runStagePart(S, task, context, d, { stage, stageOf, parentRunId, path, label, emptyAnswerOk = false }) {
   const sLabel = `${label} → ${S.name}`;
   const why = cannotRunReason(S);
+  // An After that adds to the answer (not replacing) and cannot run only because a plugin it needs is
+  // off is skipped quietly: one line, no "did not finish" — nothing failed (2026-12-14: Wiki after
+  // Closer with the Wiki plugin off ended every run with a failure note). A Before, a replacing
+  // After, or any other reason keeps the error.
+  const off = why && stage === 'after' && emptyAnswerOk ? pluginsOffOnly(S) : null;
+  if (off) {
+    const skipped = `${S.name} skipped: the ${off.join(' and ')} plugin${off.length === 1 ? ' is' : 's are'} off`;
+    return { skipped, _markdown: `**Agent "${sLabel}"** · ${stage} · skipped: the ${off.join(' and ')} plugin${off.length === 1 ? ' is' : 's are'} off` };
+  }
   if (why) return { error: `Agent "${sLabel}" cannot run now: ${why}`, _markdown: `**Agent "${sLabel}"** · ${stage} · cannot run now: ${why}` };
   return runStaged(S, task, context, d, { stage, stageOf, parentRunId, path: [...path, S.name], label: sLabel, emptyAnswerOk });
 }

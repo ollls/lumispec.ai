@@ -8,7 +8,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import {
   listAgents, createAgent, updateAgent, duplicateAgent, validateAgent, unavailableReason, cannotRunReason,
-  parseAgentFile, renderAgentFile, stageLoop, NEW_AGENT_DEFAULTS,
+  parseAgentFile, renderAgentFile, stageLoop, NEW_AGENT_DEFAULTS, pluginsOffOnly,
 } from '../src/services/agents.js';
 
 const TOOLS = [
@@ -159,12 +159,29 @@ test('a Before or After that cannot run blocks the agent, with the reason', () =
 
 test('blocking follows a chain to its end', () => {
   const root = tempRoot();
-  made(createAgent(base('Logger', { tools: ['mail'] }), ENV, root));   // mail is off
+  made(createAgent(base('Logger', { enabled: false }), ENV, root));   // switched off: blocks (a plugin that is off does not: below)
   made(createAgent(base('Tester', { after: 'logger' }), ENV, root));
   made(createAgent(base('Solo', { after: 'tester' }), ENV, root));
   const all = listAgents(ENV, root);
   assert.match(cannotRunReason(byName(all, 'Tester')), /Logger/);
   assert.match(cannotRunReason(byName(all, 'Solo')), /Tester/);
+});
+
+// 2026-12-14: Wiki after Closer with the Wiki plugin off blocked Closer, Tester, Lead and Planner.
+test('an After that only adds, held back only by a plugin that is off, does not block: a plain warning', () => {
+  const root = tempRoot();
+  made(createAgent(base('Logger', { tools: ['mail'], offeredTo: 'team' }), ENV, root));   // mail is off
+  made(createAgent(base('Tester', { after: 'logger' }), ENV, root));
+  made(createAgent(base('Solo', { after: 'tester' }), ENV, root));
+  const all = listAgents(ENV, root);
+  assert.equal(cannotRunReason(byName(all, 'Tester')), null, 'Tester runs; Logger is skipped after it');
+  assert.equal(cannotRunReason(byName(all, 'Solo')), null);
+  const w = byName(all, 'Tester').warnings.find(x => x.field === 'after');
+  assert.deepEqual(w, { field: 'after', message: 'After: "Logger" is skipped while the Mail plugin is off.' });
+  assert.deepEqual(pluginsOffOnly(byName(all, 'Logger')), ['Mail']);
+  // A replacing After still blocks: its answer is the one that goes back.
+  made(createAgent(base('Judge', { after: 'logger', afterReplaces: true }), ENV, root));
+  assert.match(cannotRunReason(byName(listAgents(ENV, root), 'Judge')), /After: "Logger" cannot run now/);
 });
 
 test('"Other agents only": an agent used as Before or After has someone to call it', () => {
@@ -608,4 +625,20 @@ test('the questions dialog: the user\'s own approval prompt, labelled with the p
   const noDialog = stageDeps(CHAIN());
   await runAgentTool({ name: 'Planner', task: 'slugify' }, { conversationId: 'att' }, { ...noDialog.deps, unattended: () => false });
   assert.equal(noDialog.calls[0].opts.ask, null, 'no dialog to ask in: the agent decides');
+});
+
+test('an After skipped because its plugin is off: one quiet line, the agent\'s answer untouched; a Before still fails', async () => {
+  const offWarn = [{ field: 'tools', message: '"wiki_scan" is off (the Wiki plugin, or the tool itself): …', offPlugin: 'Wiki' }];
+  const agents = agentsOf([['Wiki', { warnings: offWarn }], ['Closer', { after: 'wiki' }]]);
+  const { deps, calls } = stageDeps(agents, { Closer: 'DONE' });
+  const r = await runAgentTool({ name: 'Closer', task: 'T' }, {}, deps);
+  assert.deepEqual(calls.map(c => c.name), ['Closer'], 'Wiki never starts');
+  assert.equal(r.answer, 'DONE');
+  assert.deepEqual(r.after, { agent: 'Wiki', skipped: 'Wiki skipped: the Wiki plugin is off' });
+  assert.match(r._markdown, /\*\*Agent "Closer → Wiki"\*\* · after · skipped: the Wiki plugin is off/);
+  assert.doesNotMatch(r._markdown, /did not finish|cannot run/);
+  const before = agentsOf([['Wiki', { warnings: offWarn }], ['X', { before: 'wiki' }]]);
+  const b = stageDeps(before, {});
+  const rb = await runAgentTool({ name: 'X', task: 'T' }, {}, b.deps);
+  assert.match(rb.error, /cannot run now/, 'a Before that cannot run still stops the agent');
 });
