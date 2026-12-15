@@ -252,6 +252,12 @@ workspace for that run from the project folder before the run starts — on git,
 call Coder twice in one round and both copies work at once. A copy starts from the project as of
 its last commit.
 
+**With the Workspaces plugin off** (or no git), an agent set to *auto* works in the project folder
+instead, like one set to *works in the project folder*: its runs take turns, a run cut short leaves
+what it wrote in the project, and **Report only cannot apply** — Tester's files go into the project
+like any agent's, and Closer settles them there (no branch). The editor says so under **Each run**,
+so it is your choice; the result says *worked in the project folder (…)*.
+
 **When a run ends, the app finishes the job by itself** — nobody lists, merges or removes anything:
 
 - The run ended with an answer: whatever it left uncommitted is committed ("Work of Coder"), the work

@@ -401,7 +401,12 @@ async function runStaged(agent, task, context, d, opts) {
   // After: in the project the agent worked on (its work is already brought in), or its own folder.
   // A report-only agent's branch goes to the After agent that replaces its answer (Closer): it
   // settles what comes in from it.
-  const keptLine = agent.afterReplaces && result.kept ? `\n\n${agent.name}'s files are not in the project: they are on branch ${result.kept.branch} (${(result.kept.files || []).slice(0, 20).join(', ')}${(result.kept.files || []).length > 20 ? ', …' : ''}).` : '';
+  // A report-only agent that had no workspace (Workspaces off): its files are already in the project.
+  const inProjectLine = agent.afterReplaces && agent.reportOnly && result.inProject && !result.kept
+    ? `\n\n${agent.name}'s files are already in the project, not on a branch: it worked in the project folder (no workspace). Where your instructions say to merge its branch, there is none: compare its files with the project's own tests where they are, remove the ones that duplicate (source_git rm), wire in what stays, and commit. If any test fails, leave its files as they are.`
+    : '';
+  const branchLine = agent.afterReplaces && result.kept ? `\n\n${agent.name}'s files are not in the project: they are on branch ${result.kept.branch} (${(result.kept.files || []).slice(0, 20).join(', ')}${(result.kept.files || []).length > 20 ? ', …' : ''}).` : '';
+  const keptLine = inProjectLine || branchLine;
   const aTask = agent.afterReplaces ? `${xTask}\n\n${agent.name}'s answer:\n${result.answer}${keptLine}` : afterTask(agent.name, xTask);
   const rA = await runStagePart(A, aTask, stageCtx(x.folder, x.testCommand), d, { stage: 'after', stageOf: agent.name, parentRunId: result.runId, path, label, emptyAnswerOk: !agent.afterReplaces });
   result._markdown = `${result._markdown}\n\n${rA._markdown}`;
@@ -499,6 +504,7 @@ async function runSingle(agent, task, context, d, opts) {
   // fits): it works in the project folder, and its runs take turns there.
   let workspace = null;
   let queueKey = null;
+  let noWorkspace = null;   // why it works in the project folder although its setting asks for a workspace
   const from = def.project || context.projectDir || config.sourceDir || '';
   if (agent.workspace && agent.workspace !== WORKSPACE_OFF) {
     const got = await d.workspaces.prepare(agent, from);
@@ -509,6 +515,7 @@ async function runSingle(agent, task, context, d, opts) {
       def.project = workspace.path;
     } else {
       queueKey = `${agent.id}\0${from}`;
+      noWorkspace = got.reason || 'no workspace could be made';
     }
   }
   const model = d.resolveModel(def, context);   // main = the model answering this turn
@@ -578,6 +585,10 @@ async function runSingle(agent, task, context, d, opts) {
     _markdown: steps.length ? `${head}\n\n${steps.join('\n')}` : head,
   };
   if (brought?.applied) result.project = { changed: brought.files, commits: brought.commits };
+  // No workspace although it asks for one (Workspaces off, no git…): it wrote in the project folder,
+  // like an agent set to "off" — Report only included (decided 2026-12-14: the user chose it, warned
+  // in the Agents editor). Said in the result, so the caller and an After know.
+  if (noWorkspace) result.inProject = `${agent.name} worked in the project folder (${noWorkspace}): what it wrote is in the project${def.reportOnly ? ' — Report only could not apply' : ''}.`;
   // Report only: what it wrote stays off the project, on a branch the caller can merge if a test is worth keeping.
   if (brought?.reportOnly && brought.keptBranch) result.kept = { branch: brought.keptBranch, files: brought.files, commits: brought.commits, note: reportNote(null, agent.name, brought.keptBranch) };
   if (workspace && !finished && !out.error) {

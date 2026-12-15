@@ -642,3 +642,17 @@ test('an After skipped because its plugin is off: one quiet line, the agent\'s a
   const rb = await runAgentTool({ name: 'X', task: 'T' }, {}, b.deps);
   assert.match(rb.error, /cannot run now/, 'a Before that cannot run still stops the agent');
 });
+
+// 2026-12-14: with Workspaces off, a report-only Tester writes into the project like any agent (the
+// user chose it, warned in the editor); Closer is told its files are already there.
+test('no workspace for a report-only Tester: it works in the project, says so, and Closer gets no branch to merge', async () => {
+  const agents = agentsOf([['Closer'], ['Tester', { workspace: 'auto', reportOnly: true, after: 'closer', afterReplaces: true }]]);
+  const { deps, calls } = stageDeps(agents, { Tester: 'R1 passes', Closer: 'DONE' });
+  deps.workspaces = { prepare: async () => ({ reason: 'no workspace provider is switched on (Plugins)' }), close: async () => { throw new Error('nothing to close'); }, dropReports: async () => ({}) };
+  deps.leftovers = { stopRun: async () => [], stopIn: async () => [] };
+  const r = await runAgentTool({ name: 'Tester', task: 'Check R1.' }, {}, deps);
+  assert.deepEqual(calls.map(c => c.name), ['Tester', 'Closer']);
+  assert.match(calls[1].task, /Tester's files are already in the project, not on a branch: it worked in the project folder \(no workspace\)\. Where your instructions say to merge its branch, there is none/);
+  assert.doesNotMatch(calls[1].task, /on branch report\//);
+  assert.equal(r.answer, 'DONE');
+});

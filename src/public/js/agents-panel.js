@@ -1050,12 +1050,22 @@
       + ws.map(w => opt(w.id, `gets a workspace of its own — ${w.label}${w.enabled ? '' : ` (switched off: Plugins → ${w.plugin || 'Workspaces'})`}`)).join('');
   }
 
+  /** A workspace asked for that cannot be had now (its provider switched off): what the agent does instead. */
+  function noWorkspaceNote(f) {
+    const v = f.workspace || 'off';
+    if (v === 'off' || !st.options?.workspaces) return '';
+    const ws = st.options.workspaces;
+    const can = v === 'auto' ? ws.some(w => w.enabled) : ws.some(w => w.id === v && w.enabled);
+    if (can) return '';
+    return `<div class="ap-fieldwarn">No workspace now: Workspaces is off (Plugins). It works in the project folder instead, like an agent set to "works in the project folder": its runs take turns, and a run cut short leaves what it wrote in the project.${f.reportOnly ? ' <b>Report only cannot apply</b>: its files go into the project too.' : ''}</div>`;
+  }
+
   /** Each run. An agent has no folder or test command of its own: it works in the chat's project
    *  folder (the Project button, which also holds the folder's test command), or in a copy of it. */
   function projectBox(f) {
     return `<div class="ap-row">
         <div><label class="ap-l">Each run ${dests('workspace')}</label>
-          <select data-field="workspace">${workspaceOptions(f.workspace)}</select>${fieldNotes('workspace')}</div>
+          <select data-field="workspace">${workspaceOptions(f.workspace)}</select>${fieldNotes('workspace')}${noWorkspaceNote(f)}</div>
       </div>
       <div class="ap-checkrow"><label class="ap-check"><input type="checkbox" data-field="reportOnly" ${f.reportOnly ? 'checked' : ''} ${(f.workspace || 'off') === 'off' ? 'disabled' : ''}> Report only — never bring its work into the project</label>${dests('reportOnly')}</div>
       ${fieldNotes('reportOnly')}
