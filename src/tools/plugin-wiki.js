@@ -21,9 +21,14 @@ const RESERVED_WIKI_PREFIXES = ['_notes', '_lens', '_conv', '_web'];
 
 // ── Path helpers ─────────────────────────────────────────
 
-function getRoots() {
-  if (!config.sourceDir) return null;
-  const sourceRoot = resolve(config.sourceDir);
+// The folder of the call: an agent's own (its workspace, or the project it is set to), else the
+// chat's project. Why (2026-12-14, the Wiki agent): it always took config.sourceDir, so an agent in
+// a workspace indexed and wrote the main project while committing in its copy — nothing committed,
+// loose files left in the project. Same rule as the source tools' projectRoot().
+function getRoots(context) {
+  const dir = context?.projectDir || config.sourceDir;
+  if (!dir) return null;
+  const sourceRoot = resolve(dir);
   const wikiRoot = resolve(sourceRoot, WIKI_SUBDIR);
   return { sourceRoot, wikiRoot };
 }
@@ -213,8 +218,8 @@ Build pattern (WRITE) — the human MUST always know whether work remains:
     wiki_scan: {
       description: 'Scan project markdown files AND existing wiki entries, returning a unified view: file-derived entries with compressed/stale status, reserved-subdir entries (notes/lenses), orphaned wiki entries, and a nextBatch of uncompressed paths for the build loop. No parameters.',
       parameters: {},
-      execute: async () => {
-        const roots = getRoots();
+      execute: async (_args, context) => {
+        const roots = getRoots(context);
         if (!roots) return { error: 'SOURCE_DIR not configured' };
         const { sourceRoot, wikiRoot } = roots;
 
@@ -358,7 +363,7 @@ Build pattern (WRITE) — the human MUST always know whether work remains:
       },
       execute: async ({ path: relPath, force = false }, context) => {
         if (!relPath?.trim()) return { error: 'path is required' };
-        const roots = getRoots();
+        const roots = getRoots(context);
         if (!roots) return { error: 'SOURCE_DIR not configured' };
         const { sourceRoot, wikiRoot } = roots;
         const cite = !!context?.cite;

@@ -18,7 +18,7 @@
  */
 
 // Linked ones first: Lead's team and After, Planner's After and Coder Solo's After name their ids.
-export const BUILTIN_ORDER = ['coder', 'closer', 'tester', 'lead', 'planner', 'coder-solo'];
+export const BUILTIN_ORDER = ['coder', 'wiki', 'closer', 'tester', 'lead', 'planner', 'coder-solo'];
 
 export const BUILTINS = Object.freeze({
   coder: Object.freeze({
@@ -110,9 +110,45 @@ Short — the file holds the detail:
 - Assumed and Open questions, one line each.`,
     }),
   }),
+  wiki: Object.freeze({
+    id: 'wiki',
+    hint: 'Runs after Closer, and when you ask the chat to build or update the wiki (also with Agents only on): indexes the markdown files that are new or changed since their entry, removes the entries whose file is gone, and commits wiki/. No workspace: it works in the project folder, where a file\'s time tells whether its entry is stale — in a workspace copy every file is new, and it would rebuild the whole wiki each time.',
+    defaults: Object.freeze({
+      name: 'Wiki',
+      description: 'Keeps the project\'s wiki up to date: wiki/ holds one short overview per markdown file, each pointing back to its source. Commits it.',
+      useWhen: 'the user asks to build, update or refresh the wiki, or to index the project\'s markdown docs',
+      notFor: 'questions about the docs (read wiki/ for those); writing or changing the docs themselves',
+      model: 'main',
+      tools: ['wiki_scan', 'wiki_index', 'source_read', 'source_git'],
+      maxRounds: 60,
+      resultChars: 2000,
+      tellLimits: true,
+      think: false,
+      unattended: true,
+      enabled: true,
+      offeredTo: 'chat',
+      workspace: 'off',
+      prompt: `## Role
+Keeps the project's wiki up to date. wiki/ holds one short overview per markdown file, each pointing back to its source file.
+
+## How to work
+- Call wiki_scan first. It lists every markdown file with compressed (it has an entry) and stale (the file changed after its entry), the entries whose file is gone (orphans), and nextBatch: files with no entry yet.
+- Index each file in nextBatch with wiki_index {"path": "<file>"}, one file per call; then each stale file with wiki_index {"path": "<file>", "force": true}. Several calls in one round are fine.
+- When hasMore was true, call wiki_scan again and go on until it is false.
+- Remove each orphan's entry: source_git {"command": "rm <its path under wiki/>"}.
+- Never change a markdown file outside wiki/, and never index a file under wiki/ itself.
+- A file wiki_index fails on: go on with the others, and name it in your answer.
+- When anything changed: source_git "add wiki", then "commit -m 'Wiki: <n> new, <m> rebuilt, <k> removed'". When nothing was new, stale or orphaned, change nothing and commit nothing.
+
+## What to return
+- The first line: "Wiki: <n> new, <m> rebuilt, <k> removed — commit <hash>", or "Wiki up to date" when nothing changed.
+- Then, only if any: each file that failed and why.`,
+    }),
+  }),
   closer: Object.freeze({
     id: 'closer',
-    hint: 'Runs after Tester (Replace on): its answer, DONE or NOT DONE, goes back instead of Tester\'s. On DONE it brings in the Tester tests that add to the project\'s own, and the app deletes the report branches; on NOT DONE it brings in nothing and the branch with the failing tests stays, for the fix to bring them in. Not offered to the chat.',
+    hint: 'Runs after Tester (Replace on): its answer, DONE or NOT DONE, goes back instead of Tester\'s. On DONE it brings in the Tester tests that add to the project\'s own, and the app deletes the report branches; on NOT DONE it brings in nothing and the branch with the failing tests stays, for the fix to bring them in. Wiki runs after it and brings wiki/ up to date. Not offered to the chat.',
+    links: Object.freeze({ after: 'wiki' }),
     defaults: Object.freeze({
       name: 'Closer',
       description: 'Closes checked work: brings in the Tester tests that add to the project\'s own, keeps the project tidy, and answers DONE or NOT DONE.',

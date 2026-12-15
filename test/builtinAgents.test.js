@@ -7,14 +7,14 @@ import { tmpdir } from 'os';
 import { dirname, join } from 'path';
 import express from 'express';
 import { ensureBuiltinAgents, changesFromBuiltin, createAgent, updateAgent, listAgents, unavailableReason, parseAgentFile, resetBuiltinAgent } from '../src/services/agents.js';
-import { BUILTINS, builtinChanges } from '../src/services/builtinAgents.js';
+import { BUILTINS, BUILTIN_ORDER, builtinChanges } from '../src/services/builtinAgents.js';
 import { createAgentRouter } from '../src/routes/agents.js';
 import { agentsSection } from '../src/tools/plugin-agents.js';
 
 const dirs = [];
 const temp = () => { const d = mkdtempSync(join(tmpdir(), 'builtin-')); dirs.push(d); return d; };
 after(() => dirs.forEach(d => rmSync(d, { recursive: true, force: true })));
-const TOOLS = ['source_read', 'source_write', 'source_edit', 'source_run', 'agent_source_run', 'source_git', 'source_test', 'workspace'].map(name => ({ name, available: true, plugin: 'P' }));
+const TOOLS = ['source_read', 'source_write', 'source_edit', 'source_run', 'agent_source_run', 'source_git', 'source_test', 'workspace', 'wiki_scan', 'wiki_index'].map(name => ({ name, available: true, plugin: 'P' }));
 const ENV = { tools: TOOLS, models: [{ id: 'main', label: 'Main', configured: true }] };
 
 test('ensureBuiltinAgents writes Coder, then Lead with Coder as its team; valid, offered, written once', () => {
@@ -40,7 +40,7 @@ test('ensureBuiltinAgents writes Coder, then Lead with Coder as its team; valid,
   assert.doesNotMatch(agentsSection(all, ENV.models), /workspace/i, 'the chat is not told about workspaces');
   assert.match(readFileSync(join(root, 'lead.md'), 'utf-8'), /^builtin: lead$/m);
   ensureBuiltinAgents(ENV, root);
-  assert.equal(listAgents(ENV, root).length, 6, 'not written twice');
+  assert.equal(listAgents(ENV, root).length, 7, 'not written twice');
   assert.deepEqual(changesFromBuiltin(lead, all), []);
   assert.deepEqual(changesFromBuiltin(coder, all), []);
 });
@@ -87,11 +87,11 @@ test('REST: listing writes nothing; setup writes the templates, they carry built
     assert.deepEqual((await (await fetch(url)).json()).filter(a => a.builtin), [], 'templates are never written by a listing');
     const status = await (await fetch(`${url}/project`)).json();
     assert.equal(status.count, 0);
-    assert.deepEqual(status.templates.map(t => t.kind), ['coder', 'closer', 'tester', 'lead', 'planner', 'coder-solo']);
+    assert.deepEqual(status.templates.map(t => t.kind), ['coder', 'wiki', 'closer', 'tester', 'lead', 'planner', 'coder-solo']);
     const setup = await fetch(`${url}/setup`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) });
     assert.equal(setup.status, 201);
     const list = await (await fetch(url)).json();
-    assert.deepEqual(list.filter(a => a.builtin).map(a => [a.id, a.builtinChanges]).sort(), [['closer', []], ['coder', []], ['coder-solo', []], ['lead', []], ['planner', []], ['tester', []]]);
+    assert.deepEqual(list.filter(a => a.builtin).map(a => [a.id, a.builtinChanges]).sort(), [['closer', []], ['coder', []], ['coder-solo', []], ['lead', []], ['planner', []], ['tester', []], ['wiki', []]]);
     const opts = await (await fetch(`${url}/options`)).json();
     assert.equal(opts.builtins.lead.defaults.name, 'Lead');
     assert.match(opts.builtins.coder.hint, /workspace/);
@@ -200,9 +200,9 @@ test('the presets: Planner for the chat with Lead after it (Replace), Lead with 
   const root = temp();
   const all = ensureBuiltinAgents(ENV, root);
   const by = (k) => all.find(a => a.builtin === k);
-  assert.deepEqual(all.filter(a => a.builtin).map(a => a.id).sort(), ['closer', 'coder', 'coder-solo', 'lead', 'planner', 'tester']);
+  assert.deepEqual(all.filter(a => a.builtin).map(a => a.id).sort(), ['closer', 'coder', 'coder-solo', 'lead', 'planner', 'tester', 'wiki']);
   assert.deepEqual([by('tester').after, by('tester').afterReplaces], ['closer', true], 'Closer runs after Tester and its verdict replaces Tester\'s answer');
-  assert.deepEqual([by('closer').offeredTo, by('closer').unattended, by('closer').after, by('closer').workspace], ['team', true, '', 'auto'], 'Closer: not for the chat, never stops to ask, its own workspace');
+  assert.deepEqual([by('closer').offeredTo, by('closer').unattended, by('closer').after, by('closer').afterReplaces, by('closer').workspace], ['team', true, 'wiki', false, 'auto'], 'Closer: not for the chat, never stops to ask, Wiki after it (its answer stays), its own workspace');
   assert.deepEqual([by('lead').team, by('lead').before, by('lead').after], [['coder'], '', 'tester']);
   assert.deepEqual([by('planner').before, by('planner').after, by('planner').afterReplaces], ['', 'lead', true], 'Lead builds from the request and the spec; its answer comes back');
   assert.deepEqual([by('coder-solo').before, by('coder-solo').after], ['', 'tester']);
@@ -393,4 +393,20 @@ test('Planner states each input\'s limits and what happens outside them; the por
   assert.match(how, /For every input the program takes — a key, a name, a path, a value, an option — one requirement states its limits/);
   assert.match(how, /the separators it may contain \(\/, spaces, newlines, tabs\); and what the program does with an input outside them/);
   assert.match(how, /A program that serves on a port/, 'a "how to work" rule, not where the file goes');
+});
+
+// The Wiki agent (2026-12-14): runs after Closer and for the chat; works in the project folder.
+test('Wiki: wiki tools, offered to the chat, no workspace (a copy makes every entry stale), Closer runs it after', () => {
+  const w = BUILTINS.wiki.defaults;
+  assert.deepEqual(w.tools, ['wiki_scan', 'wiki_index', 'source_read', 'source_git']);
+  assert.equal(w.offeredTo, 'chat');
+  assert.equal(w.workspace, 'off');
+  assert.equal(w.unattended, true);
+  assert.match(w.prompt, /Call wiki_scan first/);
+  assert.match(w.prompt, /then each stale file with wiki_index \{"path": "<file>", "force": true\}/);
+  assert.match(w.prompt, /Remove each orphan's entry: source_git/);
+  assert.match(w.prompt, /When nothing was new, stale or orphaned, change nothing and commit nothing/);
+  assert.match(w.prompt, /"Wiki up to date" when nothing changed/);
+  assert.deepEqual(BUILTINS.closer.links, { after: 'wiki' });
+  assert.ok(BUILTIN_ORDER.indexOf('wiki') < BUILTIN_ORDER.indexOf('closer'), 'written before Closer, so Closer can name its id');
 });
