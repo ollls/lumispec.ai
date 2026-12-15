@@ -32,7 +32,7 @@ Origin: discussion of Karpathy's "cognitive core / memory as files" gist (https:
 **Tools:**
 
 ### `wiki_scan` (no params)
-- Walks `SOURCE_DIR` using `git ls-files --cached --others --exclude-standard "*.md" "*.markdown"` — the files on disk, committed or not, minus what `.gitignore` excludes; the wiki describes the folder as it is, not the last commit — falls back to `find` with ignore dirs (`node_modules`, `.git`, `data`, `logs`, `dist`, `build`, `.next`, `venv`, `__pycache__`).
+- Walks `SOURCE_DIR` using `git ls-files --cached --others --exclude-standard "*.md" "*.markdown"` — the files on disk, committed or not, minus what `.gitignore` excludes; the wiki describes the folder as it is, not the last commit — falls back to `find` with ignore dirs (`node_modules`, `.git`, `data`, `logs`, `dist`, `build`, `.next`, `venv`, `.venv`, `__pycache__`, `.lumispec`).
 - Excludes `wiki/` itself.
 - For each file returns: `path`, `size`, `compressed` (wiki entry exists), `stale` (source mtime > wiki mtime).
 - Returns `nextBatch` of up to 20 uncompressed paths to feed the loop.

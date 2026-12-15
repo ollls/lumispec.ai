@@ -11,7 +11,7 @@ import { parseFrontmatter, enforceFrontmatterFields } from '../services/frontmat
 const WIKI_SUBDIR = 'wiki';
 // .lumispec (#53, 2026-12-15): the project's agents are committed there, so the git listing indexed
 // their prompts — 7 of runb02's 8 wiki entries — and every agent's wiki grep found the others' prompts.
-const IGNORE_DIRS = ['node_modules', '.git', 'data', 'logs', 'dist', 'build', '.next', 'venv', '__pycache__', '.lumispec'];
+const IGNORE_DIRS = ['node_modules', '.git', 'data', 'logs', 'dist', 'build', '.next', 'venv', '.venv', '__pycache__', '.lumispec'];
 
 /** The paths not inside an ignored folder — the same skip list for the git listing and the find fallback. Pure. */
 export function skipIgnoredDirs(paths) {

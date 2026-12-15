@@ -42,7 +42,7 @@ test('wiki_index looks for the entry in the agent\'s folder', async () => {
 test('wiki_scan skips the same folders with git as without: the agents\' .lumispec included', async () => {
   const { execSync } = await import('child_process');
   const { skipIgnoredDirs } = await import('../src/tools/plugin-wiki.js');
-  assert.deepEqual(skipIgnoredDirs(['README.md', '.lumispec/agents/lead.md', 'docs/node_modules/x.md', 'docs/build.md', 'a/b/c.md']), ['README.md', 'docs/build.md', 'a/b/c.md'], 'a folder name, never a file name');
+  assert.deepEqual(skipIgnoredDirs(['README.md', '.lumispec/agents/lead.md', 'docs/node_modules/x.md', '.venv/lib/pkg/README.md', 'docs/build.md', 'a/b/c.md']), ['README.md', 'docs/build.md', 'a/b/c.md'], 'a folder name, never a file name');
   for (const git of [true, false]) {
     const dir = temp();
     mkdirSync(join(dir, '.lumispec', 'agents'), { recursive: true });
