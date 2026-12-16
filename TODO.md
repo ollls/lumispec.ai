@@ -224,3 +224,83 @@ result and in the stale-copy code.
 - [ ] `source_edit { edits: [{ old_string, new_string }, …] }`, all or nothing — fewer edit rounds;
 - [ ] Lead's template: docs (README, help) are a part of their own when they need more than a line or
       two (run 31: Coder 1 got code + help + README and used 77 rounds, Coder 2 only tests, 24).
+
+## web_fetch cannot read PDFs
+
+Added 2026-12-15.
+
+**Problem.** `web_fetch` reads no PDF by any route, so the model reaches for `run_python`, and on
+sites behind a bot check it gets nothing at all. Two cases on 2026-12-15, both in the Shasta County
+conversation (`89757877…`, `logs/tools_2026-12-15.log`):
+
+- **CF-055 form** (`shasta.courts.ca.gov/system/files/local-forms/cf055.pdf`, 19:57 UTC): the hidden
+  tab returned 0 chars, the HTTP fallback answered "That address returned a binary file … web_fetch
+  cannot read it" (`plainTextResult()` in `src/tools/plugin-web.js`). The model downloaded it with
+  `urllib` and read it with `pdftotext` — that worked only because this site does not block scripts
+  and `poppler-utils` happens to be installed.
+- **Sheriff's Records Request** (`shastacounty.gov/media/25706`, 21:23–21:27 UTC): hidden tab 0 chars,
+  HTTP fallback "binary file" (and `/media/25731` got Cloudflare's "Just a moment…"), `run_python`
+  got **403 Forbidden** for both. The user then opened the PDF in their own tab; `web_fetch { tab }`
+  read 0 chars and said *"has no readable text … is it still loading, or a blank page?"* — the page
+  had loaded; the message is wrong for a PDF.
+
+**Why.** Chrome shows a PDF in its built-in viewer. The page's DOM is only a stylesheet link to
+`chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/pdf_embedder.css` and an empty `<body>`
+(`logs/browser-debug/fetch-thin-2026-12-15T21-27-52-575Z.html`); the text is drawn by the viewer,
+outside the page, so `extractPage` in `extension/background.js` has nothing to read. This holds for
+every PDF opened in Chrome. The server has no PDF parser (`package.json`: no PDF library), and a
+site behind Cloudflare refuses the server's own requests (no browser cookies or clearance), so on
+such sites the user's browser is the only thing that can get the file.
+
+**Ways to solve it** (A is the proposal; the others are recorded with why they rank lower):
+
+- **A. Extension fetches the file inside the tab, server extracts the text.** In the hidden tab or the
+  user's tab, when `document.contentType === 'application/pdf'` (or the DOM is the viewer shell
+  above), run `fetch(location.href)` in that tab: same origin, the user's cookies and Cloudflare
+  clearance, like a click by the user. Send the bytes (base64, capped, e.g. 20 MB) with the page
+  result; the server parses them. Works for hidden fetches and Tab Fetch reads without the HTTP
+  fallback, so the "never swap the user's session for a cookie-less re-fetch" rule holds. Needs an
+  extension version bump and a reload at `chrome://extensions`; the bridge must check the new
+  capability and say "reload the extension" when it is missing.
+- **B. Server-side PDF text for addresses it can download itself.** Where the HTTP tier gets the bytes
+  (CF-055: the site allows it), parse them instead of returning `BINARY_URL_ERROR`. Cheap, and
+  covers sites without a bot check even with the extension off. Complements A, does not replace it
+  (403 on `shastacounty.gov`).
+- **C. Parser choice** (for A and B):
+  - `unpdf` (npm, wraps Mozilla pdf.js): installs with `npm install`, same on Linux / macOS /
+    Windows, a few MB in `node_modules`, layout of columns rougher than poppler. **Preferred** —
+    keeps the app installable with `npm install` alone.
+  - `pdfjs-dist` directly: same engine, more code of our own.
+  - `pdftotext` (`poppler-utils`, system package): best layout (`-layout`), fast, already on this
+    machine, but outside npm — every user must `apt install poppler-utils` / `brew install poppler`,
+    and `web_fetch` must say so when it is missing.
+- **D. Scanned PDFs** (no text layer; the court's fee schedule `filingfees.pdf` is 17 image pages —
+  the model tried `pdftoppm` + `tesseract`, not installed, 3 calls wasted). Do not OCR by default
+  (`tesseract-ocr` ≈ 30 MB + language data). Return a clear result instead: "scanned PDF, N pages,
+  no text layer — open it in the browser"; the page count tells the model to stop trying.
+- **E. `chrome.downloads` into a folder the server reads.** Rejected: needs the `downloads`
+  permission, leaves files in the user's Downloads (the FRED CSV problem of 2026-11-29 — see the
+  "An address that is a file is not opened in Chrome" note in `docs/dev/TOOLS.md`), and is slower.
+- **F. Read the Chrome PDF viewer's own text.** Rejected: the viewer is another extension's page;
+  an extension cannot script it, and there is no API for its text.
+- **G. Prompt only** (tell the model "PDFs: ask the user to download it"). Not a fix; at most the
+  message for when A is unavailable.
+
+**Steps for A + B + C (unpdf) + D:**
+
+- [ ] `extension/background.js`: detect a PDF page; `fetch(location.href)` in the page world; return
+      `{ pdf: { base64, bytes, truncated } }` with the page; new capability `pdf`; bump version.
+- [ ] `src/services/pdfText.js` (pure): bytes → `{ text, pages, scanned }` with `unpdf`; cap by
+      `web.fetchMaxChars`; `scanned` when pages > 0 and text is near empty. Test with a small
+      fixture PDF (text) and an image-only one.
+- [ ] `plugin-browser.js` `renderFetched()` / `readUserTab()`: a page carrying `pdf` → text result,
+      `_tier` "extension (PDF, N pages)", `format: 'PDF text'`; an old extension → a note asking for
+      a reload instead of "is it still loading?".
+- [ ] `plugin-web.js`: the HTTP tier parses a PDF body (magic `%PDF-`) instead of the binary-file
+      error; `fileKindOfUrl()` already treats `.pdf` as a page.
+- [ ] Fix the misleading "is it still loading, or a blank page?" message when the DOM is the PDF
+      viewer shell, even before A lands.
+- [ ] Re-run the two cases above (CF-055 over HTTP; `shastacounty.gov/media/25706` in a hidden tab
+      and in an open tab) and check that no `run_python` follows.
+- [ ] Docs: `docs/dev/PLUGINS.md` (Browser Search / Tab Fetch), `docs/dev/TOOLS.md` (`web_fetch`
+      row), `extension/README.md`; dependency line in README.
