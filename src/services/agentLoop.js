@@ -26,7 +26,7 @@
  *   CLAUDE.md "Slots, window and VRAM"). That is a speed question, never a correctness one.
  * - Several agents asked in one round run side by side; with fewer slots the server queues them.
  */
-import { statSync, readFileSync } from 'fs';
+import { readFileSync } from 'fs';
 import { join } from 'path';
 import { stagesSection, stopModeSection, asksToStop, stopQuestions } from './agentStages.js';
 import { clientFor } from './models/index.js';
@@ -161,47 +161,62 @@ Your source tools and run_python work in ${agent.project}${agent.testCommand ? `
 }
 
 /**
- * #37 (2026-12-14): the project's wiki, for an agent that can read it. The wiki plugin's guidance
- * goes to the chat's system prompt only, so agents never learned `wiki/` exists — Planner specced
- * without it, Coders searched the docs by hand. Added when the agent's folder has a wiki/ and the
- * agent has source_read; never for an agent that builds the wiki (it has wiki_index). Pure.
- */
-export const WIKI_LINE = `\n\n## The project's wiki
-This project has a wiki: wiki/ holds a short overview of each of its markdown documents, each with "source:" naming the full file. Before you work on an area, grep wiki/ for it (source_read) and read the overviews that match; follow "source:" to the full document only when an overview is not enough. The wiki can be behind the code: where they disagree, the code is right.`;
-export function wikiSection(agent, hasWiki) {
-  if (!hasWiki || !agent.tools?.includes('source_read') || agent.tools.includes('wiki_index')) return '';
-  return WIKI_LINE;
-}
-/**
  * The project page (2026-12-15): PROJECT.md at the root of the agent's folder — what the project is,
  * its commands, where things are, the rules that cause a bug when broken, conventions, which document
- * holds what. Written and kept up to date by the Wiki agent (or by hand); delivered IN FULL to every
- * agent that works with the project's files (has source_read), the way CLAUDE.md reaches Claude Code:
- * the wiki line alone only told agents where to search, and small models seldom did. Capped at
- * PROJECT_PAGE_CHARS (cut at a line break, the cut said). Pure apart from the read in projectPageAt.
+ * holds what. Written and kept up to date by the Wiki agent (or by hand); delivered to every agent
+ * that works with the project's files (has source_read), the way CLAUDE.md reaches Claude Code.
+ * It is the agents' one way into the project's knowledge: until 2026-12-16 a "## The project's
+ * wiki" section (#37) also told them to grep wiki/ first, which small models seldom did; it was
+ * dropped — PROJECT.md is always there, and its "Docs by topic" names each document itself. wiki/
+ * stays the Wiki agent's working material (what it writes Docs by topic from, what changed since).
+ * 2026-12-16: the page grows as the project needs. Up to PROJECT_PAGE_CHARS it is given whole; past
+ * it, its opening (before the first "##") and the KEPT_SECTIONS as written, every other section by
+ * its heading and line — and the "###" under it — to read with source_read. No model-written summary:
+ * the outline is made from the page itself, so it cannot be stale or drop a rule. Whatever is shown
+ * stays within PROJECT_PAGE_CHARS (cut at a line break, the cut said). Pure apart from projectPageAt.
  */
 export const PROJECT_PAGE = 'PROJECT.md';
 export const PROJECT_PAGE_CHARS = 6000;
+export const KEPT_SECTIONS = ['Commands', 'Rules'];
+const cutAt = (text, max) => {
+  if (text.length <= max) return text;
+  const cut = text.lastIndexOf('\n', max);
+  return `${text.slice(0, cut > max / 2 ? cut : max)}\n\n[… cut at ${max.toLocaleString('en-US')} characters: read ${PROJECT_PAGE} for the rest]`;
+};
+/**
+ * The page in outline: the opening and the kept sections as written, every other "##" section as
+ * its heading with its line in the file ("## Conventions (line 95)"), its "###" headings likewise.
+ * Headings inside code fences are text. Pure.
+ */
+export function pageOutline(page, kept = KEPT_SECTIONS) {
+  const keep = new Set(kept.map(k => k.toLowerCase()));
+  const out = [];
+  let fence = false;
+  let showing = true;   // the opening is shown
+  String(page || '').replace(/\s+$/, '').split('\n').forEach((line, i) => {
+    const isFence = /^\s*(```|~~~)/.test(line);
+    const h = !fence && !isFence && line.match(/^(#{2,3})\s+(.+?)\s*#*\s*$/);
+    if (isFence) fence = !fence;
+    if (h && h[1] === '##') showing = keep.has(h[2].toLowerCase());
+    if (showing) out.push(line);
+    else if (h) out.push(`${h[1]} ${h[2]} (line ${i + 1})`);
+  });
+  return out.join('\n').trim();
+}
 export function projectPageSection(agent, page) {
   const text = String(page || '').trim();
   if (!text || !agent.tools?.includes('source_read')) return '';
-  let body = text;
-  if (body.length > PROJECT_PAGE_CHARS) {
-    const cut = body.lastIndexOf('\n', PROJECT_PAGE_CHARS);
-    body = `${body.slice(0, cut > PROJECT_PAGE_CHARS / 2 ? cut : PROJECT_PAGE_CHARS)}\n\n[… cut at ${PROJECT_PAGE_CHARS.toLocaleString('en-US')} characters: read ${PROJECT_PAGE} for the rest]`;
+  const head = `\n\n## The project (${PROJECT_PAGE})\n`;
+  if (text.length <= PROJECT_PAGE_CHARS) {
+    return `${head}The project's own briefing, as it is in your folder. Where it and the code disagree, the code is right.\n\n${text}`;
   }
-  return `\n\n## The project (${PROJECT_PAGE})\nThe project's own briefing, as it is in your folder. Where it and the code disagree, the code is right.\n\n${body}`;
+  const kept = KEPT_SECTIONS.map(k => `"${k}"`).join(' and ');
+  return `${head}The project's own briefing, as it is in your folder. It is ${text.length.toLocaleString('en-US')} characters, too long to give here whole: its opening and its ${kept} sections are below as written; every other section is listed by its heading and its line in the file — read it with source_read (${PROJECT_PAGE}, "offset": that line) when your work needs it. Where it and the code disagree, the code is right.\n\n${cutAt(pageOutline(page), PROJECT_PAGE_CHARS)}`;
 }
 /** PROJECT.md at the root of `folder`, or ''. */
 export function projectPageAt(folder) {
   if (!folder) return '';
   try { return readFileSync(join(folder, PROJECT_PAGE), 'utf-8'); } catch { return ''; }
-}
-
-/** Does `folder` have a wiki/ folder (the wiki plugin's)? */
-export function hasWikiAt(folder) {
-  if (!folder) return false;
-  try { return statSync(join(folder, 'wiki')).isDirectory(); } catch { return false; }
 }
 
 /** The tool line a coordinator sees for its team, and the parameters its examples are built from. */
@@ -242,12 +257,12 @@ export function limitsSection(agent, { tools = false } = {}) {
 /** An agent given no tools is told so, so it never claims to have fetched or looked anything up. */
 export const NO_TOOLS_LINE = `\n\nYou have no tools: you cannot fetch pages, search or look anything up. Work only from the task text, and if the task needs more than that, say so plainly.`;
 
-export function buildAgentPrompt(agent, { fmt = 'json', model, describe = describeTools, hasWiki = false, projectPage = '' } = {}) {
+export function buildAgentPrompt(agent, { fmt = 'json', model, describe = describeTools, projectPage = '' } = {}) {
   const own = agent.prompt || `You are "${agent.name}", an assistant that completes one task and reports the result.`;
   const role = `\n\n## Where your answer goes
 You were called by another assistant to do one task. Your final answer goes back to it, not to the user, and it is all that assistant will see of your work: make it complete and self-contained — facts, figures, names, sources — with no questions back and no offers of further help.`;
   const limits = (tools) => stagesSection(agent.stages) + stopModeSection(agent.stopMode) + (agent.tellLimits ? limitsSection(agent, { tools }) : '');
-  const team = teamSection(agent.team) + projectSection(agent) + projectPageSection(agent, projectPage) + wikiSection(agent, hasWiki);
+  const team = teamSection(agent.team) + projectSection(agent) + projectPageSection(agent, projectPage);
   if (!agent.tools.length && !agent.team) return { prompt: own + role + limits(false) + NO_TOOLS_LINE, missing: [] };
   const { lines, missing, tools: defs } = agent.team ? describeWithTeam(agent, describe) : describe(agent.tools);
   if (!lines) return { prompt: own + role + limits(false) + `\n\nYou have no tools available right now; answer from what you know and say so.`, missing };
@@ -339,7 +354,7 @@ export async function runAgent(agentDef, task, opts = {}) {
   const hasTools = !!listed.lines;
   const fmt = hasTools ? await model.refreshToolFormat() : 'json';
   const folder = agent.project || context.projectDir;
-  const { prompt, missing } = buildAgentPrompt(agent, { fmt, model, describe: () => own, hasWiki: hasWikiAt(folder), projectPage: projectPageAt(folder) });
+  const { prompt, missing } = buildAgentPrompt(agent, { fmt, model, describe: () => own, projectPage: projectPageAt(folder) });
   const messages = [
     { role: 'system', content: prompt },
     { role: 'user', content: `${String(task || '').trim()}\n\n${getDatetimeStamp(now())}` },

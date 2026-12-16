@@ -1,44 +1,17 @@
-// #37 (2026-12-14): an agent whose folder has a wiki/ is told about it (the wiki plugin's guidance
-// reaches the chat's prompt only). Only for agents that can read it, never for one that builds it.
-import { test, after } from 'node:test';
+// PROJECT.md (2026-12-15): the project's briefing, delivered to every agent that works with the
+// project's files. 2026-12-16: it is their one way into the project's knowledge — the "## The
+// project's wiki" section (#37, grep wiki/ first) is gone — and a long page is given in outline:
+// opening, Commands and Rules as written, every other section by its heading and line.
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { wikiSection, hasWikiAt, buildAgentPrompt, normalizeAgent, WIKI_LINE, projectPageSection, projectPageAt, PROJECT_PAGE_CHARS } from '../src/services/agentLoop.js';
+import { buildAgentPrompt, normalizeAgent, projectPageSection, projectPageAt, pageOutline, PROJECT_PAGE_CHARS } from '../src/services/agentLoop.js';
 
-const dirs = [];
-after(() => dirs.forEach(d => rmSync(d, { recursive: true, force: true })));
-const describe = (names) => ({ lines: names.map(n => `- ${n}: does ${n}.`).join('\n'), missing: [], tools: names.map(name => ({ name, parameters: {} })) });
+const describe = () => ({ lines: '- source_read: Read.', missing: [] });
 
-test('wikiSection: with a wiki and source_read; not without either; never for the Wiki agent', () => {
-  assert.equal(wikiSection({ tools: ['source_read'] }, true), WIKI_LINE);
-  assert.equal(wikiSection({ tools: ['source_read'] }, false), '');
-  assert.equal(wikiSection({ tools: ['web_fetch'] }, true), '', 'cannot read it');
-  assert.equal(wikiSection({ tools: ['wiki_scan', 'wiki_index', 'source_read'] }, true), '', 'it builds the wiki');
-  assert.match(WIKI_LINE, /grep wiki\/ for it \(source_read\)/);
-  assert.match(WIKI_LINE, /where they disagree, the code is right/);
-});
-
-test('hasWikiAt: a wiki/ folder, not a file of that name, not a missing folder', () => {
-  const d = mkdtempSync(join(tmpdir(), 'agent-wiki-')); dirs.push(d);
-  assert.equal(hasWikiAt(d), false);
-  writeFileSync(join(d, 'wiki'), 'x');
-  assert.equal(hasWikiAt(d), false);
-  rmSync(join(d, 'wiki'));
-  mkdirSync(join(d, 'wiki'));
-  assert.equal(hasWikiAt(d), true);
-  assert.equal(hasWikiAt(''), false);
-});
-
-test('the agent\'s prompt carries it after the folder section, only with a wiki', () => {
-  const agent = normalizeAgent({ name: 'Planner', prompt: 'You plan.', tools: ['source_read'] });
-  assert.match(buildAgentPrompt(agent, { describe, hasWiki: true }).prompt, /## The project's wiki\nThis project has a wiki/);
-  assert.doesNotMatch(buildAgentPrompt(agent, { describe }).prompt, /project's wiki/);
-});
-
-// PROJECT.md (2026-12-15): delivered in full to every agent that works with the project's files.
-test('projectPageSection: the page in full for an agent with source_read; nothing without it or without a page; long pages cut at a line', () => {
+test('projectPageSection: the page in full for an agent with source_read; nothing without it or without a page', () => {
   const page = '# kv\nA key/value server.\n\n## Commands\n- make test';
   const out = projectPageSection({ tools: ['source_read'] }, page);
   assert.match(out, /^\n\n## The project \(PROJECT\.md\)\n/);
@@ -46,21 +19,54 @@ test('projectPageSection: the page in full for an agent with source_read; nothin
   assert.match(out, /Where it and the code disagree, the code is right/);
   assert.equal(projectPageSection({ tools: ['web_fetch'] }, page), '', 'does not work with the files');
   assert.equal(projectPageSection({ tools: ['source_read'] }, '  '), '');
-  const long = Array.from({ length: 400 }, (_, i) => `- rule ${i} ${'x'.repeat(20)}`).join('\n');
-  const cut = projectPageSection({ tools: ['source_read'] }, long);
-  assert.ok(cut.length < PROJECT_PAGE_CHARS + 300);
-  assert.match(cut, /\[… cut at 6,000 characters: read PROJECT\.md for the rest\]$/);
-  assert.match(cut, /- rule \d+ x{20}\n\n\[… cut/, 'cut after a whole line');
 });
 
-test('projectPageAt and buildAgentPrompt: PROJECT.md in the agent\'s folder reaches its prompt', () => {
+const rules = (n) => Array.from({ length: n }, (_, i) => `- rule ${i}`).join('\n');
+const longPage = () => [
+  '# kv', 'A key/value server.', '',                    // 1-3
+  '## Commands', '- make test', '',                       // 4-6
+  '## Where things are', '- src/: the server', '```', '## not a heading', '```', '',   // 7-12
+  '## Rules', rules(5), '',                               // 13-18
+  '## Docs by topic', ...Array.from({ length: 400 }, (_, i) => `- docs/d${i}.md — topic ${i} ${'x'.repeat(20)}`), '',
+  '### Old docs', '- none', '',
+  '## Notes (by hand)', 'mine',
+].join('\n') + '\n';
+
+test('pageOutline: opening, Commands and Rules as written; other sections and their ### by heading and file line; fences are text', () => {
+  const page = longPage();
+  const lines = page.split('\n');
+  const at = (h) => lines.indexOf(h) + 1;
+  const o = pageOutline(page);
+  assert.ok(o.startsWith('# kv\nA key/value server.\n\n## Commands\n- make test\n\n## Where things are (line 7)\n## Rules\n- rule 0'));
+  assert.ok(o.includes(`- rule 4\n\n## Docs by topic (line ${at('## Docs by topic')})\n### Old docs (line ${at('### Old docs')})\n## Notes (by hand) (line ${at('## Notes (by hand)')})`));
+  assert.ok(o.endsWith(`## Notes (by hand) (line ${at('## Notes (by hand)')})`));
+  assert.doesNotMatch(o, /src\/: the server|not a heading|docs\/d1\.md|mine/, 'bodies of other sections and fenced text are left out');
+});
+
+test('projectPageSection: a long page is given in outline, said so, with how to read the rest', () => {
+  const page = longPage();
+  assert.ok(page.length > PROJECT_PAGE_CHARS);
+  const out = projectPageSection({ tools: ['source_read'] }, page);
+  assert.match(out, /It is [\d,]+ characters, too long to give here whole: its opening and its "Commands" and "Rules" sections are below as written/);
+  assert.match(out, /read it with source_read \(PROJECT\.md, "offset": that line\)/);
+  assert.ok(out.endsWith(pageOutline(page)));
+  // Commands and Rules themselves too long: held to the same limit, the cut said
+  const huge = `# big\n\n## Rules\n${Array.from({ length: 500 }, (_, i) => `- rule ${i} ${'x'.repeat(20)}`).join('\n')}\n`;
+  const cut = projectPageSection({ tools: ['source_read'] }, huge);
+  assert.ok(cut.length < PROJECT_PAGE_CHARS + 600);
+  assert.match(cut, /- rule \d+ x{20}\n\n\[… cut at 6,000 characters: read PROJECT\.md for the rest\]$/, 'cut after a whole line');
+});
+
+test('projectPageAt and buildAgentPrompt: PROJECT.md reaches the prompt; no wiki section, wiki or not', () => {
   const d = mkdtempSync(join(tmpdir(), 'project-page-'));
   try {
     assert.equal(projectPageAt(d), '');
     writeFileSync(join(d, 'PROJECT.md'), '# demo\nThe demo project.\n');
+    mkdirSync(join(d, 'wiki'));
     assert.equal(projectPageAt(d), '# demo\nThe demo project.\n');
     const agent = normalizeAgent({ name: 'Coder', prompt: 'You code.', tools: ['source_read'] });
-    const { prompt } = buildAgentPrompt(agent, { describe: () => ({ lines: '- source_read: Read.', missing: [] }), projectPage: projectPageAt(d) });
+    const { prompt } = buildAgentPrompt(agent, { describe, projectPage: projectPageAt(d) });
     assert.match(prompt, /## The project \(PROJECT\.md\)[\s\S]*The demo project\./);
+    assert.doesNotMatch(prompt, /project's wiki|grep wiki\//);
   } finally { rmSync(d, { recursive: true, force: true }); }
 });

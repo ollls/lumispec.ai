@@ -226,7 +226,7 @@ tick into the project.
 | **Tester** | checks the finished change against the request alone: acceptance tests, the program tried from outside; reports a table with a row per requirement — pass, fail or *untested*. **Report only**: its files are never brought into the project — they are kept on a branch `report/tester-<time>` (the newest 3 are kept), and it proposes build changes in its report. **Closer** runs after it. Brings Closer with it | no — runs after Lead and Coder Solo |
 | **Closer** | settles Tester's report; its answer replaces Tester's and starts **DONE** or **NOT DONE** — DONE only when every requirement has a passing test; one failing or untested is NOT DONE. All pass: it brings in only the Tester tests that add to the project's own (wired into the test command, `.gitignore` for their build output), runs the suite, leaves the project tidy — and the app deletes Tester's report branches — and documents what was built: `docs/<name>.md` (named like the spec in `plans/`), written from the code and the program's own `--help`, ending with *Differences from the spec*; the README links to it, and the spec gets a status line (*Status: built — documented in docs/<name>.md*). Something fails: it marks the spec *Status: not done — …* and otherwise brings in nothing, and the branch with the failing tests stays; the fix's Coder merges it first, so the tests come in with their fix and the project's tests always pass. **Wiki** runs after it. Without Closer, Tester's branch is left for you to decide. Brings Wiki with it | no — runs after Tester |
 | **Wiki** | keeps `wiki/` up to date: indexes the markdown files that are new or changed since their entry, removes entries whose file is gone; then brings **PROJECT.md** up to date (see below), indexes it last, commits — or answers "Wiki up to date". Works in the project folder (no workspace: in a copy every file looks new, and it would rebuild everything). Without Wiki, nothing runs after Closer; with the Wiki plugin off it is set up anyway (the setup dialog says so) and skipped after Closer with one line, *Wiki skipped: the Wiki plugin is off* — the rest of the chain is not affected. The Agents panel shows it before a run: *Wiki plugin off* on its entry, *Will be skipped* over the list | yes — "build the wiki", "update the wiki", also with Agents only on; and after Closer |
-| **Explainer** | answers questions about the project — how something works, where it is, what calls what — from its code and docs (the wiki first, when there is one), each fact with its `file:line`. Reads only (`source_read`): changes nothing. No workspace | yes — questions, also with Agents only on (where the chat must hand every request to an agent) |
+| **Explainer** | answers questions about the project — how something works, where it is, what calls what — from its code and docs, starting from PROJECT.md when there is one, each fact with its `file:line`. Reads only (`source_read`): changes nothing. No workspace | yes — questions, also with Agents only on (where the chat must hand every request to an agent) |
 
 **PROJECT.md — the project's briefing**: every agent that can read files gets the whole of
 `PROJECT.md` (at the project's root) in its prompt, the way CLAUDE.md reaches Claude Code: what the
@@ -235,13 +235,19 @@ project is, its build/test/run **Commands** (copied from the build file and READ
 by topic**, plus **Open discrepancies** — where two files disagree on a fact, both places named, until they agree. Wiki writes and corrects it on every run, from the project itself; Closer's as-built
 document has a *Pitfalls found* section — what the build ran into — and Wiki carries the lasting ones
 into Rules. A section **Notes (by hand)** is yours: Wiki copies it unchanged, so a rule you add there
-stays. Past 6,000 characters the page is cut (agents are told to read the rest).
+stays. The page is as long as the project needs. Up to 6,000 characters agents get it whole; past
+that they get its opening, **Commands** and **Rules** as written, and every other section as its
+heading with its line number — they read a section from the page when their work needs it. Nothing
+in that outline is written by a model, so it is never out of date and never drops a rule. Wiki
+indexes PROJECT.md again only when the page changed.
 
-**The wiki reaches every agent**: when the project has a `wiki/`, the app adds a short *The
-project's wiki* section to the prompt of each agent that can read files (not Wiki itself): grep
-`wiki/` for the area first, follow *source:* to the full document when the overview is not enough,
-and trust the code where they disagree. Together with Closer's `docs/<name>.md` this closes the loop:
-code and its document → Wiki indexes it → the next Planner and Lead read what was really built.
+**PROJECT.md is the agents' way in; `wiki/` is Wiki's working material**: agents are not told to
+search `wiki/` (until 2026-12-16 they were, and seldom did). PROJECT.md is always in their prompt,
+and its **Docs by topic** names each document with what it covers, so an agent goes from the page
+straight to the document. The overviews in `wiki/` are what Wiki writes Docs by topic from, and how
+it knows which documents changed since its last run; the chat's wiki plugin still uses them too.
+Together with Closer's `docs/<name>.md` this closes the loop: code and its document → Wiki indexes
+it and updates PROJECT.md → the next Planner and Lead read what was really built.
 The wiki indexes the project's own markdown only: `.lumispec/` (the agents' prompt files) is skipped,
 like `node_modules/` and build folders, with git or without.
 
