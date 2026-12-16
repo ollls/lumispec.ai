@@ -401,6 +401,66 @@ router.post('/:id/messages', async (req, res) => {
     let hadChainData = false;        // whether any optionchains call has completed
     let hadExpiryCall = false;       // whether optionexpiry was called (signals options analysis)
 
+    // A round's tool results as the model sees them: each is recorded for the page (toolUses + SSE),
+    // then compacted (page-only keys stripped, long tables cut, errors made unmissable).
+    // Used by the normal round and by the repeat-limit round.
+    const resultsForModel = (calls, results) => {
+      const resultParts = [];
+      const roundImages = [];
+      for (let i = 0; i < calls.length; i++) {
+        toolUses.push({ name: calls[i].name, result: results[i] });
+        emit({ tool_use: { name: calls[i].name, result: results[i] } });
+        // Send clean data to LLM: compact summaries to minimize context bloat
+        let llmResult = results[i];
+        try {
+          const parsed = JSON.parse(results[i]);
+          if (parsed._autoSaved && parsed.savedFile) {
+            // Large result auto-saved — send only summary + filename (no preview table)
+            const { _markdown, ...summary } = parsed;
+            llmResult = JSON.stringify(summary);
+          } else if (parsed._markdown) {
+            const { _markdown, ...summary } = parsed;
+            // Truncate markdown tables to reduce context: keep header + first 30 data rows
+            const mdLines = _markdown.split('\n');
+            let truncatedMd = _markdown;
+            const dataRowStart = mdLines.findIndex(l => l.startsWith('|')) + 2; // skip header + separator
+            if (dataRowStart > 1) {
+              const dataRows = mdLines.slice(dataRowStart).filter(l => l.startsWith('|'));
+              if (dataRows.length > 30) {
+                truncatedMd = mdLines.slice(0, dataRowStart + 30).join('\n') + `\n... (${dataRows.length - 30} more rows)`;
+              }
+            }
+            llmResult = truncatedMd + (Object.keys(summary).length ? '\n\n' + JSON.stringify(summary) : '');
+          }
+          // Strip heavy or UI-only data from LLM context (kept for frontend via SSE).
+          // _citeWarnings is the diff-preview claim highlighter output — purely a UI
+          // affordance for the human approver, not something the LLM should reason about.
+          if (parsed._images || parsed._rateMap || parsed._diff || parsed._citeWarnings || parsed._tier || parsed._modelImages) {
+            const { _images, _rateMap, _diff, _citeWarnings, _tier, _modelImages, ...rest } = parsed;
+            // A picture a tool wants the model to look at (Mail's "picture"): attached to this round's results below
+            if (_modelImages) roundImages.push(...modelImageParts(_modelImages));
+            if (_images) rest.imageCount = Array.isArray(_images) ? _images.length : 0;
+            if (_rateMap) rest.rateCount = Object.keys(_rateMap).length;
+            llmResult = JSON.stringify(rest);
+          }
+        } catch {}
+        // Make errors impossible to ignore — prefix with ⚠ ERROR
+        try {
+          const p = JSON.parse(llmResult);
+          if (p.error) {
+            resultParts.push(`⚠ TOOL ERROR — "${calls[i].name}" FAILED: ${p.error}. You MUST acknowledge this error to the user. Do NOT report success.`);
+          } else if (p.denied) {
+            resultParts.push(`⚠ DENIED — "${calls[i].name}": ${p.message}. The operation was NOT performed.`);
+          } else {
+            resultParts.push(`Tool "${calls[i].name}" result: ${llmResult}`);
+          }
+        } catch {
+          resultParts.push(`Tool "${calls[i].name}" result: ${llmResult}`);
+        }
+      }
+      return { parts: resultParts, images: roundImages };
+    };
+
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
       // Out of headroom: trim the oldest tool results to make room and tell the model to
       // answer with what it has. The next round is terminal — see the ctxWindDown break below.
@@ -495,8 +555,11 @@ router.post('/:id/messages', async (req, res) => {
       if (toolCallsFound.length > 0) {
         // Check for repeated identical tool calls (prevents retry loops)
         // Count by unique signature (name+args) so distinct queries (e.g. different expiry dates) are independent
-        for (const tc of toolCallsFound) {
-          const sig = tc.name + ':' + JSON.stringify(tc.arguments || {});
+        // Identical copies inside ONE reply count once: they are run once (capToolCalls collapses
+        // them), so they are not retries. 2026-12-15: Claude wrote one source_run 7 times and one
+        // conversation_read 6 times in a single reply; counted per copy, that tripped the repeat
+        // limit before anything had run, and the turn ended with "the app disabled that command".
+        for (const sig of new Set(toolCallsFound.map(tc => tc.name + ':' + JSON.stringify(tc.arguments || {})))) {
           if (toolCallSigs.has(sig)) {
             // Exact duplicate call — count against the repeat limit for THIS signature
             toolCallSigCounts[sig] = (toolCallSigCounts[sig] || 1) + 1;
@@ -515,10 +578,12 @@ router.post('/:id/messages', async (req, res) => {
           console.warn(`[tool-loop] tool "${overName}" called ${overCount} times, forcing final answer`);
           logRoute('force', 'repeat-limit');
           // Filter out over-limit tools; execute remaining tools if any
-          const allowedCalls = toolCallsFound.filter(tc => {
+          const { kept: allowedCalls, dropped: droppedAllowed } = capToolCalls(toolCallsFound.filter(tc => {
             const sig = tc.name + ':' + JSON.stringify(tc.arguments || {});
             return (toolCallSigCounts[sig] || 0) <= MAX_SAME_TOOL_REPEATS;
-          });
+          }), MAX_PARALLEL_TOOLS);
+          let ranText = '';
+          let ranImages = [];
           if (allowedCalls.length > 0) {
             console.log(`[tool-loop] executing ${allowedCalls.length} non-overlimit tool(s): ${allowedCalls.map(tc => tc.name).join(', ')}`);
             const context = {
@@ -535,16 +600,17 @@ router.post('/:id/messages', async (req, res) => {
             const results = await Promise.all(
               allowedCalls.map(tc => executeTool(tc.name, tc.arguments, context))
             );
-            for (let i = 0; i < allowedCalls.length; i++) {
-              toolUses.push({ name: allowedCalls[i].name, result: results[i] });
-              emit({ tool_use: { name: allowedCalls[i].name, result: results[i] } });
-            }
+            // The model answers from these: before 2026-12-15 they reached the page only, and the
+            // model told the user it had no output while the output was on screen.
+            const fed = resultsForModel(allowedCalls, results);
+            ranText = fed.parts.join('\n\n') + droppedCallsNote(droppedAllowed, MAX_PARALLEL_TOOLS) + '\n\n';
+            ranImages = fed.images;
           }
+          const blockedNames = [...new Set(overLimit.map(tc => tc.name))];
+          const blockedWhat = blockedNames.length > 1 ? `Tools ${blockedNames.map(n => `"${n}"`).join(', ')} have` : `Tool "${overName}" has`;
           llmMessages.push(asAssistant(result.content, result.reasoning));
-          llmMessages.push({
-            role: 'user',
-            content: `Tool "${overName}" has been called ${overCount} times with identical arguments and is now DISABLED for that call. You MUST provide your final answer NOW using the results you have so far. Do NOT call any tools. If there was an error, explain what went wrong.`,
-          });
+          const forceText = `${ranText}${blockedWhat} been called ${overCount} times with identical arguments and ${blockedNames.length > 1 ? 'those calls are' : 'is'} now DISABLED for that call. You MUST provide your final answer NOW using the results you have so far${ranText ? ', including the results above' : ''}. Do NOT call any tools. If there was an error, explain what went wrong.`;
+          llmMessages.push({ role: 'user', content: ranImages.length ? [{ type: 'text', text: forceText }, ...ranImages.slice(0, 2)] : forceText });
           // Give LLM ONE final chance to answer, then break regardless
           const forceResult = await streamRound(llmMessages, { slotId, signal: abortController.signal }, true);
           if (forceResult.usage) lastUsage = forceResult.usage;
@@ -596,59 +662,7 @@ router.post('/:id/messages', async (req, res) => {
           toolCallsFound.map(tc => executeTool(tc.name, tc.arguments, context))
         );
         console.log(`[tool-loop] round ${round + 1}: all tools finished in ${((Date.now() - roundStart) / 1000).toFixed(1)}s`);
-        const resultParts = [];
-        const roundImages = [];
-        for (let i = 0; i < toolCallsFound.length; i++) {
-          toolUses.push({ name: toolCallsFound[i].name, result: results[i] });
-          emit({ tool_use: { name: toolCallsFound[i].name, result: results[i] } });
-          // Send clean data to LLM: compact summaries to minimize context bloat
-          let llmResult = results[i];
-          try {
-            const parsed = JSON.parse(results[i]);
-            if (parsed._autoSaved && parsed.savedFile) {
-              // Large result auto-saved — send only summary + filename (no preview table)
-              const { _markdown, ...summary } = parsed;
-              llmResult = JSON.stringify(summary);
-            } else if (parsed._markdown) {
-              const { _markdown, ...summary } = parsed;
-              // Truncate markdown tables to reduce context: keep header + first 30 data rows
-              const mdLines = _markdown.split('\n');
-              let truncatedMd = _markdown;
-              const dataRowStart = mdLines.findIndex(l => l.startsWith('|')) + 2; // skip header + separator
-              if (dataRowStart > 1) {
-                const dataRows = mdLines.slice(dataRowStart).filter(l => l.startsWith('|'));
-                if (dataRows.length > 30) {
-                  truncatedMd = mdLines.slice(0, dataRowStart + 30).join('\n') + `\n... (${dataRows.length - 30} more rows)`;
-                }
-              }
-              llmResult = truncatedMd + (Object.keys(summary).length ? '\n\n' + JSON.stringify(summary) : '');
-            }
-            // Strip heavy or UI-only data from LLM context (kept for frontend via SSE).
-            // _citeWarnings is the diff-preview claim highlighter output — purely a UI
-            // affordance for the human approver, not something the LLM should reason about.
-            if (parsed._images || parsed._rateMap || parsed._diff || parsed._citeWarnings || parsed._tier || parsed._modelImages) {
-              const { _images, _rateMap, _diff, _citeWarnings, _tier, _modelImages, ...rest } = parsed;
-              // A picture a tool wants the model to look at (Mail's "picture"): attached to this round's results below
-              if (_modelImages) roundImages.push(...modelImageParts(_modelImages));
-              if (_images) rest.imageCount = Array.isArray(_images) ? _images.length : 0;
-              if (_rateMap) rest.rateCount = Object.keys(_rateMap).length;
-              llmResult = JSON.stringify(rest);
-            }
-          } catch {}
-          // Make errors impossible to ignore — prefix with ⚠ ERROR
-          try {
-            const p = JSON.parse(llmResult);
-            if (p.error) {
-              resultParts.push(`⚠ TOOL ERROR — "${toolCallsFound[i].name}" FAILED: ${p.error}. You MUST acknowledge this error to the user. Do NOT report success.`);
-            } else if (p.denied) {
-              resultParts.push(`⚠ DENIED — "${toolCallsFound[i].name}": ${p.message}. The operation was NOT performed.`);
-            } else {
-              resultParts.push(`Tool "${toolCallsFound[i].name}" result: ${llmResult}`);
-            }
-          } catch {
-            resultParts.push(`Tool "${toolCallsFound[i].name}" result: ${llmResult}`);
-          }
-        }
+        const { parts: resultParts, images: roundImages } = resultsForModel(toolCallsFound, results);
         llmMessages.push(asAssistant(result.content, result.reasoning));
         const roundsLeft = MAX_TOOL_ROUNDS - round - 1;
 
