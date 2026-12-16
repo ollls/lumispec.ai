@@ -1,5 +1,6 @@
 import { Readability } from '@mozilla/readability';
 import { parseHTML } from 'linkedom';
+import { openCollapsed } from '../services/collapsedSections.js';
 import TurndownService from 'turndown';
 import config from '../config.js';
 import { readPluginConfig } from './index.js';
@@ -477,6 +478,7 @@ function declaresArticle(document) {
 function readContentRegion(html) {
   const { document } = parseHTML(html);
   document.querySelectorAll('template, script, style, noscript').forEach(el => el.remove());
+  openCollapsed(document);
   const articles = document.querySelectorAll('article');
   const region = document.querySelector('main') || (articles.length === 1 ? articles[0] : null);
   if (!region || !document.body) return null;
@@ -539,6 +541,9 @@ export function htmlToMarkdown(html, baseUrl = 'http://localhost/', { maxChars =
   // homepage carries a 100K-char interactive this way (2026-10-31: 0 chars from a page with
   // 130K chars of body text). Drop them before anything scores the page.
   document.querySelectorAll('template, script, style, noscript').forEach(el => el.remove());
+  // Accordion panels and closed <details> are content the page shows on a click; Readability
+  // drops anything marked hidden, so open them first (services/collapsedSections.js).
+  openCollapsed(document);
   const pageTitle = norm(document.querySelector('title')?.textContent);
   const totalText = norm(document.documentElement?.textContent).length;
   const links = longLinks(document);
@@ -577,6 +582,7 @@ export function htmlToMarkdown(html, baseUrl = 'http://localhost/', { maxChars =
     for (const sel of ['script', 'style', 'noscript', 'template', 'nav', 'footer', 'header', 'aside']) {
       doc2.querySelectorAll(sel).forEach(el => el.remove());
     }
+    openCollapsed(doc2);
     markdown = turndown.turndown(doc2.toString());
     title = title || doc2.querySelector('title')?.textContent || '';
   }
