@@ -285,6 +285,36 @@
   }
 
   /**
+   * The list row's bulb (pure): red = switched off; amber = on, but a plugin it needs is off (or
+   * something else keeps it from running); green = offered to the chat; blue = fine, but not offered
+   * to the chat (kept for other agents, or the Agents plugin is off). `plugins` = the off plugins
+   * (named in the tip only); `tip` explains the colour. Why (2026-12-17): the old status line was cut
+   * off by a long model label, hiding "plugin off" for Coder and Coder Solo.
+   */
+  function bulbOf(a, { pluginOn = true } = {}) {
+    // A Before / After step skipped because its plugin is off: a ⚠ beside the bulb, said in the same tip.
+    const skips = skipsOf(a).map(w => {
+      const p = w.offPlugins || [];
+      return `⚠ ${w.field === 'before' ? 'Before' : 'After'} it, ${w.skips} is skipped: the ${p.join(' and ')} plugin${p.length > 1 ? 's are' : ' is'} off.`;
+    });
+    const b = bulbColour(a, pluginOn);
+    return { ...b, skips: skips.length > 0, tip: skips.length ? `${b.tip}\n${skips.join('\n')}` : b.tip };
+  }
+
+  function bulbColour(a, pluginOn) {
+    const plugins = offPluginsIn(a);
+    const off = plugins.length ? `the ${plugins.join(' and ')} plugin${plugins.length > 1 ? 's are' : ' is'} off` : '';
+    const o = offerState(a);
+    const detail = (t) => (t && t !== o.text ? `\n${t}` : '');
+    if (!a.enabled) return { color: 'red', plugins, tip: `Red — switched off: the chat and other agents cannot call it.${off ? `\nAlso, ${off}: turn it on in Plugins before you switch the agent on.` : ''}` };
+    if (plugins.length) return { color: 'amber', plugins, tip: `Amber — on, but ${off}, so it cannot run. Turn ${plugins.length > 1 ? 'them' : 'it'} on in Plugins.` };
+    if (!o.offered && !o.team && !(a.offeredTo === 'team' && /^other agents only/.test(o.text))) return { color: 'amber', plugins, tip: `Amber — on, but it cannot run now: ${o.text}${detail(o.tip)}` };
+    if (o.offered && pluginOn !== false) return { color: 'green', plugins, tip: `Green — offered to the chat.${o.warn ? `\nBut: ${o.text.replace(/^offered — /, '')}${detail(o.tip)}` : ''}` };
+    if (o.offered) return { color: 'blue', plugins, tip: 'Blue — ready, but not offered to the chat: the Agents plugin is off.' };
+    return { color: 'blue', plugins, tip: `Blue — ready, but not offered to the chat: ${o.text}.` };
+  }
+
+  /**
    * The Team picker's rows for the agent being edited (`selfId`; null = new): every other agent of
    * the user's, with why it cannot be picked — it leads a team itself (one level only). → rows, and
    * `leadBy`: the coordinators this agent is a member of (then it cannot have a team). Pure.
@@ -450,7 +480,7 @@
         ];
       }
       case 'reportOnly': return [
-        R('agent', false, 'Nothing: its prompt should say that its files stay off the project (the Tester template does).'),
+        R('agent', false, 'Nothing: its prompt should say that its files stay off the project.'),
         R('run', true, f.reportOnly ? 'With a workspace, what it writes is never brought into the project: it is kept on a branch report/<agent>-<time>, named in its result, and only the newest 3 such branches are kept. Its answer is the result.' : 'With a workspace, its work is brought into the project when it answers.'),
       ];
       case 'before': case 'after': {
@@ -482,7 +512,7 @@
     }
   }
 
-  const helpers = { skipsOf, offPluginsIn, builtinFormChanges, revertBuiltinField, resolveBuiltinLinks, toolsIcon, BUILTIN_FIELDS, teamChoices, stageChoices, nestRuns, fieldRoutes, DESTS, NEEDS_TOOLS_RE, noToolsWarning, composePrompt, parsePrompt, PRESETS, formFromPreset, switchMode, promptOf, splitGroups, firstSentence, thinkState, formFromAgent, payloadFromForm, sameForm, toolGroups, errorsByField, offerState, runRows, runIcon, secs, FIELDS, OPEN_ACCESS };
+  const helpers = { bulbOf, skipsOf, offPluginsIn, builtinFormChanges, revertBuiltinField, resolveBuiltinLinks, toolsIcon, BUILTIN_FIELDS, teamChoices, stageChoices, nestRuns, fieldRoutes, DESTS, NEEDS_TOOLS_RE, noToolsWarning, composePrompt, parsePrompt, PRESETS, formFromPreset, switchMode, promptOf, splitGroups, firstSentence, thinkState, formFromAgent, payloadFromForm, sameForm, toolGroups, errorsByField, offerState, runRows, runIcon, secs, FIELDS, OPEN_ACCESS };
   if (typeof window !== 'undefined') window.AgentsPanel = helpers;
   if (typeof document === 'undefined' || (typeof window !== 'undefined' && window.__agentsPanelNoUI)) return;
 
@@ -525,6 +555,10 @@
   #agents-panel .ap-item:hover{background:#27272a}
   #agents-panel .ap-item.on{background:#1e1b4b;border-color:#3730a3}
   #agents-panel .ap-item .ap-name{color:#e4e4e7;font-weight:600}
+  #agents-panel .ap-bulb{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px;vertical-align:1px}
+  #agents-panel .ap-bulb-green{background:#4ade80;box-shadow:0 0 6px #4ade8099} #agents-panel .ap-bulb-blue{background:#1d4ed8;box-shadow:0 0 7px #2563ebcc}
+  #agents-panel .ap-skipwarn{color:#fbbf24;font-size:12px;margin:0 6px 0 -2px;font-weight:400}
+  #agents-panel .ap-bulb-amber{background:#fbbf24;box-shadow:0 0 6px #fbbf2499} #agents-panel .ap-bulb-red{background:#ff3b3b;box-shadow:0 0 7px #ff3b3bcc}
   #agents-panel .ap-builtin-icon{display:inline-block;vertical-align:-2px;color:#a5b4fc;flex:none}
   #agents-panel .ap-item .ap-meta{color:#71717a;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   #agents-panel .ap-ok{color:#4ade80} #agents-panel .ap-warn{color:#fbbf24} #agents-panel .ap-err{color:#f87171} #agents-panel .ap-dim{color:#71717a}
@@ -844,13 +878,12 @@
         <div class="ap-meta">${esc(modelLabel(a.model))}${a.think ? ' · Think' : ''}</div>
         <div class="ap-meta ${a.errors?.length ? 'ap-err' : 'ap-dim'}" title="${esc(a.errors?.[0]?.message || '')}">used by ${esc(a.feature || 'the app')}</div></div>`).join('');
     const row = (a) => {
-      const o = offerState(a);
-      if (o.offered && st.pluginOn === false) o.text = 'ready — offered once the plugin is on';
+      const b = bulbOf(a, { pluginOn: st.pluginOn });
       const model = st.options?.models.find(m => m.id === a.model)?.label || a.model;
-      return `<div class="ap-item ${a.id === st.selected ? 'on' : ''}" data-act="select" data-id="${esc(a.id)}">
-        <div class="ap-name">${a.builtin ? `${toolsIcon(13)} ` : ''}${esc(a.name)}</div>
-        <div class="ap-meta">${esc(model)} · ${a.tools.length ? `${a.tools.length} tool${a.tools.length === 1 ? '' : 's'}` : 'no tools'}${offPluginsIn(a).length ? ` · <span class="ap-offp" title="Its tools from ${esc(offPluginsIn(a).join(', '))} do not run until the plugin is on (Plugins)">${esc(offPluginsIn(a).join(', '))} plugin off</span>` : ''}${a.team?.length ? ` · leads ${esc(st.agents.filter(m => a.team.includes(m.id)).map(m => m.name).join(', ') || a.team.join(', '))}` : ''}</div>
-        <div class="ap-meta ${o.offered && !o.warn ? 'ap-ok' : o.team ? 'ap-dim' : a.enabled ? 'ap-warn' : 'ap-dim'}" title="${esc(o.tip || o.text)}">${o.offered ? '● ' : '○ '}${esc(o.text)}</div>${skipsOf(a).map(w => `<div class="ap-meta ap-warn" title="${esc(w.message)}">⚠ skips ${esc(w.skips)} after it — the ${esc((w.offPlugins || []).join(' and '))} plugin${(w.offPlugins || []).length > 1 ? 's are' : ' is'} off</div>`).join('')}${a.builtin ? (a.builtinOutdated?.length || a.builtinMissing?.length ? `<div class="ap-meta ap-warn" title="Open it and click Update from template: your own changes stay">template updated — open to update</div>` : `<div class="ap-meta ap-dim">${a.builtinChanges?.length ? `differs from template: ${esc(a.builtinChanges.map(f => BUILTIN_LABELS[f] || f).join(', '))}` : 'as the template'}</div>`) : ''}</div>`;
+      return `<div class="ap-item ${a.id === st.selected ? 'on' : ''}" data-act="select" data-id="${esc(a.id)}" title="${esc(b.tip)}">
+        <div class="ap-name"><span class="ap-bulb ap-bulb-${b.color}"></span>${b.skips ? '<span class="ap-skipwarn">⚠</span>' : ''}${a.builtin ? `${toolsIcon(13)} ` : ''}${esc(a.name)}</div>
+        <div class="ap-meta">${esc(model)} · ${a.tools.length ? `${a.tools.length} tool${a.tools.length === 1 ? '' : 's'}` : 'no tools'}${a.team?.length ? ` · leads ${esc(st.agents.filter(m => a.team.includes(m.id)).map(m => m.name).join(', ') || a.team.join(', '))}` : ''}</div>
+        ${a.builtin ? (a.builtinOutdated?.length || a.builtinMissing?.length ? `<div class="ap-meta ap-warn" title="Open it and click Update from template: your own changes stay">template updated — open to update</div>` : `<div class="ap-meta ap-dim">${a.builtinChanges?.length ? `differs from template: ${esc(a.builtinChanges.map(f => BUILTIN_LABELS[f] || f).join(', '))}` : 'as the template'}</div>`) : ''}</div>`;
     };
     const appSection = appRows ? `<div class="ap-sec" title="Agents the app's own features run. They belong to the app, not to a project; the chat never calls them.">App agents<small>run by the app's features, never offered to the chat</small></div>${appRows}` : '';
     const P = st.project || {};
@@ -862,15 +895,11 @@
     } else {
       const projectAgents = [...builtins, ...mine];
       const missing = (P.templates || []).filter(t => !projectAgents.some(a => a.builtin === t.kind));
-      // Self-check: every step that will be skipped, and what to turn on — before a run, not after.
-      const skips = projectAgents.flatMap(a => skipsOf(a).map(w => ({ by: a.name, ...w })));
-      const plugins = [...new Set(skips.flatMap(w => w.offPlugins || []))];
-      const skipBanner = skips.length ? `<div class="ap-banner warn" style="display:block;margin-bottom:10px"><b>Will be skipped:</b> ${skips.map(w => `${esc(w.skips)} after ${esc(w.by)}`).join('; ')} — the ${esc(plugins.join(' and '))} plugin${plugins.length > 1 ? 's are' : ' is'} off. Turn ${plugins.length > 1 ? 'them' : 'it'} on in Plugins for ${skips.length > 1 ? 'these steps' : 'this step'} to run.</div>` : '';
-      projectPart = `${skipBanner}<button class="ap-btn primary" data-act="select" data-id="new" style="width:100%;margin-bottom:10px">+ New agent</button>
+      projectPart = `<button class="ap-btn primary" data-act="select" data-id="new" style="width:100%;margin-bottom:10px">+ New agent</button>
         <div class="ap-sec" title="Saved in ${esc(P.folder || '')}: they are part of the project and go with it.">Agents in this project<small>the chat, or their coordinator, can hand them tasks</small></div>
         ${projectAgents.map(row).join('') || `<div class="ap-dim" style="padding:8px 2px">This project has no agents yet.</div>
           <button class="ap-btn primary" data-act="setup-open" style="width:100%;margin-top:4px">Set up agents for this project</button>
-          <div class="ap-hint" style="margin-top:6px">Copies the templates you choose — Lead, Coder, Planner, Tester, Coder Solo — into ${esc(P.folder || '.lumispec/agents')}. They are the project's from then on: change them as you like.</div>`}
+          <div class="ap-hint" style="margin-top:6px">Copies the templates you choose${(P.templates || []).length ? ` — ${esc(P.templates.map(t => t.name).join(', '))} —` : ''} into ${esc(P.folder || '.lumispec/agents')}. They are the project's from then on: change them as you like.</div>`}
         ${projectAgents.length && missing.length ? `<button class="ap-btn" data-act="setup-open" style="width:100%;margin-top:8px" title="Copy more templates into this project">Add from templates</button>` : ''}`;
     }
     const left = `<div class="ap-card">${projectPart}${appSection}</div>`;
@@ -882,6 +911,7 @@
     const P = st.project || {};
     const have = new Set(st.agents.filter(a => a.builtin && !a.app).map(a => a.builtin));
     const nameOf = (k) => (P.templates || []).find(t => t.kind === k)?.name || k;
+    const copies = (P.templates || []).filter(t => t.workspace && t.workspace !== 'off').map(t => t.name);   // from the templates, never a fixed list
     const rows = (P.templates || []).map(t => {
       const l = t.links || {};
       const brings = [...(l.team || []), l.before, l.after].filter(Boolean).filter(k => !have.has(k));
@@ -896,7 +926,7 @@
     return `<div class="ap-setup"><div class="ap-sec" style="border-top:0;margin-top:0;padding-top:0">Set up agents for this project<small>${esc(P.project || '')}</small></div>
       ${rows}
       <label style="margin-top:6px"><input type="checkbox" data-act="setup-gitignore" ${st.setup.gitignore ? 'checked' : ''}><span>Keep them out of git<small>adds <code>.lumispec/agents/</code> to the project's .gitignore. Otherwise they are committed with the project like any other file, once you commit them.</small></span></label>
-      <div class="${P.isRepo ? 'ap-hint' : 'ap-fieldwarn'}" style="margin-top:6px">Agents that work in a copy of the project per run (Planner, Coder, Tester) need a git repository with at least one commit — without one they work in this folder, one after another. In a terminal, in the project folder:<br>1. <code>git init</code>${P.isRepo ? ' (done: this folder is a git repository)' : ''}<br>2. Set up the agents here<br>3. <code>git add .lumispec &amp;&amp; git commit -m "Agents"</code></div>
+      <div class="${P.isRepo ? 'ap-hint' : 'ap-fieldwarn'}" style="margin-top:6px">Agents that work in a copy of the project per run${copies.length ? ` (${esc(copies.join(', '))})` : ''} need a git repository with at least one commit — without one they work in this folder, one after another. In a terminal, in the project folder:<br>1. <code>git init</code>${P.isRepo ? ' (done: this folder is a git repository)' : ''}<br>2. Set up the agents here<br>3. <code>git add .lumispec &amp;&amp; git commit -m "Agents"</code></div>
       <div style="display:flex;gap:8px;margin-top:10px"><button class="ap-btn primary" data-act="setup-go" ${st.setup.kinds.size ? '' : 'disabled'}>Set up</button><button class="ap-btn" data-act="setup-cancel">Cancel</button></div>
       <div class="ap-hint" style="margin-top:6px">Nothing is committed for you: do step 3 before the first run.</div></div>`;
   }
@@ -1037,7 +1067,6 @@
     const def = st.showDefault && spec ? `<div class="ap-hint" style="margin-top:6px">${esc(d.name)} template — model ${esc(d.model)}, tools: ${esc((d.tools || []).join(', ') || 'none')}${esc(linkText)}, each run: ${esc(d.workspace)}, ${esc(String(d.maxRounds))} rounds, offered to ${esc(d.offeredTo)}.</div>
         <div class="ap-hint">What it does: ${esc(d.description)} Use when: ${esc(d.useWhen)}. Not for: ${esc(d.notFor)}.</div><pre>${esc(d.prompt)}</pre>` : '';
     return `<div class="ap-banner info" style="display:block"><div style="display:flex;gap:8px;align-items:center">${toolsIcon(16)}<b>Made from the ${esc(d.name || 'built-in')} template</b> — it is this project's now: change it as you like.</div>
-      ${spec ? `<div style="margin-top:4px">${esc(spec.hint)}</div>` : ''}
       <div style="margin-top:6px">${ch.length
         ? `Differs from the template in: ${chips} — click one to put it back, then Save. <b>Reset to template</b> (below) puts all of them back at once.`
         : 'As the template.'}

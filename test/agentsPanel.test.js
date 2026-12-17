@@ -286,3 +286,36 @@ test('a skipped After: the agent it runs after says "skips Wiki", Wiki says "ski
   assert.deepEqual(plain(H.offPluginsIn(wiki)), ['Wiki'], 'the red dot on its row');
   assert.deepEqual(plain(H.offPluginsIn(closer)), []);
 });
+
+test('the list bulb: red off, amber plugin off, green offered, blue fine but not offered; only the plugin names as words', () => {
+  const srcOff = [{ field: 'tools', offPlugin: 'Source Code', message: '"source_read" is off (the Source Code plugin, or the tool itself): …' }];
+  const red = H.bulbOf({ enabled: false, warnings: srcOff });
+  assert.equal(red.color, 'red');
+  assert.deepEqual(plain(red.plugins), ['Source Code'], 'a switched-off agent still names the plugin it needs');
+  assert.match(red.tip, /^Red — switched off.*\nAlso, the Source Code plugin is off/s);
+  const amber = H.bulbOf({ enabled: true, errors: [], warnings: srcOff, offeredTo: 'team', leaders: ['Lead'] });
+  assert.equal(amber.color, 'amber', 'a plugin off wins over "kept for its coordinators"');
+  assert.match(amber.tip, /^Amber — on, but the Source Code plugin is off/);
+  assert.equal(H.bulbOf({ enabled: true, errors: [], warnings: [{ field: 'model', message: 'Claude is not set up' }] }).color, 'amber');
+  assert.equal(H.bulbOf({ enabled: true, errors: [], warnings: [{ field: 'team', blocks: true, message: 'No one in its team can run now' }], offeredTo: 'team', leaders: [] }).color, 'amber');
+  const green = H.bulbOf({ enabled: true, errors: [], warnings: [] });
+  assert.deepEqual([green.color, plain(green.plugins)], ['green', []]);
+  assert.equal(H.bulbOf({ enabled: true, errors: [], warnings: [] }, { pluginOn: false }).color, 'blue', 'the Agents plugin off');
+  const blue = H.bulbOf({ enabled: true, errors: [], warnings: [], offeredTo: 'team', leaders: ['Lead'] });
+  assert.equal(blue.color, 'blue');
+  assert.match(blue.tip, /called by Lead/);
+});
+
+test('an amber bulb\'s tip names the plugins that are off, not every tool of them', () => {
+  const w = (t, p) => ({ field: 'tools', offPlugin: p, message: `"${t}" is off (the ${p} plugin, or the tool itself): …` });
+  const tip = H.bulbOf({ enabled: true, errors: [], warnings: [w('source_read', 'Source Code'), w('source_git', 'Source Code'), w('wiki_scan', 'Wiki Index')] }).tip;
+  assert.equal(tip, 'Amber — on, but the Source Code and Wiki Index plugins are off, so it cannot run. Turn them on in Plugins.');
+});
+
+test('a step skipped before or after the agent: a ⚠ flag and a line in the same tip', () => {
+  const b = H.bulbOf({ enabled: true, errors: [], warnings: [{ field: 'after', skips: 'Wiki', offPlugins: ['Wiki Index'], message: 'After: "Wiki" is skipped while the Wiki Index plugin is off.' }] });
+  assert.equal(b.color, 'green');
+  assert.equal(b.skips, true);
+  assert.equal(b.tip, 'Green — offered to the chat.\n⚠ After it, Wiki is skipped: the Wiki Index plugin is off.');
+  assert.equal(H.bulbOf({ enabled: true, errors: [], warnings: [] }).skips, false);
+});

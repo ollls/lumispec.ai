@@ -94,7 +94,7 @@ test('REST: listing writes nothing; setup writes the templates, they carry built
     assert.deepEqual(list.filter(a => a.builtin).map(a => [a.id, a.builtinChanges]).sort(), [['closer', []], ['coder', []], ['coder-solo', []], ['explainer', []], ['lead', []], ['planner', []], ['tester', []], ['wiki', []]]);
     const opts = await (await fetch(`${url}/options`)).json();
     assert.equal(opts.builtins.lead.defaults.name, 'Lead');
-    assert.match(opts.builtins.coder.hint, /workspace/);
+    assert.equal(opts.builtins.coder.hint, undefined, 'no hand-written hint: the panel says nothing about a template that its fields do not');
 
     await fetch(`${url}/coder`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ maxRounds: 3 }) });
     assert.deepEqual((await (await fetch(`${url}/coder`)).json()).builtinChanges, ['maxRounds']);
@@ -580,4 +580,30 @@ test('Wiki with the 4,000-character cap and the every-run re-index moves on', as
   updateAgent('wiki', { prompt: prev }, ENV, root);
   const all = listAgents(ENV, root);
   assert.deepEqual(builtinOutdated(all.find(a => a.id === 'wiki'), all).fields, ['prompt']);
+});
+
+test('Wiki is named Project (2026-12-17): a project\'s "Wiki" is behind the template and updates; the id and Closer\'s After stay', async () => {
+  const { BUILTIN_PREVIOUS } = await import('../src/services/builtinAgents.js');
+  const { builtinOutdated, updateFromTemplate } = await import('../src/services/agents.js');
+  assert.equal(BUILTINS.wiki.defaults.name, 'Project');
+  assert.match(BUILTINS.wiki.defaults.description, /^Keeps PROJECT\.md up to date/);
+  const root = temp();
+  ensureBuiltinAgents(ENV, root);
+  const { name, description, useWhen } = BUILTIN_PREVIOUS.wiki[0];
+  updateAgent('wiki', { name, description, useWhen }, ENV, root);
+  updateAgent('closer', { prompt: BUILTIN_PREVIOUS.closer.at(-1).prompt }, ENV, root);
+  let all = listAgents(ENV, root);
+  assert.equal(all.find(a => a.id === 'wiki').name, 'Wiki');
+  assert.deepEqual(builtinOutdated(all.find(a => a.id === 'wiki'), all).fields.sort(), ['description', 'name', 'useWhen']);
+  assert.deepEqual(builtinOutdated(all.find(a => a.id === 'closer'), all).fields, ['prompt']);
+  updateFromTemplate('wiki', ENV, root);
+  all = listAgents(ENV, root);
+  const p = all.find(a => a.id === 'wiki');
+  assert.equal(p.name, 'Project');
+  assert.equal(all.find(a => a.id === 'closer').after, 'wiki');
+  assert.deepEqual(changesFromBuiltin(p, all), []);
+  // A Wiki the user renamed keeps its own name.
+  updateAgent('wiki', { name: 'Docs keeper' }, ENV, root);
+  all = listAgents(ENV, root);
+  assert.ok(!builtinOutdated(all.find(a => a.id === 'wiki'), all).fields.includes('name'));
 });

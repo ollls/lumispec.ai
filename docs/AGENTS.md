@@ -224,35 +224,35 @@ tick into the project.
 | **Coder Solo** | a one-part coding job straight from the request: code and tests, run and committed. Unattended. **Tester** runs after it | yes |
 | **Coder** | builds one part Lead briefs it on, runs its own test file and commits; runs a command its brief names (another compiler, a build) with `agent_source_run`, never tries the program by hand. Unattended. Each run in a workspace of its own | no — Lead calls it |
 | **Tester** | checks the finished change against the request alone: acceptance tests, the program tried from outside; reports a table with a row per requirement — pass, fail or *untested*. **Report only**: its files are never brought into the project — they are kept on a branch `report/tester-<time>` (the newest 3 are kept), and it proposes build changes in its report. **Closer** runs after it. Brings Closer with it | no — runs after Lead and Coder Solo |
-| **Closer** | settles Tester's report; its answer replaces Tester's and starts **DONE** or **NOT DONE** — DONE only when every requirement has a passing test; one failing or untested is NOT DONE. All pass: it brings in only the Tester tests that add to the project's own (wired into the test command, `.gitignore` for their build output), runs the suite, leaves the project tidy — and the app deletes Tester's report branches — and documents what was built: `docs/<name>.md` (named like the spec in `plans/`), written from the code and the program's own `--help`, ending with *Differences from the spec*; the README links to it, and the spec gets a status line (*Status: built — documented in docs/<name>.md*). Something fails: it marks the spec *Status: not done — …* and otherwise brings in nothing, and the branch with the failing tests stays; the fix's Coder merges it first, so the tests come in with their fix and the project's tests always pass. **Wiki** runs after it. Without Closer, Tester's branch is left for you to decide. Brings Wiki with it | no — runs after Tester |
-| **Wiki** | keeps `wiki/` up to date: indexes the markdown files that are new or changed since their entry, removes entries whose file is gone; then brings **PROJECT.md** up to date (see below), indexes it last, commits — or answers "Wiki up to date". Works in the project folder (no workspace: in a copy every file looks new, and it would rebuild everything). Without Wiki, nothing runs after Closer; with the Wiki plugin off it is set up anyway (the setup dialog says so) and skipped after Closer with one line, *Wiki skipped: the Wiki plugin is off* — the rest of the chain is not affected. The Agents panel shows it before a run: *Wiki plugin off* on its entry, *Will be skipped* over the list | yes — "build the wiki", "update the wiki", also with Agents only on; and after Closer |
+| **Closer** | settles Tester's report; its answer replaces Tester's and starts **DONE** or **NOT DONE** — DONE only when every requirement has a passing test; one failing or untested is NOT DONE. All pass: it brings in only the Tester tests that add to the project's own (wired into the test command, `.gitignore` for their build output), runs the suite, leaves the project tidy — and the app deletes Tester's report branches — and documents what was built: `docs/<name>.md` (named like the spec in `plans/`), written from the code and the program's own `--help`, ending with *Differences from the spec*; the README links to it, and the spec gets a status line (*Status: built — documented in docs/<name>.md*). Something fails: it marks the spec *Status: not done — …* and otherwise brings in nothing, and the branch with the failing tests stays; the fix's Coder merges it first, so the tests come in with their fix and the project's tests always pass. **Project** runs after it. Without Closer, Tester's branch is left for you to decide. Brings Project with it | no — runs after Tester |
+| **Project** (was *Wiki*; file `wiki.md`) | keeps **PROJECT.md** up to date, building it from `wiki/`, which it brings up to date first: indexes the markdown files that are new or changed since their entry, removes entries whose file is gone; then brings **PROJECT.md** up to date (see below), indexes it last, commits — or answers "Wiki up to date". Works in the project folder (no workspace: in a copy every file looks new, and it would rebuild everything). Without Project, nothing runs after Closer; with the Wiki plugin off it is set up anyway (the setup dialog says so) and skipped after Closer with one line, *Project skipped: the Wiki Index plugin is off* — the rest of the chain is not affected. The Agents panel shows it before a run: an amber bulb on its entry, a ⚠ on Closer's | yes — "update PROJECT.md", "build the wiki", also with Agents only on; and after Closer |
 | **Explainer** | answers questions about the project — how something works, where it is, what calls what — from its code and docs, starting from PROJECT.md when there is one, each fact with its `file:line`. Reads only (`source_read`): changes nothing. No workspace | yes — questions, also with Agents only on (where the chat must hand every request to an agent) |
 
 **PROJECT.md — the project's briefing**: every agent that can read files gets the whole of
 `PROJECT.md` (at the project's root) in its prompt, the way CLAUDE.md reaches Claude Code: what the
 project is, its build/test/run **Commands** (copied from the build file and README, never invented),
 **Where things are**, the **Rules** that break the project when ignored, **Conventions**, and **Docs
-by topic**, plus **Open discrepancies** — where two files disagree on a fact, both places named, until they agree. Wiki writes and corrects it on every run, from the project itself; Closer's as-built
-document has a *Pitfalls found* section — what the build ran into — and Wiki carries the lasting ones
-into Rules. A section **Notes (by hand)** is yours: Wiki copies it unchanged, so a rule you add there
+by topic**, plus **Open discrepancies** — where two files disagree on a fact, both places named, until they agree. Project writes and corrects it on every run, from the project itself; Closer's as-built
+document has a *Pitfalls found* section — what the build ran into — and Project carries the lasting ones
+into Rules. A section **Notes (by hand)** is yours: Project copies it unchanged, so a rule you add there
 stays. The page is as long as the project needs. Up to 6,000 characters agents get it whole; past
 that they get its opening, **Commands** and **Rules** as written, and every other section as its
 heading with its line number — they read a section from the page when their work needs it. Nothing
-in that outline is written by a model, so it is never out of date and never drops a rule. Wiki
+in that outline is written by a model, so it is never out of date and never drops a rule. Project
 indexes PROJECT.md again only when the page changed.
 
-**PROJECT.md is the agents' way in; `wiki/` is Wiki's working material**: agents are not told to
+**PROJECT.md is the agents' way in; `wiki/` is Project's working material**: agents are not told to
 search `wiki/` (until 2026-12-16 they were, and seldom did). PROJECT.md is always in their prompt,
 and its **Docs by topic** names each document with what it covers, so an agent goes from the page
-straight to the document. The overviews in `wiki/` are what Wiki writes Docs by topic from, and how
+straight to the document. The overviews in `wiki/` are what Project writes Docs by topic from, and how
 it knows which documents changed since its last run; the chat's wiki plugin still uses them too.
-Together with Closer's `docs/<name>.md` this closes the loop: code and its document → Wiki indexes
+Together with Closer's `docs/<name>.md` this closes the loop: code and its document → Project indexes
 it and updates PROJECT.md → the next Planner and Lead read what was really built.
 The wiki indexes the project's own markdown only: `.lumispec/` (the agents' prompt files) is skipped,
 like `node_modules/` and build folders, with git or without.
 
-So new work goes **Planner → Lead (with its Coders) → Tester → Closer → Wiki**; a fix to built work goes
-**Lead → Tester → Closer → Wiki**; a small job goes **Coder Solo → Tester → Closer → Wiki**. A question goes to **Explainer**. You do not have to name an agent: the chat picks
+So new work goes **Planner → Lead (with its Coders) → Tester → Closer → Project**; a fix to built work goes
+**Lead → Tester → Closer → Project**; a small job goes **Coder Solo → Tester → Closer → Project**. A question goes to **Explainer**. You do not have to name an agent: the chat picks
 by what each one is for.
 
 All run on **Main** with Think off and up to 80 tool rounds (Explainer 40). An agent made from a template is

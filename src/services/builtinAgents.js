@@ -23,7 +23,6 @@ export const BUILTIN_ORDER = ['coder', 'wiki', 'closer', 'tester', 'lead', 'plan
 export const BUILTINS = Object.freeze({
   coder: Object.freeze({
     id: 'coder',
-    hint: 'Builds one briefed part for Lead (or another coordinator); the chat is not offered it — Coder Solo is the one for a job straight from the chat. Each run gets a workspace of its own made from the folder it is sent to, so several copies can work at once; its work is brought into that folder when it finishes. It has no project folder of its own.',
     defaults: Object.freeze({
       name: 'Coder',
       description: 'Writes and changes code in a project: builds one well-specified piece with its tests, runs them and commits.',
@@ -68,7 +67,6 @@ A careful developer who changes code in its own folder and leaves it tested and 
   }),
   planner: Object.freeze({
     id: 'planner',
-    hint: 'The start of new work in several parts: turns the request into numbered requirements, writes them to plans/<name>.md in the project and commits them; then Lead runs after it (Replace on) and builds from the file, and Tester checks against it. Writes no code. Its workspace brings the spec into the project, so every Coder and Tester copy made afterwards has it. With Unattended off it may stop to ask you first, then goes on with your answers.',
     links: Object.freeze({ after: 'lead' }),
     defaults: Object.freeze({
       name: 'Planner',
@@ -116,14 +114,15 @@ Short — the file holds the detail:
   }),
   wiki: Object.freeze({
     id: 'wiki',
+    // 2026-12-17: named Project (was Wiki): its work is PROJECT.md; the wiki is what it builds the
+    // page from. The id stays `wiki`, so links (Closer's After) and project files are unchanged.
     // 2026-12-15: also the builder of PROJECT.md — the project's briefing, delivered in full to every
     // agent (agentLoop.js projectPageSection), as CLAUDE.md is to Claude Code. The overviews are what
     // it builds the page's "Docs by topic" from, and a cheap look-up when a document is long.
-    hint: 'Runs after Closer, and when you ask the chat to build or update the wiki (also with Agents only on): indexes the markdown files that are new or changed since their entry, removes the entries whose file is gone, then brings PROJECT.md up to date — the project\'s briefing every agent gets: commands, where things are, rules, conventions, docs by topic; in full while it is short, else its opening, Commands and Rules whole and the other sections by heading — indexes it again when it changed, and commits. A "Notes (by hand)" section in PROJECT.md is yours: it is kept as you wrote it. No workspace: it works in the project folder, where a file\'s time tells whether its entry is stale — in a workspace copy every file is new, and it would rebuild the whole wiki each time.',
     defaults: Object.freeze({
-      name: 'Wiki',
-      description: 'Keeps the project\'s knowledge up to date: PROJECT.md, the briefing every agent reads, and wiki/, one short overview per markdown file, each pointing back to its source. Commits both.',
-      useWhen: 'the user asks to build, update or refresh the wiki or PROJECT.md, or to index the project\'s markdown docs',
+      name: 'Project',
+      description: 'Keeps PROJECT.md up to date — the project\'s briefing every agent reads: commands, where things are, rules, conventions, docs by topic. Builds it from wiki/, one short overview per markdown file, which it keeps up to date first. Commits both.',
+      useWhen: 'the user asks to build, update or refresh PROJECT.md or the wiki, or to index the project\'s markdown docs',
       notFor: 'questions about the project, its code or its docs (ask Explainer); writing or changing the docs themselves',
       model: 'main',
       tools: ['wiki_scan', 'wiki_index', 'wiki_remove', 'source_read', 'source_write', 'source_git'],
@@ -169,7 +168,6 @@ First the wiki, then PROJECT.md, then PROJECT.md's own entry:
   // wiki, …" went to the Wiki agent three times. A question agent reads and changes nothing.
   explainer: Object.freeze({
     id: 'explainer',
-    hint: 'Answers questions about the project — how something works, where it is, why it is so — from its code and docs, starting from PROJECT.md when the project has one. Reads only: it changes nothing. No workspace: it reads the project folder as it is.',
     defaults: Object.freeze({
       name: 'Explainer',
       description: 'Answers questions about the project from its code and docs: how something works, where it is, what calls what. Reads only; changes nothing.',
@@ -202,7 +200,6 @@ Answers questions about a project from what is in it. You read; you change nothi
   }),
   closer: Object.freeze({
     id: 'closer',
-    hint: 'Runs after Tester (Replace on): its answer, DONE or NOT DONE, goes back instead of Tester\'s. On DONE it brings in the Tester tests that add to the project\'s own, and the app deletes the report branches; on NOT DONE it brings in nothing and the branch with the failing tests stays, for the fix to bring them in. On DONE it also writes docs/<name>.md — what was built, from the code — and marks the spec. Wiki runs after it and brings wiki/ up to date. Not offered to the chat.',
     links: Object.freeze({ after: 'wiki' }),
     defaults: Object.freeze({
       name: 'Closer',
@@ -228,7 +225,7 @@ Closes checked work. You decide what of the Tester's tests comes into the projec
 - If all pass, compare each test on the branch with the project's own tests: source_git "diff --stat HEAD...<branch>", "show <branch>:<file>", and source_read grep in the project's tests. A test that checks what a project test already checks is left out.
 - Bring in only the tests that add to the project's: source_git "merge <branch>", then remove what you leave out (source_git "rm <file>"), and wire what stays into the project's test command — the build file, and the .gitignore for its build output. Commit. When nothing adds, bring in nothing: that is a good outcome.
 - Then run the whole suite once with source_test. If it fails because of what you brought in, undo it (source_git "reset --hard <the commit before your merge>"): your answer is still DONE, with what you left out and why.
-- On DONE, document what was built: write docs/<name>.md, with <name> as in the spec's file (plans/<name>.md, named in your task), else the feature in a few lowercase words joined by hyphens. Write it from the code and from the program itself (its --help, run with agent_source_run), never from the spec: what it does; how to build, run and test it; its options, inputs and messages as the code has them; its limits. Last, a section "Differences from the spec": each requirement built otherwise or not at all, and each whose tests check only part of it, or "None". Then a section "Pitfalls found": what this build ran into that the next one must avoid — each failure the Tester reported and each build, test or merge that failed on the way, with its cause in one line — or "None"; the Wiki agent carries the lasting ones into PROJECT.md's Rules. When docs/<name>.md exists, bring it in line with the code.
+- On DONE, document what was built: write docs/<name>.md, with <name> as in the spec's file (plans/<name>.md, named in your task), else the feature in a few lowercase words joined by hyphens. Write it from the code and from the program itself (its --help, run with agent_source_run), never from the spec: what it does; how to build, run and test it; its options, inputs and messages as the code has them; its limits. Last, a section "Differences from the spec": each requirement built otherwise or not at all, and each whose tests check only part of it, or "None". Then a section "Pitfalls found": what this build ran into that the next one must avoid — each failure the Tester reported and each build, test or merge that failed on the way, with its cause in one line — or "None"; the Project agent carries the lasting ones into PROJECT.md's Rules. When docs/<name>.md exists, bring it in line with the code.
 - The README stays short — what the program is, how to build, run and test it — and links to docs/<name>.md: add the link when it is missing.
 - When your task names a spec: put a status line at its top (replacing an earlier one) — "Status: built — documented in docs/<name>.md" on DONE, "Status: not done — <the failing requirements>" on NOT DONE. Commit the documents.
 - Before you answer, source_git "status" shows nothing uncommitted. Build output the project's .gitignore misses goes into it.
@@ -243,7 +240,6 @@ Closes checked work. You decide what of the Tester's tests comes into the projec
   }),
   tester: Object.freeze({
     id: 'tester',
-    hint: 'Runs after Lead and Coder Solo: checks the finished change against the task alone, from outside, and reports per requirement. Report only: its acceptance tests are never brought into the project; they are kept on a branch report/tester-<time> (the newest 3). Closer runs after it (Replace on) and settles them: DONE or NOT DONE. Not offered to the chat.',
     links: Object.freeze({ after: 'closer' }),
     defaults: Object.freeze({
       name: 'Tester',
@@ -288,7 +284,6 @@ An independent tester. You check that a change does what was asked — from the 
   }),
   'coder-solo': Object.freeze({
     id: 'coder-solo',
-    hint: 'The Coder for a job straight from the chat: the request is its task, Tester checks the result after it. Each run gets a workspace of its own made from the folder it is sent to; its work is brought into that folder when it finishes.',
     links: Object.freeze({ after: 'tester' }),
     defaults: Object.freeze({
       name: 'Coder Solo',
@@ -334,7 +329,6 @@ A careful developer who builds what the request asks, in its own folder, and lea
   }),
   lead: Object.freeze({
     id: 'lead',
-    hint: 'It works in the project the Project button points at. It runs after Planner on new work, and straight from the chat on follow-ups; Tester checks the result after it. With the Workspaces plugin on, the copies of Coder it calls work side by side; with it off, one after the other.',
     links: Object.freeze({ team: ['coder'], after: 'tester' }),
     defaults: Object.freeze({
       name: 'Lead',
@@ -1144,7 +1138,7 @@ export const BUILTIN_PREVIOUS = Object.freeze({
   lead: [{ maxRounds: 12, tools: ['workspace', 'source_read', 'source_test'], prompt: PREV_LEAD_PROMPT }, { prompt: PREV2_LEAD_PROMPT, tools: ['workspace', 'source_read', 'source_run', 'source_test'] }, { prompt: PREV3_LEAD_PROMPT, description: 'Gets software built: splits a request into independent parts, has copies of Coder build them side by side, checks and integrates their work, and runs the tests.' }, { prompt: PREV4_LEAD_PROMPT, notFor: 'a one-file change (ask Coder); questions about code', before: '', after: '' }, { prompt: PREV5_LEAD_PROMPT }, { prompt: PREV6_LEAD_PROMPT }, { prompt: PREV7_LEAD_PROMPT }, { prompt: PREV8_LEAD_PROMPT }, { tools: ['source_read', 'source_run', 'source_test'], prompt: PREV9_LEAD_PROMPT }, { maxRounds: 20 }, { maxRounds: 35 }, { prompt: PREV10_LEAD_PROMPT }, { prompt: PREV11_LEAD_PROMPT }, { prompt: PREV12_LEAD_PROMPT }, { prompt: PREV13_LEAD_PROMPT }, { prompt: PREV14_LEAD_PROMPT }, { prompt: PREV_1215_LEAD_PROMPT }],
   'coder-solo': [{ prompt: PREV_CODER_SOLO_PROMPT }, { prompt: PREV2_CODER_SOLO_PROMPT }, { tools: ['source_read', 'source_write', 'source_edit', 'source_run', 'source_git', 'source_test'], prompt: PREV3_CODER_SOLO_PROMPT }, { maxRounds: 20 }, { prompt: PREV4_CODER_SOLO_PROMPT }, { prompt: PREV5_CODER_SOLO_PROMPT }, { prompt: PREV6_CODER_SOLO_PROMPT }, { prompt: PREV_1215_CODER_SOLO_PROMPT }],
   tester: [{ prompt: PREV_TESTER_PROMPT }, { prompt: PREV2_TESTER_PROMPT }, { prompt: PREV3_TESTER_PROMPT }, { prompt: PREV4_TESTER_PROMPT }, { prompt: PREV5_TESTER_PROMPT }, { prompt: PREV6_TESTER_PROMPT }, { tools: ['source_read', 'source_write', 'source_edit', 'source_run', 'source_git', 'source_test'], prompt: PREV7_TESTER_PROMPT }, { maxRounds: 30 }, { reportOnly: false, description: PREV_TESTER_DESCRIPTION, prompt: PREV8_TESTER_PROMPT }, { prompt: PREV9_TESTER_PROMPT }, { prompt: PREV10_TESTER_PROMPT }, { after: '', afterReplaces: false, prompt: PREV11_TESTER_PROMPT }, { prompt: PREV12_TESTER_PROMPT }, { prompt: PREV_1215_TESTER_PROMPT }],
-  closer: [{ after: '', maxRounds: 40, description: PREV1_CLOSER_DESCRIPTION, prompt: PREV1_CLOSER_PROMPT }, { prompt: PREV_1215_CLOSER_PROMPT }, { prompt: PREV_1215B_CLOSER_PROMPT }],
+  closer: [{ after: '', maxRounds: 40, description: PREV1_CLOSER_DESCRIPTION, prompt: PREV1_CLOSER_PROMPT }, { prompt: PREV_1215_CLOSER_PROMPT }, { prompt: PREV_1215B_CLOSER_PROMPT }, { prompt: BUILTINS.closer.defaults.prompt.replace('the Project agent carries', 'the Wiki agent carries') }],   // 2026-12-17: Wiki renamed Project
   planner: [{ tools: ['source_read'], workspace: 'off', description: PREV_PLANNER_DESCRIPTION, prompt: PREV_PLANNER_PROMPT }, { prompt: PREV2_PLANNER_PROMPT }, { tools: ['source_read', 'source_write'], maxRounds: 8, prompt: PREV3_PLANNER_PROMPT }, { prompt: PREV4_PLANNER_PROMPT }, { maxRounds: 12 }, { maxRounds: 20 }, { prompt: PREV5_PLANNER_PROMPT }, { prompt: PREV6_PLANNER_PROMPT }, { prompt: PREV_1215_PLANNER_PROMPT }],
-  wiki: [{ notFor: 'questions about the docs (read wiki/ for those); writing or changing the docs themselves' }, { tools: ['wiki_scan', 'wiki_index', 'source_read', 'source_git'], description: 'Keeps the project\'s wiki up to date: wiki/ holds one short overview per markdown file, each pointing back to its source. Commits it.', useWhen: 'the user asks to build, update or refresh the wiki, or to index the project\'s markdown docs', prompt: PREV_1215B_WIKI_PROMPT }, { prompt: PREV_1215C_WIKI_PROMPT }, { tools: ['wiki_scan', 'wiki_index', 'source_read', 'source_write', 'source_git'], prompt: PREV_1215D_WIKI_PROMPT }, { prompt: PREV_1215E_WIKI_PROMPT }, { prompt: PREV_1215F_WIKI_PROMPT }, { prompt: PREV_1215G_WIKI_PROMPT }, { prompt: PREV_1216_WIKI_PROMPT }],
+  wiki: [{ name: 'Wiki', description: 'Keeps the project\'s knowledge up to date: PROJECT.md, the briefing every agent reads, and wiki/, one short overview per markdown file, each pointing back to its source. Commits both.', useWhen: 'the user asks to build, update or refresh the wiki or PROJECT.md, or to index the project\'s markdown docs' }, { notFor: 'questions about the docs (read wiki/ for those); writing or changing the docs themselves' }, { tools: ['wiki_scan', 'wiki_index', 'source_read', 'source_git'], description: 'Keeps the project\'s wiki up to date: wiki/ holds one short overview per markdown file, each pointing back to its source. Commits it.', useWhen: 'the user asks to build, update or refresh the wiki, or to index the project\'s markdown docs', prompt: PREV_1215B_WIKI_PROMPT }, { prompt: PREV_1215C_WIKI_PROMPT }, { tools: ['wiki_scan', 'wiki_index', 'source_read', 'source_write', 'source_git'], prompt: PREV_1215D_WIKI_PROMPT }, { prompt: PREV_1215E_WIKI_PROMPT }, { prompt: PREV_1215F_WIKI_PROMPT }, { prompt: PREV_1215G_WIKI_PROMPT }, { prompt: PREV_1216_WIKI_PROMPT }],
 });

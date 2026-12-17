@@ -848,7 +848,7 @@ export function projectAgentsStatus(env = {}, project = config.sourceDir, root =
     exists: isDir(root),
     count: listAgents(env, root).filter(a => !a.app).length,
     isRepo: existsSync(join(dir, '.git')),
-    templates: BUILTIN_ORDER.map(kind => ({ kind, name: BUILTINS[kind].defaults.name, description: BUILTINS[kind].defaults.description, hint: BUILTINS[kind].hint || '', links: BUILTINS[kind].links || {}, offPlugins: offPluginsOf(BUILTINS[kind].defaults.tools, env.tools) })),
+    templates: BUILTIN_ORDER.map(kind => ({ kind, name: BUILTINS[kind].defaults.name, description: BUILTINS[kind].defaults.description, workspace: BUILTINS[kind].defaults.workspace, links: BUILTINS[kind].links || {}, offPlugins: offPluginsOf(BUILTINS[kind].defaults.tools, env.tools) })),
   };
 }
 
