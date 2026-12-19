@@ -1443,7 +1443,7 @@ panel read its agents on each use.
   folder, the worktree button and their fields existed only because agents lived outside projects.
 
 
-## Design 2026-12-18: the Tester, one sealed role (built 2026-12-18, steps 1–15; live check pending; all decisions taken)
+## Design 2026-12-18: the Tester, one sealed role (built 2026-12-18, steps 1–16, live check done; all decisions taken)
 
 **Decision:** the Tester stops being a preset (prompt + settings anyone can edit) and becomes one
 role built into the app — code and prompt, sealed and shipped. It is the one exception to "the runner
@@ -2060,7 +2060,7 @@ on dev4 (Phase A may land as one).
     rule, because breaking it re-creates the bug this design removes (a protocol in prompts that a
     template edit breaks silently): "The Tester is the only role in code … no Tester protocol
     written into templates — what agents are told of it is generated." This section's heading says
-    built, live check pending.
+    built, live check pending. (Now: steps 1–16, live check done — step 16.)
 16. **Live**: run 5's buggy code (mdcheck branch `max-report-tester-check`) → NOT DONE with the
     `--baseline` JSON row failing, on Claude and the local model; one DONE on run 6's code. Needs
     llama-server: only at the user's word.
@@ -2160,6 +2160,24 @@ on dev4 (Phase A may land as one).
     run, even on Claude. The *For the user* path did not come up (no test changed after a fail).
     `dropReports` after the closing also removed Lead's three report branches left by the earlier
     run.
+    **Built 2026-12-18 (closed with the user):** eight live runs of todo-scan in `~/nuevo_tester` —
+    Claude (run A, run B ×2), the local model (run A), and three with the user's split, **the Tester
+    on Claude and every other agent local** (set on the Agents card; the local model's checks were
+    too loose — a `| head` that passes with no program, a `grep` of text already there). The chain
+    ran end to end in each; NOT DONE came up live, the chat repeated with the hint and stopped at
+    the follow-up limit; DONE handed over to Closer and Project. **What it fixed in the app:**
+    a check that ran no test is a fail, not a pass (`noTestRan`); the check gets the project folder
+    for an agent with no workspace; the earlier failures re-run with the Tester's own files, put
+    back from git (a fixer's same-named test passed one); a row that passed only after the Tester
+    changed its test is the user's call, not a fixer's (decision 1 stands); on DONE, rows that also
+    passed before the change are named to the caller (`caution`); `tester_checks` takes the shapes
+    models send. **Left as it is, on purpose:** the Tester's thoroughness varies from run to run,
+    even on Claude (a README example that does not add up was caught once and missed once) — no
+    situational prompt rule for it; the chat may leave the caution out of its reply (the run line
+    shows it); the *For the user* path has not come up live (covered by tests). **Seen, a setting:**
+    Lead ran out of room once on a 43K slot (`-np 3`); `-np 1` gives 128K at the cost of parallel
+    Coders. Not run: the original plan's mdcheck branches (the fresh project replaced them, with
+    the user).
 
 **Known while planning:**
 - **Blindness through the shell is best effort.** `source_read` is enforced fully; `agent_source_run`
