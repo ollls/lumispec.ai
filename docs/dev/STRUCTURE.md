@@ -66,6 +66,7 @@ src/
     agentCommandGuard.js   # what an agent's shell command may not do (git branches, cd out, kills by name, .lumispec writes) and what always asks (llama-server stop, mailbox): agentCommandCheck(), shared by source_run and the Tester's checks (tested)
     tester/                # the sealed Tester (docs/dev/AGENTS_DESIGN.md, "Design 2026-12-18"), being built
       runChecks.js         # runs the per-requirement check commands: guard, one approval per batch, time limit, flaky re-run; exit 0 = pass (tested)
+      rows.js              # the requirement rows: R-numbers from the spec the task names (### R1 headings, **R1.** paragraphs, list items; R1.1 sub-criteria stay text), else the rows the model declares (pure, tested)
     toolFormat.js          # tool-call syntax the prompt asks for (json | xml) from the model's chat template; prompt section, repair/reminder texts (pure parts tested)
     secretFiles.js         # .env / .models detection + value redaction for source_read (pure, tested)
     localGuard.js          # loopback Host + cross-site Origin checks, extension-only WebSocket (pure, tested)

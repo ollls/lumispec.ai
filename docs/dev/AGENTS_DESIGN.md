@@ -1774,6 +1774,15 @@ on dev4 (Phase A may land as one).
 2. **Requirement rows** (`rows.js`, pure): finds "Spec: plans/x.md" in the task and reads R-numbers
    and their *Check:* lines in Planner's format; with no spec, validates the rows the model declares
    (unique ids, text). Tests: real Planner specs from the mdcheck runs, odd formatting.
+   **Built 2026-12-18:** `services/tester/rows.js`. Reads the three forms Planner has written —
+   `### R1 — Title` headings (mdcheck, with acceptance-criteria lists; runb02, with R1.1 tables:
+   the sub-criteria stay in their row's text), `**R1.** Text` paragraphs under section headings
+   (runb01), and list items — stopping at Assumed / Open questions / Where it touches the code
+   (numbered or not), ignoring code blocks and R-numbers in prose; the first of a duplicate wins.
+   A spec named but missing, outside the project or with nothing numbered falls back to declared
+   rows, with the reason kept for the report. Declared rows: R1, R2, … unless the model gives its
+   own distinct numbers; at most 60. Tests: `test/testerRows.test.js` on the three real specs
+   (`test/fixtures/tester/`).
 3. **The ledger and the verdict** (`ledger.js`, pure): every check round's result per row and the
    test file's state at each failure; each row's final state — pass, fail, untested, flaky,
    changed-after-fail, passes-before, regression, earlier-check; the verdict rule. Tests include run
