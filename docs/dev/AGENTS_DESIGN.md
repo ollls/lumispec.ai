@@ -1443,7 +1443,7 @@ panel read its agents on each use.
   folder, the worktree button and their fields existed only because agents lived outside projects.
 
 
-## Design 2026-12-18: the Tester, one sealed role (built 2026-12-18, steps 1–15; live check pending)
+## Design 2026-12-18: the Tester, one sealed role (built 2026-12-18, steps 1–15; live check pending; all decisions taken)
 
 **Decision:** the Tester stops being a preset (prompt + settings anyone can edit) and becomes one
 role built into the app — code and prompt, sealed and shipped. It is the one exception to "the runner
@@ -1550,7 +1550,7 @@ Lead, Coder Solo, any user agent with a workspace or a project to change. Stored
    gets the verdict and the hint. Today Closer runs on both and has to tell which path it is on.
 3. **A place for the fix loop, later.** The runner knows the builder, so "repeat once on NOT DONE"
    can sit next to the checkbox (*fix rounds: 1*) with no cycle in the links. Not in v1: the chat's
-   follow-up round is the loop for now, and the hint makes it reliable enough to measure first.
+   follow-up round is the loop for now, and the hint makes it reliable enough to measure first. (Decided 2026-12-18, open decision 6: the caller's repeat is the loop.)
 
 The chain, as the panel shows it on one line:
 
@@ -1717,7 +1717,14 @@ Not the chat loop, not `taskProcessor.js`.
    (decision 11) — sit together on the Agents card in the Plugins panel, under a "Tester" heading,
    next to *Follow-up agent rounds per message*. App-wide, not per project:
    the Tester is part of the app, and one sealed role should behave the same everywhere.
-6. **Fix rounds** next to the checkbox: after measuring how often the chat repeats on NOT DONE.
+6. ~~**Fix rounds** next to the checkbox: after measuring how often the chat repeats on NOT DONE.~~
+   **Decided 2026-12-18: the caller deals with NOT DONE, no fix rounds.** The runner stops at NOT
+   DONE and hands back the verdict and the hint ("Next: call ‹agent› again with this hint as it
+   is"); the chat repeats within its follow-up rounds (Agents card, default 2), a coordinator within
+   its team calls. Why: it is how v1 is built, it keeps the runner's part to one check per call, and
+   each repeat stays visible to the user as a call of its own. Revisit only if the live check shows
+   the chat does not pass the hint on as it is or does not repeat; then a field on the checked
+   agent, default 1, stopping on DONE, no verdict, the Tester's questions, or no progress.
 7. **Decided 2026-12-18: Coder Solo is checked, Coder is not.** The built-in **Coder Solo** has
    *Checked by Tester* on (its task is the request, and its workspace holds the whole feature —
    what a Tester should check). The built-in **Coder** stays unchecked: inside Lead's team its task
