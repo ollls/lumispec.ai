@@ -2069,6 +2069,19 @@ on dev4 (Phase A may land as one).
     show it: Coder Solo has a workspace, whose source folder is set. **Fixed:** `runStaged` gives
     `checkAndClose` `x.folder || checkFrom` — the folder `base` was read from. Test:
     `agentChecked` (fails without the fix).
+    **Run B again** (the project reset to run A's end, the server restarted with both fixes). First
+    attempt, Agents only off: the chat did the work itself with its own source tools — no agent, so
+    no check (the known gap the user guide names); stopped and discarded. With **Agents only** on:
+    Lead (two Coders in parallel) → Tester → Closer → Project, 3 min. The Tester declared R1–R11
+    and wrote one shell script, `bash test/acceptance/baseline.sh Rn` per row, each case with exact
+    expected output — the duplicate case, a summary with different known and new counts, `--max`
+    on new findings only, the exact error messages — and an unknown row fails → **DONE · 11 of
+    11**. Checked by hand from the deleted branch's commit: all 11 pass now, all 11 fail on the
+    commit before `--baseline`, `R99` fails. Closer left the script out (the project's tests cover
+    the same cases) and added two bad-baseline cases; the report branch was deleted; Project
+    refreshed PROJECT.md. The chat's reply named the check, the Closer's choice and what was not
+    tested. **Not yet seen live:** a NOT DONE and the chat repeating with the hint (Claude built
+    it right both times), and the local model.
 
 **Known while planning:**
 - **Blindness through the shell is best effort.** `source_read` is enforced fully; `agent_source_run`
