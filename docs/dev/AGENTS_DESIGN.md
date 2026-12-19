@@ -2081,7 +2081,20 @@ on dev4 (Phase A may land as one).
     the same cases) and added two bad-baseline cases; the report branch was deleted; Project
     refreshed PROJECT.md. The chat's reply named the check, the Closer's choice and what was not
     tested. **Not yet seen live:** a NOT DONE and the chat repeating with the hint (Claude built
-    it right both times), and the local model.
+    it right both times).
+    **Run A on the local model** (Qwen4-35B-A3B UD-IQ2_XXS, llama-server `-np 3`, ~43K a slot; the
+    project reset to the *Agents* commit, Claude's runs kept on branch `claude-run`): Coder Solo →
+    Tester → Closer → Project, 7 min 41 s. **DONE · 16 of 16**, and right: by hand the program
+    meets every point asked (lowercase `todo` and `TODOS` not matched, `.git`/`node_modules`
+    skipped, `--max` at the boundary, the four errors). Blind reads refused twice, as meant; one
+    `tester_checks` given as a map `{R1: cmd}` and redone after the error (Claude's slip in run A
+    was the key `requirement`: one retry each). The rows are **weaker than Claude's**: R3–R14 are
+    real (`--test-name-pattern 'Rn'`, each selecting tests; all fail on the commit before but R6),
+    but R1 and R16 run a whole file / the whole suite, and **R2** (`… --help | head -1`: the exit
+    code is `head`'s, so it passes with no program) and **R15** (`grep -c` on a README that
+    already named the tool) check nothing. **passes-before caught all three loose ones** (R2, R6,
+    R15) — but as a flag it did not stop DONE, and on DONE the chat is told only the count, so the
+    reply did not mention them (by design: decision 2 shows the flag in the rows and the hint).
 
 **Known while planning:**
 - **Blindness through the shell is best effort.** `source_read` is enforced fully; `agent_source_run`
