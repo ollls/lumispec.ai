@@ -1919,6 +1919,14 @@ on dev4 (Phase A may land as one).
    snapshot is unchanged. Tests: `test/testerTexts.test.js`.
 10. **Agents card**: a Tester group — model (select from the models store, `main` default), rounds,
     time limit per check — declared in the card's defaults.
+    **Built 2026-12-18:** `testerModel` (`main`), `testerRounds` (60, 5–140), `testerTimeLimit` (60 s,
+    5–600) in the Agents plugin's `defaults`; the card's one disclosure row (`more`) is **Tester**, its
+    summary the settings in one line ("Main (the chat's model) · 60 rounds · 60 s per check"), the
+    three fields behind it. The model list is Models' entries, an unconfigured one marked "(not set
+    up)"; the field's note says a cloud model receives what the Tester reads and the checks' output.
+    `testerSettingsOf()` is the one reader (the runner's `d.tester.settings()`): numbers clamped, a
+    model since removed from Models falls back to main. Checked against a live server's
+    `/api/plugins`. Tests: `test/agentChecked.test.js`, `test/agentsOnly.test.js`.
 
 **Phase C — what people see**
 

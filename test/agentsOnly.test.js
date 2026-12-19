@@ -10,7 +10,7 @@ test('the switch is a declared card field, off by default', () => {
   assert.equal(plugin.defaults.agentsOnly, false);
   assert.equal(plugin.defaults.enabled, false, 'the plugin itself stays off by default');
   const keys = plugin.configUi().fields.map(f => f.key);
-  assert.deepEqual(keys, ['agentsOnly', 'followUps']);
+  assert.deepEqual(keys, ['agentsOnly', 'followUps', 'testerModel', 'testerRounds', 'testerTimeLimit']);
   assert.equal(plugin.defaults.followUps, 2, 'two follow-up rounds per message by default (#28)');
   for (const k of keys) assert.ok(k in plugin.defaults, `${k} declared in defaults`);
   assert.equal(typeof plugin.exclusive, 'function');

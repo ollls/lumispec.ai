@@ -130,3 +130,28 @@ test('the Tester\'s model comes from its settings', async () => {
   assert.deepEqual(h.checks[0].model.target, { id: 'llama' });
   assert.equal(h.started.find(s => s.stage === 'check').model.target.id, 'llama');
 });
+
+// Step 10: the Tester's settings on the Agents card.
+import plugin, { testerSettingsOf, testerCardGroup, TESTER_LIMITS } from '../src/tools/plugin-agents.js';
+
+test('Tester settings: defaults, clamped numbers, a model gone from Models falls back to main', () => {
+  const models = [{ id: 'main', label: 'Main', configured: true }, { id: 'llama', label: 'llama.cpp', configured: true }, { id: 'claude', label: 'Claude', configured: false }];
+  assert.deepEqual(testerSettingsOf({}, models), { model: 'main', rounds: 60, timeLimitSec: 60 });
+  assert.deepEqual(testerSettingsOf({ testerModel: 'llama', testerRounds: 9999, testerTimeLimit: 1 }, models), { model: 'llama', rounds: TESTER_LIMITS.rounds.max, timeLimitSec: 5 });
+  assert.equal(testerSettingsOf({ testerModel: 'removed' }, models).model, 'main');
+  assert.equal(testerSettingsOf({ testerRounds: 'x' }, models).rounds, 60);
+  for (const k of ['testerModel', 'testerRounds', 'testerTimeLimit']) assert.ok(k in plugin.defaults, `${k} declared in defaults`);
+  assert.deepEqual([plugin.defaults.testerModel, plugin.defaults.testerRounds, plugin.defaults.testerTimeLimit], ['main', 60, 60]);
+});
+
+test('Tester card group: behind one disclosure row, its summary the settings, models from Models', () => {
+  const models = [{ id: 'main', label: 'Main', configured: true }, { id: 'llama', label: 'llama.cpp', configured: true }, { id: 'claude', label: 'Claude', configured: false }];
+  const g = testerCardGroup({ testerModel: 'llama', testerRounds: 30, testerTimeLimit: 90 }, models);
+  assert.deepEqual(g.more, { label: 'Tester', summary: 'llama.cpp · 30 rounds · 90 s per check' });
+  assert.ok(g.fields.every(f => f.more === true));
+  const model = g.fields.find(f => f.key === 'testerModel');
+  assert.deepEqual(model.options, [{ value: 'main', label: 'Main (the chat\'s model)' }, { value: 'llama', label: 'llama.cpp' }, { value: 'claude', label: 'Claude (not set up)' }]);
+  assert.equal(model.value, 'llama');
+  assert.match(model.note, /A cloud model receives the project files the Tester reads/);
+  assert.equal(testerCardGroup({}, models).more.summary, 'Main (the chat\'s model) · 60 rounds · 60 s per check');
+});

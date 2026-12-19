@@ -26,7 +26,7 @@
 import {
   listAgents, findAgent, runnableAgent, ensureBuiltinAgents, unavailableReason, cannotRunReason, pluginsOffOnly, inTeam, modelOptions, MAIN_MODEL, closingOf,
 } from '../services/agents.js';
-import { runAgent, MAX_TEAM_CALLS } from '../services/agentLoop.js';
+import { runAgent, MAX_TEAM_CALLS, MAX_AGENT_ROUNDS } from '../services/agentLoop.js';
 import { afterTask, stagesOf, resolveStages, stagesCallerNote } from '../services/agentStages.js';
 import { startRun, recordEvent, finishRun, newRunId } from '../services/agentRuns.js';
 import { clientFor } from '../services/models/index.js';
@@ -41,7 +41,8 @@ import { join, dirname, resolve as resolvePath } from 'path';
 import { resolveProvider, closeWorkspace, dropReports, enabledProviderIds, WORKSPACE_OFF } from '../workspaces/index.js';
 import { reportVerdict, reportNote } from '../services/reportVerdict.js';
 import { isUnattended } from '../services/runFlags.js';
-import { check as testerCheck, TESTER_NAME } from '../services/tester/index.js';
+import { check as testerCheck, TESTER_NAME, DEFAULT_ROUNDS as TESTER_ROUNDS } from '../services/tester/index.js';
+import { DEFAULT_TIME_LIMIT_SEC } from '../services/tester/runChecks.js';
 import { checkedCallerNote } from '../services/tester/texts.js';
 import { execFile } from 'child_process';
 import { stopRunGroups, stopWorktreeProcesses, describeStopped } from '../services/leftovers.js';
@@ -175,7 +176,43 @@ ${folder ? folderLine(folder, isRepo) + '\n' : ''}${lines.join('\n')}`;
 }
 
 // ── Agents only: the card switch, cached because exclusive() and promptTail are synchronous ──
-const DEFAULTS = Object.freeze({ enabled: false, agentsOnly: false, followUps: DEFAULT_FOLLOW_UPS });
+const DEFAULTS = Object.freeze({ enabled: false, agentsOnly: false, followUps: DEFAULT_FOLLOW_UPS, testerModel: MAIN_MODEL, testerRounds: TESTER_ROUNDS, testerTimeLimit: DEFAULT_TIME_LIMIT_SEC });
+
+/**
+ * The sealed Tester's settings (docs/dev/AGENTS_DESIGN.md, decisions 5 and 11): app-wide, on the
+ * Agents card — there is one Tester, so no agent file holds them. A model no longer in Models falls
+ * back to main (the chat's model), as an unset one does. Pure.
+ */
+export const TESTER_LIMITS = Object.freeze({ rounds: { min: 5, max: MAX_AGENT_ROUNDS }, timeLimit: { min: 5, max: 600 } });
+export function testerSettingsOf(cfg = {}, models = []) {
+  const clamp = (v, { min, max }, d) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : d; };
+  const id = String(cfg.testerModel || MAIN_MODEL);
+  return {
+    model: id === MAIN_MODEL || models.some(m => m.id === id) ? id : MAIN_MODEL,
+    rounds: clamp(cfg.testerRounds, TESTER_LIMITS.rounds, TESTER_ROUNDS),
+    timeLimitSec: clamp(cfg.testerTimeLimit, TESTER_LIMITS.timeLimit, DEFAULT_TIME_LIMIT_SEC),
+  };
+}
+
+/** The card's Tester group: three fields behind one disclosure row, its summary the settings in one line. Pure. */
+export function testerCardGroup(cfg = {}, models = []) {
+  const t = testerSettingsOf(cfg, models);
+  const label = (id) => (id === MAIN_MODEL ? 'Main (the chat\'s model)' : models.find(m => m.id === id)?.label || id);
+  const options = [{ value: MAIN_MODEL, label: label(MAIN_MODEL) }, ...models.filter(m => m.id !== MAIN_MODEL).map(m => ({ value: m.id, label: `${m.label}${m.configured === false ? ' (not set up)' : ''}` }))];
+  return {
+    more: { label: 'Tester', summary: `${label(t.model)} · ${t.rounds} rounds · ${t.timeLimitSec} s per check` },
+    fields: [{
+      key: 'testerModel', label: 'Model', type: 'select', options, value: t.model, more: true,
+      note: 'The model that writes the checks for agents with Checked by Tester. A cloud model receives the project files the Tester reads (the README, docs, the spec, its own tests) and the checks\' output.',
+    }, {
+      key: 'testerRounds', label: 'Rounds', type: 'number', min: TESTER_LIMITS.rounds.min, max: TESTER_LIMITS.rounds.max, step: 1, value: t.rounds, more: true,
+      note: 'Its tool rounds for one check: reading, writing tests, running them.',
+    }, {
+      key: 'testerTimeLimit', label: 'Time limit per check (s)', type: 'number', min: TESTER_LIMITS.timeLimit.min, max: TESTER_LIMITS.timeLimit.max, step: 5, value: t.timeLimitSec, more: true,
+      note: 'Each check command — one per requirement — is stopped after this long, and the requirement fails as timed out.',
+    }],
+  };
+}
 // Rounds of agent calls the chat may make per user message (#28; services/followUpLimit.js).
 const followUpCounter = createFollowUpCounter();
 const cache = { cfg: { ...DEFAULTS }, books: {} };
@@ -217,7 +254,10 @@ export default {
   // refuses the chat's other calls; agents keep their own tools (withheldByExclusive()).
   exclusive: () => agentsOnlyActive(cache.cfg, offeredAgents().length),
 
-  configUi: () => ({
+  configUi: () => {
+    const tester = testerCardGroup(cache.cfg, env().models);
+    return {
+    more: tester.more,
     fields: [{
       key: 'agentsOnly', label: 'Agents only', type: 'boolean',
       note: 'The chat does no work itself: it hands every request to an agent and reports the answer. Its other tools are withheld (the current time, LLM status and Memories stay); agents keep theirs. Takes effect only while the project has an agent the chat can call.',
@@ -225,8 +265,9 @@ export default {
       key: 'followUps', label: 'Follow-up agent rounds per message', type: 'number',
       min: FOLLOW_UPS_RANGE[0], max: FOLLOW_UPS_RANGE[1], step: 1, value: followUpsOf(cache.cfg.followUps),
       note: 'After its first round of agent calls for your message, how many more rounds the chat may start before it must answer you. Agents called together in one round count once; an agent\'s own team calls do not count. Stops a chat that keeps going ("final verification", "final cleanup", …) by itself.',
-    }],
-  }),
+    }, ...tester.fields],
+    };
+  },
 
   configChanged: async (current) => { cache.cfg = { ...DEFAULTS, ...current }; return {}; },
 
@@ -339,11 +380,11 @@ function toolDeps(deps) {
     followUpLimit: () => followUpsOf(cache.cfg.followUps),
     workspaces: { prepare: prepareWorkspace, close: closeWorkspace, dropReports },
     // The sealed Tester (services/tester/): the check, the commit a checked agent starts from, and
-    // its settings (the Agents card's Tester group; defaults until it is built).
+    // its settings (the Agents card's Tester group).
     tester: {
       check: testerCheck,
       head: (folder) => new Promise(res => execFile('git', ['rev-parse', 'HEAD'], { cwd: folder || undefined }, (err, out) => res(err ? null : String(out).trim() || null))),
-      settings: () => ({ model: cache.cfg.testerModel || 'main', rounds: cache.cfg.testerRounds, timeLimitSec: cache.cfg.testerTimeLimit }),
+      settings: () => testerSettingsOf(cache.cfg, env().models),
     },
     ...deps,
   };
