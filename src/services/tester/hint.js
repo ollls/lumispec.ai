@@ -79,7 +79,7 @@ function rowBlock(r, { full, diffs }) {
   }
   if (r.status === 'changed-after-fail') {
     const c = r.changed || {};
-    out.push('Passed only after its test was changed. Check which is right: if the program is wrong, fix the program; if the original test was wrong, say so in your answer — do not change the tests.');
+    out.push('Passed only after the Tester changed its test. Which one is right — the original test or the changed one — is the user\'s call: the change is below.');
     if (c.failed) out.push(`First it failed: \`${c.failed.command}\` → exit ${c.failed.exitCode ?? '?'}${c.failed.why ? ` (${c.failed.why})` : ''}${full && c.failed.output ? `\n\`\`\`\n${c.failed.output}\n\`\`\`` : ''}`);
     const diff = diffs?.[r.id];
     if (full && diff) out.push(`The change to the test:\n\`\`\`diff\n${clip(diff, DIFF_CHARS)}\n\`\`\``);
@@ -110,6 +110,15 @@ export function hintText(v, { owner = null, branch = null, unclear = [], diffs =
     parts.push(`Passed, but also on the project as it was before the change (they may check nothing new): ${ids.join(', ')}.`);
   }
   if (unclear.length) parts.push(`## Questions for the user\n${unclear.map(q => `- ${q}`).join('\n')}`);
+  // A row that passed only after the Tester changed its test is the user's question, not a fixer's
+  // task (live check 2026-12-18: both such rows were the Tester's own broken tests, rightly repaired —
+  // the chat sent builders after them twice). Decision 1 stands: the row does not count as passed.
+  const changed = problems.filter(r => r.status === 'changed-after-fail');
+  const forUser = changed.length ? `${changed.map(r => r.id).join(', ')} passed only after the Tester changed ${changed.length === 1 ? 'its test' : 'their tests'}. Do not send an agent to fix ${changed.length === 1 ? 'it' : 'them'}: show the user each change above and ask which is right — the original test (then the program must change) or the changed one (then that requirement is met).` : null;
+  if (changed.length === problems.length) {
+    parts.push(`## For the user\nEvery other check passed. ${forUser}`);
+    return parts.join('\n\n');
+  }
   // The fix instructions: self-contained, for whichever agent gets this hint.
   const mustPass = problems.filter(r => r.command && r.status !== 'untested' && r.status !== 'changed-after-fail').map(r => `- \`${r.command}\``);
   const fix = ['## To fix'];
@@ -119,6 +128,7 @@ export function hintText(v, { owner = null, branch = null, unclear = [], diffs =
   fix.push('Fix the program, never these tests.');
   if (owner) fix.push(`Next: call ${owner} again with this hint as it is${unclear.length ? ', unless the questions above must be answered first — then ask the user' : ''}.`);
   parts.push(fix.join('\n'));
+  if (forUser) parts.push(`## For the user\n${forUser}`);
   return parts.join('\n\n');
 }
 

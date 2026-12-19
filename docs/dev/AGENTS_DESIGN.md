@@ -1669,6 +1669,16 @@ Not the chat loop, not `taskProcessor.js`.
    without it a fixer would be stuck on a test that was at fault). **Tracking, in code:** the test
    file is committed before the first run; when a row fails, its file's state is recorded; a later
    pass after the file changed sets the flag and keeps the diff. Nothing is asked of the model.
+   **Changed 2026-12-18 (live check, with the user): such rows go to the user, not a fixer.** In
+   the rerun on Claude both of the last rows were the Tester's own broken tests, rightly repaired
+   (R14 `node --test tests/`, impossible on Node 22; R3 expecting no finding for `// TODO:`), and
+   the chat sent builders after them — two wasted rounds, and advice to work on a test artifact.
+   The rule stands (NOT DONE), but the hint no longer gives these rows to the fixer: each is shown
+   with its change as "the user's call", and a *For the user* part says not to send an agent but to
+   show the user each change and ask which is right — the original test (the program must change)
+   or the changed one (that requirement is met). When they are the only rows left, the hint has no
+   fix instructions and no next call; mixed with real failures, the fixer gets the failures and the
+   user the changed rows. (The user chose this over counting a repair as a flagged pass.)
    **Possible softening, not in v1:** an edit after a failure that is plainly the test's own — exit
    126 / 127 (not executable, command not found) — could be allowed without the flag; anything
    finer (a test file that does not load) means reading each runner's output, against the exit-code

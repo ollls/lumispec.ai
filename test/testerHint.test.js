@@ -35,7 +35,7 @@ test('hint: changed-after-fail — first failure, the diff, the pass, and the di
   l = addRound(l, { commit: 'c1', files: T1, outcomes: [bad('R3', 'node --test t.js', 'problems.length: expected 2, got 8')] });
   l = addRound(l, { commit: 'c2', files: T2, outcomes: [ok('R3', 'node --test t.js')] });
   const h = hintText(verdictOf(l), { owner: 'Lead', branch: BRANCH, diffs: { R3: "-  assert.equal(p.length, 2)\n+  assert.equal(p.length, 8)" } });
-  assert.match(h, /Passed only after its test was changed\. Check which is right: if the program is wrong, fix the program; if the original test was wrong, say so in your answer — do not change the tests\./);
+  assert.match(h, /Passed only after the Tester changed its test\. Which one is right — the original test or the changed one — is the user's call: the change is below\./);
   assert.match(h, /First it failed: `node --test t\.js` → exit 1\n```\nproblems\.length: expected 2, got 8\n```/);
   assert.match(h, /The change to the test:\n```diff\n-  assert\.equal\(p\.length, 2\)\n\+  assert\.equal\(p\.length, 8\)\n```/);
   assert.match(h, /Then it passed: `node --test t\.js`/);
@@ -151,4 +151,27 @@ test('DONE with rows that also passed before the change: a caution for the calle
   assert.equal('caution' in nd, false);
   assert.match(nd.hint, /also on the project as it was before the change[^\n]*: R1\./);
   assert.doesNotMatch(checkSummary(nd).text, /before/);
+});
+
+// Live check 2026-12-18: the last NOT DONE was two rows the Tester rightly repaired (its own broken
+// tests); the chat sent builders after them. Such rows stay not passed (decision 1), but they are the
+// user's question: the hint says to ask, not to call the agent again.
+test('hint: only changed-after-fail rows left — ask the user, no fix instructions, no next call', () => {
+  let l = newLedger(ROWS);
+  l = addRound(l, { commit: 'c1', files: T1, outcomes: [ok('R1'), ok('R2'), bad('R3', 'node --test t.js')] });
+  l = addRound(l, { commit: 'c2', files: T2, outcomes: [ok('R1'), ok('R2'), ok('R3', 'node --test t.js')] });
+  const v = verdictOf(l);
+  assert.equal(v.verdict, 'not-done', 'the rule stands: the row does not count as passed');
+  const h = hintText(v, { owner: 'Lead', branch: BRANCH });
+  assert.match(h, /## For the user\nEvery other check passed\. R3 passed only after the Tester changed its test\. Do not send an agent to fix it: show the user each change above and ask which is right — the original test \(then the program must change\) or the changed one \(then that requirement is met\)\.$/);
+  assert.doesNotMatch(h, /## To fix|Next: call|Merge branch/);
+});
+
+test('hint: real failures and changed-after-fail rows — the fixer gets the failures, the user the changed rows', () => {
+  let l = newLedger(ROWS);
+  l = addRound(l, { commit: 'c1', files: T1, outcomes: [bad('R1'), ok('R2'), bad('R3', 'node --test t.js')] });
+  l = addRound(l, { commit: 'c2', files: T2, outcomes: [bad('R1'), ok('R2'), ok('R3', 'node --test t.js')] });
+  const h = hintText(verdictOf(l), { owner: 'Lead', branch: BRANCH });
+  assert.match(h, /## To fix\n[\s\S]*- `check R1`\n[\s\S]*Next: call Lead again with this hint as it is\.\n\n## For the user\nR3 passed only after the Tester changed its test\. Do not send an agent to fix it:/);
+  assert.doesNotMatch(h, /- `node --test t\.js`/, 'the changed row is not in the must-pass list');
 });
