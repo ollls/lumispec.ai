@@ -1,0 +1,127 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { newLedger, addRound, verdictOf } from '../src/services/tester/ledger.js';
+import { hintText, reportMarkdown, closerTask, checkResult, resultWords, FULL_ROWS } from '../src/services/tester/hint.js';
+
+const ROWS = [
+  { id: 'R1', title: 'Text report: printed cap', text: 'Text report: printed cap\nAt most n lines, then "… and K more".' },
+  { id: 'R2', title: 'Summary counts all', text: 'Summary counts all' },
+  { id: 'R3', title: 'JSON problems capped', text: 'JSON problems capped' },
+];
+const ok = (row, command = `check ${row}`) => ({ row, command, status: 'pass', exitCode: 0, output: 'ok' });
+const bad = (row, command = `check ${row}`, output = 'expected 2, got 8') => ({ row, command, status: 'fail', exitCode: 1, output });
+const T1 = { 't.js': 'h1' }, T2 = { 't.js': 'h2' };
+const BRANCH = 'report/tester-20261218-120000';
+
+const notDone = () => verdictOf(addRound(newLedger(ROWS), { commit: 'c1', files: T1, outcomes: [ok('R1'), ok('R2'), bad('R3', 'node --test t.js --test-name-pattern R3', 'problems: expected 1 entries, got 3')] }));
+
+test('hint: a failing row with its requirement, command, output; then the fix instructions and the next call', () => {
+  const h = hintText(notDone(), { owner: 'Lead', branch: BRANCH });
+  assert.equal(h, [
+    'NOT DONE — 1 of 3 checks did not pass.',
+    '### R3 — JSON problems capped\nCheck: `node --test t.js --test-name-pattern R3` → exit 1\n```\nproblems: expected 1 entries, got 3\n```',
+    `## To fix\nMerge branch ${BRANCH} first (source_git merge ${BRANCH}): it holds the Tester's tests.\nThen each of these commands must exit 0:\n- \`node --test t.js --test-name-pattern R3\`\nFix the program, never these tests.\nNext: call Lead again with this hint as it is.`,
+  ].join('\n\n'));
+});
+
+test('hint: the requirement\'s text when it says more than its title', () => {
+  const v = verdictOf(addRound(newLedger(ROWS), { commit: 'c1', files: T1, outcomes: [bad('R1'), ok('R2'), ok('R3')] }));
+  assert.match(hintText(v), /### R1 — Text report: printed cap\nRequirement: Text report: printed cap\nAt most n lines, then "… and K more"\.\nCheck:/);
+});
+
+test('hint: changed-after-fail — first failure, the diff, the pass, and the different instruction; not in the must-pass list', () => {
+  let l = newLedger(ROWS.slice(2));
+  l = addRound(l, { commit: 'c1', files: T1, outcomes: [bad('R3', 'node --test t.js', 'problems.length: expected 2, got 8')] });
+  l = addRound(l, { commit: 'c2', files: T2, outcomes: [ok('R3', 'node --test t.js')] });
+  const h = hintText(verdictOf(l), { owner: 'Lead', branch: BRANCH, diffs: { R3: "-  assert.equal(p.length, 2)\n+  assert.equal(p.length, 8)" } });
+  assert.match(h, /Passed only after its test was changed\. Check which is right: if the program is wrong, fix the program; if the original test was wrong, say so in your answer — do not change the tests\./);
+  assert.match(h, /First it failed: `node --test t\.js` → exit 1\n```\nproblems\.length: expected 2, got 8\n```/);
+  assert.match(h, /The change to the test:\n```diff\n-  assert\.equal\(p\.length, 2\)\n\+  assert\.equal\(p\.length, 8\)\n```/);
+  assert.match(h, /Then it passed: `node --test t\.js`/);
+  assert.doesNotMatch(h, /must exit 0/, 'nothing to make pass: it passes; the question is which side is right');
+});
+
+test('hint: without a diff, the changed files are named', () => {
+  let l = newLedger(ROWS.slice(2));
+  l = addRound(l, { commit: 'c1', files: T1, outcomes: [bad('R3', 'x')] });
+  l = addRound(l, { commit: 'c2', files: T2, outcomes: [ok('R3', 'x')] });
+  assert.match(hintText(verdictOf(l)), /What changed: t\.js\./);
+});
+
+test('hint: flaky, untested, regression, passes-before, the user\'s questions', () => {
+  let l = addRound(newLedger(ROWS), { commit: 'c1', files: T1, outcomes: [{ ...ok('R1'), status: 'flaky' }, bad('R2')] });
+  l = { ...l, before: [ok('R2'), ok('R1')] };
+  const ROWS4 = [...ROWS, { id: 'R4', title: 'Help text', text: 'Help text' }];
+  l = { ...addRound(newLedger(ROWS4), { commit: 'c1', files: T1, outcomes: [{ ...ok('R1'), status: 'flaky' }, bad('R2'), ok('R4')] }), before: [ok('R2'), ok('R4')] };
+  const h = hintText(verdictOf(l), { unclear: ['Should --max-report 0 mean "no limit"?'], owner: 'Coder Solo' });
+  assert.match(h, /### R1 — [\s\S]*Flaky: It failed, then passed when run again at once\. A result that varies by itself usually means a race, shared state or an unset value\./);
+  assert.match(h, /### R2 — [\s\S]*Regression: this check passed on the project as it was before the change\./);
+  assert.match(h, /### R3 — JSON problems capped\nNot checked: No check command was given for it\./);
+  assert.match(h, /Passed, but also on the project as it was before the change \(they may check nothing new\): R4\./);
+  assert.match(h, /## Questions for the user\n- Should --max-report 0 mean "no limit"\?/);
+  assert.match(h, /Untested requirements need nothing from the fixer but what their reason says; the next check tests them\./);
+  assert.match(h, /Next: call Coder Solo again with this hint as it is, unless the questions above must be answered first — then ask the user\.$/);
+  assert.doesNotMatch(h, /Merge branch/, 'no branch, no merge line');
+});
+
+test('hint: past the first rows, command and exit code only', () => {
+  const rows = Array.from({ length: FULL_ROWS + 2 }, (_, i) => ({ id: `R${i + 1}`, title: `r${i + 1}`, text: `r${i + 1}` }));
+  const v = verdictOf(addRound(newLedger(rows), { commit: 'c1', files: T1, outcomes: rows.map(r => bad(r.id, `c ${r.id}`, `OUT-${r.id}`)) }));
+  const h = hintText(v);
+  assert.match(h, new RegExp(`OUT-R${FULL_ROWS}\\b`));
+  assert.doesNotMatch(h, new RegExp(`OUT-R${FULL_ROWS + 1}\\b`));
+  assert.match(h, new RegExp(`Check: \`c R${FULL_ROWS + 1}\` → exit 1`));
+});
+
+test('hint: earlier-check rows', () => {
+  let l = addRound(newLedger(ROWS.slice(0, 1)), { commit: 'c1', files: T1, outcomes: [ok('R1')] });
+  l = { ...l, earlier: [bad('R3', 'old check R3', 'still 3')] };
+  assert.match(hintText(verdictOf(l)), /### R3, from the earlier check\nCheck: `old check R3` → exit 1\n```\nstill 3\n```/);
+});
+
+test('hint: none on DONE or no verdict', () => {
+  const done = verdictOf(addRound(newLedger(ROWS), { commit: 'c1', files: T1, outcomes: ROWS.map(r => ok(r.id)) }));
+  assert.equal(hintText(done), null);
+  assert.equal(hintText(verdictOf(newLedger([]))), null);
+});
+
+test('report: totals, then one row per requirement', () => {
+  const md = reportMarkdown(notDone());
+  assert.equal(md, [
+    '**Tester** · NOT DONE · 2 of 3 requirements pass',
+    '',
+    '| Req | Requirement | Check | Result |',
+    '|---|---|---|---|',
+    '| R1 | Text report: printed cap | `check R1` | pass |',
+    '| R2 | Summary counts all | `check R2` | pass |',
+    '| R3 | JSON problems capped | `node --test t.js --test-name-pattern R3` | **fail** — exit 1 |',
+  ].join('\n'));
+  assert.equal(reportMarkdown(verdictOf(newLedger([]))), '**Tester** · NO VERDICT · No requirements were declared, so there was nothing to check.');
+  assert.match(reportMarkdown({ verdict: 'not-done', rows: [{ id: 'R1', title: 'a | b', command: 'grep "x|y" f', status: 'fail', exitCode: 1, flags: [] }] }), /\| R1 \| a \\\| b \| `grep "x\\\|y" f` \|/, 'pipes escaped');
+});
+
+test('resultWords', () => {
+  assert.equal(resultWords({ status: 'fail', why: 'timed out after 60 s' }), '**fail** — timed out after 60 s');
+  assert.equal(resultWords({ status: 'pass', flags: ['passes-before'] }), 'pass (passes-before)');
+  assert.equal(resultWords({ status: 'untested', why: 'No check command was given for it.' }), '**untested** — No check command was given for it.');
+  assert.equal(resultWords({ status: 'changed-after-fail' }), '**passed only after its test changed**');
+});
+
+test('closerTask', () => {
+  const done = verdictOf(addRound(newLedger(ROWS), { commit: 'c1', files: T1, outcomes: ROWS.map(r => ok(r.id)) }));
+  assert.equal(closerTask(done, { branch: BRANCH, files: ['test/acceptance-max-report.test.js'], spec: 'plans/max-report-option.md' }),
+    `The Tester's verdict: DONE — every requirement passed (R1, R2, R3).\nSpec: plans/max-report-option.md\nIts tests are on branch ${BRANCH} (test/acceptance-max-report.test.js), not in the project.`);
+  const many = verdictOf(addRound(newLedger([...ROWS, { id: 'R4', title: 'x', text: 'x' }]), { commit: 'c1', files: T1, outcomes: ['R1', 'R2', 'R3', 'R4'].map(id => ok(id)) }));
+  assert.match(closerTask(many), /\(R1–R4\)\.\nIt left no tests to bring in\.$/);
+});
+
+test('checkResult: the object on the caller\'s result', () => {
+  const c = checkResult(notDone(), { owner: 'Lead', branch: BRANCH, spec: 'plans/x.md' });
+  assert.equal(c.verdict, 'not-done');
+  assert.equal(c.spec, 'plans/x.md');
+  assert.equal(c.branch, BRANCH);
+  assert.deepEqual(c.rows[2], { req: 'R3', text: 'JSON problems capped', result: 'fail', command: 'node --test t.js --test-name-pattern R3', exit: 1 });
+  assert.match(c.hint, /^NOT DONE/);
+  const nv = checkResult(verdictOf(newLedger([])), { rowsWhy: 'The task names no spec (plans/….md).' });
+  assert.deepEqual(nv, { verdict: 'no-verdict', why: 'No requirements were declared, so there was nothing to check.', rowsWhy: 'The task names no spec (plans/….md).', rows: [], unclear: [], hint: null });
+});

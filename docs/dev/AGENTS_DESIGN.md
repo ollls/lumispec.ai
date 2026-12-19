@@ -1798,6 +1798,14 @@ on dev4 (Phase A may land as one).
 4. **The hint and the report** (`hint.js`, pure): from rows and ledger — the `check` object, the hint
    text (fixer instructions; the different one for changed-after-fail rows), the run-record markdown.
    Tests: the exact text per kind of row.
+   **Built 2026-12-18:** `services/tester/hint.js`. The hint lists every row that did not pass —
+   requirement text when it says more than the title, the command, exit code and output; for
+   changed-after-fail the first failure, the test's diff (from the orchestrator) and the pass, with
+   "check which is right … do not change the tests", and such rows stay out of the must-exit-0 list;
+   for flaky "a race, shared state or an unset value"; regression and passes-before named — then the
+   user's questions and "## To fix" (merge the branch, the commands that must exit 0, "fix the program,
+   never these tests", "call ‹owner› again with this hint as it is"). Outputs for the first 8 rows,
+   command and exit code past them. No hint on DONE or no verdict. Tests: `test/testerHint.test.js`.
 5. **Blind reads** (`blind.js`): changed files = the diff base..HEAD; refused = source and the builder's
    test files; allowed = README, docs, markdown, the spec, build files, unchanged tests. Wraps the
    Tester's calls: `source_read` read refused on a refused file, grep lines from refused files dropped,

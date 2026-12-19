@@ -1,0 +1,132 @@
+/**
+ * What the Tester gives back (docs/dev/AGENTS_DESIGN.md, "Design 2026-12-18: the Tester, one sealed
+ * role", phase 9 and "What other agents are told"; build step 4) — all assembled in code from the
+ * ledger, never written by the model except the *Unclear* questions:
+ *
+ * - the `check` object on the result (verdict, rows, unclear, branch, hint);
+ * - the hint, on NOT DONE: each failing, flaky, flagged or untested row with its evidence, the
+ *   questions for the user, then the fix instructions — self-contained, so any agent can be the
+ *   fixer and none needs a prompt line about report branches;
+ * - the report: a markdown table for the run record and the caller;
+ * - the closer's task, on DONE.
+ *
+ * Pure.
+ */
+
+export const TEXT_CHARS = 300;        // of a requirement's text in the hint
+export const DIFF_CHARS = 2000;       // of a changed test's diff
+export const FULL_ROWS = 8;           // rows shown with their output; past it, command and exit code only
+
+const clip = (s, n) => { const t = String(s ?? '').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
+const oneLine = (s, n = 120) => clip(String(s ?? '').replace(/\s+/g, ' '), n);
+
+/** The row's result in a few words, for the table. Pure. */
+export function resultWords(r) {
+  const flags = r.flags?.length ? ` (${r.flags.join(', ')})` : '';
+  switch (r.status) {
+    case 'pass': return `pass${flags}`;
+    case 'fail': return `**fail**${r.why ? ` — ${r.why}` : r.exitCode != null ? ` — exit ${r.exitCode}` : ''}${flags}`;
+    case 'flaky': return `**flaky**${flags}`;
+    case 'changed-after-fail': return `**passed only after its test changed**${flags}`;
+    default: return `**untested** — ${r.why || 'not checked'}${flags}`;
+  }
+}
+
+/** The markdown report: one line of totals, then a row per requirement. Pure. */
+export function reportMarkdown(v, { label = 'Tester' } = {}) {
+  const rows = v.rows || [];
+  const own = rows.filter(r => !r.earlier);
+  const passed = own.filter(r => r.status === 'pass').length;
+  const word = v.verdict === 'done' ? 'DONE' : v.verdict === 'not-done' ? 'NOT DONE' : 'NO VERDICT';
+  const head = `**${label}** · ${word}${own.length ? ` · ${passed} of ${own.length} requirement${own.length === 1 ? '' : 's'} pass` : ''}${v.why ? ` · ${v.why}` : ''}`;
+  if (!rows.length) return head;
+  const cell = (s) => String(s ?? '').replace(/\|/g, '\\|').replace(/\n+/g, ' ');
+  const lines = rows.map(r => `| ${r.id}${r.earlier ? ' (earlier)' : ''} | ${cell(oneLine(r.title || r.text, 80))} | ${r.command ? `\`${cell(oneLine(r.command, 80))}\`` : '—'} | ${cell(resultWords(r))} |`);
+  return `${head}\n\n| Req | Requirement | Check | Result |\n|---|---|---|---|\n${lines.join('\n')}`;
+}
+
+/** The evidence block for one row in the hint. Pure. */
+function rowBlock(r, { full, diffs }) {
+  const out = [];
+  const title = r.earlier ? `${r.id}, from the earlier check` : `${r.id} — ${oneLine(r.title || r.text)}`;
+  out.push(`### ${title}`);
+  if (!r.earlier && r.text && r.text.trim() !== (r.title || '').trim()) out.push(`Requirement: ${clip(r.text, TEXT_CHARS)}`);
+  if (r.status === 'untested') {
+    out.push(`Not checked: ${r.why || 'no check ran'}${r.command ? ` (\`${r.command}\`)` : ''}`);
+    return out.join('\n');
+  }
+  if (r.status === 'changed-after-fail') {
+    const c = r.changed || {};
+    out.push('Passed only after its test was changed. Check which is right: if the program is wrong, fix the program; if the original test was wrong, say so in your answer — do not change the tests.');
+    if (c.failed) out.push(`First it failed: \`${c.failed.command}\` → exit ${c.failed.exitCode ?? '?'}${c.failed.why ? ` (${c.failed.why})` : ''}${full && c.failed.output ? `\n\`\`\`\n${c.failed.output}\n\`\`\`` : ''}`);
+    const diff = diffs?.[r.id];
+    if (full && diff) out.push(`The change to the test:\n\`\`\`diff\n${clip(diff, DIFF_CHARS)}\n\`\`\``);
+    else if (c.files?.length || c.commandChanged) out.push(`What changed: ${[c.files?.length ? c.files.join(', ') : '', c.commandChanged ? 'the command' : ''].filter(Boolean).join(' and ')}.`);
+    out.push(`Then it passed: \`${r.command}\`${full && r.output ? `\n\`\`\`\n${r.output}\n\`\`\`` : ''}`);
+    return out.join('\n');
+  }
+  out.push(`Check: \`${r.command}\` → exit ${r.exitCode ?? '?'}${r.why ? ` (${r.why})` : ''}`);
+  if (full && r.output) out.push(`\`\`\`\n${r.output}\n\`\`\``);
+  if (r.status === 'flaky') out.push(r.why ? `Flaky: ${r.why} A result that varies by itself usually means a race, shared state or an unset value.` : 'Flaky: a result that varies by itself usually means a race, shared state or an unset value.');
+  if (r.flags?.includes('regression')) out.push('Regression: this check passed on the project as it was before the change.');
+  return out.join('\n');
+}
+
+/**
+ * The hint, on NOT DONE (null otherwise). `owner`: the checked agent (the next call); `branch`: the
+ * report branch with the Tester's tests; `diffs`: row id → the diff of a changed test (the
+ * orchestrator reads it from git). Pure.
+ */
+export function hintText(v, { owner = null, branch = null, unclear = [], diffs = {} } = {}) {
+  if (v.verdict !== 'not-done') return null;
+  const problems = v.rows.filter(r => r.status !== 'pass');
+  const flagged = v.rows.filter(r => r.status === 'pass' && r.flags?.length);
+  const parts = [`NOT DONE — ${problems.length} of ${v.rows.length} check${v.rows.length === 1 ? '' : 's'} did not pass.`];
+  parts.push(problems.map((r, i) => rowBlock(r, { full: i < FULL_ROWS, diffs })).join('\n\n'));
+  if (flagged.some(r => r.flags.includes('passes-before'))) {
+    const ids = flagged.filter(r => r.flags.includes('passes-before')).map(r => r.id);
+    parts.push(`Passed, but also on the project as it was before the change (they may check nothing new): ${ids.join(', ')}.`);
+  }
+  if (unclear.length) parts.push(`## Questions for the user\n${unclear.map(q => `- ${q}`).join('\n')}`);
+  // The fix instructions: self-contained, for whichever agent gets this hint.
+  const mustPass = problems.filter(r => r.command && r.status !== 'untested' && r.status !== 'changed-after-fail').map(r => `- \`${r.command}\``);
+  const fix = ['## To fix'];
+  if (branch) fix.push(`Merge branch ${branch} first (source_git merge ${branch}): it holds the Tester's tests.`);
+  if (mustPass.length) fix.push(`Then each of these commands must exit 0:\n${mustPass.join('\n')}`);
+  if (problems.some(r => r.status === 'untested')) fix.push('Untested requirements need nothing from the fixer but what their reason says; the next check tests them.');
+  fix.push('Fix the program, never these tests.');
+  if (owner) fix.push(`Next: call ${owner} again with this hint as it is${unclear.length ? ', unless the questions above must be answered first — then ask the user' : ''}.`);
+  parts.push(fix.join('\n'));
+  return parts.join('\n\n');
+}
+
+/** The closer's task, on DONE. `files`: the Tester's test files on the branch. Pure. */
+export function closerTask(v, { branch = null, files = [], spec = null } = {}) {
+  const own = v.rows.filter(r => !r.earlier).map(r => r.id);
+  const range = own.length > 3 ? `${own[0]}–${own.at(-1)}` : own.join(', ');
+  const lines = [`The Tester's verdict: DONE — every requirement passed (${range}).`];
+  if (spec) lines.push(`Spec: ${spec}`);
+  lines.push(branch ? `Its tests are on branch ${branch}${files.length ? ` (${files.join(', ')})` : ''}, not in the project.` : 'It left no tests to bring in.');
+  return lines.join('\n');
+}
+
+/**
+ * The `check` object on the caller's result. `v`: verdictOf(); the rest as hintText(), plus `spec`
+ * and `rowsWhy` (why the rows were declared, not read from a spec). Pure.
+ */
+export function checkResult(v, { owner = null, branch = null, unclear = [], diffs = {}, spec = null, rowsWhy = null } = {}) {
+  return {
+    verdict: v.verdict,
+    ...(v.why ? { why: v.why } : {}),
+    ...(spec ? { spec } : {}),
+    ...(rowsWhy ? { rowsWhy } : {}),
+    rows: v.rows.map(r => ({
+      req: r.id, ...(r.earlier ? { earlier: true } : {}), text: oneLine(r.title || r.text, 200),
+      result: r.status, ...(r.command ? { command: r.command } : {}), ...(r.exitCode != null ? { exit: r.exitCode } : {}),
+      ...(r.why ? { why: r.why } : {}), ...(r.flags?.length ? { flags: r.flags } : {}),
+    })),
+    unclear,
+    ...(branch ? { branch } : {}),
+    hint: hintText(v, { owner, branch, unclear, diffs }),
+  };
+}

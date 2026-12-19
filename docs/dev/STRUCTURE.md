@@ -67,6 +67,7 @@ src/
     tester/                # the sealed Tester (docs/dev/AGENTS_DESIGN.md, "Design 2026-12-18"), being built
       runChecks.js         # runs the per-requirement check commands: guard, one approval per batch, time limit, flaky re-run; exit 0 = pass (tested)
       ledger.js            # every check round per row (test files as committed, outcomes), each row's final state — pass, fail, flaky, untested, changed-after-fail, passes-before / regression flags, earlier-check rows — and the verdict (pure, plain JSON, tested)
+      hint.js              # what the Tester gives back, from the ledger: the check object, the NOT DONE hint (evidence per row, questions, self-contained fix instructions, the next call), the report table, the closer's task (pure, tested)
       rows.js              # the requirement rows: R-numbers from the spec the task names (### R1 headings, **R1.** paragraphs, list items; R1.1 sub-criteria stay text), else the rows the model declares (pure, tested)
     toolFormat.js          # tool-call syntax the prompt asks for (json | xml) from the model's chat template; prompt section, repair/reminder texts (pure parts tested)
     secretFiles.js         # .env / .models detection + value redaction for source_read (pure, tested)
