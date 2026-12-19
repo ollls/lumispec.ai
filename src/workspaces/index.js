@@ -162,7 +162,8 @@ export const REPORT_BRANCHES_KEPT = 3;
 
 /**
  * Delete all report branches of the agent `branch` (one of them) belongs to: the work they held is
- * settled (Closer answered DONE). In the folder's turn, like a close. → { deleted } | { error }
+ * settled — the sealed Tester answered DONE and the closer ran (plugin-agents.js checkAndClose).
+ * In the folder's turn, like a close. → { deleted } | { error }
  */
 export async function dropReports({ folder, branch, providers = registeredProviders().map(r => r.provider) }) {
   const provider = providers.find(p => typeof p.dropReports === 'function');

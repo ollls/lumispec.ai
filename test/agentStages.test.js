@@ -643,18 +643,20 @@ test('an After skipped because its plugin is off: one quiet line, the agent\'s a
   assert.match(rb.error, /cannot run now/, 'a Before that cannot run still stops the agent');
 });
 
-// 2026-12-14: with Workspaces off, a report-only Tester writes into the project like any agent (the
-// user chose it, warned in the editor); Closer is told its files are already there.
-test('no workspace for a report-only Tester: it works in the project, says so, and Closer gets no branch to merge', async () => {
+// 2026-12-14: with Workspaces off, a report-only agent writes into the project like any agent (the
+// user chose it, warned in the editor); the caller is told. Since 2026-12-18 its Replace After gets
+// no line about its files (that line was the old Tester → Closer protocol).
+test('no workspace for a report-only agent: it works in the project and says so; its Replace After gets its answer only', async () => {
   const agents = agentsOf([['Closer'], ['Tester', { workspace: 'auto', reportOnly: true, after: 'closer', afterReplaces: true }]]);
   const { deps, calls } = stageDeps(agents, { Tester: 'R1 passes', Closer: 'DONE' });
   deps.workspaces = { prepare: async () => ({ reason: 'no workspace provider is switched on (Plugins)' }), close: async () => { throw new Error('nothing to close'); }, dropReports: async () => ({}) };
   deps.leftovers = { stopRun: async () => [], stopIn: async () => [] };
   const r = await runAgentTool({ name: 'Tester', task: 'Check R1.' }, {}, deps);
   assert.deepEqual(calls.map(c => c.name), ['Tester', 'Closer']);
-  assert.match(calls[1].task, /Tester's files are already in the project, not on a branch: it worked in the project folder \(no workspace\)\. Where your instructions say to merge its branch, there is none/);
-  assert.doesNotMatch(calls[1].task, /on branch report\//);
+  assert.match(calls[1].task, /Tester's answer:\nR1 passes$/);
+  assert.doesNotMatch(calls[1].task, /already in the project|on branch/);
   assert.equal(r.answer, 'DONE');
+  assert.match(r.inProject, /worked in the project folder .* — Report only could not apply/);
 });
 
 // #47 (runb02, 2026-12-15): Lead ended on its round limit ("NOT COMPLETE") and Tester and Closer

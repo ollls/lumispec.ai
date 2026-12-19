@@ -115,6 +115,6 @@ test/                      # node --test suites (npm test); obsidian.test.js cov
 - `src/routes/compacts.js`, `src/services/compacts.js` — saved compacts (Save Compact button) CRUD
 - `src/routes/plugins.js` — `/api/plugins` routes (list, toggle, status, card action, list delete)
 - `src/tools/plugin-wiki.js` — `wiki_scan`, `wiki_index`
-- `src/services/`: `applets.js` (APPLET_RE, placeholder), `chainQuote.js`, `conversationRead.js`, `editMatch.js`, `mailGuard.js`, `pipelineContext.js`, `pythonEnv.js`, `routeLog.js`, `templateExpansion.js`, `toolImages.js`, `toolResultLimits.js`, `agentStages.js`
+- `src/services/`: `applets.js` (APPLET_RE, placeholder), `chainQuote.js`, `conversationRead.js`, `editMatch.js`, `mailGuard.js`, `pipelineContext.js`, `pythonEnv.js`, `routeLog.js`, `templateExpansion.js`, `toolImages.js`, `toolResultLimits.js`, `agentStages.js`, `reportNote.js` (the Report only note; was reportVerdict.js until 2026-12-18)
 - `src/public/js/applet-fit.js` — applet height cap / Chart.js fit plugin
 - `scripts/` — `check-engines.mjs`, `engine-fixture.mjs`, `output-fixes.mjs`, `analyze-logs.mjs`, `analyze-prompt.mjs`, `pdf_to_md.py`

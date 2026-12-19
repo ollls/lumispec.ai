@@ -539,8 +539,9 @@ test('a run that added only compiled files brings nothing in', async () => {
   assert.equal(worktrees(r), 1);
 });
 
-// Closer (2026-12-14, runb01): an agent After a report-only one, with Replace on, settles its
-// branch — DONE deletes the agent's report branches, NOT DONE keeps the one with the failing tests.
+// A Report only agent with a Replace After (until 2026-12-18 Closer after a Tester template, which
+// answered DONE / NOT DONE and the runner settled the branch from it). The sealed Tester replaced
+// that protocol: an After's answer is never read as a verdict, and its branch stays for the user.
 const T2 = { ...TESTER, after: 'closer', afterReplaces: true };
 const CLOSER = { ...CODER, id: 'closer', name: 'Closer' };
 function stagedDeps(agents, work) {
@@ -561,51 +562,30 @@ const testerWork = (def) => {
   return { text: 'All pass.' };
 };
 
-test('Closer DONE: it brings in what adds, the app deletes all of Tester\'s report branches', async () => {
+test('a Replace After of a Report only agent: its answer replaces, but "DONE" settles nothing — the branch stays, named to the caller only', async () => {
   const r = repo();
-  git(r, 'branch', 'report/tester-20200101-000000');   // an earlier round's
   const tasks = {};
   const deps = stagedDeps([T2, CLOSER], async (id, def, task) => {
     tasks[id] = task;
-    if (id === 'tester') return testerWork(def);
-    const branch = /on branch (report\/\S+) /.exec(task)[1];
-    git(def.project, 'merge', '--no-edit', branch);
-    git(def.project, 'rm', '-q', 't_dup.c');
-    git(def.project, 'commit', '-qm', 'leave out the duplicate');
-    return { text: 'DONE\nBrought in t_new.c; left out t_dup.c (already covered).' };
+    if (id !== 'tester') return { text: 'DONE\nAll good.' };
+    commitIn(def.project, 't_new', '\x7fELF\x02\x01\x01\0', 'its compiled test program');
+    return testerWork(def);
   });
   const out = await runAgentTool({ name: 'Tester', task: 'check it' }, { projectDir: r }, deps);
   assert.equal(out.error, undefined);
-  assert.match(tasks.closer, /Tester's answer:\nAll pass\.\n\nTester's files are not in the project: they are on branch report\/tester-\d{8}-\d{6} \(t_dup\.c, t_new\.c|t_new\.c, t_dup\.c\)/);
-  assert.match(out.answer, /^DONE/, 'Closer\'s verdict replaces Tester\'s answer');
-  assert.equal(readFileSync(join(r, 't_new.c'), 'utf-8'), 'new\n', 'what adds is in the project');
-  assert.ok(!existsSync(join(r, 't_dup.c')), 'the duplicate is not');
-  assert.deepEqual(branches(r), ['main'], 'no report branch left, the earlier round\'s included');
-  assert.equal(out.kept, undefined);
-  assert.equal(out.settled.by, 'Closer');
-  assert.equal(out.settled.deleted.length, 2);
-  assert.match(out.settled.note, /^DONE: Closer brought into the project what adds to its tests; the report branches are deleted/);
-});
-
-test('Closer NOT DONE: nothing comes in, the branch with the failing tests stays, to come in with the fix', async () => {
-  const r = repo();
-  const deps = stagedDeps([T2, CLOSER], async (id, def) => {
-    if (id !== 'tester') return { text: '**NOT DONE**\nR1 fails: t_new.c' };
-    commitIn(def.project, 't_new', '\x7fELF\x02\x01\x01\0', 'its compiled test program');
-    return { ...testerWork(def), text: 'R1 fails.' };
-  });
-  const out = await runAgentTool({ name: 'Tester', task: 'check it' }, { projectDir: r }, deps);
-  assert.match(out.answer, /NOT DONE/);
-  assert.ok(!existsSync(join(r, 't_new.c')));
+  assert.match(tasks.closer, /Tester's answer:\nAll pass\.$/, 'the After is not told of a branch');
+  assert.doesNotMatch(tasks.closer, /report\//);
+  assert.match(out.answer, /^DONE/, 'its answer replaces the Tester\'s');
+  assert.ok(!existsSync(join(r, 't_new.c')), 'nothing comes in');
   assert.equal(git(r, 'log', '--format=%s').trim(), 'base', 'main untouched');
   assert.match(out.kept.branch, /^report\/tester-/);
-  assert.ok(branches(r).includes(out.kept.branch), 'the branch stays');
-  assert.deepEqual(git(r, 'ls-tree', '--name-only', out.kept.branch).trim().split('\n').sort(), ['a.txt', 't_dup.c', 't_new.c'], 'its compiled program left out of the branch too: the fix merges source only');
-  assert.match(out.kept.note, /failing tests are on branch report\/tester-\S+ only.*come in only with their fix/);
+  assert.ok(branches(r).includes(out.kept.branch), 'the branch stays: "DONE" is not read as a verdict');
+  assert.deepEqual(git(r, 'ls-tree', '--name-only', out.kept.branch).trim().split('\n').sort(), ['a.txt', 't_dup.c', 't_new.c'], 'its compiled program left out of the branch');
+  assert.match(out.kept.note, /Bringing them in is the user's decision/);
   assert.equal(out.settled, undefined);
 });
 
-test('no Closer in the project: Tester alone, its branch left for the user — and the note reaches the caller of a chain', async () => {
+test('a Report only After: its branch left for the user — and the note reaches the caller of a chain', async () => {
   const r = repo();
   const LEAD = { ...CODER, id: 'lead', name: 'Lead', workspace: 'off', after: 'tester' };
   const deps = stagedDeps([LEAD, T2], async (id, def) => (id === 'tester' ? testerWork(def) : { text: 'built' }));

@@ -1999,6 +1999,19 @@ on dev4 (Phase A may land as one).
 14. **The old protocol removed**: `reportVerdict()`, `settleReport()`, the NOT DONE note, the branch
     line for "a Replace After of a Report only agent"; the generic Report only note stays; the old
     Closer DONE / NOT DONE tests replaced.
+    **Built 2026-12-18:** `services/reportVerdict.js` is gone; what stays of it is the generic note,
+    now `services/reportNote.js` → `reportNote(agentName, branch)` ("NOT in the project … Bringing
+    them in is the user's decision"), which a Report only agent's caller still gets on
+    `result.kept.note`. In `runStaged`: `settleReport()` and its call are gone, so an After with
+    Replace on is never read as a verdict and never deletes branches (only `checkAndClose` does, on
+    the Tester's DONE); the two lines its task got after a Report only agent's answer — "files on
+    branch report/…" and "files already in the project … where your instructions say to merge" —
+    are gone, so a Replace After gets the agent's answer only (and the cut-short line, #47);
+    `result.after` no longer carries `settled`. The NOT DONE note went with `reportNote`'s verdict
+    argument. Tests: `reportVerdict.test.js` → `reportNote.test.js`; in `workspaces.test.js` the
+    Closer DONE and NOT DONE tests became one — a Replace After answering "DONE" settles nothing,
+    the branch stays (binaries still left out of it), the caller gets the note; in
+    `agentStages.test.js` the no-workspace test checks that the After gets no files line.
 
 **Phase E — finish**
 
