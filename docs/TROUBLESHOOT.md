@@ -163,8 +163,7 @@ For an older answer, use its Troubleshoot button — it is the easy way to name 
 ## Good to know
 
 - **It reads what is stored.** Unpinned conversations live in memory and are gone after a server
-  restart. **Compact** replaces the messages with a summary — after that there is nothing to read
-  back.
+  restart.
 - **Reasoning exists only if the model produced it.** Stored reasoning is read with
   `"what":"reasoning"` whether or not Retain was on.
 - **The turn of a stopped or failed answer is kept**, with its tool results and reasoning, so those

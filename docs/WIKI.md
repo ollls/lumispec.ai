@@ -20,7 +20,6 @@ Origin: discussion of Karpathy's "cognitive core / memory as files" gist (https:
 ## Why it fits ScrapChat
 
 - `source_read` already provides `tree`/`grep`/`read` — the retrieval tools exist, no new ones needed on the read side.
-- Compact button already proves the LLM-summarize pattern works.
 - Wiki lives under `SOURCE_DIR`, auto-served at `/files/`, greppable via `source_read`.
 
 ## What was built
@@ -128,6 +127,8 @@ Three options discussed:
 ---
 
 ## Follow-up discussion: color-based compactors (NEW — supersedes prompt-location question)
+
+> **2026-12-19:** the Compact feature and its per-colour compact prompts (`services/compacts.js`) were removed from the app. This section is kept as the design sketch for Stage 2 (`wiki_lens`); building it now needs a prompt store of its own.
 
 User's idea: reuse the existing **per-color custom compactors** (the ones the Compact button uses on conversations) for `wiki_index` too. Different colors would apply different compression styles to different kinds of docs.
 

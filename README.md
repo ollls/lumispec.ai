@@ -33,7 +33,7 @@ Upgrading from 1.x: see [Upgrade](releases/2.0.0.md#upgrade) in the release note
 - **Task pipeline and TaskMaster.** Write a bullet list (or let TaskMaster write it) and each step runs in turn with bounded context; pause for review between steps.
 - **Plugins** you switch on as you need them: Mail (drafts that are never sent, reading, clean-up), Memories, Books (chat with a folder or a PDF), Obsidian export, E\*TRADE, travel, Amazon Cart, Wiki, Agents.
 - **Precision mode** for numbers: every calculation goes through Python, never the model's head.
-- **Sessions, pins, compaction.** Colored session types with their own start prompts, pinned chats that survive restarts, long chats compacted into a summary.
+- **Sessions and pins.** Colored session types with their own start prompts, pinned chats that survive restarts.
 - **Llama Dashboard.** The server behind it: GPU, VRAM, speed, slots, stability.
 
 ---

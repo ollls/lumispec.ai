@@ -140,9 +140,9 @@ return client.countTokens(messages);
 
 | Caller | Uses |
 |---|---|
-| `routes/conversations.js` (chat loop, compact, refine, decompose) | `streamChatCompletion`, `parseSSEChunks`, `collectChatCompletion` ×3, `countPromptTokens` ×2 (+ as `fitToolResultsToContext`'s `count`), `hitCompletionCap`, `refreshToolFormat`, `getSlotContextSize`, `recordTimings` |
+| `routes/conversations.js` (chat loop, refine, decompose) | `streamChatCompletion`, `parseSSEChunks`, `collectChatCompletion` ×3, `countPromptTokens` ×2 (+ as `fitToolResultsToContext`'s `count`), `hitCompletionCap`, `refreshToolFormat`, `getSlotContextSize`, `recordTimings` |
 | `routes/taskProcessor.js` | the same set for the pipeline (not edited for Agents; this migration moves it onto the client in phase 6, decided 2026-12-09) |
-| `routes/prompts.js`, `sessions.js`, `tasks.js`, `compacts.js`, `templates.js` (`templateReview`) | `collectChatCompletion` (titles, review) |
+| `routes/prompts.js`, `sessions.js`, `tasks.js`, `templates.js` (`templateReview`) | `collectChatCompletion` (titles, review) |
 | `tools/plugin-books.js`, `plugin-wiki.js` | `collectChatCompletion` (index entries) |
 | `tools/plugin-mail.js` | `modelSeesImages` (injected as `deps.modelSeesImages` in tests) |
 | `tools/index.js` `getSystemPrompt()` | `toolFormat()` as the default |
@@ -374,7 +374,7 @@ Planned scope:
   with the backend switched to Claude during a llama turn, `llm_status` in that turn said Claude
   answered — it read the selection), mail's `picture` asks it whether it sees images, `wiki_index`
   summarizes with it. `getDashboard({ model })` defaults to the selection (the dashboard page).
-- **Single requests** (titles, compact, refine, decompose, template review, Books indexing):
+- **Single requests** (titles, refine, decompose, template review, Books indexing):
   `clientFor().complete()` at the call — one request, nothing to split.
 - `trimOldToolResults()` moved to `toolResultLimits.js` beside `fitToolResultsToContext()`;
   `describeLlamaFetchError()` is imported from `models/llama.js`; startup and the dashboard call
@@ -397,7 +397,7 @@ retired once nothing uses them.
   the client from the start: `model = clientFor(agent.target)`, then `model.stream()`,
   `model.countTokens()`, `model.contextLimit()`, `model.toolFormat()`, `model.promptRules()`.
   Its tests pass a fake object with the same methods.
-- **First the simple callers**: titles, compact, refine, decompose, Books, wiki, template
+- **First the simple callers**: titles, refine, decompose, Books, wiki, template
   review → `clientFor().complete(...)`.
 - **Then the loops**: the chat loop, then the pipeline (`taskProcessor.js` included, decided 2026-12-09).
 - **Retire** `streamChatCompletion`, `collectChatCompletion`, `countPromptTokens`,

@@ -12,7 +12,6 @@ const state = {
   sessionType: null, // current session color: 'blue'|'cyan'|'amber'|'coral'|'sgreen'|'navy'|'lavender'
   sessionColors: JSON.parse(localStorage.getItem('sessionColors') || '{}'), // convId → sessionType
   location: '', // from server config (LOCATION env var)
-  compactColors: new Set(), // colors that have compact prompts configured
   listMode: false, // bullet list editing mode
   reviewEnabled: localStorage.getItem('reviewEnabled') === 'true', // pause after each task step
   precisionEnabled: localStorage.getItem('precisionEnabled') === 'true', // strict computation mode
@@ -336,10 +335,6 @@ const saveSessionBtn = document.getElementById('save-session-btn');
 const sessionList = document.getElementById('session-list');
 const sessionsToggle = document.getElementById('sessions-toggle');
 const sessionsDropdown = document.getElementById('sessions-dropdown');
-const saveCompactBtn = document.getElementById('save-compact-btn');
-const compactList = document.getElementById('compact-list');
-const compactsToggle = document.getElementById('compacts-toggle');
-const compactsDropdown = document.getElementById('compacts-dropdown');
 const clearPromptBtn = document.getElementById('clear-prompt-btn');
 const listModeBtn = document.getElementById('list-mode-btn');
 const taskList = document.getElementById('task-list');
@@ -544,15 +539,6 @@ const api = {
   },
   async unpinConversation(id) {
     const res = await fetch(`/api/conversations/${id}/unpin`, { method: 'POST' });
-    return res.json();
-  },
-  async compactConversation(id) {
-    const color = state.sessionColors[id] || null;
-    const res = await fetch(`/api/conversations/${id}/compact`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ color }),
-    });
     return res.json();
   },
 };
@@ -853,39 +839,6 @@ function renderSidebar() {
       }
     });
 
-    // Compact button — for conversations with messages AND a compact prompt for this color
-    let compactBtn = null;
-    const convColor = state.sessionColors[conv.id];
-    if ((conv.messageCount || 0) > 0 && convColor && state.compactColors.has(convColor)) {
-      compactBtn = document.createElement('button');
-      compactBtn.className = 'text-zinc-600 hover:text-cyan-400 px-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0 cursor-pointer';
-      compactBtn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M4 12h16M4 17h10"/></svg>';
-      compactBtn.title = 'Compact — LLM summarizes conversation';
-      let compactConfirmTimeout = null;
-      compactBtn.addEventListener('click', async (e) => {
-        e.stopPropagation();
-        if (compactBtn.dataset.confirm) {
-          clearTimeout(compactConfirmTimeout);
-          compactBtn.textContent = '...';
-          compactBtn.disabled = true;
-          await api.compactConversation(conv.id);
-          if (conv.id === state.currentConversationId) {
-            const updated = await api.getConversation(conv.id);
-            showConversation(conv.id, updated.messages);
-            updateContextBar(updated.tokenCount);
-          }
-          await refreshSidebar();
-        } else {
-          compactBtn.dataset.confirm = '1';
-          compactBtn.innerHTML = '<span class="text-red-400 text-xs font-medium">Compact?</span>';
-          compactConfirmTimeout = setTimeout(() => {
-            delete compactBtn.dataset.confirm;
-            compactBtn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M4 12h16M4 17h10"/></svg>';
-          }, 3000);
-        }
-      });
-    }
-
     // Save to Obsidian — only while the Obsidian Export plugin is on. Manual only: nothing syncs by itself
     let obsBtn = null;
     if (state.obsidianEnabled && (conv.messageCount || 0) > 0) {
@@ -912,7 +865,6 @@ function renderSidebar() {
     item.appendChild(title);
     item.appendChild(renameBtn);
     if (obsBtn) item.appendChild(obsBtn);
-    if (compactBtn) item.appendChild(compactBtn);
     item.appendChild(pinBtn);
     item.appendChild(delBtn);
     sidebar.appendChild(item);
@@ -3515,9 +3467,7 @@ function toggleListMode(force) {
 function updateListModeSaveButtons() {
   const disabled = state.listMode;
   saveSessionBtn.disabled = disabled;
-  saveCompactBtn.disabled = disabled;
   saveSessionBtn.style.opacity = disabled ? '0.3' : '';
-  saveCompactBtn.style.opacity = disabled ? '0.3' : '';
 }
 
 listModeBtn.addEventListener('click', () => toggleListMode());
@@ -3691,7 +3641,6 @@ promptsToggle.addEventListener('click', (e) => {
   e.stopPropagation();
   templatesDropdown.classList.add('hidden');
   sessionsDropdown.classList.add('hidden');
-  compactsDropdown.classList.add('hidden');
   tasksDropdown.classList.add('hidden');
   promptsDropdown.classList.toggle('hidden');
 });
@@ -3703,7 +3652,6 @@ templatesToggle.addEventListener('click', (e) => {
   promptsDropdown.classList.add('hidden');
 
   sessionsDropdown.classList.add('hidden');
-  compactsDropdown.classList.add('hidden');
   tasksDropdown.classList.add('hidden');
   templatesDropdown.classList.toggle('hidden');
   if (!templatesDropdown.classList.contains('hidden')) refreshTemplates();
@@ -3716,25 +3664,11 @@ sessionsToggle.addEventListener('click', (e) => {
   promptsDropdown.classList.add('hidden');
 
   templatesDropdown.classList.add('hidden');
-  compactsDropdown.classList.add('hidden');
   tasksDropdown.classList.add('hidden');
   sessionsDropdown.classList.toggle('hidden');
   if (!sessionsDropdown.classList.contains('hidden')) refreshSessions();
 });
 sessionsDropdown.addEventListener('click', (e) => e.stopPropagation());
-
-// ── Compacts dropdown ──────────────────────────────────
-compactsToggle.addEventListener('click', (e) => {
-  e.stopPropagation();
-  promptsDropdown.classList.add('hidden');
-
-  sessionsDropdown.classList.add('hidden');
-  templatesDropdown.classList.add('hidden');
-  tasksDropdown.classList.add('hidden');
-  compactsDropdown.classList.toggle('hidden');
-  if (!compactsDropdown.classList.contains('hidden')) refreshCompacts();
-});
-compactsDropdown.addEventListener('click', (e) => e.stopPropagation());
 
 // ── Tasks dropdown ──────────────────────────────────
 tasksToggle.addEventListener('click', (e) => {
@@ -3742,116 +3676,11 @@ tasksToggle.addEventListener('click', (e) => {
   promptsDropdown.classList.add('hidden');
 
   sessionsDropdown.classList.add('hidden');
-  compactsDropdown.classList.add('hidden');
   templatesDropdown.classList.add('hidden');
   tasksDropdown.classList.toggle('hidden');
   if (!tasksDropdown.classList.contains('hidden')) refreshTasks();
 });
 tasksDropdown.addEventListener('click', (e) => e.stopPropagation());
-
-function renderCompacts(compacts) {
-  compactList.innerHTML = '';
-  if (!compacts.length) {
-    compactList.innerHTML = '<div class="px-3 py-2 text-xs text-zinc-500">No compact prompts saved yet</div>';
-    return;
-  }
-  let dragSrcEl = null;
-
-  for (const c of compacts) {
-    const item = document.createElement('div');
-    item.className = 'group flex items-center gap-1 px-3 py-2 cursor-pointer border-b border-zinc-800/50 hover:bg-zinc-900 transition-colors';
-    item.dataset.id = c.id;
-
-    const grip = document.createElement('span');
-    grip.className = 'cursor-grab text-zinc-600 hover:text-zinc-400 text-xs select-none shrink-0';
-    grip.textContent = '⠿';
-    grip.addEventListener('mousedown', () => { item.draggable = true; });
-    grip.addEventListener('mouseup', () => { item.draggable = false; });
-
-    item.addEventListener('dragstart', (e) => {
-      dragSrcEl = item;
-      item.style.opacity = '0.4';
-      e.dataTransfer.effectAllowed = 'move';
-    });
-    item.addEventListener('dragend', () => {
-      item.style.opacity = '1';
-      item.draggable = false;
-      dragSrcEl = null;
-      compactList.querySelectorAll('[data-id]').forEach(el => el.classList.remove('border-t-indigo-500'));
-    });
-    item.addEventListener('dragover', (e) => {
-      e.preventDefault();
-      e.dataTransfer.dropEffect = 'move';
-      item.classList.add('border-t-indigo-500');
-    });
-    item.addEventListener('dragleave', () => {
-      item.classList.remove('border-t-indigo-500');
-    });
-    item.addEventListener('drop', async (e) => {
-      e.preventDefault();
-      item.classList.remove('border-t-indigo-500');
-      if (dragSrcEl === item) return;
-      compactList.insertBefore(dragSrcEl, item);
-      const ids = [...compactList.querySelectorAll('[data-id]')].map(el => el.dataset.id);
-      await fetch('/api/compacts/reorder', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ids }),
-      });
-    });
-
-    const titleSpan = document.createElement('span');
-    titleSpan.className = 'flex-1 text-xs';
-    titleSpan.textContent = c.title || c.text.slice(0, 60);
-    const cssVar = getComputedStyle(document.documentElement).getPropertyValue(`--btn-${c.color}`).trim();
-    if (cssVar) titleSpan.style.color = textSafeColor(cssVar);
-
-    const editBtn = document.createElement('button');
-    editBtn.className = 'text-zinc-600 hover:text-zinc-300 text-xs px-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0';
-    editBtn.textContent = '✎';
-    editBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      startTitleEdit(titleSpan, async (newTitle) => {
-        await fetch(`/api/compacts/${c.id}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ title: newTitle }),
-        });
-      });
-    });
-
-    const delBtn = document.createElement('button');
-    delBtn.className = 'text-zinc-600 hover:text-red-400 text-xs px-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0';
-    delBtn.textContent = '✕';
-    delBtn.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      await fetch(`/api/compacts/${c.id}`, { method: 'DELETE' });
-      refreshCompacts();
-    });
-
-    item.addEventListener('click', () => {
-      compactsDropdown.classList.add('hidden');
-      if (!requireSession()) return;
-      input.value = c.text;
-      autosizeInput();
-      input.focus();
-    });
-
-    item.appendChild(grip);
-    item.appendChild(titleSpan);
-    item.appendChild(editBtn);
-    item.appendChild(delBtn);
-    compactList.appendChild(item);
-  }
-}
-
-async function refreshCompacts() {
-  try {
-    const compacts = await (await fetch('/api/compacts')).json();
-    state.compactColors = new Set(compacts.map(c => c.color));
-    renderCompacts(compacts);
-  } catch {}
-}
 
 function startTitleEdit(titleSpan, onSave) {
   const orig = titleSpan.textContent;
@@ -4176,7 +4005,6 @@ document.addEventListener('click', (e) => {
   if (e.target !== promptsToggle) promptsDropdown.classList.add('hidden');
   if (e.target !== templatesToggle) templatesDropdown.classList.add('hidden');
   if (e.target !== sessionsToggle) sessionsDropdown.classList.add('hidden');
-  if (e.target !== compactsToggle) compactsDropdown.classList.add('hidden');
   if (e.target !== tasksToggle) tasksDropdown.classList.add('hidden');
 });
 
@@ -4188,7 +4016,6 @@ pluginsToggle.addEventListener('click', (e) => {
 
   promptsDropdown.classList.add('hidden');
   sessionsDropdown.classList.add('hidden');
-  compactsDropdown.classList.add('hidden');
   tasksDropdown.classList.add('hidden');
   templatesDropdown.classList.add('hidden');
   if (showing) {
@@ -5594,38 +5421,6 @@ saveSessionBtn.addEventListener('click', async () => {
   }
 });
 
-saveCompactBtn.addEventListener('click', async () => {
-  const text = input.value.trim();
-  if (!text || !state.sessionType) return;
-  // Check if compact prompt already exists for this color
-  try {
-    const compacts = await (await fetch('/api/compacts')).json();
-    const existing = compacts.find(c => c.color === state.sessionType);
-    if (existing) {
-      const ok = await showOverwriteConfirm('compact');
-      if (!ok) return;
-    }
-  } catch {}
-  const origHTML = saveCompactBtn.innerHTML;
-  saveCompactBtn.disabled = true;
-  saveCompactBtn.style.opacity = '0.5';
-  try {
-    await fetch('/api/compacts', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, color: state.sessionType }),
-    });
-    input.value = '';
-    input.style.height = 'auto';
-    await refreshCompacts();
-    renderSidebar();
-  } finally {
-    saveCompactBtn.disabled = false;
-    saveCompactBtn.style.opacity = '';
-    saveCompactBtn.innerHTML = origHTML;
-  }
-});
-
 // ── Resize divider (chat/prompt) ──────────────────────
 {
   const divider = document.getElementById('resize-divider');
@@ -5821,7 +5616,6 @@ saveCompactBtn.addEventListener('click', async () => {
   updateInputLock();
   refreshPrompts();
   refreshSessions();
-  await refreshCompacts();
   renderSidebar();
   refreshTasks();
   pollLLM();

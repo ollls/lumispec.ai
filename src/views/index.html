@@ -222,17 +222,6 @@
           <div id="session-list" class="py-1"></div>
         </div>
       </div>
-      <!-- Compacts menu (app.js) -->
-      <div class="relative flex items-center">
-        <button id="compacts-toggle" class="text-zinc-600 hover:text-zinc-400 transition-colors flex items-center" title="Compacts — a summary prompt per session colour, used when compacting a conversation" aria-label="Compacts">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M7 3h10M12 3v8M8 11h8M5.5 14h13l-1.5 6.5H7z"/>
-          </svg>
-        </button>
-        <div id="compacts-dropdown" class="hidden absolute top-full left-0 mt-2 bg-zinc-800 border border-zinc-700 rounded-lg shadow-lg z-50 max-h-[80vh] overflow-y-auto slim-scrollbar" style="width:max-content;min-width:12rem;max-width:32rem">
-          <div id="compact-list" class="py-1"></div>
-        </div>
-      </div>
       <!-- Tasks menu (app.js) -->
       <div class="relative flex items-center">
         <button id="tasks-toggle" class="text-zinc-600 hover:text-zinc-400 transition-colors flex items-center" title="Tasks — saved task lists, click one to load it into the input" aria-label="Tasks">
@@ -489,14 +478,6 @@
               class="text-zinc-500 hover:text-zinc-300 transition-colors px-2 py-0.5 cursor-pointer"
             >
               <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
-            </button>
-            <button
-              type="button"
-              id="save-compact-btn"
-              title="Save as compact prompt"
-              class="text-zinc-500 hover:text-zinc-300 transition-colors px-2 py-0.5 cursor-pointer"
-            >
-              <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h10"/></svg>
             </button>
             <button
               type="button"

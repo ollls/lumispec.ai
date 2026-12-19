@@ -10,7 +10,6 @@ data/*
 !data/prompts.json
 !data/templates.json
 !data/sessions.json
-!data/compacts.json
 !data/tasks.json
 !data/TASK_PIPELINE.md
 !data/TASKMASTER.md

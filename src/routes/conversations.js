@@ -9,7 +9,6 @@ import { getSystemPrompt, getDatetimeStamp, parseToolCalls, detectArgFixes, capT
 import { getTemplateByName } from '../services/templates.js';
 import { expandTemplateTags, TEMPLATE_TAG_RE } from '../services/templateExpansion.js';
 import config from '../config.js';
-import { getCompactByColor } from '../services/compacts.js';
 import { evalPredicates, logRouteDecision } from '../services/routeLog.js';
 import { repairMessage, toolReminder as toolFormatReminder, stripToolCallBlocks } from '../services/toolFormat.js';
 import { recordTimings } from '../services/llamaDashboard.js';
@@ -106,43 +105,6 @@ router.post('/:id/obsidian', async (req, res) => {
     if (err.message === 'no vault configured') return res.status(409).json({ error: 'no vault configured — set OBSIDIAN_VAULT or pick a vault on the Obsidian plugin card' });
     console.error('[obsidian] export failed:', err.message);
     res.status(500).json({ error: 'Export failed: ' + err.message });
-  }
-});
-
-// Compact conversation — LLM summarizes, replaces messages
-router.post('/:id/compact', async (req, res) => {
-  const conv = conversations.get(req.params.id);
-  if (!conv) return res.status(404).json({ error: 'Not found' });
-  if (conv.messages.length < 2) return res.status(400).json({ error: 'Nothing to compact' });
-
-  // Build conversation text for summarization
-  const transcript = conv.messages.map(m => {
-    const text = typeof m.content === 'object' ? m.content.text : m.content;
-    // Include tool uses summary for assistant messages
-    const tools = typeof m.content === 'object' && m.content.toolUses
-      ? '\n[Tools used: ' + m.content.toolUses.map(t => t.name).join(', ') + ']'
-      : '';
-    return `${m.role.toUpperCase()}: ${(text || '').slice(0, 2000)}${tools}`;
-  }).join('\n\n');
-
-  try {
-    const { color } = req.body || {};
-    const compactPrompt = color ? getCompactByColor(color) : null;
-    if (!compactPrompt) return res.status(400).json({ error: 'No compact prompt configured for this session color' });
-
-    const { content: summary } = await clientFor().complete([
-      { role: 'system', content: compactPrompt.text },
-      { role: 'user', content: transcript.slice(0, 12000) },
-    ], { signal: AbortSignal.timeout(60000), maxTokens: 2000 });
-
-    let cleaned = (summary || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim();
-    if (!cleaned) return res.status(500).json({ error: 'LLM returned empty summary' });
-
-    const result = conversations.compact(conv.id, cleaned);
-    res.json({ ok: true, messageCount: 1, summary: cleaned.slice(0, 200) + '...' });
-  } catch (err) {
-    console.error('[compact] failed:', err.message);
-    res.status(500).json({ error: 'Compaction failed: ' + err.message });
   }
 });
 

@@ -122,7 +122,7 @@ test('task pipeline run renders structured steps and subtasks, not the flattened
   assert.match(markdown, /tools_used: \["web_search"\]/);
 });
 
-test('compacted conversation (string content) renders as the note body', () => {
+test('a message whose content is a plain string renders as the note body', () => {
   const c = conv({ messages: [{ role: 'assistant', content: '## Summary\n- decided X', sentAt: '2026-10-25T12:50:30.000Z' }] });
   const { markdown } = renderNote(c, { timeZone: TZ });
   assert.ok(markdown.includes('## 🤖 2026-10-25 12:50\n\n## Summary\n- decided X'));

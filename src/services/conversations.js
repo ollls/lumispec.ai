@@ -151,16 +151,6 @@ function unpin(id) {
   return conv;
 }
 
-function compact(id, summary) {
-  const conv = store.get(id);
-  if (!conv) return null;
-  conv.messages = [{ role: 'assistant', content: summary }];
-  conv.tokenCount = 0;
-  conv.updatedAt = new Date().toISOString();
-  if (conv.pinned) savePinned(id);
-  return conv;
-}
-
 function truncateMessages(id, fromIndex) {
   const conv = store.get(id);
   if (!conv) return null;
@@ -174,5 +164,5 @@ function truncateMessages(id, fromIndex) {
 export default {
   create, list, get, remove, updateTitle,
   addMessage, updateMessageContent, setSlot, setTokenCount, setSession,
-  pin, unpin, compact, truncateMessages,
+  pin, unpin, truncateMessages,
 };

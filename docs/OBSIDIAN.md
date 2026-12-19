@@ -118,18 +118,9 @@ already stripped before storage). Rendering rules:
   text) → copied to attachments, links rewritten to `[[<name>]]`.
 - Footer: `---` then `Exported from Lumispec · <updated>`. **No link back into the app** (Decision 4).
 
-### Compact summaries
-
-The Compact feature replaces a pinned conversation's messages with a structured summary. When
-that happens the note is regenerated like any other change, so the summary becomes the note —
-which is usually the version worth keeping. Optional later: keep the pre-compact transcript as a
-second file `…-transcript.md` linked from the summary note (`[[…]]`), so compacting never loses
-the detail in Obsidian even though it does in Lumispec.
-
 ### Links between notes
 
 - `lumispec/<colour>` tags group by session.
-- A compacted note links its transcript (above).
 - Later: the `wiki/` entries produced by `wiki_index` are Markdown already; exporting them into
   `<Folder>/wiki/` and rewriting `source: file:<path>` into `[[…]]` links turns the vault into
   the place where docs and the conversations that used them meet. Out of scope for v1 but the
@@ -137,11 +128,11 @@ the detail in Obsidian even though it does in Lumispec.
 
 ## Triggers
 
-- **Save to Obsidian** button in the sidebar row (next to pin/compact) → export this conversation
+- **Save to Obsidian** button in the sidebar row (next to pin) → export this conversation
   now, pinned or not. `POST /api/conversations/:id/obsidian` with `{ color }` (the session colour
   is browser state; the store keeps it as `conv.session` from then on). The `obsidian_export` tool
   does the same when the user asks the model to.
-- **Nothing else writes.** Pinning, new messages, title edits and compacts do not touch the vault
+- **Nothing else writes.** Pinning, new messages and title edits do not touch the vault
   (Decision 5). Saving again overwrites the note with the current state of the conversation; a
   title or colour change since the last save renames the note (matched on the `-<id8>.md` suffix).
 - **Unpin / delete** → leave the note in place (Decision 2). The exporter never deletes.
@@ -193,21 +184,21 @@ It never deletes files. `.obsidian/` is read, never written.
 ## Testing
 
 - Unit: `renderNote()` against fixture conversations — plain chat, chat with tool calls and
-  reasoning, pipeline run with subtasks, applet message, compacted conversation, hidden session
+  reasoning, pipeline run with subtasks, applet message, hidden session
   prompt skipped; snapshot the Markdown.
 - Registry parsing: fixtures for the three install locations, `open` precedence, missing file.
 - Integration: export into a temp folder laid out like a vault (with `.obsidian/app.json`
   setting a custom attachment path), check paths, atomic write, idempotence (second export
   byte-identical), attachment copy.
 - Live: pin a conversation, watch the note appear in Obsidian within a second; add a message,
-  see it update; compact it, see the summary replace the transcript; open the properties panel.
+  see it update; open the properties panel.
 
 ## Rollout
 
 1. `renderNote()` + unit fixtures; `findVaults()`; the plugin card with vault/folder/toggles and a
    working **Save to Obsidian** button. Manual export only. Useful on its own.
 2. Applet sidecars, attachment copying, vault attachment-folder setting.
-3. Transcript-preserving compact; `wiki/` export.
+3. `wiki/` export.
 
 ## Decisions (2026-10-25)
 
@@ -235,7 +226,6 @@ All decisions are made. Stages 1–2 are in; see the status block at the top for
 
 ## Remaining (stage 3)
 
-- Transcript-preserving compact (`…-transcript.md` beside the summary note).
 - `wiki/` export with `source: file:<path>` rewritten to wikilinks.
 - Optional "also remove the note" checkbox on the delete confirmation.
 - Chart.js applets stay unrendered in Obsidian (no rasteriser) — accepted.

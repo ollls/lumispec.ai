@@ -15,7 +15,6 @@
 | `/api/conversations/:id/stop` | POST | Stop the turn in flight (its approvals and agent runs too) → `{ ok, stopped }` |
 | `/api/conversations/:id/pin` | POST | Pin conversation (persist to disk) |
 | `/api/conversations/:id/unpin` | POST | Unpin conversation (remove from disk) |
-| `/api/conversations/:id/compact` | POST | LLM summarizes conversation, replaces messages with summary |
 | `/api/conversations/:id/obsidian` | POST | Save conversation to the Obsidian vault (manual, pinned or not); body `{ color? }`; 400 plugin off, 409 no vault |
 | `/api/conversations/:id/confirm` | POST | Approve/deny a pending confirmation (`{ approved, values?, revise? }`) |
 | `/api/conversations/:id/refine` | POST | LLM-powered prompt refinement from reasoning trace |
@@ -103,9 +102,6 @@ The `/api/conversations/:id/messages` endpoint (and `/stream`, for a page that a
 ## Routes not in the table above (found in code 2026-12-13)
 | Route | Method | Description |
 |---|---|---|
-| `/api/compacts` | GET/POST | Saved compacts (Save Compact button): list / upsert (LLM title) |
-| `/api/compacts/:id` | PATCH/DELETE | Update / delete a compact |
-| `/api/compacts/reorder` | PUT | Reorder compacts |
 | `/api/plugins/status` | GET | Plugin card live status |
 | `/api/files` | GET | List project files (`?match=` keyword, case-insensitive) |
 | `/api/file` | GET | Read a file by `?path=` |
