@@ -5,7 +5,7 @@
 ## Environment Variables (via .env, required)
 - `PORT` — server port (default: 3000)
 - `HOST` — address the server listens on (default `127.0.0.1`, added 2026-12-13). Loopback only: other machines cannot connect, and requests whose `Host` is not a loopback name are refused (a website that points its own name at 127.0.0.1 — DNS rebinding — cannot read the app). `HOST=0.0.0.0` opens it to the network and turns that check off; the server prints a warning, since there is no login and anyone who reaches the port can run commands and use the keys in `.models`. In every case a request that changes something (not GET/HEAD/OPTIONS) from another site's page is refused (`Origin` / `Sec-Fetch-Site`), and the browser bridge accepts only an extension origin. Code: `src/services/localGuard.js`; tests: `test/localGuard.test.js`.
-- `TOOL_CALL_FORMAT` — `auto` (default: read from the loaded model's chat template), `json` or `xml`; see **Tool Call Format**
+- `TOOL_CALL_FORMAT` — last resort: `auto` (default), `json`, `xml` or `channels` (channel framing with the `json` prompt). Used **only while no chat template has been read** (a server without `/props`, a GGUF without a template); a template, once read, always wins. Until 2026-12-19 it overrode the template; changed because the template is what the model was trained on, and a stale `.env` value silently broke a newly loaded model. See **Tool Call Format**
 - `MAX_PREV_RESULT_CHARS` — chars of the previous step's output a task-pipeline step receives
   (default: 32000). Absolute, not derived from `n_ctx` — raising `--ctx-size` does not raise it.
   A subtask group's outputs are joined **before** the cap applies (head cut, not a window), so a

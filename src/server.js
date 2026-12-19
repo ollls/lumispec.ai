@@ -245,7 +245,8 @@ try {
 // Read the selected model's tool-call format before the first prompt is built (services/models/).
 const modelAtStart = clientFor();
 const toolFormatAtStart = await modelAtStart.refreshToolFormat({ force: true });
-console.log(`[tools] tool-call format: ${toolFormatAtStart} (${modelAtStart.toolFormatInfo().source})`);
+const infoAtStart = modelAtStart.toolFormatInfo();
+console.log(`[tools] tool-call format: ${toolFormatAtStart}${infoAtStart.framing ? ` in ${infoAtStart.framing}` : ''} (${infoAtStart.source})`);
 
 const server = app.listen(config.port, config.host, () => {
   if (isLoopbackName(config.host)) console.log(`LLM Workbench running at http://localhost:${config.port}`);

@@ -20,7 +20,8 @@
 // The parser accepts every format whatever was asked for; this only decides what is ASKED.
 //
 // Formats: 'json' (default, Hermes / Qwen3, and always on the Claude backend) and 'xml'.
-// TOOL_CALL_FORMAT=json|xml in .env forces one; 'auto' (default) reads llama-server's /props.
+// The format is read from llama-server's /props (chat template); TOOL_CALL_FORMAT=json|xml|channels
+// in .env is a last resort, used only while no template has been read.
 
 // Which format a model is asked for is the model client's knowledge (services/models/: llama-server
 // reads its chat template, hosted models are json). This file builds the TEXT for a format: the

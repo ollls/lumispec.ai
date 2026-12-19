@@ -5,6 +5,7 @@ import { llamaServer } from './current.js';
 import { kindDefaults } from './store.js';
 import { recordTimings } from '../llamaDashboard.js';
 import { ModelClient, promptText, networkFailure } from './ModelClient.js';
+import { templateUsesChannels, ChannelSplitter, splitChannels } from './channels.js';
 
 /**
  * A failed connection to llama-server in words. Node's fetch reports every network failure as
@@ -31,21 +32,52 @@ const LLAMA_REASONS = {
 export const TOOL_FORMATS = ['json', 'xml'];
 const PROPS_REFRESH_MS = 60_000;
 
-/** 'xml' when a chat template teaches <function=…>/<parameter=…> calls, else 'json'. Pure. */
 /** Does a chat template let the request switch thinking (`chat_template_kwargs.enable_thinking`)? Pure. */
 export function templateSwitchesThinking(chatTemplate) {
   return typeof chatTemplate === 'string' && /\benable_thinking\b/.test(chatTemplate);
 }
 
+/** 'xml' when a chat template teaches <function=…>/<parameter=…> calls, else 'json'. Pure. */
 export function formatFromTemplate(chatTemplate) {
   const t = typeof chatTemplate === 'string' ? chatTemplate : '';
   return /<function=/.test(t) && /<parameter=/.test(t) ? 'xml' : 'json';
 }
 
-/** TOOL_CALL_FORMAT from .env (a global override for local models), or null for auto. Pure over its argument. */
+/**
+ * TOOL_CALL_FORMAT from .env, or null for auto. A last resort: used only while no chat template has
+ * been read (a server without /props, a GGUF without a template) — a template, once read, always
+ * wins (2026-12-19; until then the setting overrode the template). Pure over its argument.
+ */
 export function forcedFormat(value = config.toolCallFormat) {
   const v = String(value || '').trim().toLowerCase();
+  if (v === 'channels') return 'json';   // channel framing asks for JSON calls (below)
   return TOOL_FORMATS.includes(v) ? v : null;
+}
+
+/**
+ * Channel framing (services/models/channels.js): the model addresses each message (`to=self`,
+ * `to=commentary`, `to=<tool>`). Read from the chat template; TOOL_CALL_FORMAT=channels only while
+ * none has been read.
+ * It changes the request and how the answer is read, not the prompt: the prompt asks for the `json`
+ * format, its texts byte for byte, and a message to a tool comes out of chunks() as a <tool_call>
+ * block — so the loops and the parser see what any JSON model writes. Pure over its argument.
+ */
+export function forcedChannels(value = config.toolCallFormat) {
+  return String(value || '').trim().toLowerCase() === 'channels';
+}
+
+/**
+ * The chat_template_kwargs and request fields a channel-framed model needs. `reasoning_format:
+ * "none"` keeps llama-server's parser from reading a message to a tool as a native call (a 500 when
+ * the request declares no tools). `current_date: ""` drops the "Current date:" line the template
+ * would put in its system header, so the KV prefix survives midnight (the app stamps user messages
+ * with [Now: …]). Thinking off = the template's lowest `reasoning_effort`: the model always reasons.
+ * Pure.
+ */
+export function channelRequestFields(thinking) {
+  const kwargs = { current_date: '' };
+  if (thinking === false) kwargs.reasoning_effort = 'low';
+  return { reasoning_format: 'none', chat_template_kwargs: kwargs };
 }
 
 const DEFAULTS = kindDefaults('llama');
@@ -62,6 +94,7 @@ export class LlamaClient extends ModelClient {
     this.settings = { maxCompletionTokens, maxContext };
     this.key = typeof apiKey === 'function' ? apiKey : () => apiKey;
     this.name = name;
+    this.channelResponses = new WeakSet();   // responses whose stream chunks() splits (channels.js)
     this.resetProps();
   }
 
@@ -85,6 +118,7 @@ export class LlamaClient extends ModelClient {
     this.format = { at: 0, format: null, source: 'not read yet' };
     this.vision = { at: 0, value: false };
     this.thinkSwitch = false;   // the chat template reads `enable_thinking`
+    this.channelsRead = false;  // the chat template is channel-framed (channels.js)
     this.model = null;
     this.propsAt = 0;   // last /props answer of any kind
   }
@@ -101,9 +135,13 @@ export class LlamaClient extends ModelClient {
       .catch(err => { throw describeLlamaFetchError(err, this.url); });
   }
 
+  /** Channel-framed answers: read from the template; TOOL_CALL_FORMAT=channels only while none was read. */
+  usesChannels() { return this.format.format ? this.channelsRead : forcedChannels(); }
+
   async request(messages, { slotId, signal, thinking } = {}) {
-    const body = { messages, stream: true };
-    if (thinking != null && this.canThink()) body.chat_template_kwargs = { enable_thinking: !!thinking };
+    const channels = this.usesChannels();
+    const body = { messages, stream: true, ...(channels ? channelRequestFields(thinking) : {}) };
+    if (!channels && thinking != null && this.canThink()) body.chat_template_kwargs = { enable_thinking: !!thinking };
     // Pins the request to the conversation's slot. Measured 2026-11-14 (llama.cpp build 11719): with
     // the default 4 slots (one shared KV pool) a named slot re-processed the whole prompt whenever
     // another conversation had run in between; with --parallel 1 it made no difference, the server's
@@ -123,18 +161,21 @@ export class LlamaClient extends ModelClient {
       const text = await res.text().catch(() => '');
       throw new Error(`llama-server ${res.status}: ${text}`);
     }
+    if (channels) this.channelResponses.add(res);
     return res;
   }
 
   async *chunks(response) {
-    yield* parseLlamaSSE(response);
+    if (this.channelResponses.has(response)) yield* splitChannelChunks(parseLlamaSSE(response));
+    else yield* parseLlamaSSE(response);
   }
 
   async complete(messages, { slotId, signal, maxTokens, temperature } = {}) {
+    const channels = this.usesChannels();
     const body = {
       messages,
       stream: false,
-      chat_template_kwargs: { enable_thinking: false },
+      ...(channels ? channelRequestFields(false) : { chat_template_kwargs: { enable_thinking: false } }),
     };
     if (maxTokens) body.max_tokens = maxTokens;
     if (slotId != null) body.id_slot = slotId;
@@ -153,7 +194,8 @@ export class LlamaClient extends ModelClient {
 
     const json = await res.json();
     const choice = json.choices?.[0];
-    const content = choice?.message?.content || '';
+    const raw = choice?.message?.content || '';
+    const content = channels ? splitChannels(raw).content : raw;
     const timings = json.timings || json.usage;
     let usage = null;
     if (timings) {
@@ -207,10 +249,14 @@ export class LlamaClient extends ModelClient {
     if (typeof template !== 'string' || !template) return;   // keep the last good format reading
     this.format = { at: now, format: formatFromTemplate(template), source: 'chat template' };
     this.thinkSwitch = templateSwitchesThinking(template);
+    this.channelsRead = templateUsesChannels(template);
   }
 
-  /** Qwen-style templates read `enable_thinking`; others (some Gemma builds) ignore it. */
-  canThink() { return this.thinkSwitch; }
+  /**
+   * Qwen-style templates read `enable_thinking`; others (some Gemma builds) ignore it. A
+   * channel-framed model always reasons; Think off turns its reasoning effort down to the lowest.
+   */
+  canThink() { return this.thinkSwitch || this.usesChannels(); }
 
   /** Ask /props once (3 s). True when it answered. */
   async readProps({ now = Date.now(), fetchImpl = fetch } = {}) {
@@ -227,12 +273,11 @@ export class LlamaClient extends ModelClient {
 
   /** The format to ask for now. Synchronous: getSystemPrompt() is. */
   toolFormat() {
-    return forcedFormat() || this.format.format || 'json';
+    return this.format.format || forcedFormat() || 'json';
   }
 
   /** Re-read /props when the format reading is older than a minute (or `force`). Never throws. */
   async refreshToolFormat({ now = Date.now(), fetchImpl = fetch, force = false } = {}) {
-    if (forcedFormat()) return this.toolFormat();
     if (!force && this.format.at && now - this.format.at < PROPS_REFRESH_MS) return this.toolFormat();
     await this.readProps({ now, fetchImpl });
     return this.toolFormat();
@@ -241,8 +286,11 @@ export class LlamaClient extends ModelClient {
   /** For llm_status and the dashboard: the format and why. */
   toolFormatInfo() {
     const forced = forcedFormat();
-    if (forced) return { format: forced, source: 'TOOL_CALL_FORMAT in .env' };
-    return { format: this.format.format || 'json', source: this.format.format ? this.format.source : 'default (chat template not read)' };
+    const info = this.format.format ? { format: this.format.format, source: this.format.source }
+      : forced ? { format: forced, source: 'TOOL_CALL_FORMAT in .env (chat template not read)' }
+      : { format: 'json', source: 'default (chat template not read)' };
+    if (this.usesChannels()) info.framing = 'channels';
+    return info;
   }
 
   // A model loaded with its vision projector says `modalities.vision`; asked at most once a
@@ -306,6 +354,46 @@ export class LlamaClient extends ModelClient {
   contextLimit({ slotId } = {}) {
     if (!this.watched) return this.settings.maxContext;
     return slots.getSlotContextSize(slotId);
+  }
+}
+
+/**
+ * A channel-framed stream as normalized chunks: each content delta goes through the splitter, its
+ * reasoning out as `reasoning_content`, the rest as `content`; what the splitter still holds is
+ * flushed before the chunk that ends the answer (finish_reason) or at the end of the stream.
+ */
+export async function* splitChannelChunks(chunks) {
+  const splitter = new ChannelSplitter();
+  let flushed = false;
+  const withDelta = (chunk, { reasoning, content }, passReasoning = '') => {
+    const choice = chunk.choices?.[0] || {};
+    const delta = { ...(choice.delta || {}) };
+    delete delta.content;
+    delete delta.reasoning_content;
+    const r = passReasoning + reasoning;
+    if (r) delta.reasoning_content = r;
+    if (content) delta.content = content;
+    return { ...chunk, choices: [{ ...choice, delta }, ...(chunk.choices || []).slice(1)] };
+  };
+  for await (const chunk of chunks) {
+    const choice = chunk.choices?.[0];
+    if (!choice) { yield chunk; continue; }
+    const delta = choice.delta || {};
+    const out = typeof delta.content === 'string' ? splitter.feed(delta.content) : { reasoning: '', content: '' };
+    if (choice.finish_reason && !flushed) {
+      const rest = splitter.end();
+      flushed = true;
+      out.reasoning += rest.reasoning;
+      out.content += rest.content;
+    }
+    const passed = delta.reasoning_content || '';
+    if (!out.reasoning && !out.content && !passed && !choice.finish_reason && !chunk.timings && !chunk.usage
+      && Object.keys(delta).every(k => k === 'content' || k === 'reasoning_content')) continue;
+    yield withDelta(chunk, out, passed);
+  }
+  if (!flushed) {
+    const rest = splitter.end();
+    if (rest.reasoning || rest.content) yield { choices: [{ index: 0, delta: { ...(rest.reasoning ? { reasoning_content: rest.reasoning } : {}), ...(rest.content ? { content: rest.content } : {}) } }] };
   }
 }
 

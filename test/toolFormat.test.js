@@ -62,14 +62,20 @@ test('an unreachable server or an answer without a template keeps the last readi
   assert.equal(toolFormat(), 'xml');
 });
 
-test('TOOL_CALL_FORMAT forces a format; the Claude backend is always json', async () => {
-  noteProps({ chat_template: QWEN4 });
+test('TOOL_CALL_FORMAT is a last resort: used only while no template was read; the Claude backend is always json', async () => {
+  _resetToolFormatForTests();
   config.toolCallFormat = 'json';
   assert.equal(toolFormat(), 'json');
-  assert.match(toolFormatInfo().source, /TOOL_CALL_FORMAT/);
+  assert.match(toolFormatInfo().source, /TOOL_CALL_FORMAT.*not read/);
   config.toolCallFormat = 'XML';
-  _resetToolFormatForTests();
   assert.equal(toolFormat(), 'xml');
+  noteProps({ chat_template: '{{ messages }}' });
+  assert.equal(toolFormat(), 'json', 'a template read wins over the setting');
+  assert.equal(toolFormatInfo().source, 'chat template');
+  config.toolCallFormat = 'json';
+  noteProps({ chat_template: QWEN4 });
+  assert.equal(toolFormat(), 'xml', 'the template wins the other way too');
+  _resetToolFormatForTests();
   config.toolCallFormat = 'nonsense';
   assert.equal(forcedFormat(), null);
   config.toolCallFormat = 'auto';

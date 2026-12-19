@@ -740,7 +740,7 @@ export function runtimeSummary(dash, { host = null } = {}) {
     };
     if (here) out.model = s.model;
   }
-  if (dash.toolFormat) out.toolCallFormat = `${dash.toolFormat.format} (${dash.toolFormat.source})`;
+  if (dash.toolFormat) out.toolCallFormat = `${dash.toolFormat.format}${dash.toolFormat.framing ? ` in ${dash.toolFormat.framing}` : ''} (${dash.toolFormat.source})`;
   if (dash.process) {
     out.process = { command: dash.process.command, uptimeSec: dash.process.uptimeSec, ramGB: gb(dash.process.rssBytes) };
   }
