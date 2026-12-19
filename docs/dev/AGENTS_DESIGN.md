@@ -1750,19 +1750,101 @@ Not the chat loop, not `taskProcessor.js`.
     never stopped, a program waiting for input) must not stall the run. It applies to the rows only
     — the Tester's own tool calls keep the run tool's limits.
 
-### Build order
+### Build plan (2026-12-18)
 
-1. `services/tester/`: rows from a spec or the request; the run of row commands with flaky and
-   integrity; the verdict; the hint — with a fake model. No UI.
-2. Blind reads: the diff-based refusal in the Tester's read tool.
-3. The checkboxes: *Checked by Tester* with *Closing*, and *Closer* — fields, editor, validation (a
-   checked agent needs a workspace or a project to change; the closer warnings), the Tester's model
-   and rounds on the Agents card, the `runStaged` step, closing and `after` on DONE only.
-4. Generated texts: the checked agent's section, the caller's line, the closer's contract and task;
-   Preview prompt.
-5. Templates (replaced outright, no migration): Lead and Coder Solo get *Checked by Tester*,
-   *Closing: Closer* and `after: wiki`; Closer gets *Closer* ticked and loses `after`; their prompts
-   lose the lines above; the Tester template goes.
-   Report only's plain tooltip (above) in the same step.
-6. Live: the `--max-report` bug (run 5's code, branch `max-report-tester-check`) must come back
-   NOT DONE with the `--baseline` JSON row failing, on Claude and on the local model.
+Five phases. A and B add code beside the old chain and change no behaviour; the old chain keeps
+working until D switches the templates. Every step ends with `npm test` green; one commit per step
+on dev4 (Phase A may land as one).
+
+**Phase A — the Tester service alone (`src/services/tester/`, no UI)**
+
+1. **Running checks** (`runChecks.js`): a list of `{row, command}` run in a folder with the time limit
+   (default 60 s) through `runShell()` (the run's process groups, the ports env, clipped output). A
+   failure runs once more — a second-time pass is *flaky*. Exit 0 = pass; a timeout = fail ("timed out
+   after 60 s"); 126 / 127 = fail with why. **Guards** (CLAUDE.md): the same refusals and always-ask
+   cases as `source_run` — stopping llama-server and reaching the mailbox always ask, even with
+   Autorun; broad kills, `.lumispec/` writes and leaving the folder are refused — moved out of
+   `plugin-source.js` into one shared guard both use. One approval per batch when Autorun is off
+   (decision 10). Tests: real shell commands — pass, fail, timeout, 127, flaky, a guard refusal.
+2. **Requirement rows** (`rows.js`, pure): finds "Spec: plans/x.md" in the task and reads R-numbers
+   and their *Check:* lines in Planner's format; with no spec, validates the rows the model declares
+   (unique ids, text). Tests: real Planner specs from the mdcheck runs, odd formatting.
+3. **The ledger and the verdict** (`ledger.js`, pure): every check round's result per row and the
+   test file's state at each failure; each row's final state — pass, fail, untested, flaky,
+   changed-after-fail, passes-before, regression, earlier-check; the verdict rule. Tests include run
+   5's case (failed → expectation edited → passed = NOT DONE).
+4. **The hint and the report** (`hint.js`, pure): from rows and ledger — the `check` object, the hint
+   text (fixer instructions; the different one for changed-after-fail rows), the run-record markdown.
+   Tests: the exact text per kind of row.
+5. **Blind reads** (`blind.js`): changed files = the diff base..HEAD; refused = source and the builder's
+   test files; allowed = README, docs, markdown, the spec, build files, unchanged tests. Wraps the
+   Tester's calls: `source_read` read refused on a refused file, grep lines from refused files dropped,
+   tree allowed; an `agent_source_run` command naming a refused path refused. No `source_git` for the
+   Tester (the code commits). Tests: a real repo with a change.
+6. **The orchestrator** (`index.js`, `check({…})`). **Spike first:** the Tester's two tools —
+   *declare requirements* (no spec) and *run my checks* (the code commits the test file, runs the
+   checks and returns results, so the model can fix a broken test and call again) — through
+   `runAgent()`'s `describe` / `execute` options, not the plugin registry; fallback a hidden agent-only
+   tool group. Flow: a report-only workspace from the project after the builder's work → the model
+   with the sealed prompt → if cut short, the declared checks run anyway → passes-before (a temporary
+   checkout of the workspace's `base`, test files copied in) → the previous failures (decision 9) →
+   close, branch kept. The last check per project and checked agent in a small JSON under
+   `data/tester/` (for decision 9 only). Tests: a scripted fake model drives the whole flow on real
+   repos — DONE, NOT DONE, changed-after-fail, cut short, passes-before, re-check.
+
+**Phase B — configuration and wiring**
+
+7. **Fields and validation** (`agents.js`): `checked`, `closing` (a closer's id or `none`), `closer` —
+   parse, save, defaults. Errors: Closing names a non-closer; a closer that is checked; a cycle through
+   Closing. Warnings: a closer in an ordinary After; a checked agent in a non-git project ("no
+   verdict: not a git repository"); a checked team member (the per-part note); several closers and no
+   choice. A closer always has a workspace and *other agents only*; "nothing can call it" counts
+   Closing. Tests: `test/agents.test.js`.
+8. **Runner** (`plugin-agents.js` `runStaged`): the base commit recorded before the checked agent runs
+   (its workspace's `base`, or the folder's HEAD); after it, the Tester service; DONE → the closer
+   (task from the service) → report branches deleted → `after`; NOT DONE → the result with `check` and
+   the hint, no closer or `after`. Run records: "(check)" and "(closing)" under the agent; approvals
+   "Lead → Tester". Unchecked agents unchanged. Tests: fake service results through `runAgentTool`
+   (`test/workspaces.test.js`, `test/agentStages.test.js`).
+9. **Generated texts**: the checked agent's section (`buildAgentPrompt`), the caller's line
+   (`agentLine()`), the closer's contract and task; Preview prompt. `test/systemPromptSnapshot.test.js`
+   unchanged (the chat's own prompt does not change). Tests: `agentStages`, `agentLoop`.
+10. **Agents card**: a Tester group — model (select from the models store, `main` default), rounds,
+    time limit per check — declared in the card's defaults.
+
+**Phase C — what people see**
+
+11. **Editor** (`agents-panel.js`): the two checkboxes, Closing (closers + None), the After note and
+    chips while ticked, the closer's greyed fields with reasons, the team-member note, a read-only
+    "Tester (built in)" entry pointing to the card, Report only's plain tooltip with the disabled
+    reason and the no-branch line. `npm run css:build` if new classes. Tests: `agentsPanel`.
+12. **Runs tab and live block** (`agent-runs.js`): the check's rows and verdict, "(check)" /
+    "(closing)", the hint in full on NOT DONE. Tests: `agentRunsPage`.
+
+**Phase D — switch over**
+
+13. **Templates** (`builtinAgents.js`, replaced outright, no migration): the Tester template goes; Lead
+    and Coder Solo get *Checked by Tester*, *Closing: Closer*, `after: wiki`; Closer gets *Closer* and
+    loses `after`; prompts trimmed (Lead's Tester and report-branch lines, Coder / Coder Solo's "the
+    Tester tries it after you", Closer's verdict and protocol lines); links gain a "closing" kind; the
+    Tester's history entries go; the setup dialog's wording. Tests: `builtinAgents`, `projectAgents`.
+14. **The old protocol removed**: `reportVerdict()`, `settleReport()`, the NOT DONE note, the branch
+    line for "a Replace After of a Report only agent"; the generic Report only note stays; the old
+    Closer DONE / NOT DONE tests replaced.
+
+**Phase E — finish**
+
+15. **Docs**: `docs/AGENTS.md`, `docs/dev/PLUGINS.md`, `docs/dev/STRUCTURE.md`, `docs/dev/API.md` if
+    run records or SSE events change, this section marked built; possibly one CLAUDE.md rule ("the
+    Tester is the only role in code, `services/tester/`: no role logic elsewhere in the runner").
+16. **Live**: run 5's buggy code (mdcheck branch `max-report-tester-check`) → NOT DONE with the
+    `--baseline` JSON row failing, on Claude and the local model; one DONE on run 6's code. Needs
+    llama-server: only at the user's word.
+
+**Known while planning:**
+- **Blindness through the shell is best effort.** `source_read` is enforced fully; `agent_source_run`
+  stays (build, `--help`), and a command can reach a file a path check misses (`cat $(ls src)`).
+  Commands naming a refused path are refused and every command is recorded; not watertight — accepted.
+- **Checked by Tester needs git** (diff, report branch, passes-before) — in line with workspaces.
+- **Autorun never bypasses** the always-ask cases in the Tester's checks either (step 1's shared guard).
+- **The step 6 spike** is the one technical unknown; its fallback is ready.
