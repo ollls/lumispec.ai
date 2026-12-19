@@ -1907,6 +1907,16 @@ on dev4 (Phase A may land as one).
 9. **Generated texts**: the checked agent's section (`buildAgentPrompt`), the caller's line
    (`agentLine()`), the closer's contract and task; Preview prompt. `test/systemPromptSnapshot.test.js`
    unchanged (the chat's own prompt does not change). Tests: `agentStages`, `agentLoop`.
+   **Built 2026-12-18:** `services/tester/texts.js` — `checkedSection()`, `checkedCallerNote()`,
+   `closerContract()`. `normalizeAgent()` carries `checked`, `closer` and `inFolder` (no workspace);
+   `buildAgentPrompt()` adds the sections after "Before and after you" (a no-tools agent too), so a
+   run and Preview prompt show the same text. Beyond the table: an agent in the project folder is
+   told to commit before it answers (the check refuses uncommitted work, step 8), and a checked
+   agent with an After is told that After runs only when every requirement passes. The closer's
+   contract carries the branch-settling steps of today's Closer prompt in general form (merge, keep
+   what adds, wire in, run the suite, undo if it breaks, never the program or expected values); the
+   template's own copy of them goes in step 13. Its task is `closerTask()` (step 4). The chat's
+   snapshot is unchanged. Tests: `test/testerTexts.test.js`.
 10. **Agents card**: a Tester group — model (select from the models store, `main` default), rounds,
     time limit per check — declared in the card's defaults.
 

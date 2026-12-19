@@ -29,6 +29,7 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { stagesSection, stopModeSection, asksToStop, stopQuestions } from './agentStages.js';
+import { checkedSection, closerContract } from './tester/texts.js';
 import { clientFor } from './models/index.js';
 import {
   describeTools, executeTool, getDatetimeStamp, parseToolCalls, detectArgFixes,
@@ -97,6 +98,11 @@ export function normalizeAgent(agent = {}) {
     // Set by the runner on every run: 'attended' | 'unattended' (the Unattended switch, or the
     // agent's own Unattended setting). Decides how a STOP answer is handled (runAgent's opts.ask).
     stopMode: ['attended', 'unattended'].includes(agent.stopMode) ? agent.stopMode : null,
+    // Checked by Tester / Closer (services/tester/texts.js): told in its prompt. `inFolder`: no
+    // workspace, so its work is committed by nobody but itself.
+    checked: agent.checked === true,
+    closer: agent.closer === true,
+    inFolder: !agent.workspace || agent.workspace === 'off',
   };
 }
 
@@ -261,7 +267,8 @@ export function buildAgentPrompt(agent, { fmt = 'json', model, describe = descri
   const own = agent.prompt || `You are "${agent.name}", an assistant that completes one task and reports the result.`;
   const role = `\n\n## Where your answer goes
 You were called by another assistant to do one task. Your final answer goes back to it, not to the user, and it is all that assistant will see of your work: make it complete and self-contained — facts, figures, names, sources — with no questions back and no offers of further help.`;
-  const limits = (tools) => stagesSection(agent.stages) + stopModeSection(agent.stopMode) + (agent.tellLimits ? limitsSection(agent, { tools }) : '');
+  const tester = (agent.checked ? checkedSection({ inFolder: agent.inFolder, after: agent.stages?.after?.name || null }) : '') + (agent.closer ? closerContract() : '');
+  const limits = (tools) => stagesSection(agent.stages) + tester + stopModeSection(agent.stopMode) + (agent.tellLimits ? limitsSection(agent, { tools }) : '');
   const team = teamSection(agent.team) + projectSection(agent) + projectPageSection(agent, projectPage);
   if (!agent.tools.length && !agent.team) return { prompt: own + role + limits(false) + NO_TOOLS_LINE, missing: [] };
   const { lines, missing, tools: defs } = agent.team ? describeWithTeam(agent, describe) : describe(agent.tools);

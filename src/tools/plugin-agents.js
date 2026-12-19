@@ -42,6 +42,7 @@ import { resolveProvider, closeWorkspace, dropReports, enabledProviderIds, WORKS
 import { reportVerdict, reportNote } from '../services/reportVerdict.js';
 import { isUnattended } from '../services/runFlags.js';
 import { check as testerCheck, TESTER_NAME } from '../services/tester/index.js';
+import { checkedCallerNote } from '../services/tester/texts.js';
 import { execFile } from 'child_process';
 import { stopRunGroups, stopWorktreeProcesses, describeStopped } from '../services/leftovers.js';
 import conversations from '../services/conversations.js';
@@ -100,6 +101,7 @@ export function agentLine(a, models = [], all = []) {
   if (a.workspace && a.workspace !== 'off') bits.push('several calls can run at once');
   const note = stagesCallerNote(resolveStages(a, all));   // what runs before and after it, when it is told
   if (note) bits.push(note);
+  if (a.checked) bits.push(checkedCallerNote());
   const desc = a.description.replace(/[.\s]+$/, '');
   const when = a.useWhen ? ` Use when: ${a.useWhen}.` : '';
   const not = a.notFor ? ` Not for: ${a.notFor}.` : '';
