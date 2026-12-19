@@ -2123,6 +2123,21 @@ on dev4 (Phase A may land as one).
     for the command, not the files it runs. The ledger keeps each Tester file as a blob hash, so
     the earlier files can be put back — **fixed** (decision 9's note). Three `report/tester-*` branches stay after the NOT DONEs (as
     meant: the fix may merge them; no closer ran to drop them).
+    **Rerun after the fix** (same split; the project reset to *Agents*, the previous run kept on
+    `split-run-1`, the stored NOT DONE records set aside so the first check is not a re-check):
+    Planner → Lead → Coders, 23 min, three checks, all NOT DONE, then the follow-up limit. **The fix
+    held live:** after check 1 failed R1 (no executable bit), a Coder again wrote its own
+    `tests/spec-verify.test.js` under the Tester's name; check 2 ran the earlier R1 with the
+    Tester's file put back — *still failing*, as it should. Claude's checks were strong (exact
+    expectations, edge inputs). **Found — changed-after-fail on the Tester's own mistakes:** the
+    last NOT DONE was two rows whose tests the Tester corrected, and both corrections were right —
+    R14 `node --test tests/` cannot pass on Node 22 (a directory is taken as a module:
+    MODULE_NOT_FOUND), so it switched to `npm test`; R3 expected no finding for `// TODO:`, which the
+    request makes a finding (empty text). Decision 1 counts any such row as not passed, so the
+    chain spent two builder rounds on them, and the chat's last advice was to make the project
+    pass `node --test tests/` — work on a test artifact. Lead also ran out of context once (43K
+    slot). Open: how a Tester's correction of its own broken test can count without reopening run
+    5's hole (bending an expectation to pass).
 
 **Known while planning:**
 - **Blindness through the shell is best effort.** `source_read` is enforced fully; `agent_source_run`
