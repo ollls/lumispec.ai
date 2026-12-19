@@ -12,6 +12,10 @@
  *   processes belong to the Tester's run (stopped with it) and it gets the run's ports.
  * - A failure is run once more: a pass the second time is "flaky", not a pass. A timeout is not run
  *   again (it would only double the wait). Exit 126 / 127 is a failure with its reason.
+ * - Exit 0 with no test run is a failure, "no test ran" (`noTest: true`): the one place the output
+ *   is read, and it can only turn a pass into a fail (noTestRan()). Found in the live check
+ *   (2026-12-18): `node --test --test-name-pattern "R99" file.js` matches nothing and still exits 0,
+ *   the file itself reported as one passing test — a requirement whose test was misnamed passed.
  *
  * → one outcome per check, in order: { row, command, status, exitCode?, timedOut?, output, why?, ms }
  *   status: pass | fail | flaky | blocked (the guard refused it) | denied (the user said no).
@@ -28,6 +32,32 @@ export function exitReason({ exitCode, timedOut }, limitSec) {
   if (timedOut) return `timed out after ${limitSec} s`;
   if (exitCode === 127) return 'command not found (exit 127)';
   if (exitCode === 126) return 'not executable (exit 126)';
+  if (exitCode === 5) return 'exit 5 (pytest: no tests collected)';
+  return null;
+}
+
+const TEST_FILE_RE = /(^|[\/])[^\s\/]+\.(c|m)?[jt]sx?$/;   // a name that is a test file's path, not a test's
+
+/**
+ * Why a command that exited 0 ran no test, from its output — else null. Only the runners that exit 0
+ * having run nothing: Node's test runner (TAP and spec reporters: a file with no matching test is
+ * listed as one passing "test" named after the file; "tests 0"), `go test` ("no tests to run"),
+ * `cargo test` (only "running 0 tests"). pytest (exit 5) and jest (exit 1) fail by themselves; any
+ * other output says nothing either way and the pass stands. Pure.
+ */
+export function noTestRan(output) {
+  const text = String(output || '');
+  if (/^(# |ℹ )tests 0\s*$/m.test(text)) return 'no test ran: the test runner counted 0 tests';
+  if (/^(# |ℹ )tests \d+\s*$/m.test(text)) {
+    // Node: the top-level entries — TAP "ok N - name" / "not ok N - name", spec "✔ name (…ms)".
+    const names = [...text.matchAll(/^(?:(?:not )?ok \d+ - (.+?)|[✔✖] (.+?) \([\d.]+m?s\))\s*$/gmu)].map(m => (m[1] || m[2]).trim());
+    if (names.length && names.every(n => TEST_FILE_RE.test(n))) {
+      return `no test ran: no test matched — ${names.join(', ')} ${names.length === 1 ? 'was' : 'were'} reported as passing with no test inside (check the --test-name-pattern and the test names)`;
+    }
+    return null;
+  }
+  if (/no tests to run/.test(text)) return 'no test ran: go test found no test matching -run';
+  if (/^running 0 tests$/m.test(text) && !/^running [1-9]\d* tests?$/m.test(text)) return 'no test ran: cargo test ran 0 tests';
   return null;
 }
 
@@ -82,15 +112,18 @@ export async function runChecks(checks, { folder, context = {}, timeLimitSec = D
     const t0 = now();
     let r = await exec(c.command, { cwd: folder, env, timeoutMs, runId });
     let status = r.exitCode === 0 && !r.timedOut ? 'pass' : 'fail';
-    if (status === 'fail' && !r.timedOut) {
+    const none = status === 'pass' ? noTestRan(`${r.stdout || ''}\n${r.stderr || ''}`) : null;
+    if (none) status = 'fail';   // not run again: running nothing twice says nothing new
+    else if (status === 'fail' && !r.timedOut) {
       const again = await exec(c.command, { cwd: folder, env, timeoutMs, runId });
       if (again.exitCode === 0 && !again.timedOut) status = 'flaky';
       else r = again;   // keep the second failure's output: the one that stands
     }
     const out = { row: c.row, command: c.command, status, exitCode: r.exitCode, output: checkOutput(r.stdout, r.stderr), ms: now() - t0 };
     if (r.timedOut) out.timedOut = true;
-    const why = status === 'fail' ? exitReason(r, timeLimitSec) : null;
+    const why = none || (status === 'fail' ? exitReason(r, timeLimitSec) : null);
     if (why) out.why = why;
+    if (none) out.noTest = true;
     outcomes[i] = out;
   }
   return outcomes;

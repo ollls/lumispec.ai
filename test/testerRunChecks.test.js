@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, existsSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
-import { runChecks, exitReason, checkOutput, batchQuestion } from '../src/services/tester/runChecks.js';
+import { runChecks, exitReason, checkOutput, batchQuestion, noTestRan } from '../src/services/tester/runChecks.js';
+import { writeFileSync } from 'fs';
 import { agentCommandCheck } from '../src/services/agentCommandGuard.js';
 
 const dir = () => mkdtempSync(join(tmpdir(), 'tester-checks-'));
@@ -146,4 +147,43 @@ test('runChecks: commands already approved this run are not asked again; the alw
   assert.deepEqual(asked.map(q => q.split('\n')[0]), ['stop llama?', 'Tester will run this command in ' + folder + ', each with a time limit, to check the work:']);
   assert.match(asked[1], /1\. echo new$/);
   assert.deepEqual(out.map(o => o.status), ['pass', 'pass', 'pass']);
+});
+
+// Live check 2026-12-18: `node --test --test-name-pattern "R99" file.js` matched no test and exited 0,
+// the file reported as one passing test. Run here against the real test runner, so the rule follows
+// Node's actual output.
+test('runChecks: exit 0 with no test run is a fail, "no test ran" — real node --test, TAP and spec; a real match passes', async () => {
+  const folder = dir();
+  writeFileSync(join(folder, 'a.test.js'), "import { test } from 'node:test';\ntest('R1 counts lines', () => {});\ntest('R2 sorts', () => {});\n");
+  writeFileSync(join(folder, 'b.test.js'), "import { test } from 'node:test';\ntest('other', () => {});\n");
+  const checks = [
+    { row: 'R1', command: 'node --test --test-name-pattern "R1 " a.test.js' },
+    { row: 'R3', command: 'node --test --test-name-pattern "R3 " a.test.js' },
+    { row: 'R4', command: 'node --test --test-name-pattern "R1 " a.test.js b.test.js' },
+    { row: 'R5', command: 'node --test --test-reporter=spec --test-name-pattern "R9" a.test.js b.test.js' },
+    { row: 'R6', command: 'node --test --test-reporter=spec --test-name-pattern "R2" a.test.js' },
+    { row: 'R7', command: 'test -f a.test.js' },
+  ];
+  const ran = [];
+  const env = { ...process.env }; delete env.NODE_TEST_CONTEXT;   // as in the app: not inside a test runner
+  const out = await runChecks(checks, { folder, env, context: { autorun: true }, guard: async () => ({ ok: true }), exec: async (cmd, o) => { ran.push(cmd); return (await import('../src/services/shellRun.js')).runShell(cmd, o); } });
+  assert.deepEqual(out.map(o => [o.row, o.status]), [['R1', 'pass'], ['R3', 'fail'], ['R4', 'pass'], ['R5', 'fail'], ['R6', 'pass'], ['R7', 'pass']],
+    'a file with no matching test beside one that ran is still a pass; a plain command is never read');
+  assert.equal(out[1].noTest, true);
+  assert.equal(out[1].exitCode, 0);
+  assert.match(out[1].why, /^no test ran: no test matched — a\.test\.js was reported as passing with no test inside/);
+  assert.match(out[3].why, /a\.test\.js, b\.test\.js were reported/);
+  assert.equal(ran.filter(c => c.includes('"R3 "')).length, 1, 'not run again: running nothing twice says nothing new');
+  assert.equal(out[0].noTest, undefined);
+});
+
+test('noTestRan: go, cargo, a zero count; other output leaves the pass alone; pytest\'s exit 5 is named', () => {
+  assert.match(noTestRan('ok  \tpkg\t0.01s [no tests to run]\ntesting: warning: no tests to run'), /go test found no test/);
+  assert.match(noTestRan('running 0 tests\n\ntest result: ok. 0 passed'), /cargo test ran 0 tests/);
+  assert.equal(noTestRan('running 3 tests\n...\nrunning 0 tests\n'), null, 'doc tests run 0 beside the real ones');
+  assert.match(noTestRan('TAP version 13\n1..0\n# tests 0\n# pass 0'), /counted 0 tests/);
+  assert.equal(noTestRan('All 4 checks passed'), null);
+  assert.equal(noTestRan(''), null);
+  assert.equal(noTestRan('ok 1 - R1 parses a.js files\n1..1\n# tests 1'), null, 'a test whose name mentions a file is a test');
+  assert.equal(exitReason({ exitCode: 5 }, 60), 'exit 5 (pytest: no tests collected)');
 });

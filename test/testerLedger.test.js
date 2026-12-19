@@ -131,3 +131,15 @@ test('changedFiles', () => {
   assert.deepEqual(changedFiles({ a: '1', b: '1' }, { a: '2', c: '1' }), ['a', 'b', 'c']);
   assert.deepEqual(changedFiles(T1, T1), []);
 });
+
+// A check that ran no test (runChecks' `noTest`) never failed against the program: fixing its pattern
+// is fixing a broken check, not editing a failing test (live check 2026-12-18).
+test('a check that ran no test, then its command fixed and passing → pass, not changed-after-fail', () => {
+  const none = { row: 'R1', command: 'node --test --test-name-pattern "R1x" t.js', status: 'fail', exitCode: 0, output: '', why: 'no test ran: …', noTest: true };
+  let l = addRound(newLedger(ROWS.slice(0, 1)), { commit: 'c1', files: T1, outcomes: [none] });
+  assert.equal(verdictOf(l).verdict, 'not-done', 'while it runs nothing it is a fail');
+  l = addRound(l, { commit: 'c2', files: T2, outcomes: [ok('R1', 'node --test --test-name-pattern "R1" t.js')] });
+  const v = verdictOf(l);
+  assert.equal(v.rows[0].status, 'pass');
+  assert.equal(v.verdict, 'done');
+});

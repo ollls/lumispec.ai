@@ -45,8 +45,9 @@ function finalRow(row, ledger) {
   if (NOT_RUN.has(last.status)) return { ...base, ...detail, status: 'untested', why: last.why || 'Its check was not run.' };
   if (last.status === 'fail') return { ...base, ...detail, status: 'fail', ...(last.why ? { why: last.why } : {}) };
   if (last.status === 'flaky') return { ...base, ...detail, status: 'flaky', why: 'It failed, then passed when run again at once.' };
-  // A pass: did it fail before, in an earlier round?
-  const fails = seen.filter(s => s.i < lastI && s.o.status === 'fail');
+  // A pass: did it fail before, in an earlier round? A check that ran no test (`noTest`) never
+  // failed against the program: fixing it is fixing a broken check, not changing a failing test.
+  const fails = seen.filter(s => s.i < lastI && s.o.status === 'fail' && !s.o.noTest);
   if (!fails.length) return { ...base, ...detail, status: 'pass' };
   const { i: failI, o: failed } = fails.at(-1);
   const files = changedFiles(ledger.rounds[failI].files, ledger.rounds[lastI].files);

@@ -2044,6 +2044,23 @@ on dev4 (Phase A may land as one).
 16. **Live**: run 5's buggy code (mdcheck branch `max-report-tester-check`) → NOT DONE with the
     `--baseline` JSON row failing, on Claude and the local model; one DONE on run 6's code. Needs
     llama-server: only at the user's word.
+    **Changed 2026-12-18 (with the user):** in a fresh project, `~/nuevo_tester` — todo-scan, a Node
+    CLI with no dependencies — built by the agents themselves, on Claude first. **Run A** (v1, the chat
+    chose Coder Solo): Coder Solo → Tester → Closer → Project in about 2 min; the Tester declared
+    R1–R9 (no spec), wrote `test/cli-check.test.js`, one `node --test --test-name-pattern "Rn"`
+    command per row → **DONE · 9 of 9**; a blind refusal (`head` of the builder's test) worked; one
+    `tester_checks` call used the key `requirement` for `id` and was redone; Closer brought the test
+    in, wrote `docs/todo-scan.md`, the report branch was deleted (only `main` left); Project wrote
+    PROJECT.md. **Found:** a pass with no test run — `node --test --test-name-pattern "R99" file.js`
+    matches nothing and exits 0, the file reported as one passing test. Harmless in run A (every
+    test was named "Rn …"), but a misnamed test would pass. **Fixed** (decided with the user): in
+    `runChecks`, exit 0 whose output shows no test ran is a fail, *no test ran* (`noTestRan()`:
+    Node's TAP and spec reporters — every top-level entry a test file's path, or "tests 0"; `go
+    test`'s "no tests to run"; `cargo test`'s only "running 0 tests"), not run again, marked
+    `noTest`; the ledger does not count such a fail as an earlier failure, so fixing the pattern is
+    not *changed-after-fail*. The one place the output is read, and it can only turn a pass into a
+    fail. pytest's exit 5 gets its reason. Tests run the real `node --test` (without
+    `NODE_TEST_CONTEXT`, as in the app).
 
 **Known while planning:**
 - **Blindness through the shell is best effort.** `source_read` is enforced fully; `agent_source_run`
