@@ -1787,6 +1787,14 @@ on dev4 (Phase A may land as one).
    test file's state at each failure; each row's final state — pass, fail, untested, flaky,
    changed-after-fail, passes-before, regression, earlier-check; the verdict rule. Tests include run
    5's case (failed → expectation edited → passed = NOT DONE).
+   **Built 2026-12-18:** `services/tester/ledger.js`, plain data and pure functions (stored as JSON
+   for decision 9). It rests on one fact: **the program does not change during the Tester's run**, so
+   a row that failed and later passes passed because its test files or its command changed →
+   *changed-after-fail*; if neither changed, the program's own behaviour varied → *flaky*. A row's
+   result is its last round's; a blocked or denied check is *untested* with the reason. **A flaky
+   row is NOT DONE** (decided while building: a result that varies by itself hides a race or a
+   leak — the hint says so). passes-before / regression compare the same command only. No verdict
+   when nothing was declared or no command ran, with the reason. Tests: `test/testerLedger.test.js`.
 4. **The hint and the report** (`hint.js`, pure): from rows and ledger — the `check` object, the hint
    text (fixer instructions; the different one for changed-after-fail rows), the run-record markdown.
    Tests: the exact text per kind of row.
@@ -1794,7 +1802,10 @@ on dev4 (Phase A may land as one).
    test files; allowed = README, docs, markdown, the spec, build files, unchanged tests. Wraps the
    Tester's calls: `source_read` read refused on a refused file, grep lines from refused files dropped,
    tree allowed; an `agent_source_run` command naming a refused path refused. No `source_git` for the
-   Tester (the code commits). Tests: a real repo with a change.
+   Tester (the code commits). **Writes:** the Tester may create files and change the ones it
+   created, never a file that existed when its run began — the ledger's changed-after-fail rule
+   rests on the program staying fixed (found while building step 3). Tests: a real repo with a
+   change.
 6. **The orchestrator** (`index.js`, `check({…})`). **Spike first:** the Tester's two tools —
    *declare requirements* (no spec) and *run my checks* (the code commits the test file, runs the
    checks and returns results, so the model can fix a broken test and call again) — through
