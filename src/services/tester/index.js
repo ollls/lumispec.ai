@@ -65,11 +65,16 @@ export function previousFailures(record) {
 /** The checks a tester_checks call gives, validated against the rows. → { checks, setup, unclear } | { error }. Pure. */
 export function parseChecks(args = {}, rows) {
   const ids = new Set(rows.map(r => r.id));
-  const list = Array.isArray(args.checks) ? args.checks : [];
+  // The shapes models send (live check 2026-12-18): the list, a map {"R1": "cmd"}, either as a JSON string.
+  let given = args.checks;
+  if (typeof given === 'string') { try { given = JSON.parse(given); } catch { given = null; } }
+  const list = Array.isArray(given) ? given
+    : given && typeof given === 'object' ? Object.entries(given).map(([req, c]) => (c && typeof c === 'object' ? { req, ...c } : { req, command: c }))
+    : [];
   if (!list.length) return { error: `Give "checks": one {"req": "R1", "command": "…"} per requirement (${rows.map(r => r.id).join(', ')}).` };
   const byRow = new Map();
   for (const c of list) {
-    const req = String(c?.req ?? c?.row ?? c?.id ?? '').trim().toUpperCase();
+    const req = String(c?.req ?? c?.row ?? c?.id ?? c?.requirement ?? '').trim().toUpperCase();
     const command = String(c?.command ?? '').trim();
     if (!ids.has(req)) return { error: `"${req || '(none)'}" is not one of the requirements: ${[...ids].join(', ')}.` };
     if (!command) return { error: `${req} has no command: give the command that exits 0 only when ${req} holds.` };

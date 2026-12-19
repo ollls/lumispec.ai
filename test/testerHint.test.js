@@ -132,3 +132,23 @@ test('checkSummary: the verdict in one line, earlier failures counted apart', ()
   assert.equal(checkSummary({ verdict: 'not-done', rows: [{ req: 'R1', result: 'pass' }, { req: 'R2', earlier: true, result: 'fail' }] }).text, 'NOT DONE · 1 of 1 requirement pass · 1 earlier failure still failing');
   assert.equal(checkSummary({ verdict: 'no-verdict', why: 'The project is not a git repository.', rows: [] }).text, 'no verdict · The project is not a git repository.');
 });
+
+// Live check 2026-12-18 (local model): R2, R6, R15 passed with no program; DONE told the chat only
+// "16 of 16" and its reply said nothing. On DONE the rows that passed before are named in a sentence.
+test('DONE with rows that also passed before the change: a caution for the caller, named in the summary', () => {
+  let l = addRound(newLedger(ROWS), { commit: 'c1', files: T1, outcomes: [ok('R1'), ok('R2'), ok('R3')] });
+  l = { ...l, before: [ok('R1'), bad('R2'), ok('R3')] };
+  const c = checkResult(verdictOf(l), { owner: 'Lead', branch: BRANCH });
+  assert.equal(c.verdict, 'done');
+  assert.equal(c.caution, 'Passed, but also on the project as it was before the change (they may check nothing new): R1, R3. Say so to the user.');
+  assert.equal(c.hint, null);
+  assert.equal(checkSummary(c).text, 'DONE · 3 of 3 requirements pass · 2 also passed before the change (R1, R3)');
+  const clean = checkResult(verdictOf(addRound(newLedger(ROWS), { commit: 'c1', files: T1, outcomes: [ok('R1'), ok('R2'), ok('R3')] })));
+  assert.equal('caution' in clean, false);
+  assert.equal(checkSummary(clean).text, 'DONE · 3 of 3 requirements pass');
+  // NOT DONE keeps them in the hint only.
+  const nd = checkResult(verdictOf({ ...addRound(newLedger(ROWS), { commit: 'c1', files: T1, outcomes: [ok('R1'), ok('R2'), bad('R3')] }), before: [ok('R1')] }), { owner: 'Lead' });
+  assert.equal('caution' in nd, false);
+  assert.match(nd.hint, /also on the project as it was before the change[^\n]*: R1\./);
+  assert.doesNotMatch(checkSummary(nd).text, /before/);
+});

@@ -1685,7 +1685,11 @@ Not the chat loop, not `taskProcessor.js`.
    already done legitimately pass before, so passes-before is shown in the rows and the hint but does
    not stop DONE (unlike changed-after-fail, decision 1). Why in v1: it is the cheap guard for
    decision 4's plain commands — a too-loose `grep` is caught without anyone reading it — and the
-   only way to tell a check that checks nothing from one that passes. Cost: a second build and run
+   only way to tell a check that checks nothing from one that passes. **Changed 2026-12-18 (live
+   check, with the user):** on DONE the flag was only a word in the rows, and the chat's reply did not
+   mention three rows that passed with no program — the caller's `check` now carries `caution`, a
+   sentence naming them, and the verdict line adds "· N also passed before the change (…)"; still a
+   flag, DONE stands. Cost: a second build and run
    of the row commands. On a fix run (the builder called again after NOT DONE) "before" already
    holds the feature, so nearly every row would pass before — **settled by decision 9**: there the
    flag is reported only for the rows that failed in the previous check.
@@ -2095,6 +2099,9 @@ on dev4 (Phase A may land as one).
     already named the tool) check nothing. **passes-before caught all three loose ones** (R2, R6,
     R15) — but as a flag it did not stop DONE, and on DONE the chat is told only the count, so the
     reply did not mention them (by design: decision 2 shows the flag in the rows and the hint).
+    **Changed after it (with the user):** on DONE the caller gets `caution` naming those rows, and
+    the verdict line counts them (decision 2's note); `tester_checks` takes the shapes the two
+    models sent — the key `requirement`, a map `{"R1": "cmd"}`, either as a JSON string.
 
 **Known while planning:**
 - **Blindness through the shell is best effort.** `source_read` is enforced fully; `agent_source_run`

@@ -51,11 +51,20 @@ export function reportMarkdown(v, { label = 'Tester' } = {}) {
  */
 export function checkSummary(check = {}) {
   const own = (check.rows || []).filter(r => !r.earlier);
+  const before = check.verdict === 'done' ? passedBeforeIds(own) : [];
   const earlierFailed = (check.rows || []).filter(r => r.earlier && r.result !== 'pass').length;
   const passed = own.filter(r => r.result === 'pass').length;
   const word = check.verdict === 'done' ? 'DONE' : check.verdict === 'not-done' ? 'NOT DONE' : 'no verdict';
-  const text = `${word}${own.length ? ` · ${passed} of ${own.length} requirement${own.length === 1 ? '' : 's'} pass` : ''}${earlierFailed ? ` · ${earlierFailed} earlier failure${earlierFailed === 1 ? '' : 's'} still failing` : ''}${check.why ? ` · ${check.why}` : ''}`;
+  const text = `${word}${own.length ? ` · ${passed} of ${own.length} requirement${own.length === 1 ? '' : 's'} pass` : ''}${earlierFailed ? ` · ${earlierFailed} earlier failure${earlierFailed === 1 ? '' : 's'} still failing` : ''}${before.length ? ` · ${before.length} also passed before the change (${before.join(', ')})` : ''}${check.why ? ` · ${check.why}` : ''}`;
   return { verdict: check.verdict || 'no-verdict', passed, total: own.length, text };
+}
+
+/**
+ * The own rows that passed and also passed on the project as it was before the change (decision 2's
+ * flag). Takes report rows ({ req, flags }) or ledger rows ({ id, flags }). Pure.
+ */
+function passedBeforeIds(rows) {
+  return rows.filter(r => !r.earlier && (r.result ?? r.status) === 'pass' && r.flags?.includes('passes-before')).map(r => r.req ?? r.id);
 }
 
 /** The evidence block for one row in the hint. Pure. */
@@ -140,6 +149,9 @@ export function checkResult(v, { owner = null, branch = null, unclear = [], diff
     })),
     unclear,
     ...(branch ? { branch } : {}),
+    // On DONE the flag is otherwise only a word in the rows: the caller is told in a sentence
+    // (live check 2026-12-18: three loose rows passed with no program, and the chat's reply said nothing).
+    ...(v.verdict === 'done' && passedBeforeIds(v.rows).length ? { caution: `Passed, but also on the project as it was before the change (they may check nothing new): ${passedBeforeIds(v.rows).join(', ')}. Say so to the user.` } : {}),
     hint: hintText(v, { owner, branch, unclear, diffs }),
   };
 }

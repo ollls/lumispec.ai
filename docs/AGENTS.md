@@ -292,7 +292,7 @@ with it ticked). After that agent answers, the Tester checks its work:
    requirement, a command that checks it. The app runs each command (one approval for the batch
    when Autorun is off; a time limit per command): **exit code 0 is a pass**. A failure is run once
    more; passing the second time is *flaky*, not a pass. A test changed after it failed and then
-   passing counts as not passed. A requirement that already passed before the change is flagged.
+   passing counts as not passed. A requirement that already passed before the change is flagged — on DONE too, the chat is told which, so you hear of a check that may test nothing new.
 4. **The verdict, by the app:** **DONE** only when every requirement passes; anything else is **NOT
    DONE**. **No verdict** only when nothing could be checked (no git repository, uncommitted changes
    in the project, no workspace) — with why.

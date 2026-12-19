@@ -184,6 +184,16 @@ test('parseChecks', () => {
   assert.match(parseChecks({ checks: [{ req: 'R9', command: 'a' }] }, rows).error, /"R9" is not one of the requirements: R1, R2/);
   assert.match(parseChecks({ checks: [{ req: 'R1' }] }, rows).error, /R1 has no command/);
   assert.match(parseChecks({}, rows).error, /Give "checks"/);
+  // The shapes models sent in the live check (2026-12-18): the key "requirement" (Claude), a map
+  // {"R1": "cmd"} (the local model) — and either as a JSON string.
+  const want = { checks: [{ row: 'R1', command: 'a' }, { row: 'R2', command: 'b' }], setup: null, unclear: null };
+  assert.deepEqual(parseChecks({ checks: [{ requirement: 'R1', command: 'a' }, { requirement: 'R2', command: 'b' }] }, rows), want);
+  assert.deepEqual(parseChecks({ checks: { R2: 'b', r1: 'a' } }, rows), want);
+  assert.deepEqual(parseChecks({ checks: { R1: { command: 'a' }, R2: { command: 'b' } } }, rows), want);
+  assert.deepEqual(parseChecks({ checks: JSON.stringify([{ req: 'R1', command: 'a' }, { req: 'R2', command: 'b' }]) }, rows), want);
+  assert.deepEqual(parseChecks({ checks: '{"R1":"a","R2":"b"}' }, rows), want);
+  assert.match(parseChecks({ checks: 'not json' }, rows).error, /Give "checks"/);
+  assert.match(parseChecks({ checks: { R9: 'a' } }, rows).error, /"R9" is not one of the requirements/);
 });
 
 // The step 6 spike: the real agent loop (runAgent) carries the two virtual tools — they are in the
