@@ -20,7 +20,7 @@ Connect any [llama.cpp](https://github.com/ggerganov/llama.cpp)-compatible model
 - **Models menu.** Any number of llama-servers and Claude models, each tested and switched from one panel. API keys live in `.models` (readable only by you, ignored by git), are never shown again, and go only to the address they were typed for. On the first start the model settings in `.env` move there by themselves.
 - **A turn survives a page reload.** A chat answer or a task list keeps running on the server when you reload or close the page; come back and it carries on where it is, with any question still waiting for you. **Stop** stops it.
 - **Local only by default.** The server listens on 127.0.0.1 and refuses requests from other websites in your browser. `HOST=0.0.0.0` opens it to your network.
-- **Qwen4 and AMD.** Each model is asked for tool calls in the syntax it was trained on, so Qwen4 and Qwen3-Coder work; the Llama Dashboard shows AMD cards with ROCm.
+- **Qwen4, Muse Glimmer and AMD.** Each model is asked for tool calls in the syntax it was trained on, read from its chat template (not its name), so Qwen4, Qwen3-Coder and channel-framed models such as Muse Glimmer 1.5 work; the Llama Dashboard shows AMD cards with ROCm.
 
 Upgrading from 1.x: see [Upgrade](releases/2.0.0.md#upgrade) in the release notes.
 

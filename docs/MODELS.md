@@ -44,8 +44,11 @@ slot with a 112K window.
 
 The app asks each model for tool calls in the syntax its chat template was trained on — `<tool_call>`
 JSON for Qwen3-era and most other models, `<function=…>` XML for Qwen3-Coder, Qwen3.5+ and Qwen4 —
-read from llama-server when it starts and whenever the model changes (keep `--jinja` on). The Llama
-Dashboard's Model card shows which one is in use; `TOOL_CALL_FORMAT=json|xml` in `.env` forces one.
+read from llama-server when it starts and whenever the model changes (keep `--jinja` on). Models
+whose template addresses each message to a recipient (`to=self`, `to=commentary`, `to=<tool>`, as
+Muse Glimmer 1.5 does) are recognised too and shown as **JSON in channels**. The Llama Dashboard's
+Model card shows which one is in use. `TOOL_CALL_FORMAT=json|xml|channels` in `.env` is a last
+resort, used only when no chat template can be read; a template read always wins.
 
 ```bash
 #!/bin/bash
