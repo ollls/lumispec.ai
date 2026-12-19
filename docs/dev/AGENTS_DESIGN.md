@@ -1934,6 +1934,22 @@ on dev4 (Phase A may land as one).
     chips while ticked, the closer's greyed fields with reasons, the team-member note, a read-only
     "Tester (built in)" entry pointing to the card, Report only's plain tooltip with the disabled
     reason and the no-branch line. `npm run css:build` if new classes. Tests: `agentsPanel`.
+    **Built 2026-12-18:** a **Tester** box above Before and after — *Checked by Tester* (with its
+    chips), *Closing* while ticked, *Closer*; each greys the other out with the reason (a closer is
+    not checked). `closingChoices()`: the only Closer is the blank default ("Closer — the project's
+    only Closer"); with several, blank is "— pick a Closer —", a warning shows live and **Save is
+    held** with an error under Closing until one (or None) is picked; with none, blank reads None; a
+    value no longer a Closer stays listed, marked. While checked: the After note
+    (`CHECKED_AFTER_NOTE`, amber), the team-member note, and a live warning for Report only together
+    with it. A Closer: Each run shows auto, locked, and Offered to locked on other agents only, each
+    with its reason (the server sets them on save, step 7). Report only has a plain tooltip — "a
+    general setting that may be dropped later: for checking work, use Checked by Tester" — and, when
+    disabled, why (no workspace). The list gets a read-only **Tester · built in** entry at the top
+    of App agents (always shown now): a page saying what it does, the project's checked agents with
+    their Closing (`testerOverview()`), the Closers, and that its settings are on the Agents card. No
+    new classes. Checked in a browser on a temporary server with an unsaved New agent form (the box,
+    the Closing choices, the After note, the closer's locks); the Tester entry and page only by the
+    helper tests (the browser extension disconnected). Tests: `test/agentsPanel.test.js`.
 12. **Runs tab and live block** (`agent-runs.js`): the check's rows and verdict, "(check)" /
     "(closing)", the hint in full on NOT DONE. Tests: `agentRunsPage`.
 

@@ -17,8 +17,8 @@ const plain = (x) => JSON.parse(JSON.stringify(x));
 
 test('a new agent\'s form starts from the defaults in Form mode; a saved one keeps its values and its prompt mode', () => {
   const defaults = { model: 'main', tools: [], maxRounds: 8, resultChars: 8000, tellLimits: true, think: false, enabled: true };
-  assert.deepEqual(plain(H.formFromAgent({}, defaults)), { name: '', description: '', useWhen: '', notFor: '', model: 'main', tools: [], maxRounds: 8, resultChars: 8000, tellLimits: true, think: false, unattended: false, enabled: true, team: [], teamCalls: 6, offeredTo: 'chat', workspace: 'off', reportOnly: false, before: '', beforeReplaces: false, after: '', afterReplaces: false, tellBeforeAfter: true, promptMode: 'form', role: '', how: '', ret: '', prompt: '' });
-  const saved = { name: 'R', description: 'd', useWhen: 'u', notFor: 'n', model: 'claude', tools: ['web_fetch'], maxRounds: 3, resultChars: 2000, tellLimits: false, think: true, unattended: true, enabled: false, team: [], teamCalls: 12, offeredTo: 'chat', workspace: 'auto', reportOnly: true, before: '', beforeReplaces: false, after: '', afterReplaces: false, tellBeforeAfter: true, prompt: 'p' };
+  assert.deepEqual(plain(H.formFromAgent({}, defaults)), { name: '', description: '', useWhen: '', notFor: '', model: 'main', tools: [], maxRounds: 8, resultChars: 8000, tellLimits: true, think: false, unattended: false, enabled: true, team: [], teamCalls: 6, offeredTo: 'chat', workspace: 'off', reportOnly: false, checked: false, closing: '', closer: false, before: '', beforeReplaces: false, after: '', afterReplaces: false, tellBeforeAfter: true, promptMode: 'form', role: '', how: '', ret: '', prompt: '' });
+  const saved = { name: 'R', description: 'd', useWhen: 'u', notFor: 'n', model: 'claude', tools: ['web_fetch'], maxRounds: 3, resultChars: 2000, tellLimits: false, think: true, unattended: true, enabled: false, team: [], teamCalls: 12, offeredTo: 'chat', workspace: 'auto', reportOnly: true, checked: false, closing: '', closer: false, before: '', beforeReplaces: false, after: '', afterReplaces: false, tellBeforeAfter: true, prompt: 'p' };
   const f = H.formFromAgent(saved, defaults);
   assert.equal(f.promptMode, 'free', 'text that is not made of the sections opens as free text');
   assert.equal(f.prompt, 'p');
@@ -30,7 +30,7 @@ test('a new agent\'s form starts from the defaults in Form mode; a saved one kee
 
 test('the REST body: trimmed text, numbers as numbers, a non-number left for the server to refuse', () => {
   const body = H.payloadFromForm({ name: ' R ', description: ' d ', useWhen: ' u ', notFor: '', model: 'main', tools: ['a'], maxRounds: '12', resultChars: 'lots', tellLimits: 0, think: 'yes', enabled: 1, promptMode: 'free', prompt: '  keep  ' });
-  assert.deepEqual(plain(body), { name: 'R', description: 'd', useWhen: 'u', notFor: '', model: 'main', tools: ['a'], maxRounds: 12, resultChars: 'lots', tellLimits: false, think: true, unattended: false, enabled: true, team: [], teamCalls: 6, offeredTo: 'chat', workspace: 'off', reportOnly: false, before: '', beforeReplaces: false, after: '', afterReplaces: false, tellBeforeAfter: true, prompt: '  keep  ' });
+  assert.deepEqual(plain(body), { name: 'R', description: 'd', useWhen: 'u', notFor: '', model: 'main', tools: ['a'], maxRounds: 12, resultChars: 'lots', tellLimits: false, think: true, unattended: false, enabled: true, team: [], teamCalls: 6, offeredTo: 'chat', workspace: 'off', reportOnly: false, checked: false, closing: '', closer: false, before: '', beforeReplaces: false, after: '', afterReplaces: false, tellBeforeAfter: true, prompt: '  keep  ' });
 });
 
 test('Form ↔ free text: the parts round-trip; form → free keeps everything typed; free → form splits or keeps it under How to work', () => {
@@ -318,4 +318,57 @@ test('a step skipped before or after the agent: a ⚠ flag and a line in the sam
   assert.equal(b.skips, true);
   assert.equal(b.tip, 'Green — offered to the chat.\n⚠ After it, Wiki is skipped: the Wiki Index plugin is off.');
   assert.equal(H.bulbOf({ enabled: true, errors: [], warnings: [] }).skips, false);
+});
+
+// Step 11 (the sealed Tester): Checked by Tester, Closing and Closer in the editor.
+test('closingChoices: the only Closer is the default; several ask for a choice; None always; a lost one marked', () => {
+  const H = load();
+  const c = (id, name, over = {}) => ({ id, name, closer: true, ...over });
+  const plainOpts = (r) => JSON.parse(JSON.stringify(r));
+  const one = plainOpts(H.closingChoices([c('closer', 'Closer'), { id: 'wiki', name: 'Wiki' }], 'lead', ''));
+  assert.deepEqual(one.options, [{ value: '', label: 'Closer — the project\'s only Closer' }, { value: 'none', label: 'None — leave the Tester\'s tests on a branch for me' }]);
+  assert.equal(one.needsChoice, false);
+  const two = plainOpts(H.closingChoices([c('closer', 'Closer'), c('docs', 'Docs')], 'lead', ''));
+  assert.deepEqual(two.options.map(o => o.value), ['', 'closer', 'docs', 'none']);
+  assert.equal(two.options[0].label, '— pick a Closer —');
+  assert.equal(two.needsChoice, true);
+  assert.equal(H.closingChoices([c('closer', 'Closer'), c('docs', 'Docs')], 'lead', 'docs').needsChoice, false);
+  assert.equal(H.closingChoices([c('closer', 'Closer'), c('docs', 'Docs')], 'lead', 'none').needsChoice, false);
+  const none = plainOpts(H.closingChoices([{ id: 'wiki', name: 'Wiki' }], 'lead', 'wiki'));
+  assert.deepEqual(none.options, [{ value: '', label: 'None — no agent is marked Closer yet' }, { value: 'wiki', label: 'Wiki (not a Closer)' }, { value: 'none', label: 'None — leave the Tester\'s tests on a branch for me' }]);
+  assert.deepEqual(plainOpts(H.closingChoices([c('lead', 'Lead'), c('x', 'X', { app: 'designer' })], 'lead', '')).closers, [], 'never itself, never an app agent');
+});
+
+test('the form carries checked / closing / closer to the REST body; the chips say what each does', () => {
+  const H = load();
+  const f = H.formFromAgent({ name: 'Lead', checked: true, closing: 'closer' }, {});
+  assert.deepEqual([f.checked, f.closing, f.closer], [true, 'closer', false]);
+  const body = H.payloadFromForm(f);
+  assert.deepEqual([body.checked, body.closing, body.closer], [true, 'closer', false]);
+  assert.ok(H.FIELDS.includes('checked') && H.FIELDS.includes('closing') && H.FIELDS.includes('closer'), 'unsaved-change detection sees them');
+  const routes = (field, form) => JSON.parse(JSON.stringify(H.fieldRoutes(field, form))).map(r => [r.to, r.on]);
+  assert.deepEqual(routes('checked', { checked: true }), [['chat', true], ['agent', true], ['run', true]]);
+  assert.deepEqual(routes('checked', {}), [['chat', false], ['agent', false], ['run', false]]);
+  assert.match(H.fieldRoutes('checked', { checked: true })[2].tip, /NOT DONE: the chain stops/);
+  assert.match(H.fieldRoutes('closing', { checked: true, closing: 'none' })[0].tip, /stay on a branch for you/);
+  assert.deepEqual(routes('closer', { closer: true }), [['agent', true], ['run', true]]);
+  assert.match(H.CHECKED_AFTER_NOTE, /^Runs after the Tester's check and the closing, only on DONE; on NOT DONE the chain stops here/);
+});
+
+test('the Tester\'s read-only page: the checked agents with their Closing, and the Closers', () => {
+  const H = load();
+  const agents = [
+    { id: 'lead', name: 'Lead', checked: true, closing: '' },
+    { id: 'solo', name: 'Coder Solo', checked: true, closing: 'none' },
+    { id: 'x', name: 'X', checked: true, closing: 'wiki' },
+    { id: 'closer', name: 'Closer', closer: true },
+    { id: 'wiki', name: 'Wiki' },
+    { id: 'designer', name: 'Agent designer', app: 'designer', checked: true },
+  ];
+  assert.deepEqual(JSON.parse(JSON.stringify(H.testerOverview(agents))), {
+    checked: [{ name: 'Lead', closing: 'Closer' }, { name: 'Coder Solo', closing: 'None' }, { name: 'X', closing: 'Wiki (not a Closer: none closes)' }],
+    closers: ['Closer'],
+  });
+  assert.equal(H.testerOverview([...agents, { id: 'docs', name: 'Docs', closer: true }]).checked[0].closing, 'not chosen: none closes');
+  assert.equal(H.TESTER_ID, '__tester');
 });

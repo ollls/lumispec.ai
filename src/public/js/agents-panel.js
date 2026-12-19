@@ -11,7 +11,7 @@
   'use strict';
 
   // ── Pure helpers ────────────────────────────────────
-  const FIELDS = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'unattended', 'enabled', 'team', 'teamCalls', 'offeredTo', 'workspace', 'reportOnly', 'before', 'beforeReplaces', 'after', 'afterReplaces', 'tellBeforeAfter', 'prompt'];
+  const FIELDS = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'unattended', 'enabled', 'team', 'teamCalls', 'offeredTo', 'workspace', 'reportOnly', 'checked', 'closing', 'closer', 'before', 'beforeReplaces', 'after', 'afterReplaces', 'tellBeforeAfter', 'prompt'];
   // Tools that can do anything the user's account can: marked in the picker.
   const OPEN_ACCESS = { run_python: 'runs any Python code', source_run: 'runs any shell command', agent_source_run: 'runs any shell command in its folder', source_write: 'writes files', source_edit: 'edits files', source_delete: 'deletes files', source_git: 'runs git' };
 
@@ -107,6 +107,9 @@
       offeredTo: a.offeredTo === 'team' ? 'team' : 'chat',
       workspace: a.workspace || 'off',                  // each run in a workspace of its own: off / auto / a provider id
       reportOnly: a.reportOnly ?? defaults.reportOnly ?? false,   // its work is kept on a branch, never brought in
+      checked: a.checked ?? defaults.checked ?? false,   // Checked by Tester: the sealed Tester checks its work
+      closing: a.closing ?? defaults.closing ?? '',      // on DONE: a Closer's id, none, or blank (the only Closer)
+      closer: a.closer ?? defaults.closer ?? false,      // a Closer: runs from a checked agent's Closing
       before: a.before ?? '', beforeReplaces: !!a.before && a.beforeReplaces === true,   // an agent id run first, or blank
       after: a.after ?? '', afterReplaces: !!a.after && a.afterReplaces === true,       // an agent id run last, or blank
       tellBeforeAfter: a.tellBeforeAfter !== false,
@@ -145,6 +148,7 @@
       enabled: !!f.enabled, team: [...(f.team || [])], teamCalls: num(f.teamCalls ?? 6), offeredTo: f.offeredTo === 'team' ? 'team' : 'chat',
       workspace: f.workspace || 'off',
       reportOnly: !!f.reportOnly,
+      checked: !!f.checked, closing: f.closing || '', closer: !!f.closer,
       before: f.before || '', beforeReplaces: !!f.before && !!f.beforeReplaces, after: f.after || '', afterReplaces: !!f.after && !!f.afterReplaces,
       tellBeforeAfter: f.tellBeforeAfter !== false, prompt: promptOf(f),
     };
@@ -345,6 +349,48 @@
   }
 
   /**
+   * The Closing choices for a checked agent (docs/dev/AGENTS_DESIGN.md, "Closing: the Closer type"):
+   * the agents marked Closer, then None. Blank means the project's only Closer; with several, blank
+   * is no choice yet (`needsChoice`: the editor asks before saving); with none, blank is None. A
+   * value no longer a Closer stays listed, marked. → { options: [{ value, label }], closers, needsChoice }. Pure.
+   */
+  function closingChoices(agents = [], selfId = null, value = '') {
+    const closers = agents.filter(a => !a.app && a.id !== selfId && a.closer === true);
+    const v = String(value || '');
+    const options = [];
+    if (closers.length === 1) options.push({ value: '', label: `${closers[0].name} — the project's only Closer` });
+    else if (closers.length > 1) options.push({ value: '', label: '— pick a Closer —' });
+    else options.push({ value: '', label: 'None — no agent is marked Closer yet' });
+    if (closers.length > 1 || (closers.length === 1 && v === closers[0].id)) for (const c of closers) options.push({ value: c.id, label: c.name });
+    if (v && v !== 'none' && !closers.some(c => c.id === v)) options.push({ value: v, label: `${agents.find(a => a.id === v)?.name || v} (not a Closer)` });
+    options.push({ value: 'none', label: 'None — leave the Tester\'s tests on a branch for me' });
+    return { options, closers: closers.map(c => c.name), needsChoice: closers.length > 1 && !v };
+  }
+
+  /** The list entry for the sealed Tester: not a file, never edited — it opens a read-only page. */
+  const TESTER_ID = '__tester';
+
+  /**
+   * The Tester's read-only page: what it is, which agents it checks (each with its Closing) and the
+   * Closers — from the project's agents. → { checked: [{ name, closing }], closers: [names] }. Pure.
+   */
+  function testerOverview(agents = []) {
+    const mine = agents.filter(a => !a.app);
+    const closers = mine.filter(a => a.closer === true);
+    const checked = mine.filter(a => a.checked === true).map(a => {
+      const v = String(a.closing || '').toLowerCase();
+      const named = v && v !== 'none' ? mine.find(c => c.id === v || c.name.toLowerCase() === v) : null;
+      const closing = v === 'none' ? 'None' : named ? (named.closer ? named.name : `${named.name} (not a Closer: none closes)`) : v ? `${v} (missing: none closes)`
+        : closers.length === 1 ? closers[0].name : closers.length ? 'not chosen: none closes' : 'None';
+      return { name: a.name, closing };
+    });
+    return { checked, closers: closers.map(c => c.name) };
+  }
+
+  /** The note beside After while Checked by Tester is ticked (it then runs on DONE only). Pure. */
+  const CHECKED_AFTER_NOTE = 'Runs after the Tester\'s check and the closing, only on DONE; on NOT DONE the chain stops here and the caller gets the Tester\'s hint.';
+
+  /**
    * Runs in display order: a coordinator's members, and an agent's Before and After, right under it,
    * indented one step per level (an After's own After goes deeper). Pure.
    */
@@ -504,6 +550,18 @@
           R('agent', on, on ? 'Adds a "Before and after you" section to its prompt.' : 'No section. They still run.'),
         ];
       }
+      case 'checked': return [
+        R('chat', !!f.checked, f.checked ? 'Its line tells the caller that its answer comes with DONE or NOT DONE, and to pass a NOT DONE hint on as it is.' : 'Nothing.'),
+        R('agent', !!f.checked, f.checked ? 'Its prompt gets "The Tester checks your work": the Tester reads only what a user sees, so it describes what it built in the README and --help.' : 'Nothing.'),
+        R('run', !!f.checked, f.checked ? 'After it, the sealed Tester checks its work against the request\'s numbered requirements. DONE: its Closing runs, then After. NOT DONE: the chain stops, and the caller gets the verdict and the hint.' : 'No check: After runs on every answer.'),
+      ];
+      case 'closing': return [
+        R('run', !!f.checked, !f.checked ? 'No effect while Checked by Tester is off.' : f.closing === 'none' ? 'On DONE nothing closes: the Tester\'s tests stay on a branch for you.' : 'On DONE this Closer runs with the Tester\'s verdict and its branch; the app deletes the Tester\'s branches after it.'),
+      ];
+      case 'closer': return [
+        R('agent', !!f.closer, f.closer ? 'Its prompt gets the closing contract: settle the Tester\'s branch first, never change the program or a test\'s expected values.' : 'Nothing.'),
+        R('run', !!f.closer, f.closer ? 'Runs only from a checked agent\'s Closing, after a DONE — always in a workspace, never called by the chat.' : 'An ordinary agent.'),
+      ];
       case 'enabled': return [
         R('chat', f.enabled !== false && f.offeredTo !== 'team', f.enabled === false ? 'Not listed for the chat.' : f.offeredTo === 'team' ? 'Kept for its coordinators (see Offered to).' : 'Listed for the chat, unless it has errors or a tool or model problem.'),
         R('run', true, 'When off, it cannot be called, even by name.'),
@@ -512,7 +570,7 @@
     }
   }
 
-  const helpers = { bulbOf, skipsOf, offPluginsIn, builtinFormChanges, revertBuiltinField, resolveBuiltinLinks, toolsIcon, BUILTIN_FIELDS, teamChoices, stageChoices, nestRuns, fieldRoutes, DESTS, NEEDS_TOOLS_RE, noToolsWarning, composePrompt, parsePrompt, PRESETS, formFromPreset, switchMode, promptOf, splitGroups, firstSentence, thinkState, formFromAgent, payloadFromForm, sameForm, toolGroups, errorsByField, offerState, runRows, runIcon, secs, FIELDS, OPEN_ACCESS };
+  const helpers = { bulbOf, skipsOf, offPluginsIn, builtinFormChanges, revertBuiltinField, resolveBuiltinLinks, toolsIcon, BUILTIN_FIELDS, teamChoices, stageChoices, closingChoices, CHECKED_AFTER_NOTE, testerOverview, TESTER_ID, nestRuns, fieldRoutes, DESTS, NEEDS_TOOLS_RE, noToolsWarning, composePrompt, parsePrompt, PRESETS, formFromPreset, switchMode, promptOf, splitGroups, firstSentence, thinkState, formFromAgent, payloadFromForm, sameForm, toolGroups, errorsByField, offerState, runRows, runIcon, secs, FIELDS, OPEN_ACCESS };
   if (typeof window !== 'undefined') window.AgentsPanel = helpers;
   if (typeof document === 'undefined' || (typeof window !== 'undefined' && window.__agentsPanelNoUI)) return;
 
@@ -708,6 +766,7 @@
     if (!force && dirty() && id !== st.selected) { st.pending = { id }; render(); return; }
     st.pending = null; st.deleteArmed = false; st.errors = {}; st.notice = null; st.modeNote = null; st.preset = null; st.preview = null;
     st.selected = id;
+    if (id === TESTER_ID) { st.form = st.saved = null; st.warnings = []; render(); return; }   // read-only: nothing to load
     st.app = ''; st.feature = ''; st.builtin = ''; st.builtinChanges = []; st.builtinOutdated = []; st.builtinMissing = []; st.showDefault = false;
     if (id === 'new') {
       st.form = formFromAgent({ name: '', description: '', prompt: '' }, st.options?.defaults);
@@ -729,6 +788,13 @@
 
   async function save() {
     if (!st.form || st.saving) return;
+    // Several Closers and none chosen: ask before saving (the design's "the editor asks for a choice").
+    if (st.form.checked && closingChoices(st.agents, st.selected === 'new' ? null : st.selected, st.form.closing).needsChoice) {
+      st.errors = { ...st.errors, closing: ['Pick the Closer that settles its work after a DONE, or None.'] };
+      st.notice = { tone: 'warn', text: 'Not saved — see the fields marked below.' };
+      render();
+      return;
+    }
     st.saving = true; renderActions();
     const isNew = st.selected === 'new';
     const r = await api(isNew ? '/api/agents' : `/api/agents/${encodeURIComponent(st.selected)}`, { method: isNew ? 'POST' : 'PATCH', body: JSON.stringify(payloadFromForm(st.form)) });
@@ -885,7 +951,11 @@
         <div class="ap-meta">${esc(model)} · ${a.tools.length ? `${a.tools.length} tool${a.tools.length === 1 ? '' : 's'}` : 'no tools'}${a.team?.length ? ` · leads ${esc(st.agents.filter(m => a.team.includes(m.id)).map(m => m.name).join(', ') || a.team.join(', '))}` : ''}</div>
         ${a.builtin ? (a.builtinOutdated?.length || a.builtinMissing?.length ? `<div class="ap-meta ap-warn" title="Open it and click Update from template: your own changes stay">template updated — open to update</div>` : `<div class="ap-meta ap-dim">${a.builtinChanges?.length ? `differs from template: ${esc(a.builtinChanges.map(f => BUILTIN_LABELS[f] || f).join(', '))}` : 'as the template'}</div>`) : ''}</div>`;
     };
-    const appSection = appRows ? `<div class="ap-sec" title="Agents the app's own features run. They belong to the app, not to a project; the chat never calls them.">App agents<small>run by the app's features, never offered to the chat</small></div>${appRows}` : '';
+    const nChecked = testerOverview(st.agents).checked.length;
+    const testerRow = `<div class="ap-item ${st.selected === TESTER_ID ? 'on' : ''}" data-act="select" data-id="${TESTER_ID}" title="The sealed Tester: built into the app, not edited here">
+        <div class="ap-name">${toolsIcon(13)} Tester <span class="ap-tag">built in</span></div>
+        <div class="ap-meta ap-dim">${nChecked ? `checks ${nChecked} agent${nChecked === 1 ? '' : 's'} here` : 'checks the agents with Checked by Tester'} · settings on the Agents card</div></div>`;
+    const appSection = `<div class="ap-sec" title="Agents the app's own features run. They belong to the app, not to a project; the chat never calls them.">App agents<small>run by the app's features, never offered to the chat</small></div>${testerRow}${appRows}`;
     const P = st.project || {};
     let projectPart;
     if (!P.project) {
@@ -955,6 +1025,7 @@
       return `<div class="ap-banner warn">This agent has unsaved changes.
         <button class="ap-btn" data-act="discard">Discard them</button><button class="ap-btn" data-act="keep">Keep editing</button></div>`;
     }
+    if (st.selected === TESTER_ID) return testerPage();
     if (!st.form) return `<div class="ap-dim" style="padding:24px 8px">Pick an agent on the left, or create one.<br><br>
       An agent is an assistant the chat can hand one task to. It has its own prompt, its own tools and its own model, and sees nothing but the task it is given.</div>`;
     const o = st.options || { models: [], tools: [], limits: {} };
@@ -1035,6 +1106,7 @@
       ${fold}
       ${st.app ? '' : projectBox(f)}
       ${st.app ? '' : teamBox(f)}
+      ${st.app ? '' : testerBox(f)}
       ${st.app ? '' : stageBox(f)}
       <label class="ap-l">Prompt ${dests('prompt')} <span class="ap-count" data-count="prompt" data-max="${L.prompt || 20000}"></span>
         <span class="ap-modes">Edit as<span class="ap-seg" role="group" aria-label="Edit the prompt as">${[['form', 'Form'], ['free', 'Free text']].map(([m, label]) => `<button type="button" class="ap-mode ${f.promptMode === m ? 'on' : ''}" data-act="mode" data-mode="${m}" aria-pressed="${f.promptMode === m}" title="${m === 'form' ? 'Three boxes: Role, How to work, What to return' : 'One box for the whole prompt'}">${label}</button>`).join('')}</span></span></label>
@@ -1103,9 +1175,9 @@
   function projectBox(f) {
     return `<div class="ap-row">
         <div><label class="ap-l">Each run ${dests('workspace')}</label>
-          <select data-field="workspace">${workspaceOptions(f.workspace)}</select>${fieldNotes('workspace')}${noWorkspaceNote(f)}</div>
+          <select data-field="workspace" ${f.closer ? 'disabled' : ''}>${workspaceOptions(f.closer && (f.workspace || 'off') === 'off' ? 'auto' : f.workspace)}</select>${f.closer ? '<div class="ap-hint">A Closer always works in a workspace of its own: it merges the Tester\'s branch.</div>' : ''}${fieldNotes('workspace')}${noWorkspaceNote(f)}</div>
       </div>
-      <div class="ap-checkrow"><label class="ap-check"><input type="checkbox" data-field="reportOnly" ${f.reportOnly ? 'checked' : ''} ${(f.workspace || 'off') === 'off' ? 'disabled' : ''}> Report only — never bring its work into the project</label>${dests('reportOnly')}</div>
+      <div class="ap-checkrow"><label class="ap-check" title="${esc((f.workspace || 'off') === 'off' ? 'Needs a workspace (Each run): without one, its files are written in the project folder itself.' : 'What it writes stays on a branch report/<agent>-<time>, never in the project. A general setting that may be dropped later: for checking work, use Checked by Tester.')}"><input type="checkbox" data-field="reportOnly" ${f.reportOnly ? 'checked' : ''} ${(f.workspace || 'off') === 'off' ? 'disabled' : ''}> Report only — never bring its work into the project</label>${dests('reportOnly')}</div>
       ${fieldNotes('reportOnly')}
       <div class="ap-hint">It works in your project folder — the one the chat's Project button sets — or, with a workspace, in a copy of it made for each run. Its tests run with that folder's test command, set on the Project button or worked out from the folder.</div>`;
   }
@@ -1121,7 +1193,8 @@
             <input type="checkbox" data-team="${esc(r.id)}" ${r.checked ? 'checked' : ''} ${r.blocked && !r.checked ? 'disabled' : ''}>
             <span class="ap-tline"><span class="ap-tname">${esc(r.name)}${r.note ? `<span class="ap-tag">${esc(r.note)}</span>` : ''}</span>${r.blocked ? `<small>${esc(r.blocked)}</small>` : ''}</span></label>`).join('')}</div>`
         : '<div class="ap-hint">No other agents yet. Create the agents it should lead first.</div>';
-    const off = f.offeredTo === 'team';
+    const off = f.offeredTo === 'team' || !!f.closer;
+    const lock = f.closer ? 'disabled' : '';
     return `<label class="ap-l">Team ${dests('team')} <span class="ap-count">${f.team.length ? `${f.team.length} selected` : 'none'}</span></label>
       <div class="ap-hint">Agents it may hand tasks to. With a team it is a <b>coordinator</b>: it splits the work, briefs each member and checks their answers. Members cannot call anyone, and a member cannot lead a team.</div>
       ${fieldNotes('team')}${picker}
@@ -1129,9 +1202,42 @@
       <input type="number" data-field="teamCalls" value="${esc(f.teamCalls)}" min="1" max="${st.options?.limits?.teamCalls?.max ?? 100}" style="max-width:8em">
       <div class="ap-hint">Each call is one member's whole run. Leave room for fixes after the parts are built.</div>${fieldNotes('teamCalls')}` : ''}
       <label class="ap-l">Offered to ${dests('offeredTo')}</label>
-      <div class="ap-checkrow"><label class="ap-check"><input type="radio" name="ap-offered" data-offered="chat" ${off ? '' : 'checked'}> The chat, and any agent that names it</label></div>
-      <div class="ap-checkrow"><label class="ap-check"><input type="radio" name="ap-offered" data-offered="team" ${off ? 'checked' : ''}> Other agents only — coordinators that have it in their team, and agents that run it before or after them; the chat never calls it directly</label></div>
-      ${fieldNotes('offeredTo')}`;
+      <div class="ap-checkrow"><label class="ap-check"><input type="radio" name="ap-offered" data-offered="chat" ${off ? '' : 'checked'} ${lock}> The chat, and any agent that names it</label></div>
+      <div class="ap-checkrow"><label class="ap-check"><input type="radio" name="ap-offered" data-offered="team" ${off ? 'checked' : ''} ${lock}> Other agents only — coordinators that have it in their team, and agents that run it before or after them; the chat never calls it directly</label></div>
+      ${f.closer ? '<div class="ap-hint">A Closer is offered to other agents only: it runs from a checked agent\'s Closing, never for the chat.</div>' : ''}${fieldNotes('offeredTo')}`;
+  }
+
+  /** The Tester's read-only page (its list entry): what it does, whom it checks here, where its settings are. */
+  function testerPage() {
+    const { checked, closers } = testerOverview(st.agents);
+    return `<div class="ap-banner info"><b>Tester</b> — one sealed role, built into the app. It cannot be edited or copied: what it does is the same everywhere, so its verdict can be relied on.</div>
+      <div class="ap-hint" style="margin:8px 0">After an agent with <b>Checked by Tester</b> answers, the Tester takes the request it was given and its numbered requirements (the spec under <code>plans/</code>, or ones it declares), writes its own tests without reading the changed code, and runs one check per requirement: a requirement passes when its check exits 0. <b>DONE</b>: the agent's Closing settles the work, then its After runs. <b>NOT DONE</b>: the chain stops, and the caller gets a hint with every failing check, for the fix.</div>
+      <label class="ap-l">Checked in this project</label>
+      ${checked.length ? `<div class="ap-hint">${checked.map(c => `${esc(c.name)} — closing: ${esc(c.closing)}`).join('<br>')}</div>` : '<div class="ap-dim">No agent yet: tick Checked by Tester on the agent whose work should be checked (Lead, Coder Solo…).</div>'}
+      <label class="ap-l">Closers</label>
+      ${closers.length ? `<div class="ap-hint">${esc(closers.join(', '))}</div>` : '<div class="ap-dim">None: after a DONE the Tester\'s tests stay on a branch for you. Tick Closer on an agent to have it settle them.</div>'}
+      <label class="ap-l">Settings</label>
+      <div class="ap-hint">Its model, rounds and time limit per check are on the <b>Agents</b> card in Plugins, under Tester: one for the whole app.</div>`;
+  }
+
+  /** Checked by Tester (with Closing) and Closer (docs/dev/AGENTS_DESIGN.md, Design 2026-12-18). */
+  function testerBox(f) {
+    const selfId = st.selected && st.selected !== 'new' ? st.selected : null;
+    const { options, closers, needsChoice } = closingChoices(st.agents, selfId, f.closing);
+    const leadBy = teamChoices(st.agents, selfId, f.team).leadBy;
+    const dim = (on) => (on ? '' : 'opacity:.55;cursor:default');
+    const closing = f.checked ? `<div class="ap-row"><div><label class="ap-l">Closing ${dests('closing')}</label>
+        <select data-field="closing">${options.map(o => `<option value="${esc(o.value)}" ${o.value === (f.closing || '') ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>
+        <div class="ap-hint">Who settles the work after a DONE: brings in the Tester's tests that add to the project's, and documents what was built. Only agents marked Closer are offered.</div>
+        ${needsChoice ? `<div class="ap-fieldwarn">Several agents are Closers (${esc(closers.join(', '))}): pick one, or None.</div>` : ''}${fieldNotes('closing')}</div></div>` : '';
+    return `<label class="ap-l">Tester</label>
+      <div class="ap-hint">The Tester is one sealed role of the app: it checks an agent's work from the request alone, against its numbered requirements, and answers DONE or NOT DONE with a hint for the fix. Its model and limits are on the Agents card (Plugins).</div>
+      <div class="ap-checkrow"><label class="ap-check" style="${dim(!f.closer)}" title="${f.closer ? 'A Closer runs after the check: it is not checked itself.' : ''}"><input type="checkbox" data-field="checked" ${f.checked ? 'checked' : ''} ${f.closer ? 'disabled' : ''}> Checked by Tester — the Tester checks its work after it</label>${dests('checked')}</div>
+      ${f.checked && leadBy.length ? `<div class="ap-hint">It is in the team of ${esc(leadBy.join(', '))}: inside a team it is checked on every part it is given, and each NOT DONE goes back to the coordinator.</div>` : ''}
+      ${f.checked && f.reportOnly ? '<div class="ap-fieldwarn">Report only keeps its work out of the project, so the Tester would check the project without it: untick one of the two.</div>' : ''}
+      ${fieldNotes('checked')}${closing}
+      <div class="ap-checkrow"><label class="ap-check" style="${dim(!f.checked)}" title="${f.checked ? 'A checked agent cannot be a Closer.' : ''}"><input type="checkbox" data-field="closer" ${f.closer ? 'checked' : ''} ${f.checked ? 'disabled' : ''}> Closer — closes after the Tester's DONE, for the agents that pick it in Closing</label>${dests('closer')}</div>
+      ${f.closer ? '<div class="ap-hint">Its prompt gets the closing contract (Preview prompt shows it). It always works in a workspace and is offered to other agents only.</div>' : ''}${fieldNotes('closer')}`;
   }
 
   /** Before and After: an agent run first and one run last around every call, each with its Replace box. */
@@ -1149,7 +1255,7 @@
           <div class="ap-hint">${f.before ? (f.beforeReplaces ? 'Its answer becomes this agent\'s task; the request is not passed on.' : 'This agent gets the request, then its answer.') : 'Runs first, on the task as the caller wrote it.'}</div>${fieldNotes('before')}</div>
         <div><label class="ap-l">After ${dests('after')}</label>${picker('after')}
           <div class="ap-checkrow">${replace('after', 'Off: it gets the same task, not this agent\'s answer, and its answer is added. On: it gets this agent\'s answer and the caller gets its answer instead.')}</div>
-          <div class="ap-hint">${f.after ? (f.afterReplaces ? 'It gets this agent\'s answer; the caller gets its answer instead.' : 'It gets the same task, not this agent\'s answer; its answer is added after this one\'s.') : 'Runs last, on the same task.'}</div>${fieldNotes('after')}</div>
+          <div class="ap-hint">${f.after ? (f.afterReplaces ? 'It gets this agent\'s answer; the caller gets its answer instead.' : 'It gets the same task, not this agent\'s answer; its answer is added after this one\'s.') : 'Runs last, on the same task.'}</div>${f.checked && f.after ? `<div class="ap-fieldwarn" data-checked-after>${esc(CHECKED_AFTER_NOTE)}</div>` : ''}${fieldNotes('after')}</div>
       </div>
       <div class="ap-checkrow"><label class="ap-check" style="${any ? '' : 'opacity:.55;cursor:default'}"><input type="checkbox" data-field="tellBeforeAfter" ${any && f.tellBeforeAfter ? 'checked' : ''} ${any ? '' : 'disabled'}> Tell this agent and its caller what runs before and after it</label>${dests('tellBeforeAfter')}</div>
       <div class="ap-hint">${any ? 'Off: they still run, unannounced (a silent logger, say).' : 'Nothing runs before or after this agent.'}</div>
@@ -1402,7 +1508,7 @@
     } else if (el.dataset.field) {
       const k = el.dataset.field;
       st.form[k] = el.type === 'checkbox' ? el.checked : el.value;
-      if (k === 'model' || k === 'before' || k === 'after' || k === 'beforeReplaces' || k === 'afterReplaces') { render(); return; }   // notes and boxes beside them change
+      if (k === 'model' || k === 'before' || k === 'after' || k === 'beforeReplaces' || k === 'afterReplaces' || k === 'checked' || k === 'closer' || k === 'closing' || k === 'reportOnly') { render(); return; }   // notes and boxes beside them change
       if (k === 'think') {
         const note = panel.querySelector('[data-think-note]');
         if (note) note.textContent = thinkState(st.options?.models.find(m => m.id === st.form.model), st.form.think).note;
