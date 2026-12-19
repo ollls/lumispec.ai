@@ -1749,7 +1749,13 @@ Not the chat loop, not `taskProcessor.js`.
    check's failing row commands as they were, besides its fresh tests and rows: it shows directly
    that the fix fixed what failed. They are reported as their own rows ("R3, earlier check"). This
    also settles the passes-before noise of decision 2 on a fix run: there the flag is reported only
-   for the previously failing rows.
+   for the previously failing rows. **Changed 2026-12-18 (live check, with the user):** "as they
+   were" now covers the files too. The fixer need not merge — in the live run it did not, and a
+   Coder wrote its own test under the Tester's file name, so the earlier row ran the fixer's test
+   and passed. The earlier commands now run in a temporary checkout of the Tester's workspace with
+   the previous check's own files put back from git (the ledger keeps their blob ids), over
+   whatever the project has at those paths; a file that cannot be put back leaves those checks not
+   run (*untested*, so NOT DONE), never passed. Test: `testerCheck` (fails without the fix).
 10. **Decided 2026-12-18: one approval per batch.** The row commands are run by code, outside
     `agent_source_run`. With Autorun off, one approval lists them all ("Tester will run these N
     commands: …") rather than one per command; with Autorun on, none — as for any agent's commands.
@@ -2115,7 +2121,7 @@ on dev4 (Phase A may land as one).
     a weaker R13. Check 2 ran the earlier R13 command in the project as it was, so it ran the
     builder's file: **R13 "passed" on the fixer's own test.** "Run again as they were" holds only
     for the command, not the files it runs. The ledger keeps each Tester file as a blob hash, so
-    the earlier files can be put back. Three `report/tester-*` branches stay after the NOT DONEs (as
+    the earlier files can be put back — **fixed** (decision 9's note). Three `report/tester-*` branches stay after the NOT DONEs (as
     meant: the fix may merge them; no closer ran to drop them).
 
 **Known while planning:**

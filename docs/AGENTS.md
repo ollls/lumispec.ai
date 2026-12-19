@@ -306,7 +306,7 @@ What follows:
 - **NOT DONE** — the chain stops: no closing, no After. The caller (the chat, or Lead for a team
   member) gets the verdict and a **hint**: each failing requirement with its command and output, and
   what to do — merge the Tester's branch, make those commands exit 0, never change the tests. Pass
-  it on as it is: the next call fixes, and the Tester checks again, re-running the earlier failures.
+  it on as it is: the next call fixes, and the Tester checks again, re-running the earlier failures — with its own tests from that check, so a test of the same name written by the fixer does not count.
 
 In the editor, ticking *Checked by Tester* shows **Closing** (the project's closers, plus *None*)
 and changes what **After** means: it runs only on DONE, after the closing — the editor says so next

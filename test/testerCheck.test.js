@@ -147,6 +147,44 @@ test('check: a re-check runs the previous failures again; DONE then hands the cl
   assert.deepEqual(ws.log.map(x => x.ok), [true, true]);
 });
 
+// Live check 2026-12-18: the fixer did not merge the Tester's branch; a Coder wrote its own test
+// under the Tester's file name, and the re-check ran the earlier failure with the fixer's file — it
+// passed. The earlier checks now run with the Tester's own files put back.
+test('check: the earlier failures run with the Tester\'s own files, not a same-named file the fixer wrote', async () => {
+  const { root, base } = project();
+  const store = createStore(mkdtempSync(join(tmpdir(), 'tester-store-')));
+  const honest = [['source_write', { path: 'test/r1.sh', content: R1 }], ['source_write', { path: 'test/r2.sh', content: R2 }], ['tester_checks', CHECKS]];
+  const ws = workspaces();
+  const one = await check({ task: 'Spec: plans/shout.md', folder: root, base, owner: 'Coder Solo', context: { autorun: true },
+    deps: { runModel: scripted(honest, {}), execTool, prepare: ws.prepare, close: ws.close, store } });
+  assert.equal(one.check.verdict, 'not-done');
+
+  // The fixer does not merge: it writes test/r2.sh of its own (one that passes) and leaves the bug.
+  const base2 = git(root, 'rev-parse', 'HEAD');
+  put(root, 'test/r1.sh', R1); put(root, 'test/r2.sh', 'exit 0\n'); git(root, 'add', '-A'); git(root, 'commit', '-qm', 'my own checks');
+  const ownChecks = { checks: [{ req: 'R1', command: 'sh test/t1.sh' }, { req: 'R2', command: 'sh test/t2.sh' }] };
+  const again = [['source_write', { path: 'test/t1.sh', content: R1 }], ['source_write', { path: 'test/t2.sh', content: R2 }], ['tester_checks', ownChecks]];
+  const two = await check({ task: 'Spec: plans/shout.md', folder: root, base: base2, owner: 'Coder Solo', context: { autorun: true },
+    deps: { runModel: scripted(again, {}), execTool, prepare: ws.prepare, close: ws.close, store } });
+  const { finalRows } = await import('../src/services/tester/ledger.js');
+  const earlier = finalRows(two.ledger).filter(r => r.earlier);
+  assert.deepEqual(earlier.map(r => [r.id, r.status, r.command]), [['R2', 'fail', 'sh test/r2.sh']], 'the Tester\'s r2.sh ran, not the fixer\'s');
+  assert.equal(two.check.verdict, 'not-done');
+  assert.equal(readFileSync(join(root, 'test/r2.sh'), 'utf-8'), 'exit 0\n', 'the project is untouched');
+  assert.equal(git(root, 'worktree', 'list').split('\n').length, 1, 'no checkout left behind');
+
+  // A Tester file that cannot be put back: its earlier checks are not run — untested, not passed.
+  const rec = store.load(root, 'Coder Solo');
+  rec.ledger.rounds.at(-1).files['test/t2.sh'] = '0000000000000000000000000000000000000001';
+  store.save(root, 'Coder Solo', rec);
+  const three = await check({ task: 'Spec: plans/shout.md', folder: root, base: base2, owner: 'Coder Solo', context: { autorun: true },
+    deps: { runModel: scripted(again, {}), execTool, prepare: ws.prepare, close: ws.close, store } });
+  const e3 = finalRows(three.ledger).filter(r => r.earlier);
+  assert.deepEqual(e3.map(r => [r.id, r.status]), [['R2', 'untested']]);
+  assert.match(e3[0].why, /could not be put back \(test\/t2\.sh\)/);
+  assert.equal(three.check.verdict, 'not-done');
+});
+
 test('check: no spec → the Tester declares its rows first; tester_checks before that is refused', async () => {
   const { root, base } = project();
   const ws = workspaces();

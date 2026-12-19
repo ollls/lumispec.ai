@@ -14,7 +14,7 @@
  * (plugin-agents.js) calls this after a checked agent, with its own run record and approvals.
  */
 import { execFile } from 'child_process';
-import { mkdtempSync, mkdirSync, copyFileSync, rmSync } from 'fs';
+import { mkdtempSync, mkdirSync, copyFileSync, rmSync, writeFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { tmpdir } from 'os';
 import { runAgent } from '../agentLoop.js';
@@ -55,11 +55,46 @@ async function prepareWorkspace(folder, owner) {
 
 const clip = (s, n) => { const t = String(s ?? ''); return t.length > n ? `…${t.slice(-(n - 1))}` : t; };
 
-/** The previous check's failing rows: their ids (passes-before) and their commands (run again). Pure. */
+/**
+ * The previous check's failing rows: their ids (passes-before), their commands (run again) and the
+ * Tester's files they ran with (path → git blob id, its last round). Pure.
+ */
 export function previousFailures(record) {
-  if (!record?.ledger || record.verdict !== 'not-done') return { ids: null, checks: [] };
+  if (!record?.ledger || record.verdict !== 'not-done') return { ids: null, checks: [], files: {} };
   const bad = finalRows(record.ledger).filter(r => !r.earlier && r.status !== 'pass' && r.command);
-  return { ids: bad.map(r => r.id), checks: bad.map(r => ({ row: r.id, command: r.command })) };
+  return { ids: bad.map(r => r.id), checks: bad.map(r => ({ row: r.id, command: r.command })), files: record.ledger.rounds?.at(-1)?.files || {} };
+}
+
+/**
+ * Run the previous check's failures again *as they were* (decision 9): the commands, and the Tester's
+ * files they ran with — put back from git over whatever the project now has at those paths, in a
+ * temporary checkout of the Tester's workspace. Live check 2026-12-18: the fixer did not merge the
+ * Tester's branch but wrote its own test file under the Tester's name, and the earlier row ran the
+ * fixer's test and passed. A file that cannot be put back leaves its checks not run (untested).
+ */
+async function runEarlier(previous, git, runChecks, opts) {
+  const notRun = (why) => previous.checks.map(c => ({ row: c.row, command: c.command, status: 'blocked', output: '', why, ms: 0 }));
+  const tmp = mkdtempSync(join(tmpdir(), 'tester-earlier-'));
+  const wt = join(tmp, 'w');
+  try {
+    const add = await git('worktree', 'add', '--detach', wt, 'HEAD');
+    if (!add.ok) return notRun(`The earlier checks could not be set up: ${add.stderr.trim().split('\n').pop() || 'git worktree add failed'}.`);
+    try {
+      const gone = [];
+      for (const [f, blob] of Object.entries(previous.files || {})) {
+        const got = await git('cat-file', 'blob', blob);
+        if (!got.ok) { gone.push(f); continue; }
+        mkdirSync(dirname(join(wt, f)), { recursive: true });
+        writeFileSync(join(wt, f), got.stdout);
+      }
+      if (gone.length) return notRun(`The Tester's earlier test files could not be put back (${gone.join(', ')}), so its earlier checks were not run.`);
+      return await runChecks(previous.checks, { ...opts, folder: wt });
+    } finally {
+      await git('worktree', 'remove', '--force', wt);
+    }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 }
 
 /** The checks a tester_checks call gives, validated against the rows. → { checks, setup, unclear } | { error }. Pure. */
@@ -234,8 +269,8 @@ export async function check({ task, folder, base, owner = null, testCommand = ''
       rmSync(tmp, { recursive: true, force: true });
     }
 
-    // The previous check's failures, run again as they were (decision 9).
-    if (previous.checks.length) ledger = { ...ledger, earlier: await d.runChecks(previous.checks, { folder: wsPath, context: toolCtx, timeLimitSec, runId, preApproved: approved }) };
+    // The previous check's failures, run again as they were (decision 9): their commands with the Tester's files.
+    if (previous.checks.length) ledger = { ...ledger, earlier: await runEarlier(previous, git, d.runChecks, { context: toolCtx, timeLimitSec, runId, preApproved: approved }) };
 
     const v = verdictOf(ledger);
     const diffs = {};
