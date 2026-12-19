@@ -372,3 +372,11 @@ test('the Tester\'s read-only page: the checked agents with their Closing, and t
   assert.equal(H.testerOverview([...agents, { id: 'docs', name: 'Docs', closer: true }]).checked[0].closing, 'not chosen: none closes');
   assert.equal(H.TESTER_ID, '__tester');
 });
+
+test('a check row\'s result in words (the Runs tab)', () => {
+  const H = load();
+  assert.equal(H.checkRowWords({ result: 'pass' }), 'passed');
+  assert.equal(H.checkRowWords({ result: 'fail', exit: 1, why: 'timed out after 60 s' }), 'failed, exit 1 — timed out after 60 s');
+  assert.equal(H.checkRowWords({ result: 'changed-after-fail' }), 'passed only after its test changed');
+  assert.equal(H.checkRowWords({ result: 'pass', flags: ['passes-before'] }), 'passed (passes-before)');
+});

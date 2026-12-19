@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { newLedger, addRound, verdictOf } from '../src/services/tester/ledger.js';
 import { hintText, reportMarkdown, closerTask, checkResult, resultWords, FULL_ROWS } from '../src/services/tester/hint.js';
+import { checkSummary } from '../src/services/tester/hint.js';
 
 const ROWS = [
   { id: 'R1', title: 'Text report: printed cap', text: 'Text report: printed cap\nAt most n lines, then "… and K more".' },
@@ -124,4 +125,10 @@ test('checkResult: the object on the caller\'s result', () => {
   assert.match(c.hint, /^NOT DONE/);
   const nv = checkResult(verdictOf(newLedger([])), { rowsWhy: 'The task names no spec (plans/….md).' });
   assert.deepEqual(nv, { verdict: 'no-verdict', why: 'No requirements were declared, so there was nothing to check.', rowsWhy: 'The task names no spec (plans/….md).', rows: [], unclear: [], hint: null });
+});
+
+test('checkSummary: the verdict in one line, earlier failures counted apart', () => {
+  assert.deepEqual(checkSummary({ verdict: 'done', rows: [{ req: 'R1', result: 'pass' }, { req: 'R2', result: 'pass' }] }), { verdict: 'done', passed: 2, total: 2, text: 'DONE · 2 of 2 requirements pass' });
+  assert.equal(checkSummary({ verdict: 'not-done', rows: [{ req: 'R1', result: 'pass' }, { req: 'R2', earlier: true, result: 'fail' }] }).text, 'NOT DONE · 1 of 1 requirement pass · 1 earlier failure still failing');
+  assert.equal(checkSummary({ verdict: 'no-verdict', why: 'The project is not a git repository.', rows: [] }).text, 'no verdict · The project is not a git repository.');
 });

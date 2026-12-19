@@ -45,6 +45,19 @@ export function reportMarkdown(v, { label = 'Tester' } = {}) {
   return `${head}\n\n| Req | Requirement | Check | Result |\n|---|---|---|---|\n${lines.join('\n')}`;
 }
 
+/**
+ * The verdict in one line, from the caller's `check` object (checkResult()): for the run record and
+ * the page — the live block, the turn summary, the Runs tab. → { verdict, passed, total, text }. Pure.
+ */
+export function checkSummary(check = {}) {
+  const own = (check.rows || []).filter(r => !r.earlier);
+  const earlierFailed = (check.rows || []).filter(r => r.earlier && r.result !== 'pass').length;
+  const passed = own.filter(r => r.result === 'pass').length;
+  const word = check.verdict === 'done' ? 'DONE' : check.verdict === 'not-done' ? 'NOT DONE' : 'no verdict';
+  const text = `${word}${own.length ? ` · ${passed} of ${own.length} requirement${own.length === 1 ? '' : 's'} pass` : ''}${earlierFailed ? ` · ${earlierFailed} earlier failure${earlierFailed === 1 ? '' : 's'} still failing` : ''}${check.why ? ` · ${check.why}` : ''}`;
+  return { verdict: check.verdict || 'no-verdict', passed, total: own.length, text };
+}
+
 /** The evidence block for one row in the hint. Pure. */
 function rowBlock(r, { full, diffs }) {
   const out = [];

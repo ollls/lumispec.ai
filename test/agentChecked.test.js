@@ -20,7 +20,7 @@ const NOT_DONE = { check: { verdict: 'not-done', rows: [{ req: 'R1', result: 'fa
   markdown: '**Tester** · NOT DONE · 0 of 1 requirements pass', closerTask: null, branch: 'report/tester-lead-20261218-120000', files: ['test/r1.sh'], run: { rounds: 4, ended: 'answer' } };
 
 function harness(agents, { answers = {}, verdict = DONE } = {}) {
-  const started = [], calls = [], checks = [], dropped = [], asked = [];
+  const started = [], calls = [], checks = [], dropped = [], asked = [], events = [];
   let n = 0;
   const deps = {
     find: (x) => agents.find(a => a.name.toLowerCase() === x.toLowerCase() || a.id === x) || null,
@@ -34,7 +34,7 @@ function harness(agents, { answers = {}, verdict = DONE } = {}) {
     track: {
       newRunId: () => `run-${++n}`,
       startRun: (r) => { const rec = { ...r, id: r.id || `run-${++n}` }; started.push(rec); return rec; },
-      recordEvent() {},
+      recordEvent(rec, e) { events.push({ id: rec?.id, e }); },
       async finishRun() {},
     },
     resolveModel: (def) => ({ kind: 'fake', target: def.target || null }),
@@ -48,7 +48,7 @@ function harness(agents, { answers = {}, verdict = DONE } = {}) {
     },
   };
   const context = { conversationId: 'c', confirmFn: async (q) => { asked.push(q); return true; } };
-  return { deps, context, started, calls, checks, dropped, asked };
+  return { deps, context, started, calls, checks, dropped, asked, events };
 }
 
 test('checked, DONE: the agent → the check → its closer with the Tester\'s task → the branches deleted → After', async () => {
@@ -154,4 +154,14 @@ test('Tester card group: behind one disclosure row, its summary the settings, mo
   assert.equal(model.value, 'llama');
   assert.match(model.note, /A cloud model receives the project files the Tester reads/);
   assert.equal(testerCardGroup({}, models).more.summary, 'Main (the chat\'s model) · 60 rounds · 60 s per check');
+});
+
+test('the check\'s record holds the verdict, and a verdict event goes to the page', async () => {
+  const h = harness(agentsOf([['Lead', { checked: true }]]), { verdict: NOT_DONE });
+  await runAgentTool({ name: 'Lead', task: 'x' }, h.context, h.deps);
+  const rec = h.started.find(s => s.stage === 'check');
+  assert.equal(rec.check.verdict, 'not-done');
+  assert.equal(rec.check.text, 'NOT DONE · 0 of 1 requirement pass');
+  assert.match(rec.check.hint, /call Lead again/);
+  assert.deepEqual(h.events.filter(x => x.e.type === 'verdict').map(x => [x.id, x.e.text]), [[rec.id, 'NOT DONE · 0 of 1 requirement pass']]);
 });

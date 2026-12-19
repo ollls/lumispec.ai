@@ -447,6 +447,13 @@
     return rows;
   }
 
+  /** A check row's result in words (the Runs tab). Pure. */
+  function checkRowWords(x) {
+    const flags = (x.flags || []).length ? ` (${x.flags.join(', ')})` : '';
+    const base = { pass: 'passed', fail: `failed${x.exit != null ? `, exit ${x.exit}` : ''}`, flaky: 'flaky: failed, then passed with nothing changed', 'changed-after-fail': 'passed only after its test changed', untested: 'untested' }[x.result] || x.result;
+    return `${base}${x.why && x.result !== 'pass' ? ` — ${x.why}` : ''}${flags}`;
+  }
+
   function runIcon(r) {
     return r.status === 'running' ? '⏳' : r.status === 'done' ? '✓' : r.status === 'stopped' ? '■' : '⚠';
   }
@@ -570,7 +577,7 @@
     }
   }
 
-  const helpers = { bulbOf, skipsOf, offPluginsIn, builtinFormChanges, revertBuiltinField, resolveBuiltinLinks, toolsIcon, BUILTIN_FIELDS, teamChoices, stageChoices, closingChoices, CHECKED_AFTER_NOTE, testerOverview, TESTER_ID, nestRuns, fieldRoutes, DESTS, NEEDS_TOOLS_RE, noToolsWarning, composePrompt, parsePrompt, PRESETS, formFromPreset, switchMode, promptOf, splitGroups, firstSentence, thinkState, formFromAgent, payloadFromForm, sameForm, toolGroups, errorsByField, offerState, runRows, runIcon, secs, FIELDS, OPEN_ACCESS };
+  const helpers = { bulbOf, skipsOf, offPluginsIn, builtinFormChanges, revertBuiltinField, resolveBuiltinLinks, toolsIcon, BUILTIN_FIELDS, teamChoices, stageChoices, closingChoices, CHECKED_AFTER_NOTE, testerOverview, TESTER_ID, nestRuns, fieldRoutes, DESTS, NEEDS_TOOLS_RE, noToolsWarning, composePrompt, parsePrompt, PRESETS, formFromPreset, switchMode, promptOf, splitGroups, firstSentence, thinkState, formFromAgent, payloadFromForm, sameForm, toolGroups, errorsByField, offerState, runRows, runIcon, checkRowWords, secs, FIELDS, OPEN_ACCESS };
   if (typeof window !== 'undefined') window.AgentsPanel = helpers;
   if (typeof document === 'undefined' || (typeof window !== 'undefined' && window.__agentsPanelNoUI)) return;
 
@@ -1291,7 +1298,7 @@
 
   function runsTab() {
     const rows = nestRuns(st.runs).map(({ run: r, depth, parent }) => `<tr class="ap-run ${r.id === st.runId ? 'on' : ''}" data-act="run" data-id="${esc(r.id)}">
-      <td>${runIcon(r)}</td><td${depth ? ` style="padding-left:${20 * depth}px" title="${r.stage ? `${r.stage === 'before' ? 'Before' : 'After'} ${esc(parent)}` : `Called by ${esc(parent)}`}"` : ''}>${depth ? '↳ ' : ''}${esc(r.agent)}${r.stage ? ` <span class="ap-dim">(${esc(r.stage)})</span>` : ''}</td><td class="ap-dim">${esc(new Date(r.startedAt).toLocaleString())}</td>
+      <td>${runIcon(r)}</td><td${depth ? ` style="padding-left:${20 * depth}px" title="${r.stage ? `${{ before: 'Before', after: 'After', check: 'The Tester\'s check of', closing: 'Closing after the check of' }[r.stage] || r.stage} ${esc(parent)}` : `Called by ${esc(parent)}`}"` : ''}>${depth ? '↳ ' : ''}${esc(r.agent)}${r.stage ? ` <span class="ap-dim">(${esc(r.stage)})</span>` : ''}${r.check ? ` <span class="${r.check.verdict === 'done' ? 'ap-ok' : 'ap-warn'}">${esc(r.check.verdict === 'done' ? 'DONE' : r.check.verdict === 'not-done' ? 'NOT DONE' : 'no verdict')}</span>` : ''}</td><td class="ap-dim">${esc(new Date(r.startedAt).toLocaleString())}</td>
       <td>${secs(r.elapsedMs ?? r.durationMs)}</td><td>${r.rounds}</td><td>${r.toolCalls}${r.failedCalls ? ` <span class="ap-warn">(${r.failedCalls} failed)</span>` : ''}</td>
       <td class="ap-dim">${esc(r.model?.label || '')}</td><td class="ap-dim" style="max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.task)}</td></tr>`).join('');
     const list = st.runs.length
@@ -1333,6 +1340,17 @@
       ${rows ? `<table class="ap-tl">${rows}</table>` : '<div class="ap-dim">No agent ran in this conversation (in the run logs since it began).</div>'}</div>`;
   }
 
+  /** A check run's verdict: the line, a row per requirement, and on NOT DONE the hint in full. */
+  function checkDetail(c) {
+    const rows = (c.rows || []).map(x => `<tr><td>${esc(x.req)}${x.earlier ? ' <span class="ap-dim">(earlier)</span>' : ''}</td><td>${esc(x.text || '')}</td><td><code>${esc(x.command || '—')}</code></td>
+      <td class="${x.result === 'pass' ? 'ap-ok' : 'ap-warn'}">${esc(checkRowWords(x))}</td></tr>`).join('');
+    return `<label class="ap-l">Verdict</label><div class="${c.verdict === 'done' ? 'ap-ok' : 'ap-warn'}">${esc(c.text || c.verdict)}</div>
+      ${rows ? `<table class="ap-tl"><tr><th>Req</th><th>Requirement</th><th>Check</th><th>Result</th></tr>${rows}</table>` : ''}
+      ${(c.unclear || []).length ? `<label class="ap-l">Unclear in the request</label><pre>${esc(c.unclear.join('\n'))}</pre>` : ''}
+      ${c.branch ? `<div class="ap-hint">Its tests: branch ${esc(c.branch)}</div>` : ''}
+      ${c.hint ? `<label class="ap-l">Hint for the fix (passed to the caller)</label><pre>${esc(c.hint)}</pre>` : ''}`;
+  }
+
   function runDetail(r) {
     const rows = runRows(r).map(row => `<tr><td>${esc(row.t)}</td><td class="ap-${row.tone}">${esc(row.text)}${row.result ? `<details><summary>result</summary><pre>${esc(row.result)}</pre></details>` : row.dropped ? ' <span class="ap-dim">(result dropped: the run had too many events)</span>' : ''}</td></tr>`).join('');
     return `<div style="display:flex;gap:12px;align-items:baseline;flex-wrap:wrap"><strong style="color:#e4e4e7">${runIcon(r)} ${esc(r.agent)}</strong>
@@ -1340,6 +1358,7 @@
       <label class="ap-l">Task</label><pre>${esc(r.task)}</pre>
       ${r.answer != null ? `<label class="ap-l">Answer (${(r.answerChars ?? 0).toLocaleString('en-US')} chars${r.truncated ? ', cut to the agent\'s answer length' : ''})</label><pre>${esc(r.answer)}</pre>` : ''}
       ${r.error ? `<div class="ap-fielderr">${esc(r.error)}</div>` : ''}
+      ${r.check ? checkDetail(r.check) : ''}
       <label class="ap-l">Timeline</label><table class="ap-tl">${rows}</table>`;
   }
 

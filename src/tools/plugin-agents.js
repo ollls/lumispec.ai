@@ -44,6 +44,7 @@ import { isUnattended } from '../services/runFlags.js';
 import { check as testerCheck, TESTER_NAME, DEFAULT_ROUNDS as TESTER_ROUNDS } from '../services/tester/index.js';
 import { DEFAULT_TIME_LIMIT_SEC } from '../services/tester/runChecks.js';
 import { checkedCallerNote } from '../services/tester/texts.js';
+import { checkSummary } from '../services/tester/hint.js';
 import { execFile } from 'child_process';
 import { stopRunGroups, stopWorktreeProcesses, describeStopped } from '../services/leftovers.js';
 import conversations from '../services/conversations.js';
@@ -524,6 +525,9 @@ async function checkAndClose(agent, task, x, result, base, context, d, { path, l
   }
   const leftovers = record?.id ? await d.leftovers.stopRun(record.id).catch(() => []) : [];
   if (leftovers.length) d.track.recordEvent?.(record, { type: 'status', text: `Stopped ${leftovers.length} process${leftovers.length === 1 ? '' : 'es'} the checks left running: ${describeStopped(leftovers)}.` });
+  // The verdict on the record (the Runs tab, the run log) and as an event (the live block, the summary).
+  if (record) record.check = { ...r.check, ...checkSummary(r.check) };
+  d.track.recordEvent?.(record, { type: 'verdict', ...checkSummary(r.check) });
   await d.track.finishRun(record, { text: r.markdown, toolUses: [], rounds: r.run?.rounds ?? 0, ended: r.run?.ended === 'aborted' ? 'aborted' : 'answer', ...(r.run?.error && r.check.verdict === 'no-verdict' ? { error: r.run.error } : {}) });
   result.check = { ...r.check, ...(record?.id ? { runId: record.id } : {}) };
   result._markdown = `${result._markdown}\n\n${r.markdown}`;

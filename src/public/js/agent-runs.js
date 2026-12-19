@@ -53,6 +53,7 @@
         break;
       }
       case 'status': v.note = e.text; break;
+      case 'verdict': v.verdict = { verdict: e.verdict, text: e.text }; break;   // the Tester's check
       case 'end': v.status = e.status; v.end = e; v.phase = null; v.durationMs = e.t; break;
       default: break;
     }
@@ -85,6 +86,7 @@
       out.push({ tone: v.status === 'done' ? 'head' : 'warn', text: `${icon} Agent ${who} ${word} · ${n} round${n === 1 ? '' : 's'} · ${c} tool call${c === 1 ? '' : 's'}${failed} · ${fmt(v.durationMs)}` });
       if (v.end?.error && v.status !== 'done') out.push({ tone: 'warn', text: v.end.error });
     }
+    if (v.verdict) out.push({ tone: v.verdict.verdict === 'done' ? 'ok' : 'warn', text: `${v.verdict.verdict === 'done' ? '✓' : '✗'} ${v.verdict.text}` });
     if (v.note) out.push({ tone: 'note', text: v.note });
     for (const s of v.steps) {
       const args = clip(argText(s.args), 90);
@@ -184,7 +186,7 @@
   function summaryText(r, { usualModel = null } = {}) {
     const finished = r.ended === 'answer' || r.ended === 'no-tools';
     const icon = r.status === 'running' ? '⏳' : r.status === 'stopped' ? '■' : r.status === 'failed' ? '✗' : finished ? '✓' : '⚠';
-    const stage = r.stage === 'before' ? 'before: ' : r.stage === 'after' ? 'after: ' : '';
+    const stage = r.stage ? `${r.stage}: ` : '';   // before, after, check, closing
     const ws = r.workspace?.name ? ` (${r.workspace.name})` : '';
     const label = r.model?.label || r.model?.name || '';
     const model = label && label !== usualModel ? ` · ${label}` : '';   // only a model that differs from most of the turn's
@@ -194,6 +196,7 @@
     if (!finished && r.status === 'done' && ENDED[r.ended]) parts.push(ENDED[r.ended]);
     if (r.failedCalls) parts.push(`${r.failedCalls} failed call${r.failedCalls === 1 ? '' : 's'}`);
     if (r.noTestCommand) parts.push('no test command found');
+    if (r.check?.text) parts.push(r.check.text);   // the Tester's verdict
     const b = r.brought;
     if (b) parts.push(b.error ? 'not applied (conflict)' : b.applied ? `${b.files} file${b.files === 1 ? '' : 's'} into the project` : b.nothing && !b.dropped ? 'no changes' : 'nothing applied');
     return parts.join(' · ');
@@ -211,7 +214,7 @@
       if (!byParent.has(key)) byParent.set(key, []);
       byParent.get(key).push(r);
     }
-    const order = (r) => (r.stage === 'before' ? 0 : r.stage === 'after' ? 2 : 1);
+    const order = (r) => ({ before: 0, check: 2, closing: 3, after: 4 }[r.stage] ?? 1);   // the agent's own members, then its check, closing and After
     // The model most of the turn's runs used goes unnamed; any other is named on its line.
     const counts = new Map();
     for (const r of list) { const l = r.model?.label || r.model?.name || ''; if (l) counts.set(l, (counts.get(l) || 0) + 1); }
@@ -219,7 +222,7 @@
     const rows = [];
     const walk = (key, depth) => {
       const kids = (byParent.get(key) || []).slice().sort((a, b) => order(a) - order(b) || String(a.startedAt).localeCompare(String(b.startedAt)));
-      for (const r of kids) { rows.push({ depth, text: summaryText(r, { usualModel }), runId: r.id, tone: r.status === 'failed' ? 'warn' : 'ok' }); walk(r.id, depth + 1); }
+      for (const r of kids) { rows.push({ depth, text: summaryText(r, { usualModel }), runId: r.id, tone: r.status === 'failed' || (r.check && r.check.verdict !== 'done') ? 'warn' : 'ok' }); walk(r.id, depth + 1); }
     };
     walk(null, 0);
     return rows;

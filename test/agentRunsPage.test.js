@@ -116,3 +116,37 @@ test('the turn summary: failed, stopped and conflicting runs say so', () => {
   assert.equal(summaryText(R({ agent: 'Coder', brought: { applied: false, nothing: true, dropped: 0 } }), { usualModel: 'llama.cpp' }), '✓ Coder · 3 rounds · 40s · no changes');
   assert.equal(summaryText(R({ agent: 'Coder' }), { usualModel: 'Claude' }), '✓ Coder · llama.cpp · 3 rounds · 40s', 'a model unlike most of the turn\'s is named');
 });
+
+// Step 12 (the sealed Tester): the check and the closing in the live block and the turn summary.
+test('the live block shows the Tester\'s verdict when it comes', () => {
+  const { reduce, lines } = load();
+  const map = new Map();
+  const m = (event) => ({ runId: 'chk', conversationId: 'c1', agent: 'Tester', parentRunId: 'L', stage: 'check', stageOf: 'Lead', event });
+  reduce(map, m({ type: 'start', t: 0, model: { label: 'llama.cpp' } }), 1000);
+  reduce(map, m({ type: 'verdict', verdict: 'not-done', text: 'NOT DONE · 2 of 3 requirements pass' }), 2000);
+  reduce(map, m({ type: 'end', t: 5000, status: 'done', rounds: 4, toolCalls: 9 }), 6000);
+  const text = lines(map.get('chk'), 6000).map(l => [l.tone, l.text]);
+  assert.deepEqual(JSON.parse(JSON.stringify(text.slice(0, 2))), [['head', '✓ Agent Lead → Tester (check) finished · 4 rounds · 9 tool calls · 5s'], ['warn', '✗ NOT DONE · 2 of 3 requirements pass']]);
+  reduce(map, { ...m({ type: 'verdict', verdict: 'done', text: 'DONE · 3 of 3 requirements pass' }), runId: 'chk2' }, 7000);
+  assert.deepEqual(JSON.parse(JSON.stringify(lines(map.get('chk2'), 7000).find(l => /DONE/.test(l.text)))), { tone: 'ok', text: '✓ DONE · 3 of 3 requirements pass' });
+});
+
+test('the turn summary: the check and the closing under the agent, after its members and before its After, the verdict named', () => {
+  const { summaryRows } = load();
+  const list = [
+    R({ id: 'W', agent: 'Wiki', parentRunId: 'L', stage: 'after', startedAt: '2026-12-18T10:20:00Z' }),
+    R({ id: 'K', agent: 'Closer', parentRunId: 'L', stage: 'closing', startedAt: '2026-12-18T10:15:00Z' }),
+    R({ id: 'T', agent: 'Tester', parentRunId: 'L', stage: 'check', startedAt: '2026-12-18T10:10:00Z', check: { verdict: 'done', text: 'DONE · 3 of 3 requirements pass' } }),
+    R({ id: 'C', agent: 'Coder', parentRunId: 'L', startedAt: '2026-12-18T10:01:00Z' }),
+    R({ id: 'L', agent: 'Lead', startedAt: '2026-12-18T10:00:00Z' }),
+  ];
+  assert.deepEqual(JSON.parse(JSON.stringify(summaryRows(list).map(r => [r.depth, r.text]))), [
+    [0, '✓ Lead · 3 rounds · 40s'],
+    [1, '✓ Coder · 3 rounds · 40s'],
+    [1, '✓ check: Tester · 3 rounds · 40s · DONE · 3 of 3 requirements pass'],
+    [1, '✓ closing: Closer · 3 rounds · 40s'],
+    [1, '✓ after: Wiki · 3 rounds · 40s'],
+  ]);
+  const nd = summaryRows([R({ id: 'L', agent: 'Lead', startedAt: 'a' }), R({ id: 'T', agent: 'Tester', parentRunId: 'L', stage: 'check', startedAt: 'b', check: { verdict: 'not-done', text: 'NOT DONE · 1 of 2 requirements pass' } })]);
+  assert.equal(nd[1].tone, 'warn', 'a NOT DONE stands out');
+});

@@ -1952,6 +1952,17 @@ on dev4 (Phase A may land as one).
     (runb02's agents). Tests: `test/agentsPanel.test.js`.
 12. **Runs tab and live block** (`agent-runs.js`): the check's rows and verdict, "(check)" /
     "(closing)", the hint in full on NOT DONE. Tests: `agentRunsPage`.
+    **Built 2026-12-18:** the runner puts the caller's `check` object on the check's run record
+    (`record.check`, with `checkSummary()`'s one line: "NOT DONE · 2 of 3 requirements pass · 1
+    earlier failure still failing"), so it is in the run log too, and emits a `verdict` event. Live
+    block: the verdict as a line under the check's head (✓ green on DONE, ✗ amber otherwise). Turn
+    summary: "check: Tester · … · DONE · 3 of 3 requirements pass", a NOT DONE in amber; under the
+    agent the order is its members, then check, closing, After. Runs tab: DONE / NOT DONE beside the
+    check's row, stage tooltips for check and closing, and in its detail a **Verdict** section — the
+    line, a table (Req, Requirement, Check, Result in words with flags), the unclear points, the
+    branch, and on NOT DONE the **hint in full** as the caller got it. Not checked in a browser:
+    there is no check run until the live check (step 16). Tests: `agentRunsPage`, `agentsPanel`,
+    `agentChecked`, `testerHint`.
 
 **Phase D — switch over**
 
