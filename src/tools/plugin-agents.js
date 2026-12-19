@@ -457,7 +457,9 @@ async function runStaged(agent, task, context, d, opts) {
   const result = x.result;
   if (B) result._markdown = [...parts, result._markdown].join('\n\n');
   if (agent.checked && !result.error) {
-    const goOn = await checkAndClose(agent, xTask, x, result, base, context, d, { path, label, stageCtx, all });
+    // The folder its work is in: x.folder has no app-folder fallback, so an agent with no workspace
+    // called by the chat (Lead) has none — the check then got no folder (live check, 2026-12-18).
+    const goOn = await checkAndClose(agent, xTask, { ...x, folder: x.folder || checkFrom }, result, base, context, d, { path, label, stageCtx, all });
     if (!goOn) return result;   // NOT DONE or no verdict: the chain stops; the caller gets the verdict and the hint
   }
   if (!A || result.error) return result;

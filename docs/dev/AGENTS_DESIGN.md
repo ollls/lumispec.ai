@@ -2061,6 +2061,14 @@ on dev4 (Phase A may land as one).
     not *changed-after-fail*. The one place the output is read, and it can only turn a pass into a
     fail. pytest's exit 5 gets its reason. Tests run the real `node --test` (without
     `NODE_TEST_CONTEXT`, as in the app).
+    **Run B** (the `--baseline` follow-up; the chat chose Lead, which sent two Coders): Lead's work
+    came in, then the check gave **no verdict** — "No workspace could be made for the Tester: it has
+    no project folder". Lead has no workspace and the chat's context no `projectDir`: `base` was read
+    with the `config.sourceDir` fallback, but the folder handed to the check (`x.folder`, from
+    `runSingle`) had none, and `dropReports` would have used the same empty folder. Run A did not
+    show it: Coder Solo has a workspace, whose source folder is set. **Fixed:** `runStaged` gives
+    `checkAndClose` `x.folder || checkFrom` — the folder `base` was read from. Test:
+    `agentChecked` (fails without the fix).
 
 **Known while planning:**
 - **Blindness through the shell is best effort.** `source_read` is enforced fully; `agent_source_run`

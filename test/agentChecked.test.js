@@ -3,6 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { runAgentTool } from '../src/tools/plugin-agents.js';
+import config from '../src/config.js';
 
 const MODELS = [{ id: 'main', label: 'Main', configured: true }];
 
@@ -164,4 +165,22 @@ test('the check\'s record holds the verdict, and a verdict event goes to the pag
   assert.equal(rec.check.text, 'NOT DONE · 0 of 1 requirement pass');
   assert.match(rec.check.hint, /call Lead again/);
   assert.deepEqual(h.events.filter(x => x.e.type === 'verdict').map(x => [x.id, x.e.text]), [[rec.id, 'NOT DONE · 0 of 1 requirement pass']]);
+});
+
+// Live check 2026-12-18: Lead (no workspace) called by the chat, whose context has no projectDir —
+// the base was read from the app's project folder, but the check got no folder ("No workspace could
+// be made for the Tester: it has no project folder"), and the branches would be dropped nowhere.
+test('an agent with no workspace, called with no projectDir: the check and the branch clean-up get the project folder', async () => {
+  const was = config.sourceDir;
+  config.sourceDir = '/home/me/proj';
+  try {
+    const agents = agentsOf([['Closer', { closer: true, offeredTo: 'team' }], ['Lead', { checked: true }]]);
+    const h = harness(agents);
+    await runAgentTool({ name: 'Lead', task: 'Add --baseline.' }, h.context, h.deps);
+    assert.equal(h.checks[0].folder, '/home/me/proj');
+    assert.equal(h.dropped[0].folder, '/home/me/proj');
+    const h2 = harness(agents);
+    await runAgentTool({ name: 'Lead', task: 'Add --baseline.' }, { ...h2.context, projectDir: '/home/me/other' }, h2.deps);
+    assert.equal(h2.checks[0].folder, '/home/me/other', 'the caller\'s project wins');
+  } finally { config.sourceDir = was; }
 });
