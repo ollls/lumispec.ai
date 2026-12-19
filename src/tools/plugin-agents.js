@@ -24,7 +24,7 @@
  *   logs/agent-runs_*.jsonl; the result carries its `runId`. The chat loop is not changed.
  */
 import {
-  listAgents, findAgent, runnableAgent, ensureBuiltinAgents, unavailableReason, cannotRunReason, pluginsOffOnly, inTeam, modelOptions, MAIN_MODEL,
+  listAgents, findAgent, runnableAgent, ensureBuiltinAgents, unavailableReason, cannotRunReason, pluginsOffOnly, inTeam, modelOptions, MAIN_MODEL, closingOf,
 } from '../services/agents.js';
 import { runAgent, MAX_TEAM_CALLS } from '../services/agentLoop.js';
 import { afterTask, stagesOf, resolveStages, stagesCallerNote } from '../services/agentStages.js';
@@ -41,6 +41,8 @@ import { join, dirname, resolve as resolvePath } from 'path';
 import { resolveProvider, closeWorkspace, dropReports, enabledProviderIds, WORKSPACE_OFF } from '../workspaces/index.js';
 import { reportVerdict, reportNote } from '../services/reportVerdict.js';
 import { isUnattended } from '../services/runFlags.js';
+import { check as testerCheck, TESTER_NAME } from '../services/tester/index.js';
+import { execFile } from 'child_process';
 import { stopRunGroups, stopWorktreeProcesses, describeStopped } from '../services/leftovers.js';
 import conversations from '../services/conversations.js';
 import { createFollowUpCounter, turnKeyOf, followUpsOf, DEFAULT_FOLLOW_UPS, FOLLOW_UPS_RANGE } from '../services/followUpLimit.js';
@@ -334,6 +336,13 @@ function toolDeps(deps) {
     followUps: followUpCounter,
     followUpLimit: () => followUpsOf(cache.cfg.followUps),
     workspaces: { prepare: prepareWorkspace, close: closeWorkspace, dropReports },
+    // The sealed Tester (services/tester/): the check, the commit a checked agent starts from, and
+    // its settings (the Agents card's Tester group; defaults until it is built).
+    tester: {
+      check: testerCheck,
+      head: (folder) => new Promise(res => execFile('git', ['rev-parse', 'HEAD'], { cwd: folder || undefined }, (err, out) => res(err ? null : String(out).trim() || null))),
+      settings: () => ({ model: cache.cfg.testerModel || 'main', rounds: cache.cfg.testerRounds, timeLimitSec: cache.cfg.testerTimeLimit }),
+    },
     ...deps,
   };
 }
@@ -396,9 +405,17 @@ async function runStaged(agent, task, context, d, opts) {
     xTask = agent.beforeReplaces ? rB.answer : `${task}\n\nFrom ${B.name}:\n${rB.answer}`;
   }
 
+  // Checked by Tester: the commit it starts from, so the Tester can tell the change apart.
+  const checkFrom = def.project || context.projectDir || config.sourceDir || '';
+  const base = agent.checked ? await d.tester.head(checkFrom) : null;
+
   const x = await runSingle(agent, xTask, context, d, { ...opts, def, runId });
   const result = x.result;
   if (B) result._markdown = [...parts, result._markdown].join('\n\n');
+  if (agent.checked && !result.error) {
+    const goOn = await checkAndClose(agent, xTask, x, result, base, context, d, { path, label, stageCtx, all });
+    if (!goOn) return result;   // NOT DONE or no verdict: the chain stops; the caller gets the verdict and the hint
+  }
   if (!A || result.error) return result;
 
   // After: in the project the agent worked on (its work is already brought in), or its own folder.
@@ -431,6 +448,62 @@ async function runStaged(agent, task, context, d, opts) {
   else if (aFailed) result.after = { agent: A.name, runId: rA.runId ?? null, error: aFailed };
   else if (String(rA.answer || '').trim()) result.after = { agent: A.name, runId: rA.runId ?? null, answer: rA.answer, ...(rA.after ? { after: rA.after } : {}), ...(rA.replaced ? { replaced: rA.replaced } : {}), ...(rA.kept ? { kept: rA.kept } : {}), ...(rA.settled ? { settled: rA.settled } : {}) };
   return result;
+}
+
+/**
+ * A checked agent's work, checked and closed (docs/dev/AGENTS_DESIGN.md, "Design 2026-12-18: the
+ * Tester, one sealed role"): the sealed Tester checks it, with a run record "(check)" under the
+ * agent's and approvals labelled "‹path› → Tester"; on DONE its closer (Closing, closingOf()) runs
+ * with the Tester's task, "(closing)", and the checked agent's Tester report branches are deleted
+ * after it. Mutates `result`: `check` (verdict, rows, hint…), `closing`. → true when the chain goes
+ * on (DONE: its After runs), false when it stops (NOT DONE, no verdict).
+ */
+async function checkAndClose(agent, task, x, result, base, context, d, { path, label, stageCtx, all }) {
+  const tag = `Agent "${label} → ${TESTER_NAME}"`;
+  const settings = d.tester.settings();
+  const model = d.resolveModel(settings.model && settings.model !== MAIN_MODEL ? { target: { id: settings.model } } : {}, context);
+  const record = d.track.startRun({ conversationId: context.conversationId ?? null, agent: TESTER_NAME, model, task, parentRunId: result.runId ?? null, stage: 'check', stageOf: agent.name });
+  const ask = context.rootConfirmFn || context.confirmFn;
+  const confirmFn = typeof ask === 'function' ? (command, options) => ask(`${tag} asks: ${command}`, options) : undefined;
+  const turn = d.watch(context.conversationId);
+  let r;
+  try {
+    r = await d.tester.check({
+      task, folder: x.folder, base, owner: agent.name, testCommand: x.testCommand, model, settings,
+      context: { conversationId: context.conversationId ?? null, session: context.session ?? null, autorun: !!context.autorun, confirmFn, rootConfirmFn: ask, runId: record?.id ?? null, agentPath: [...path, TESTER_NAME], agentLabel: `${label} → ${TESTER_NAME}`, chatModel: context.chatModel || context.model, unattended: context.unattended },
+      signal: turn.signal,
+      onEvent: (e) => d.track.recordEvent(record, e),
+    });
+  } catch (err) {
+    r = { check: { verdict: 'no-verdict', why: `The check failed: ${err?.message || err}.`, rows: [], unclear: [], hint: null }, markdown: `**${TESTER_NAME}** · no verdict · the check failed: ${err?.message || err}`, run: { rounds: 0, ended: 'error', error: err?.message || String(err) } };
+  } finally {
+    turn.done();
+  }
+  const leftovers = record?.id ? await d.leftovers.stopRun(record.id).catch(() => []) : [];
+  if (leftovers.length) d.track.recordEvent?.(record, { type: 'status', text: `Stopped ${leftovers.length} process${leftovers.length === 1 ? '' : 'es'} the checks left running: ${describeStopped(leftovers)}.` });
+  await d.track.finishRun(record, { text: r.markdown, toolUses: [], rounds: r.run?.rounds ?? 0, ended: r.run?.ended === 'aborted' ? 'aborted' : 'answer', ...(r.run?.error && r.check.verdict === 'no-verdict' ? { error: r.run.error } : {}) });
+  result.check = { ...r.check, ...(record?.id ? { runId: record.id } : {}) };
+  result._markdown = `${result._markdown}\n\n${r.markdown}`;
+  if (r.check.verdict !== 'done') return false;
+
+  const C = closingOf(agent, all);
+  if (!C) {
+    if (r.branch) result.check.note = `No closer: the Tester's tests are on branch ${r.branch}, not in the project. Bringing them in is the user's decision.`;
+    return true;
+  }
+  const rC = await runStagePart(C, r.closerTask, stageCtx(x.folder, x.testCommand), d, { stage: 'closing', stageOf: agent.name, parentRunId: result.runId, path, label });
+  result._markdown = `${result._markdown}\n\n${rC._markdown}`;
+  if (rC.error || !String(rC.answer || '').trim()) {
+    const why = rC.error ? rC.error.replace(/^Agent "[^"]*": /, '') : 'it returned nothing';
+    result.closing = { agent: C.name, runId: rC.runId ?? null, error: `${C.name} did not finish: ${why}.${r.branch ? ` The Tester's tests stay on branch ${r.branch}.` : ''}` };
+    return true;
+  }
+  result.closing = { agent: C.name, runId: rC.runId ?? null, answer: rC.answer };
+  if (r.branch) {
+    const dr = await d.workspaces.dropReports({ folder: x.folder, branch: r.branch }).catch(err => ({ error: err?.message || String(err) }));
+    result.closing.branches = dr.error ? `The Tester's branch ${r.branch} could not be deleted: ${dr.error}` : `Deleted: ${(dr.deleted || []).join(', ') || 'none left'}.`;
+  }
+  return true;
 }
 
 /**

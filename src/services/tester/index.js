@@ -35,11 +35,21 @@ const RESULT_OUTPUT_CHARS = 600;   // of each check's output shown back to the m
 
 const gitRun = (cwd, args) => new Promise((res) => execFile('git', args, { cwd, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => res({ ok: !err, stdout: stdout || '', stderr: stderr || '' })));
 
+/**
+ * The workspace's agent id: one per checked agent, so its report branches are its own
+ * (report/tester-lead-<time>) — a DONE for Lead deletes Lead's, never a branch Coder Solo's hint
+ * still names. Pure.
+ */
+export function testerWorkspaceId(owner) {
+  const slug = String(owner || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
+  return slug ? `tester-${slug}` : 'tester';
+}
+
 /** A workspace of the Tester's own from the project (the auto choice, as an agent's "auto"). */
-async function prepareWorkspace(folder) {
+async function prepareWorkspace(folder, owner) {
   const { provider, reason } = await resolveProvider('auto', folder, { enabled: await enabledProviderIds() });
   if (!provider) return { reason };
-  const w = await provider.prepare({ folder, agentId: 'tester' });
+  const w = await provider.prepare({ folder, agentId: testerWorkspaceId(owner) });
   return w.error ? { reason: w.error } : { workspace: w };
 }
 
@@ -89,8 +99,15 @@ export async function check({ task, folder, base, owner = null, testCommand = ''
   };
   if (!base) return noVerdict('The commit the work started from is not known, so the change cannot be told apart (is the project a git repository?).');
 
+  // The Tester's workspace is made from the project's last commit: work not committed would be
+  // missing from it and judged absent. Files git ignores do not count.
+  const st = await d.git(folder, ['status', '--porcelain']);
+  if (!st.ok) return noVerdict(`The project is not a git repository (${st.stderr.trim().split('\n').pop()}), so the change cannot be told apart.`);
+  const dirty = st.stdout.split('\n').filter(Boolean).map(l => l.slice(3));
+  if (dirty.length) return noVerdict(`The project has changes that are not committed (${dirty.slice(0, 5).join(', ')}${dirty.length > 5 ? ', …' : ''}). The Tester checks the committed work: commit them${owner ? ` (or let ${owner} commit its work)` : ''}, or add build output to .gitignore.`);
+
   const loaded = loadRows({ task, folder });
-  const got = await d.prepare(folder);
+  const got = await d.prepare(folder, owner);
   if (!got.workspace) return noVerdict(`No workspace could be made for the Tester: ${got.reason || 'unknown reason'}.`);
   const ws = got.workspace;
   const wsPath = ws.path;

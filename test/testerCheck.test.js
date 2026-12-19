@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync } from 
 import { join, dirname } from 'path';
 import { tmpdir } from 'os';
 import { execFileSync, execSync } from 'child_process';
-import { check, parseChecks, previousFailures } from '../src/services/tester/index.js';
+import { check, parseChecks, previousFailures, testerWorkspaceId } from '../src/services/tester/index.js';
 import { createStore } from '../src/services/tester/store.js';
 
 const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf-8' }).trim();
@@ -233,4 +233,14 @@ test('check: a run that ends with a test changed after its last call gets one mo
   const { finalRows } = await import('../src/services/tester/ledger.js');
   assert.equal(finalRows(r.ledger).find(x => x.id === 'R2').status, 'changed-after-fail');
   assert.equal(r.check.verdict, 'not-done');
+});
+
+test('check: uncommitted changes in the project → no verdict, nothing prepared', async () => {
+  const { root, base } = project();
+  writeFileSync(join(root, 'src/greet.sh'), GREET_FIXED);
+  const r = await check({ task: 'x', folder: root, base, owner: 'Lead', deps: { prepare: async () => assert.fail('no workspace'), runModel: async () => assert.fail('no run') } });
+  assert.equal(r.check.verdict, 'no-verdict');
+  assert.match(r.markdown, /changes that are not committed \(src\/greet\.sh\)/);
+  assert.equal(testerWorkspaceId('Coder Solo'), 'tester-coder-solo');
+  assert.equal(testerWorkspaceId(''), 'tester');
 });

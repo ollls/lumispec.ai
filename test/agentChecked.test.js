@@ -1,0 +1,132 @@
+// Checked by Tester in the runner (docs/dev/AGENTS_DESIGN.md, "Design 2026-12-18: the Tester, one
+// sealed role", build step 8): plugin-agents.js runStaged → checkAndClose, with a fake Tester service.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { runAgentTool } from '../src/tools/plugin-agents.js';
+
+const MODELS = [{ id: 'main', label: 'Main', configured: true }];
+
+function agentsOf(defs) {
+  return defs.map(([name, over = {}]) => ({
+    id: name.toLowerCase().replace(/ /g, '-'), name, description: `${name}.`, prompt: `You are ${name}.`, model: 'main', tools: [], maxRounds: 5, resultChars: 4000,
+    enabled: true, team: [], offeredTo: 'chat', project: '', testCommand: '', workspace: 'off', before: '', after: '',
+    beforeReplaces: false, afterReplaces: false, tellBeforeAfter: true, checked: false, closing: '', closer: false, errors: [], warnings: [], ...over,
+  }));
+}
+
+const DONE = { check: { verdict: 'done', rows: [{ req: 'R1', result: 'pass' }], unclear: [], branch: 'report/tester-lead-20261218-120000', hint: null },
+  markdown: '**Tester** · DONE · 1 of 1 requirements pass', closerTask: 'The Tester\'s verdict: DONE — every requirement passed (R1).', branch: 'report/tester-lead-20261218-120000', files: ['test/r1.sh'], run: { rounds: 4, ended: 'answer' } };
+const NOT_DONE = { check: { verdict: 'not-done', rows: [{ req: 'R1', result: 'fail' }], unclear: [], branch: 'report/tester-lead-20261218-120000', hint: '## To fix\nNext: call Lead again with this hint as it is.' },
+  markdown: '**Tester** · NOT DONE · 0 of 1 requirements pass', closerTask: null, branch: 'report/tester-lead-20261218-120000', files: ['test/r1.sh'], run: { rounds: 4, ended: 'answer' } };
+
+function harness(agents, { answers = {}, verdict = DONE } = {}) {
+  const started = [], calls = [], checks = [], dropped = [], asked = [];
+  let n = 0;
+  const deps = {
+    find: (x) => agents.find(a => a.name.toLowerCase() === x.toLowerCase() || a.id === x) || null,
+    list: () => agents,
+    run: async (def, task) => {
+      calls.push({ name: def.name, task });
+      const a = answers[def.name] ?? `${def.name} done`;
+      return typeof a === 'string' ? { text: a, toolUses: [], rounds: 1, ended: 'answer', missing: [] } : { toolUses: [], rounds: 1, missing: [], ...a };
+    },
+    watch: () => ({ signal: new AbortController().signal, done() {} }),
+    track: {
+      newRunId: () => `run-${++n}`,
+      startRun: (r) => { const rec = { ...r, id: r.id || `run-${++n}` }; started.push(rec); return rec; },
+      recordEvent() {},
+      async finishRun() {},
+    },
+    resolveModel: (def) => ({ kind: 'fake', target: def.target || null }),
+    models: () => MODELS,
+    leftovers: { stopRun: async () => [], stopIn: async () => [] },
+    workspaces: { dropReports: async (a) => { dropped.push(a); return { deleted: [a.branch] }; } },
+    tester: {
+      head: async () => 'base123',
+      settings: () => ({ model: 'main', rounds: 30, timeLimitSec: 20 }),
+      check: async (args) => { checks.push(args); calls.push({ name: 'Tester (check)', task: args.task }); if (args.context.confirmFn) await args.context.confirmFn('run 2 checks'); return typeof verdict === 'function' ? verdict(args) : verdict; },
+    },
+  };
+  const context = { conversationId: 'c', confirmFn: async (q) => { asked.push(q); return true; } };
+  return { deps, context, started, calls, checks, dropped, asked };
+}
+
+test('checked, DONE: the agent → the check → its closer with the Tester\'s task → the branches deleted → After', async () => {
+  const agents = agentsOf([['Closer', { closer: true, offeredTo: 'team' }], ['Wiki', { offeredTo: 'team' }], ['Lead', { checked: true, after: 'wiki' }]]);
+  const h = harness(agents);
+  const r = await runAgentTool({ name: 'Lead', task: 'Add --max. Spec: plans/max.md' }, h.context, h.deps);
+  assert.deepEqual(h.calls.map(c => c.name), ['Lead', 'Tester (check)', 'Closer', 'Wiki']);
+  const [args] = h.checks;
+  assert.deepEqual([args.task, args.base, args.owner, args.settings.rounds], ['Add --max. Spec: plans/max.md', 'base123', 'Lead', 30]);
+  assert.equal(h.calls[2].task, DONE.closerTask, 'the closer gets the Tester\'s task');
+  assert.deepEqual(h.dropped.map(d => d.branch), [DONE.branch]);
+  assert.equal(r.answer, 'Lead done', 'the agent\'s own answer');
+  assert.equal(r.check.verdict, 'done');
+  assert.deepEqual({ agent: r.closing.agent, answer: r.closing.answer }, { agent: 'Closer', answer: 'Closer done' });
+  assert.equal(r.after.agent, 'Wiki');
+  const lead = h.started.find(s => s.agent === 'Lead');
+  assert.deepEqual(h.started.filter(s => s.stage).map(s => [s.agent, s.stage, s.stageOf, s.parentRunId]),
+    [['Tester', 'check', 'Lead', lead.id], ['Closer', 'closing', 'Lead', lead.id], ['Wiki', 'after', 'Lead', lead.id]]);
+  assert.equal(r.check.runId, h.started.find(s => s.stage === 'check').id);
+  assert.match(r._markdown, /Agent "Lead"[\s\S]*\*\*Tester\*\* · DONE[\s\S]*Agent "Lead → Closer"\*\* · closing[\s\S]*Agent "Lead → Wiki"\*\* · after/);
+  assert.deepEqual(h.asked, ['Agent "Lead → Tester" asks: run 2 checks'], 'approvals carry the path');
+});
+
+test('checked, NOT DONE: the chain stops — no closer, no After; the caller gets the verdict and the hint', async () => {
+  const agents = agentsOf([['Closer', { closer: true, offeredTo: 'team' }], ['Wiki', { offeredTo: 'team' }], ['Lead', { checked: true, after: 'wiki' }]]);
+  const h = harness(agents, { verdict: NOT_DONE });
+  const r = await runAgentTool({ name: 'Lead', task: 'Add --max.' }, h.context, h.deps);
+  assert.deepEqual(h.calls.map(c => c.name), ['Lead', 'Tester (check)']);
+  assert.equal(r.check.verdict, 'not-done');
+  assert.match(r.check.hint, /call Lead again with this hint/);
+  assert.equal(r.answer, 'Lead done');
+  assert.equal(r.closing, undefined); assert.equal(r.after, undefined);
+  assert.deepEqual(h.dropped, [], 'the branch stays: the hint names it');
+});
+
+test('checked, no verdict: the chain stops too', async () => {
+  const agents = agentsOf([['Wiki', { offeredTo: 'team' }], ['Lead', { checked: true, after: 'wiki' }]]);
+  const nv = { check: { verdict: 'no-verdict', why: 'The project is not a git repository.', rows: [], unclear: [], hint: null }, markdown: '**Tester** · no verdict', closerTask: null, branch: null, files: [], run: null };
+  const h = harness(agents, { verdict: nv });
+  const r = await runAgentTool({ name: 'Lead', task: 'x' }, h.context, h.deps);
+  assert.deepEqual(h.calls.map(c => c.name), ['Lead', 'Tester (check)']);
+  assert.equal(r.check.why, 'The project is not a git repository.');
+});
+
+test('checked, DONE, Closing none (or no closer at all): After runs; the branch is left for the user', async () => {
+  for (const agents of [agentsOf([['Closer', { closer: true, offeredTo: 'team' }], ['Wiki', { offeredTo: 'team' }], ['Lead', { checked: true, closing: 'none', after: 'wiki' }]]),
+    agentsOf([['Wiki', { offeredTo: 'team' }], ['Lead', { checked: true, after: 'wiki' }]])]) {
+    const h = harness(agents);
+    const r = await runAgentTool({ name: 'Lead', task: 'x' }, h.context, h.deps);
+    assert.deepEqual(h.calls.map(c => c.name), ['Lead', 'Tester (check)', 'Wiki']);
+    assert.match(r.check.note, /No closer: the Tester's tests are on branch report\/tester-lead-20261218-120000, not in the project/);
+    assert.deepEqual(h.dropped, []);
+  }
+});
+
+test('checked, DONE, the closer fails: the branch stays, After still runs', async () => {
+  const agents = agentsOf([['Closer', { closer: true, offeredTo: 'team' }], ['Wiki', { offeredTo: 'team' }], ['Lead', { checked: true, after: 'wiki' }]]);
+  const h = harness(agents, { answers: { Closer: { text: '', ended: 'error', error: 'model down' } } });
+  const r = await runAgentTool({ name: 'Lead', task: 'x' }, h.context, h.deps);
+  assert.deepEqual(h.calls.map(c => c.name), ['Lead', 'Tester (check)', 'Closer', 'Wiki']);
+  assert.match(r.closing.error, /^Closer did not finish: model down\. The Tester's tests stay on branch report\/tester-lead/);
+  assert.deepEqual(h.dropped, []);
+});
+
+test('not checked, or the agent failed: no check', async () => {
+  const plain = harness(agentsOf([['Wiki', { offeredTo: 'team' }], ['Lead', { after: 'wiki' }]]));
+  await runAgentTool({ name: 'Lead', task: 'x' }, plain.context, plain.deps);
+  assert.deepEqual(plain.calls.map(c => c.name), ['Lead', 'Wiki']);
+  const failed = harness(agentsOf([['Lead', { checked: true }]]), { answers: { Lead: { text: '', ended: 'error', error: 'boom' } } });
+  const r = await runAgentTool({ name: 'Lead', task: 'x' }, failed.context, failed.deps);
+  assert.match(r.error, /boom/);
+  assert.deepEqual(failed.checks, []);
+});
+
+test('the Tester\'s model comes from its settings', async () => {
+  const h = harness(agentsOf([['Lead', { checked: true }]]));
+  h.deps.tester.settings = () => ({ model: 'llama', rounds: 10, timeLimitSec: 60 });
+  await runAgentTool({ name: 'Lead', task: 'x' }, h.context, h.deps);
+  assert.deepEqual(h.checks[0].model.target, { id: 'llama' });
+  assert.equal(h.started.find(s => s.stage === 'check').model.target.id, 'llama');
+});

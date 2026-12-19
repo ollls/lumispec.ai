@@ -1887,6 +1887,23 @@ on dev4 (Phase A may land as one).
    the hint, no closer or `after`. Run records: "(check)" and "(closing)" under the agent; approvals
    "Lead → Tester". Unchecked agents unchanged. Tests: fake service results through `runAgentTool`
    (`test/workspaces.test.js`, `test/agentStages.test.js`).
+   **Built 2026-12-18:** `checkAndClose()` in `plugin-agents.js`, called from `runStaged` after a
+   checked agent that did not fail (cut short still counts: the Tester reports what it finds). The
+   base is the project folder's HEAD read just before the agent runs (the same commit its workspace
+   is made from). The check has its own run record (agent Tester, `stage: 'check'`, under the agent),
+   its leftover processes stopped after it, and approvals "Agent "Lead → Tester" asks: …". Its model,
+   rounds and time limit come from `d.tester.settings()` — the plugin config's `testerModel`,
+   `testerRounds`, `testerTimeLimit`, defaults until the card group exists (step 10). NOT DONE **and
+   no verdict** stop the chain (After runs on DONE only). DONE: `closingOf()` → the closer as a stage
+   part (`stage: 'closing'`, with its own Before / After), then `dropReports` on the Tester's branch;
+   with no closer, `check.note` names the branch for the user. A closer that fails or answers nothing
+   leaves the branch and is reported in `closing.error`; After still runs (the work passed). The old
+   report protocol (`settleReport`) is untouched until step 14. **Added to `check()`:** a project with
+   uncommitted changes gives no verdict (the Tester's workspace is made from HEAD, so the work would
+   be missing and judged absent), and each checked agent's checks have their own workspace id
+   (`tester-<owner>` → `report/tester-lead-<time>`), so a DONE for Lead deletes Lead's report
+   branches only, never one a pending hint for Coder Solo still names. Tests:
+   `test/agentChecked.test.js` (7).
 9. **Generated texts**: the checked agent's section (`buildAgentPrompt`), the caller's line
    (`agentLine()`), the closer's contract and task; Preview prompt. `test/systemPromptSnapshot.test.js`
    unchanged (the chat's own prompt does not change). Tests: `agentStages`, `agentLoop`.
