@@ -1441,3 +1441,328 @@ panel read its agents on each use.
 - **Why**: an agent's prompt is about one project's layout (Lead's briefs, Coder's tests, Planner's
   `plans/` folder); one Coder tuned on mdcheck served lumispec.ai as well. The per-agent project
   folder, the worktree button and their fields existed only because agents lived outside projects.
+
+
+## Design 2026-12-18: the Tester, one sealed role (not built)
+
+**Decision:** the Tester stops being a preset (prompt + settings anyone can edit) and becomes one
+role built into the app — code and prompt, sealed and shipped. It is the one exception to "the runner
+knows no roles" (above, Before and After), and it stays the only one. Other agents learn of it
+automatically; an agent opts in with one checkbox, **Checked by Tester**.
+
+### Why
+
+- **Verification must not depend on prompt quality.** Every Tester failure so far was a rule the
+  prompt stated and the model did not keep: run 5's 2-bit Tester rewrote a failing expectation and
+  reported "all requirements correctly implemented"; runb02's tests returned early and counted as
+  passes (#43); Tester debugged with gdb and sanitizer builds instead of reporting (#51). Each fix
+  was another prompt line.
+- **The verdict is a fixed rule, yet it is made by a model.** Closer decides DONE / NOT DONE "from
+  Tester's answer alone": any failing or untested row is NOT DONE. A rule that mechanical belongs in
+  code, where it cannot be argued away or worded differently.
+- **The protocol is spread over four settings on two agents and one convention** (Tester's Report
+  only, workspace, `after: closer`, Replace on; Closer's first word). Nothing in Closer's file says
+  it decides; a prompt edit that changes its first line stops the settling silently. People did not
+  follow it (discussion 2026-12-18).
+- **An independent check works on either model** (the `--max-report` direct check: Claude and the
+  local model both found the bug from the requirements alone) — it is worth making the one part we
+  rely on.
+
+### The interface: all anyone outside sees
+
+**In:** the task the checked agent got (the request, or a spec named in it: `plans/<name>.md`); the
+folder with the change in it (the checked agent's, after its work is brought in); the test command —
+the project's `testCommand`, else what `source_test` detects, **optional** (decision 4: without one
+the row checks are plain commands).
+
+**Out** (the result's `check` field, and its text for the caller):
+
+```
+check: {
+  verdict: "done" | "not-done" | "no-verdict",
+  why:     "…",                      // no-verdict only: no test command, the model gave no checks, …
+  rows:    [{ req: "R1", text: "…", command: "…", result: "pass"|"fail"|"untested"|"flaky",
+              exit, output, flags: ["changed-after-fail", "passes-before"] }],
+  unclear: ["…"],                    // questions about what was asked — the one free-text part
+  branch:  "report/tester-<time>",   // its tests, for the fix to merge; absent when none
+  hint:    "…"                       // NOT DONE: the fix instructions (below), ready to pass on
+}
+```
+
+Its only settings: **model**, **rounds** and **time limit per check** (60 s), on the **Agents
+card** (Plugins panel), app-wide (decisions 5 and 11). No prompt, tools, workspace, Before/After or Replace: they are the role.
+
+### Inside: phases run by code; the model writes the tests
+
+1. **Rows first, in code.** A spec named in the task → its requirement numbers (R1, R2, …, Planner's
+   format) with their text and *Check:* lines. No spec → a short first model step numbers the
+   requirements in the request, and the code stores the list. From then on the rows are fixed: a
+   requirement cannot drop out, and one without a result is *untested* by construction.
+2. **Blind, in code.** The code knows the change (the diff from the base commit the checked agent
+   started on). The Tester's read tool refuses the changed source files and the builder's new or
+   changed test files — "you test what was asked, not what was built" (decision 8). The README,
+   `--help`, docs, the spec, the build file and the project's unchanged tests stay readable. Today
+   this is a prompt line.
+3. **Tests and one check command per row (model).** The model writes its test file (named the
+   project's way, as today) and gives, for each row, the command that checks it:
+   `node --test test/acceptance-x.test.js --test-name-pattern "R3"`, `pytest -k R3`, a shell
+   command. **A row passes when the code runs its command and gets exit code 0** — no parsing of a
+   test runner's output, no trusting a table the model writes; exit codes work for every language.
+   A model that cannot isolate a row gives the whole file's command: those rows pass or fail
+   together. The code commits the test file; the model does not have to remember.
+4. **Runs, in code.** The code runs every row's command (the time limit per check — decision 11;
+   `$LUMISPEC_PORT_BASE` as today), after one approval for the batch when Autorun is off (decision
+   10). On a re-check after a fix, the previous check's failing row commands run too, as they were
+   (decision 9). A failure is run once more: pass the second time → *flaky*, not pass. A command that
+   cannot start (missing tool, no build) is *fail* with why — never *untested*. The model sees the
+   results and may fix a test that is broken by itself (typo, wrong path), then the rows run again.
+5. **Integrity, in code.** Once a row has failed, the code watches its test file: an edit after the
+   failure is allowed (a broken test may be fixed) but recorded, and a row that failed, had its test
+   changed, then passed carries the flag **changed-after-fail** and counts as not passed (decision 1
+   below: NOT DONE). Run 5's rewritten expectation is caught here, not forbidden in a prompt.
+6. **Strength (decision 2: v1, a flag).** The row commands run once on the base commit too: a row
+   that passes before the change checks nothing new → flag **passes-before**; one that passed before
+   and fails now is a **regression**. A flag, not a fail: a refactor is meant to pass before and after.
+7. **Verdict, in code:** **DONE** only when every row is *pass* with no blocking flag; anything else
+   is **NOT DONE**. **No verdict** only when nothing could be checked at all (no test command and no
+   row command ran) — and then it says why.
+8. **A run cut short still answers.** Out of rounds or context: the code runs the row commands that
+   exist; rows without one are *untested*; the verdict is NOT DONE — never a missing answer.
+9. **The hint, assembled in code** (NOT DONE): each failing or flagged row — the requirement's text,
+   the command, the output's tail, the exit code; each untested row with why; the model's *Unclear*
+   questions; then the fix instructions (below).
+
+The Tester's files stay on `report/tester-<time>`, never brought in — today's Report only, now part
+of the role (the newest 3 kept). On DONE the branch goes to the checked agent's closer (below), and
+the app deletes the report branches after it; with *Closing: None* it is left for the user ("its
+tests are on branch …, not in the project: yours to merge"); on NOT DONE it stays for the fix.
+
+### The checkbox on other agents: Checked by Tester
+
+There is one Tester, so the field names no agent: a checkbox on the agent whose work is checked —
+Lead, Coder Solo, any user agent with a workspace or a project to change. Stored `checked: true`.
+
+**Why a field and not `after: tester`:**
+1. **The sealed Tester holds no configuration.** Which agent settles the work is the project's
+   choice: it is chosen on the checked agent (*Closing*, below), not on the Tester.
+2. **What follows the check has one meaning.** For a checked agent the runner runs: the agent →
+   the Tester → **on DONE** its closer → its `after`. On NOT DONE the chain stops and the caller
+   gets the verdict and the hint. Today Closer runs on both and has to tell which path it is on.
+3. **A place for the fix loop, later.** The runner knows the builder, so "repeat once on NOT DONE"
+   can sit next to the checkbox (*fix rounds: 1*) with no cycle in the links. Not in v1: the chat's
+   follow-up round is the loop for now, and the hint makes it reliable enough to measure first.
+
+The chain, as the panel shows it on one line:
+
+```
+Lead  [✓ Checked by Tester, Closing: Closer]  after: Project
+  Lead builds → Tester checks → DONE: Closer settles and documents → Project
+                              → NOT DONE: back to the caller, with the hint
+```
+
+**In the editor** (decided 2026-12-18): ticking *Checked by Tester* shows the *Closing* dropdown
+under it, and changes what the **After** field means — the editor says so next to it: "Runs after
+the Tester's check and the closing, only on DONE; on NOT DONE the chain stops here and the caller
+gets the Tester's hint." Its chips (run / chat) say the same, and Preview prompt shows the checked
+agent's Tester section. Unticking the box hides *Closing* and removes the message and the
+condition: After is an ordinary After again, run on every answer. The values are not touched either
+way — only their meaning, shown where they are set.
+
+### Closing: the Closer type (decided 2026-12-18)
+
+The Tester and its closer go together, so the closer is chosen with the check — but it is not
+sealed: only what decides (the Tester) is carved in stone; what follows a DONE is the project's.
+
+- **☐ Closer, a checkbox on any agent** (stored `closer: true`). Ticking it:
+  - adds a **generated contract** to its prompt, written by the runner like the Tester's texts: it
+    runs after the Tester's DONE and gets the rows, the branch and its files; its work starts with
+    settling the branch (bring in what adds to the project's tests, wire it into the test command);
+    the runner deletes the report branches after it. A user's own closer gets the protocol right
+    without writing it;
+  - fixes what a closer needs — a **workspace** (it merges the Tester's branch) and **Offered to:
+    other agents only** (the chat never calls a closer) — shown greyed out with the reason, not as
+    settings of their own. No other closer-specific settings so far: the box marks the type and
+    brings the contract;
+  - **warns** when the agent is named in an ordinary After: "a closer runs from *Checked by
+    Tester*, not as an After".
+- **Closing, a dropdown on a checked agent** — only agents marked Closer, plus **None** (on DONE the
+  Tester's branch is left for the user). Default: the project's Closer when there is exactly one;
+  with several, the editor asks for a choice before saving. A closing agent later unmarked or
+  deleted → a save warning on the checked agent, and at run time the same as None.
+- **The built-in Closer is a template with the box ticked** — set up into the project with the
+  others, editable, "Reset to template" as today. Another closer: Duplicate it (the copy keeps the
+  box; duplicates start switched off) or tick the box on a new agent.
+- **The check and the closing stay two runs**: the check is blind, the closing sighted (it reads the code
+  for the as-built doc and compares tests) — bundled in configuration, never in one prompt.
+
+Why: the old pair was four settings on two agents and a convention; a user could not tell that
+Closer belonged to Tester. Now the pair is set in one place (the checked agent), the closer's role
+is a visible checkbox with its contract, and the two earlier open points go away — a closer
+somewhere it gets no verdict is the ordinary-After warning, and DONE with no closer is *None*.
+
+### What other agents are told (generated, never hand-written)
+
+| Who | What | Where |
+|---|---|---|
+| The checked agent | "The Tester checks your work after you, from the request alone, against its numbered requirements. It reads only what a user sees — the README, `--help`, docs — so describe what you built there. Do not try the program by hand beyond a quick look; leave the project's tests passing." | a section in its system prompt, like "Before and after you" |
+| Its caller (the chat, a coordinator) | "(…; checked by the Tester: its answer comes with DONE or NOT DONE — on NOT DONE, pass the hint on as it is)" | its line in `## Agents` / `## Your team` (`agentLine()`) |
+| The fixer (whoever is called with the hint) | "Merge branch ‹report/tester-…› first (source_git merge …): it holds the failing tests. Then each of these commands must exit 0: ‹the failing rows' commands›. Fix the program, never these tests." | **inside the hint itself** — any agent can be the fixer; no prompt needs a line about report branches |
+| The closer (Closing) | "The Tester's verdict: DONE (every requirement passed: ‹rows›). Its tests are on branch ‹…› (‹files›)." | its task; the standing contract in its prompt (Closer type, above) |
+| Planner | nothing new: its numbered requirements with *Check:* lines already become the rows; a spec without numbers is numbered by the Tester | — |
+
+The "describe what you built in the README / `--help`" line is the one piece of new information the
+Tester's existence creates: a blind Tester learns the program only from there.
+
+### What goes away
+
+- **Tester as a template**: `tester.md`, its prompt, Report only on it, its `after: closer` and
+  Replace.
+- **No migration** (decided 2026-12-18): no project uses the old agents, and a new project copies
+  the templates fresh. The templates are replaced outright — no `BUILTIN_PREVIOUS` entries for
+  these changes, no handling of an installed `tester.md` or of old Lead / Coder Solo / Closer files.
+- **Lead's prompt**: the line "A Tester checks the finished feature from outside after you…" and the
+  `report/…` branch line (the hint carries both). Coder / Coder Solo: "the Tester tries it after
+  you" (the generated section says it when it is true).
+- **Closer's prompt**: "decide first, from the Tester's answer alone", the NOT DONE path, the
+  DONE / NOT DONE first line, and the branch-settling protocol (the Closer type's generated contract
+  carries it). Closer runs on DONE only and keeps curation, the as-built doc and the spec's status
+  line. Its template gets *Closer* ticked, and its `after: wiki` moves to the checked agents (Lead,
+  Coder Solo: `after: wiki`, *Closing: Closer*).
+- **Runner code** for the old protocol: reading Closer's first word (`reportVerdict()`,
+  `settleReport()`), the branch line given to "a Replace After of a Report only agent", and the
+  NOT DONE note (`reportNote()`): the hint carries what it said. A "call ‹X› again with the failure
+  list" addition to that note was written the same day and reverted — no runs on the old chain were
+  planned before this is built, so the hint is where it goes.
+- **Report only** stays as a generic setting for user agents (a report kept on a branch); it no
+  longer carries a verdict. Decided 2026-12-18: kept, because "keep the work aside for review, never
+  merge it" is a general need (an auditor's samples, a proposed patch) and the code exists and is
+  tested — though no built-in uses it once the Tester template goes. Its tooltip becomes plain, with
+  no trace of the old Tester → Closer protocol: "its work is kept on a branch report/<agent>-<time>
+  for you to look at or merge; nothing brings it in; the newest 3 are kept". Plus the two gaps found
+  the same day: a reason when the box is greyed out ("needs a workspace: set Each run to auto"), and
+  that a run that commits nothing leaves no branch. **May be dropped later** to make the editor
+  simpler: if no one uses it, remove the checkbox and keep the mechanism inside the Tester only.
+
+### Where the code lives
+
+`src/services/tester/` — the phases, the verdict, the hint: pure where it can be, the model and the
+commands passed in, tested with a scripted fake model and real git repos (as
+`test/workspaces.test.js` does). `plugin-agents.js` gains one step in `runStaged`: after a checked
+agent, call the Tester; on DONE run `after`. The generic runner stays role-free apart from that call.
+Not the chat loop, not `taskProcessor.js`.
+
+### Open decisions
+
+1. ~~**changed-after-fail**: NOT DONE, or DONE with the flag shown?~~ **Decided 2026-12-18: NOT
+   DONE.** A row that failed, had its test edited, then passed counts as not passed. The code cannot
+   tell a broken test (a typo, a wrong path: `./mdchek`, exit 127) from a gamed one (run 5:
+   `problems.length === 2` changed to `=== 8` "to match observed behavior") — both are "failed →
+   edited → passed"; the difference is judgement. **Why NOT DONE:** a gamed test is the worst outcome
+   there is — a wrong program reported DONE — while a false NOT DONE costs one round, and is bounded:
+   every Tester run writes fresh tests from the requirements, so a row that only had a typo passes
+   cleanly next time. DONE with a flag was rejected: a flag on a DONE is easy to pass over (run 5's
+   chat relayed "all six pass" despite its doubts). **The hint, for these rows:** the original check
+   and its failing output, the diff of the test change, the new passing output — and a different
+   instruction for the fixer: not "make this command exit 0" but "this row passed only after its
+   test was changed (diff below): check which is right — if the program is wrong, fix it; if the
+   original test was wrong, say so in your answer" (the fixer may never change the Tester's tests, so
+   without it a fixer would be stuck on a test that was at fault). **Tracking, in code:** the test
+   file is committed before the first run; when a row fails, its file's state is recorded; a later
+   pass after the file changed sets the flag and keeps the diff. Nothing is asked of the model.
+   **Possible softening, not in v1:** an edit after a failure that is plainly the test's own — exit
+   126 / 127 (not executable, command not found) — could be allowed without the flag; anything
+   finer (a test file that does not load) means reading each runner's output, against the exit-code
+   design. Add the 126/127 rule only if false NOT DONEs turn out common.
+2. ~~**passes-before** in v1, or later?~~ **Decided 2026-12-18: v1, a flag only.** After the
+   normal run the code runs every row's command once more against the project as it was before the
+   change — the commit the checked agent started from (the runner made its workspace from it): a
+   temporary checkout of that commit, the Tester's test files copied in, the program built if
+   needed. Per row: fail before / pass after — the check catches the change (the good case, as
+   SWE-bench's fail-to-pass); pass / pass — **passes-before**: the requirement was already true, or
+   the check is too loose; fail / fail — an ordinary failure; pass before / fail after — a
+   **regression**, named in the hint. A build that fails on the old commit makes every row "fail
+   before": fine. **A flag, not a failure:** "existing options keep working", a refactor, or work
+   already done legitimately pass before, so passes-before is shown in the rows and the hint but does
+   not stop DONE (unlike changed-after-fail, decision 1). Why in v1: it is the cheap guard for
+   decision 4's plain commands — a too-loose `grep` is caught without anyone reading it — and the
+   only way to tell a check that checks nothing from one that passes. Cost: a second build and run
+   of the row commands. On a fix run (the builder called again after NOT DONE) "before" already
+   holds the feature, so nearly every row would pass before — **settled by decision 9**: there the
+   flag is reported only for the rows that failed in the previous check.
+3. ~~**Closer on NOT DONE**~~ **Decided 2026-12-18: skipped.** Closer runs only on DONE; on NOT
+   DONE the chain stops at the Tester and the caller gets the verdict and the hint. Why: on NOT DONE
+   Closer has nothing to curate or document, and the hint already carries the failures, the branch
+   and the next call — running a model only to write "Status: not done — …" into the spec costs a
+   run for one line. Consequences: nothing marks the spec on NOT DONE, and Closer's prompt loses its
+   NOT DONE path entirely (What goes away, above). A spec that an earlier run marked "Status: built"
+   keeps that line through a later follow-up's NOT DONE until the next DONE rewrites it — accepted;
+   the run record and the hint are where the current state is.
+4. ~~**Checked by Tester with no test command**~~ **Decided 2026-12-18: plain commands.** A
+   project with no test runner (no `testCommand`, nothing `source_test` detects — a fresh project,
+   a C program with no `make test`, shell scripts) is checked anyway: the verdict is the exit code of
+   each row's command, so a runner is not needed for it — it only decides how the checks are
+   written. With one, the Tester writes tests in the project's framework; without, plain commands or
+   small scripts it writes (`./prog --help | grep -q -- '--max-report'`,
+   `test/acceptance/r5-baseline-json.sh`), run the same way: exit 0 pass, else fail with output and
+   exit code. So the test command is optional in the Tester's input, and the checkbox needs no save
+   warning for it. A compiled program is built by a setup command or the first row; a failed build
+   fails every row with why (NOT DONE). On DONE, Closer decides whether the scripts come in; with no
+   test command to wire them into, it may leave them on the branch and say so. **No verdict** only
+   when no row command could run at all. Why not refuse ("no-verdict: no test command"): the
+   Tester would be useless exactly where nobody set up tests. Cost: plain checks are weaker (a
+   `grep` easily too loose); *passes-before* (decision 2) flags a check that already matched before
+   the change.
+5. ~~**The Tester's model**~~ **Decided 2026-12-18: the Agents card, app-wide.** The Tester has
+   no agent file, so its settings — model (`main` by default), rounds, and the time limit per check
+   (decision 11) — sit together on the Agents card in the Plugins panel, under a "Tester" heading,
+   next to *Follow-up agent rounds per message*. App-wide, not per project:
+   the Tester is part of the app, and one sealed role should behave the same everywhere.
+6. **Fix rounds** next to the checkbox: after measuring how often the chat repeats on NOT DONE.
+7. **Decided 2026-12-18: Coder Solo is checked, Coder is not.** The built-in **Coder Solo** has
+   *Checked by Tester* on (its task is the request, and its workspace holds the whole feature —
+   what a Tester should check). The built-in **Coder** stays unchecked: inside Lead's team its task
+   is Lead's brief, not the request, so a Tester would check the brief (and confirm a misread one),
+   its part often cannot run alone (NOT DONE for a part not yet in), and it would run once per part
+   and per retry, its hint landing on Lead's team calls. Lead is checked once, on the integrated
+   feature. A user's own team agent may still be checked; the editor then notes "inside a team this
+   checks each part against the coordinator's brief, not the request, once per call" — for parts
+   that truly stand alone (a parser, a library function).
+8. **Decided 2026-12-18: what the Tester is blind to.** Refused: the change's source files **and
+   the builder's new or changed test files** — reading those would anchor the Tester on the
+   builder's expectations, the very misreading an independent check exists to catch. Readable: the
+   README, docs and `--help` (it must learn the program from them), the spec, the build file, and
+   the project's unchanged tests (for its conventions). "Changed" = in the diff from the commit the
+   checked agent started on.
+9. **Decided 2026-12-18: a re-check re-runs the previous failures.** After a fix (the fixer merged
+   the report branch, so the failing tests are in the project), the next check runs the previous
+   check's failing row commands as they were, besides its fresh tests and rows: it shows directly
+   that the fix fixed what failed. They are reported as their own rows ("R3, earlier check"). This
+   also settles the passes-before noise of decision 2 on a fix run: there the flag is reported only
+   for the previously failing rows.
+10. **Decided 2026-12-18: one approval per batch.** The row commands are run by code, outside
+    `agent_source_run`. With Autorun off, one approval lists them all ("Tester will run these N
+    commands: …") rather than one per command; with Autorun on, none — as for any agent's commands.
+11. **Decided 2026-12-18: a time limit per check, on the Agents card.** Each row command (and the
+    setup/build command) runs with a time limit, **60 s** by default, set on the Agents card with
+    the Tester's model and rounds ("Time limit per check, seconds"). A command that runs over is
+    stopped (its process group, as the workspace close does) and the row is *fail*, "timed out after
+    60 s". Why a setting: a slow build or a server test may need more; a check that hangs (a server
+    never stopped, a program waiting for input) must not stall the run. It applies to the rows only
+    — the Tester's own tool calls keep the run tool's limits.
+
+### Build order
+
+1. `services/tester/`: rows from a spec or the request; the run of row commands with flaky and
+   integrity; the verdict; the hint — with a fake model. No UI.
+2. Blind reads: the diff-based refusal in the Tester's read tool.
+3. The checkboxes: *Checked by Tester* with *Closing*, and *Closer* — fields, editor, validation (a
+   checked agent needs a workspace or a project to change; the closer warnings), the Tester's model
+   and rounds on the Agents card, the `runStaged` step, closing and `after` on DONE only.
+4. Generated texts: the checked agent's section, the caller's line, the closer's contract and task;
+   Preview prompt.
+5. Templates (replaced outright, no migration): Lead and Coder Solo get *Checked by Tester*,
+   *Closing: Closer* and `after: wiki`; Closer gets *Closer* ticked and loses `after`; their prompts
+   lose the lines above; the Tester template goes.
+   Report only's plain tooltip (above) in the same step.
+6. Live: the `--max-report` bug (run 5's code, branch `max-report-tester-check`) must come back
+   NOT DONE with the `--baseline` JSON row failing, on Claude and on the local model.
