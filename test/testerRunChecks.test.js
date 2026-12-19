@@ -135,3 +135,15 @@ test('agentCommandCheck: a pip install that would reach the system Python is ref
   assert.match(r.blocked, /would use the system pip/);
   assert.equal(r.suggestion, 'uv pip install requests');
 });
+
+test('runChecks: commands already approved this run are not asked again; the always-ask ones still are', async () => {
+  const folder = dir();
+  const asked = [];
+  const context = { agent: 'Tester', autorun: false, confirmFn: async (q) => { asked.push(q); return true; } };
+  const fake = async (cmd) => (cmd.includes('llama') ? { ask: 'stop llama?', denied: 'no' } : { ok: true });
+  const out = await runChecks([{ row: 'R1', command: 'true' }, { row: 'R2', command: 'echo llama' }, { row: 'R3', command: 'echo new' }],
+    { folder, context, guard: fake, preApproved: new Set(['true', 'echo llama']) });
+  assert.deepEqual(asked.map(q => q.split('\n')[0]), ['stop llama?', 'Tester will run this command in ' + folder + ', each with a time limit, to check the work:']);
+  assert.match(asked[1], /1\. echo new$/);
+  assert.deepEqual(out.map(o => o.status), ['pass', 'pass', 'pass']);
+});

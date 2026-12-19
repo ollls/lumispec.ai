@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync, mkdirSync } from 'fs';
 import { join, dirname } from 'path';
 import { tmpdir } from 'os';
 import { execFileSync } from 'child_process';
-import { readableChange, blindPolicy, readProblem, writeProblem, commandProblem, filterGrep, blindExecute, preexistingChanges, readChangeSets, relPath } from '../src/services/tester/blind.js';
+import { readableChange, blindPolicy, readProblem, writeProblem, commandProblem, filterGrep, blindExecute, resolveName, preexistingChanges, readChangeSets, relPath } from '../src/services/tester/blind.js';
 
 const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf-8' }).trim();
 const put = (root, rel, text) => { mkdirSync(dirname(join(root, rel)), { recursive: true }); writeFileSync(join(root, rel), text); };
@@ -109,4 +109,18 @@ test('relPath', () => {
   assert.equal(relPath('/other/a.js', '/p'), '/other/a.js');
   assert.equal(relPath('src/'), 'src');
   assert.equal(relPath(undefined), '');
+});
+
+test('blindExecute: a near name is checked as the tool it resolves to', async () => {
+  const names = ['source_read', 'source_write', 'agent_source_run', 'tester_checks'];
+  assert.equal(resolveName('read', names), 'source_read');
+  assert.equal(resolveName('source_run', names), 'agent_source_run');
+  assert.equal(resolveName('nothing_like_it', names), 'nothing_like_it');
+  const calls = [];
+  const ex = blindExecute(async (n) => { calls.push(n); return '{}'; }, POLICY, '/p', names);
+  assert.match(JSON.parse(await ex('read', { path: 'src/report.js' })).error, /part of the change/);
+  assert.match(JSON.parse(await ex('source_run', { command: 'cat src/report.js' })).error, /part of the change/);
+  assert.match(JSON.parse(await ex('write', { path: 'src/cli.js', content: 'x' })).error, /before your run/);
+  await ex('tester_check', { checks: [] });
+  assert.deepEqual(calls, ['tester_checks'], 'the resolved name is what runs');
 });

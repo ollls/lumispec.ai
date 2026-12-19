@@ -109,12 +109,24 @@ export function filterGrep(result, policy) {
 }
 
 /**
- * The Tester's executor: its tool calls checked against the policy, then passed to `inner`
- * (executeTool's signature: name, args, context → JSON string).
+ * The name a call resolves to, as executeTool's resolveAgentTool does it (exact, else a tool whose
+ * name contains it or is contained in it: "read" → source_read, "source_run" → agent_source_run).
+ * Checked on the resolved name, or a near name would slip past the policy. Pure.
  */
-export function blindExecute(inner, policy, folder) {
+export function resolveName(name, names) {
+  if (!names?.length || names.includes(name)) return name;
+  return (name && names.find(t => t.includes(name) || name.includes(t))) || name;
+}
+
+/**
+ * The Tester's executor: its tool calls checked against the policy, then passed to `inner`
+ * (executeTool's signature: name, args, context → JSON string). `names`: the tools it has.
+ */
+export function blindExecute(inner, policy, folder, names = null) {
   const refuse = (error) => JSON.stringify({ error });
-  return async (name, args = {}, context) => {
+  return async (asked, args = {}, context) => {
+    const name = resolveName(asked, names);
+    args = args && typeof args === 'object' ? args : {};
     if (name === 'source_read') {
       const why = readProblem(policy, args, folder);
       if (why) return refuse(why);

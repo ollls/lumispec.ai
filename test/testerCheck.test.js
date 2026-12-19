@@ -1,0 +1,236 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync } from 'fs';
+import { join, dirname } from 'path';
+import { tmpdir } from 'os';
+import { execFileSync, execSync } from 'child_process';
+import { check, parseChecks, previousFailures } from '../src/services/tester/index.js';
+import { createStore } from '../src/services/tester/store.js';
+
+const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf-8' }).trim();
+const put = (root, rel, text) => { mkdirSync(dirname(join(root, rel)), { recursive: true }); writeFileSync(join(root, rel), text); };
+
+const GREET_OLD = 'if [ -z "$1" ]; then echo "usage: greet NAME"; exit 1; fi\necho "hello $1"\n';
+const GREET_BUGGY = 'if [ -z "$1" ]; then echo "usage: greet NAME"; exit 1; fi\nif [ "$1" = "--shout" ]; then echo "hello $2"; exit 0; fi\necho "hello $1"\n';
+const GREET_FIXED = 'if [ -z "$1" ]; then echo "usage: greet NAME"; exit 1; fi\nif [ "$1" = "--shout" ]; then echo "HELLO $2" | tr a-z A-Z; exit 0; fi\necho "hello $1"\n';
+const SPEC = '# Shout\n\n## Requirements\n\n### R1 — Usage\nWith no name it prints "usage: greet NAME".\n\n### R2 — Shout\n`greet --shout bob` prints "HELLO BOB".\n';
+const R1 = 'out=$(sh src/greet.sh); [ "$out" = "usage: greet NAME" ]\n';
+const R2 = 'out=$(sh src/greet.sh --shout bob); [ "$out" = "HELLO BOB" ] || { echo "got: $out"; exit 1; }\n';
+const R2_BENT = 'out=$(sh src/greet.sh --shout bob); [ "$out" = "hello bob" ]\n';
+
+/** A project with a base commit, then the builder's (buggy) change. */
+function project() {
+  const root = mkdtempSync(join(tmpdir(), 'tester-check-'));
+  git(root, 'init', '-q', '-b', 'main'); git(root, 'config', 'user.email', 't@t'); git(root, 'config', 'user.name', 't');
+  put(root, 'src/greet.sh', GREET_OLD); put(root, 'README.md', '# greet\n');
+  git(root, 'add', '-A'); git(root, 'commit', '-qm', 'base');
+  const base = git(root, 'rev-parse', 'HEAD');
+  put(root, 'src/greet.sh', GREET_BUGGY); put(root, 'plans/shout.md', SPEC);
+  git(root, 'add', '-A'); git(root, 'commit', '-qm', 'shout');
+  return { root, base };
+}
+
+/** Workspaces as git worktrees on a branch of their own; closing keeps the branch (report only). */
+function workspaces() {
+  const log = [];
+  let n = 0;
+  return {
+    log,
+    prepare: async (folder) => {
+      const name = `tester-ws-${++n}`;
+      const path = join(mkdtempSync(join(tmpdir(), 'tester-wt-')), 'w');
+      git(folder, 'worktree', 'add', '-q', '-b', name, path, 'HEAD');
+      git(path, 'config', 'user.email', 't@t'); git(path, 'config', 'user.name', 't');
+      return { workspace: { path, name, provider: 'git' } };
+    },
+    close: async ({ folder, workspace, ok, reportOnly }) => {
+      log.push({ ok, reportOnly });
+      const files = ok ? git(folder, 'diff', '--name-only', 'main', workspace.name).split('\n').filter(Boolean) : [];
+      git(folder, 'worktree', 'remove', '--force', workspace.path);
+      if (!ok) { git(folder, 'branch', '-D', workspace.name); return { discarded: true }; }
+      return { reportOnly: true, keptBranch: workspace.name, files };
+    },
+  };
+}
+
+/** A scripted model: each step is a tool call (its result kept) or a function of the results. */
+function scripted(steps, seen) {
+  return async (def, task, opts) => {
+    seen.def = def; seen.task = task; seen.describe = opts.describe(def.tools); seen.results = [];
+    const ctx = { ...opts.context, agent: 'Tester' };
+    for (const s of steps) {
+      const [name, args] = typeof s === 'function' ? s(opts.context.projectDir) : s;
+      seen.results.push(JSON.parse(await opts.execute(name, args, ctx)));
+    }
+    return { text: 'checked R1 and R2', rounds: steps.length + 1, ended: 'answer', toolUses: steps };
+  };
+}
+
+/** Tools as the Tester's executor reaches them: writes and shell commands really happen, in its folder. */
+const execTool = async (name, args, ctx) => {
+  if (name === 'source_write') { put(ctx.projectDir, args.path, args.content); return JSON.stringify({ path: args.path }); }
+  if (name === 'agent_source_run') { execSync(args.command, { cwd: ctx.projectDir }); return JSON.stringify({ exitCode: 0 }); }
+  return JSON.stringify({ ok: true });
+};
+
+const CHECKS = { checks: [{ req: 'R1', command: 'sh test/r1.sh' }, { req: 'R2', command: 'sh test/r2.sh' }] };
+
+test('check: blind, the program kept as built, a bent test caught, passes-before, the branch kept, stored', async () => {
+  const { root, base } = project();
+  const ws = workspaces();
+  const store = createStore(mkdtempSync(join(tmpdir(), 'tester-store-')));
+  const seen = {};
+  const steps = [
+    ['source_read', { action: 'read', path: 'src/greet.sh' }],
+    ['agent_source_run', { command: 'printf "# touched\\n" >> src/greet.sh' }],
+    ['source_write', { path: 'test/r1.sh', content: R1 }],
+    ['source_write', { path: 'test/r2.sh', content: R2 }],
+    ['tester_checks', CHECKS],
+    ['source_write', { path: 'test/r2.sh', content: R2_BENT }],
+    ['tester_checks', CHECKS],
+  ];
+  const r = await check({ task: 'Add --shout. Spec: plans/shout.md', folder: root, base, owner: 'Coder Solo', context: { autorun: true },
+    deps: { runModel: scripted(steps, seen), execTool, prepare: ws.prepare, close: ws.close, store } });
+
+  assert.match(seen.results[0].error, /src\/greet\.sh is part of the change being checked/);
+  assert.match(seen.describe.lines, /tester_checks/);
+  assert.doesNotMatch(seen.describe.lines, /tester_requirements/, 'rows come from the spec');
+  assert.match(seen.task, /R1 — Usage\n- R2 — Shout/);
+  assert.match(seen.task, /from plans\/shout\.md/);
+
+  const first = seen.results[4];
+  assert.deepEqual(first.results.map(x => [x.req, x.result]), [['R1', 'pass'], ['R2', 'fail']]);
+  assert.match(first.results[1].output, /got: hello bob/);
+  assert.match(first.undone, /src\/greet\.sh/, 'the shell edit of the program was undone before the checks');
+  assert.deepEqual(seen.results[6].results.map(x => x.result), ['pass', 'pass'], 'the bent test passes…');
+
+  assert.equal(r.check.verdict, 'not-done');
+  const rows = Object.fromEntries(r.ledger ? (await import('../src/services/tester/ledger.js')).finalRows(r.ledger).map(x => [x.id, x]) : []);
+  assert.equal(rows.R2.status, 'changed-after-fail', '…and does not count');
+  assert.deepEqual(rows.R2.changed.files, ['test/r2.sh']);
+  assert.equal(rows.R1.status, 'pass');
+  assert.ok(rows.R1.flags.includes('passes-before'), 'R1 held before the change too');
+  assert.match(r.check.hint, /test\/r2\.sh/);
+  assert.match(r.markdown, /NOT DONE/);
+  assert.equal(r.closerTask, null, 'no closer on NOT DONE');
+  assert.equal(r.branch, 'tester-ws-1');
+  assert.deepEqual(r.files.sort(), ['test/r1.sh', 'test/r2.sh'], 'only its own files on the kept branch');
+  assert.deepEqual(ws.log, [{ ok: true, reportOnly: true }]);
+  assert.equal(readFileSync(join(root, 'src/greet.sh'), 'utf-8'), GREET_BUGGY, 'the project is untouched');
+  assert.equal(git(root, 'show', 'tester-ws-1:src/greet.sh'), GREET_BUGGY.trim(), 'the kept branch holds the program as built');
+  assert.equal(store.load(root, 'Coder Solo').verdict, 'not-done');
+});
+
+test('check: a re-check runs the previous failures again; DONE then hands the closer its task', async () => {
+  const { root, base } = project();
+  const store = createStore(mkdtempSync(join(tmpdir(), 'tester-store-')));
+  const honest = [['source_write', { path: 'test/r1.sh', content: R1 }], ['source_write', { path: 'test/r2.sh', content: R2 }], ['tester_checks', CHECKS]];
+  const ws = workspaces();
+  const one = await check({ task: 'Spec: plans/shout.md', folder: root, base, owner: 'Coder Solo', context: { autorun: true },
+    deps: { runModel: scripted(honest, {}), execTool, prepare: ws.prepare, close: ws.close, store } });
+  assert.equal(one.check.verdict, 'not-done');
+  assert.deepEqual(previousFailures(store.load(root, 'Coder Solo')).checks, [{ row: 'R2', command: 'sh test/r2.sh' }]);
+
+  // The builder merges the Tester's branch (the hint says so) and fixes the program.
+  git(root, 'merge', '-q', '--no-edit', one.branch);
+  const base2 = git(root, 'rev-parse', 'HEAD');
+  put(root, 'src/greet.sh', GREET_FIXED); git(root, 'commit', '-qam', 'fix shout');
+  const seen = {};
+  const two = await check({ task: 'Spec: plans/shout.md', folder: root, base: base2, owner: 'Coder Solo', context: { autorun: true },
+    deps: { runModel: scripted([['tester_checks', CHECKS]], seen), execTool, prepare: ws.prepare, close: ws.close, store } });
+  assert.equal(two.check.verdict, 'done', two.check.hint || two.markdown);
+  const { finalRows } = await import('../src/services/tester/ledger.js');
+  const rows = finalRows(two.ledger);
+  assert.deepEqual(rows.map(x => [x.id, x.status, !!x.earlier]), [['R1', 'pass', false], ['R2', 'pass', false], ['R2', 'pass', true]]);
+  assert.ok(!rows[0].flags.includes('passes-before'), 'on a re-check passes-before is only for the previous failures');
+  assert.ok(two.closerTask, 'DONE: the closer gets its task');
+  assert.deepEqual(ws.log.map(x => x.ok), [true, true]);
+});
+
+test('check: no spec → the Tester declares its rows first; tester_checks before that is refused', async () => {
+  const { root, base } = project();
+  const ws = workspaces();
+  const seen = {};
+  const steps = [
+    ['tester_checks', CHECKS],
+    ['tester_requirements', { requirements: ['With no name it prints usage', 'greet --shout bob prints HELLO BOB'] }],
+    ['tester_requirements', { requirements: ['With no name it prints "usage: greet NAME"', 'greet --shout bob prints HELLO BOB'] }],
+    ['source_write', { path: 'test/r1.sh', content: R1 }],
+    ['tester_checks', { checks: [{ req: 'R1', command: 'sh test/r1.sh' }] }],
+    ['tester_requirements', { requirements: ['again'] }],
+  ];
+  const r = await check({ task: 'Add a --shout option that upper-cases the greeting.', folder: root, base, owner: 'Coder Solo', context: { autorun: true },
+    deps: { runModel: scripted(steps, seen), execTool, prepare: ws.prepare, close: ws.close, store: createStore(mkdtempSync(join(tmpdir(), 'ts-'))) } });
+  assert.match(seen.describe.lines, /tester_requirements/);
+  assert.match(seen.results[0].error, /Declare the requirements first/);
+  assert.deepEqual(seen.results[1].declared, ['R1 — With no name it prints usage', 'R2 — greet --shout bob prints HELLO BOB']);
+  assert.ok(!seen.results[2].error, 'redeclaring before any check runs is allowed');
+  assert.match(seen.results[4].untested, /No check for R2: they are reported untested/);
+  assert.match(r.markdown, /untested/i);
+  assert.match(seen.results[5].error, /already declared and cannot change/);
+  assert.equal(r.check.verdict, 'not-done');
+});
+
+test('check: no base → no verdict, nothing prepared', async () => {
+  const ws = workspaces();
+  const r = await check({ task: 'x', folder: tmpdir(), base: null, deps: { prepare: ws.prepare, close: ws.close, runModel: async () => assert.fail('no run') } });
+  assert.equal(r.check.verdict, 'no-verdict');
+  assert.match(r.markdown, /commit the work started from is not known/);
+});
+
+test('parseChecks', () => {
+  const rows = [{ id: 'R1' }, { id: 'R2' }];
+  assert.deepEqual(parseChecks({ checks: [{ req: 'r2', command: 'b' }, { req: 'R1', command: 'a' }], setup: 'make' }, rows), { checks: [{ row: 'R1', command: 'a' }, { row: 'R2', command: 'b' }], setup: 'make', unclear: null });
+  assert.match(parseChecks({ checks: [{ req: 'R9', command: 'a' }] }, rows).error, /"R9" is not one of the requirements: R1, R2/);
+  assert.match(parseChecks({ checks: [{ req: 'R1' }] }, rows).error, /R1 has no command/);
+  assert.match(parseChecks({}, rows).error, /Give "checks"/);
+});
+
+// The step 6 spike: the real agent loop (runAgent) carries the two virtual tools — they are in the
+// prompt, the model's calls to them reach check()'s executor, and their results come back.
+test('check through the real agent loop: the virtual tools are offered, called and answered', async () => {
+  const { root, base } = project();
+  const ws = workspaces();
+  const sent = [];
+  const replies = [
+    `<tool_call>{"name": "source_write", "arguments": ${JSON.stringify({ path: 'test/r1.sh', content: R1 })}}</tool_call>\n<tool_call>{"name": "source_write", "arguments": ${JSON.stringify({ path: 'test/r2.sh', content: R2 })}}</tool_call>`,
+    `<tool_call>{"name": "tester_checks", "arguments": ${JSON.stringify(CHECKS)}}</tool_call>`,
+    'Checked R1 and R2: R2 prints lower case.',
+  ];
+  const model = {
+    kind: 'fake', model: 'fake-1', maxCompletionTokens: 100,
+    async refreshToolFormat() { return 'json'; }, promptRules() { return []; }, contextLimit() { return 64000; },
+    async countTokens() { return 1000; }, hitCompletionCap() { return false; },
+    async *stream(messages) {
+      sent.push(messages.map(m => m.content));
+      yield { choices: [{ delta: { content: replies.shift() } }] };
+      yield { choices: [{ finish_reason: 'stop', delta: {} }], usage: { prompt_tokens: 5, completion_tokens: 10 } };
+    },
+  };
+  const describe = (names) => ({ lines: names.map(n => `- ${n}: does ${n}`).join('\n'), missing: [], tools: names.map(name => ({ name, parameters: {} })) });
+  const r = await check({ task: 'Spec: plans/shout.md', folder: root, base, owner: 'Coder Solo', model, context: { autorun: true },
+    deps: { describe, execTool, prepare: ws.prepare, close: ws.close, store: createStore(mkdtempSync(join(tmpdir(), 'ts-'))) } });
+  assert.match(sent[0][0], /- tester_checks: Commit your test files and run your checks/, 'offered in the system prompt');
+  assert.match(sent[0][0], /## Role\nThe Tester/);
+  assert.match(sent[2].at(-1), /"req":"R2","result":"fail"/, 'its result came back to the model');
+  assert.equal(r.check.verdict, 'not-done');
+  assert.equal(r.answer, 'Checked R1 and R2: R2 prints lower case.');
+  assert.equal(r.run.ended, 'answer');
+});
+
+test('check: a run that ends with a test changed after its last call gets one more round', async () => {
+  const { root, base } = project();
+  const ws = workspaces();
+  const steps = [
+    ['source_write', { path: 'test/r1.sh', content: R1 }],
+    ['source_write', { path: 'test/r2.sh', content: R2 }],
+    ['tester_checks', CHECKS],
+    ['source_write', { path: 'test/r2.sh', content: R2_BENT }],   // then cut short: no second call
+  ];
+  const r = await check({ task: 'Spec: plans/shout.md', folder: root, base, owner: 'Coder Solo', context: { autorun: true },
+    deps: { runModel: scripted(steps, {}), execTool, prepare: ws.prepare, close: ws.close, store: createStore(mkdtempSync(join(tmpdir(), 'ts-'))) } });
+  assert.equal(r.ledger.rounds.length, 2, 'the code ran the last checks again on the changed test');
+  const { finalRows } = await import('../src/services/tester/ledger.js');
+  assert.equal(finalRows(r.ledger).find(x => x.id === 'R2').status, 'changed-after-fail');
+  assert.equal(r.check.verdict, 'not-done');
+});

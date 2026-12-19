@@ -1834,6 +1834,29 @@ on dev4 (Phase A may land as one).
    close, branch kept. The last check per project and checked agent in a small JSON under
    `data/tester/` (for decision 9 only). Tests: a scripted fake model drives the whole flow on real
    repos — DONE, NOT DONE, changed-after-fail, cut short, passes-before, re-check.
+   **Built 2026-12-18:** `services/tester/index.js` (`check()`), `prompt.js`, `store.js`. **Spike:
+   passed** — the real `runAgent()` carries the two virtual tools (`tester_requirements` only when
+   there is no spec, `tester_checks`) through its `describe` / `execute` options; `agentLoop.js` is
+   unchanged and no fallback group was needed. Details found while building:
+   - **Near names are resolved before the blind check** (`blind.js` `resolveName`): `executeTool`
+     auto-corrects "read" → `source_read` and "source_run" → `agent_source_run` by substring, which
+     would otherwise have slipped past the policy.
+   - Each `tester_checks` call: changes to the project's own files are undone (`git checkout HEAD`),
+     the Tester's files committed, then setup (optional; if it fails, every check fails naming it),
+     then the checks. The model is told what was undone. The snapshot leaves out binaries (`git
+     ls-files --eol` `i/-text`): a build rebuilds them, and that is not a changed test.
+   - Rows can be redeclared until the first `tester_checks`, then they are fixed.
+   - The run ends with tests changed since the last call (a fix it did not re-run, or cut short) →
+     the code runs the last checks once more. A run that never called `tester_checks` runs nothing:
+     its rows are untested (no verdict if no rows ran).
+   - passes-before and the earlier failures reuse the user's approvals of this run (`runChecks`
+     `preApproved`): the same commands are not asked twice; the always-ask ones still ask.
+   - The Tester's workspace is its own (`auto` provider, agentId `tester`), from the project as it is
+     after the builder's work; `base` is the commit the builder started on, given by the runner (step 8).
+   Tests: `test/testerCheck.test.js` (7) — a scripted model on real repos: blind read refused, a shell
+   edit of the program undone, a bent test caught, passes-before, branch kept with only its files,
+   the project untouched, re-check with the earlier failure → DONE and the closer's task, declaring
+   rows, cut short, no base; plus the spike through the real agent loop with a fake model client.
 
 **Phase B — configuration and wiring**
 

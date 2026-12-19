@@ -46,9 +46,10 @@ export function batchQuestion(checks, folder) {
 
 /**
  * Run the checks. `checks`: [{ row, command }]. `context`: the Tester's tool context (agent name,
- * autorun, confirmFn). `deps` (tests): exec, guard, now.
+ * autorun, confirmFn). `preApproved`: a Set of commands already approved this run (never the
+ * always-ask ones: those ask every time). `deps` (tests): exec, guard, now.
  */
-export async function runChecks(checks, { folder, context = {}, timeLimitSec = DEFAULT_TIME_LIMIT_SEC, runId = null, env, pyEnv, exec = runShell, guard = agentCommandCheck, now = () => Date.now() } = {}) {
+export async function runChecks(checks, { folder, context = {}, timeLimitSec = DEFAULT_TIME_LIMIT_SEC, runId = null, env, pyEnv, preApproved = null, exec = runShell, guard = agentCommandCheck, now = () => Date.now() } = {}) {
   const outcomes = new Array(checks.length);
   const verdicts = [];
   for (const c of checks) verdicts.push(await guard(c.command, { folder, context, pyEnv }));
@@ -65,8 +66,9 @@ export async function runChecks(checks, { folder, context = {}, timeLimitSec = D
     if (!yes) outcomes[i] = { row: checks[i].row, command: checks[i].command, status: 'denied', output: '', why: verdicts[i].denied, ms: 0 };
   }
 
-  // The ordinary ones: one approval for all of them, unless Autorun.
-  const ordinary = checks.map((c, i) => i).filter(i => verdicts[i].ok);
+  // The ordinary ones: one approval for all of them, unless Autorun — or the user already approved
+  // these very commands this run (`preApproved`: the passes-before run repeats them on the old commit).
+  const ordinary = checks.map((c, i) => i).filter(i => verdicts[i].ok && !preApproved?.has(checks[i].command));
   if (ordinary.length && !context.autorun) {
     const yes = typeof context.confirmFn === 'function' ? await context.confirmFn(batchQuestion(ordinary.map(i => checks[i]), folder)) : false;
     if (!yes) for (const i of ordinary) outcomes[i] = { row: checks[i].row, command: checks[i].command, status: 'denied', output: '', why: 'The user did not approve running the checks.', ms: 0 };
