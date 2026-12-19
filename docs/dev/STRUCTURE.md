@@ -64,7 +64,7 @@ src/
     runFlags.js            # Flags of a turn the loops do not carry (Unattended): noteRunFlags middleware on the two turn routes, isUnattended(conversationId)
     shellRun.js            # runShell(): tool commands in their own process group, timeout ends the whole tree
     agentCommandGuard.js   # what an agent's shell command may not do (git branches, cd out, kills by name, .lumispec writes) and what always asks (llama-server stop, mailbox): agentCommandCheck(), shared by source_run and the Tester's checks (tested)
-    tester/                # the sealed Tester (docs/dev/AGENTS_DESIGN.md, "Design 2026-12-18"), being built
+    tester/                # the sealed Tester, the one role in code (docs/dev/AGENTS_DESIGN.md, "Design 2026-12-18")
       runChecks.js         # runs the per-requirement check commands: guard, one approval per batch, time limit, flaky re-run; exit 0 = pass (tested)
       ledger.js            # every check round per row (test files as committed, outcomes), each row's final state — pass, fail, flaky, untested, changed-after-fail, passes-before / regression flags, earlier-check rows — and the verdict (pure, plain JSON, tested)
       index.js             # check(): the sealed Tester from the checked agent's work to a verdict — rows, a report-only workspace, the model with two virtual tools (tester_requirements, tester_checks) through runAgent's describe/execute, undo of changes to the project's files, a last round, passes-before on base, the previous failures, branch kept, stored (tested on real repos)

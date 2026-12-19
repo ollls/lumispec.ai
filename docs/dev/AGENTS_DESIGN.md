@@ -1443,7 +1443,7 @@ panel read its agents on each use.
   folder, the worktree button and their fields existed only because agents lived outside projects.
 
 
-## Design 2026-12-18: the Tester, one sealed role (not built)
+## Design 2026-12-18: the Tester, one sealed role (built 2026-12-18, steps 1–15; live check pending)
 
 **Decision:** the Tester stops being a preset (prompt + settings anyone can edit) and becomes one
 role built into the app — code and prompt, sealed and shipped. It is the one exception to "the runner
@@ -2018,6 +2018,22 @@ on dev4 (Phase A may land as one).
 15. **Docs**: `docs/AGENTS.md`, `docs/dev/PLUGINS.md`, `docs/dev/STRUCTURE.md`, `docs/dev/API.md` if
     run records or SSE events change, this section marked built; possibly one CLAUDE.md rule ("the
     Tester is the only role in code, `services/tester/`: no role logic elsewhere in the runner").
+    **Built 2026-12-18:** `docs/AGENTS.md` — the setup list and what each template brings, the
+    template table (seven: no Tester row; Lead and Coder Solo *Checked by Tester*, *Closing:* Closer,
+    Project after on DONE; Closer as a ☐ Closer), the chains with "on NOT DONE the chain stops", a new
+    section **The Tester: one built-in check** (the four steps, DONE / NOT DONE / no verdict, the
+    editor, the Agents card settings, the Runs tab), Workspaces off (Report only, and the Tester's
+    no verdict), the turn summary. `docs/AGENTS_ARCHITECTURE.md` — "the runner knows no roles — with
+    one exception", the shipped chain, a section *The Tester: the one role in code*, what the caller
+    is told (`check`, `closing`), the code table. `docs/dev/PLUGINS.md` — an entry *The sealed
+    Tester* (files, fields, validation, runner, result, settings, panel, why, tests) and dated notes
+    on the superseded entries (Templates, Report only, Closer, #38, No workspace). `docs/dev/API.md`
+    — the `verdict` event and the run record's `stage` / `check`. `docs/dev/STRUCTURE.md` — the
+    tester/ folder no longer "being built". `README.md` — the Agents line. **CLAUDE.md** gets the
+    rule, because breaking it re-creates the bug this design removes (a protocol in prompts that a
+    template edit breaks silently): "The Tester is the only role in code … no Tester protocol
+    written into templates — what agents are told of it is generated." This section's heading says
+    built, live check pending.
 16. **Live**: run 5's buggy code (mdcheck branch `max-report-tester-check`) → NOT DONE with the
     `--baseline` JSON row failing, on Claude and the local model; one DONE on run 6's code. Needs
     llama-server: only at the user's word.

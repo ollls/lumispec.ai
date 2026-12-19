@@ -42,6 +42,9 @@ in `data/pinned/`.
   method on the client. Tools use `context.model` (the turn's client), not `clientFor()`.
 - **Agents are isolated**: do not touch `taskProcessor.js` or the chat loop in `conversations.js`
   for agent features.
+- **The Tester is the only role in code** (`src/services/tester/`, called from `runStaged`): no other
+  role logic in the runner, and no Tester protocol written into templates — what agents are told of
+  it is generated (`tester/texts.js`) from *Checked by Tester* / ☐ Closer.
 - **KV-cache prefix stability**: the system prompt must stay byte-identical between turns. No date/time
   in it (a `[Now: …]` stamp is appended to user messages as sent, never stored). Content that changes
   goes in a plugin `promptTail`. When changing prompt text, keep default output byte-identical unless

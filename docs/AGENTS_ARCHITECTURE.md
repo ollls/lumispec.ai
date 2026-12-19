@@ -2,7 +2,7 @@
 
 Lumispec's agents are a general way to build assistants out of plain files: one markdown file per
 agent, no code. The app, not the model, enforces what each agent may do. The coding team that ships
-with the app (Planner, Lead, Coder, Tester, Closer, Wiki) is one use of it. A news desk, a research
+with the app (Planner, Lead, Coder, Coder Solo, Closer, Project) is one use of it. A news desk, a research
 team or a mail assistant are built the same way.
 
 This document explains the design and how to write agents for any kind of work. For using the
@@ -25,8 +25,10 @@ Agents panel day to day, see [`AGENTS.md`](AGENTS.md); for design decisions and 
   pipelines without a line of code.
 - **Isolation is optional.** With *Workspaces* on, each run can get its own copy of the project
   (a git worktree), merged back when the run ends.
-- **The runner knows no roles.** Nothing in the engine knows what a "planner" or a "tester" is.
-  Roles exist only in the files you write.
+- **The runner knows no roles — with one exception.** Nothing in the engine knows what a "planner"
+  or a "lead" is; roles exist only in the files you write. The exception is the **Tester**, built into
+  the app: verification must not depend on how a prompt is worded, so its steps and its verdict are
+  code (`src/services/tester/`). An agent opts in with one box, *Checked by Tester*.
 
 ---
 
@@ -113,9 +115,25 @@ Chains nest: a Before or After agent can have neighbours of its own. With **Tell
 default), each agent is told who runs around it, in words built from the neighbours' own names,
 descriptions and tools. It then writes for its After agent instead of for the chat.
 
-The shipped coding team is just this mechanism: Planner's After is Lead (Replace on), so the spec
-becomes Lead's task. Lead's After is Tester; Tester's After is Closer (Replace on), so the chat gets
-Closer's verdict; Closer's After is Wiki.
+The shipped coding team is this mechanism plus the built-in check: Planner's After is Lead (Replace
+on), so the spec becomes Lead's task. Lead is *Checked by Tester*: after it, the Tester checks the
+work against the numbered requirements; on **DONE** Lead's *Closing* (Closer, an agent marked
+☐ Closer) settles the Tester's tests and documents the build, then Lead's After (Project) runs; on
+**NOT DONE** the chain stops and the caller gets the verdict and a hint for the fix.
+
+### The Tester: the one role in code
+
+The Tester has no file and no prompt to edit — only its model, rounds and time limit per command,
+on the Agents card. What it does is the same in every project, so its verdict can be relied on:
+the requirements come from the spec's R-numbers (or are numbered from the request) and are then
+fixed; it reads blind (not the change's source or the builder's tests); a requirement passes when
+the command given for it exits 0, run by the app, not reported by the model; a test edited after
+it failed does not count as a pass. See [`AGENTS.md`](AGENTS.md#the-tester-one-built-in-check) for
+what the user sees, and `dev/AGENTS_DESIGN.md` ("Design 2026-12-18") for why.
+
+What other agents learn of it is generated from the boxes, never hand-written: a checked agent gets
+a section saying the Tester follows and reads what a user sees; its caller's line says its answer
+comes with DONE or NOT DONE; a closer gets a standing contract. Everything else stays configuration.
 
 ### 4. Agents only: the chat as a router
 
@@ -129,7 +147,8 @@ checks by itself.
 For agents that change a project, **Each run → gets a workspace of its own** gives every run its own
 copy (on git: a worktree on its own branch). Two copies of one agent can then work at the same time.
 When the run ends, the app commits what was left, merges it back, and removes the copy. A **Report
-only** agent's work is kept on a branch instead of merged. Agents that only read, fetch or answer
+only** agent's work is kept on a branch instead of merged, for you to look at or merge (the newest
+3 kept); nothing reads a verdict from it. Agents that only read, fetch or answer
 need none of this: leave **Each run** on *works in the project folder*.
 
 ---
@@ -401,6 +420,9 @@ characters** of the previous step's result passed on (`MAX_PREV_RESULT_CHARS` in
   The result's `ended` field carries the reason too. An After agent is always told that the run
   before it ended early.
 - **Before agent failed:** the agent and its After do not run; the caller gets "‹Before› did not finish".
+- **Checked by Tester:** the result carries `check` — the verdict, a row per requirement and, on NOT
+  DONE, the hint to pass on as it is; the closing's outcome is under `closing`. NOT DONE or no
+  verdict stops the chain: no closing, no After.
 - **Team or follow-up limit:** the refusal itself, with what to do instead.
 
 ---
@@ -426,6 +448,7 @@ characters** of the previous step's result passed on (`MAX_PREV_RESULT_CHARS` in
 | Agent files: read, validate, write | `src/services/agents.js` |
 | One run: prompt assembly, tool loop, limits | `src/services/agentLoop.js` |
 | Before / After: what each agent is told | `src/services/agentStages.js` |
+| The Tester: rows, blind reads, checks, verdict, hint, texts for other agents | `src/services/tester/` |
 | The `agent` tool, teams, the chain runner, Agents only | `src/tools/plugin-agents.js` |
 | Tool allow-lists, checked before a tool runs | `src/tools/index.js` |
 | Run records and timeline | `src/services/agentRuns.js` |
