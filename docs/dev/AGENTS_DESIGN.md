@@ -1948,8 +1948,8 @@ on dev4 (Phase A may land as one).
     of App agents (always shown now): a page saying what it does, the project's checked agents with
     their Closing (`testerOverview()`), the Closers, and that its settings are on the Agents card. No
     new classes. Checked in a browser on a temporary server with an unsaved New agent form (the box,
-    the Closing choices, the After note, the closer's locks); the Tester entry and page only by the
-    helper tests (the browser extension disconnected). Tests: `test/agentsPanel.test.js`.
+    the Closing choices, the After note, the closer's locks), and the Tester entry and its page
+    (runb02's agents). Tests: `test/agentsPanel.test.js`.
 12. **Runs tab and live block** (`agent-runs.js`): the check's rows and verdict, "(check)" /
     "(closing)", the hint in full on NOT DONE. Tests: `agentRunsPage`.
 
