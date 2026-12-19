@@ -1,21 +1,19 @@
 import { mkdir, writeFile, readFile, stat, unlink } from 'fs/promises';
 import { noMatchHelp } from '../services/editMatch.js';
 import { join, resolve, basename, extname } from 'path';
-import { tmpdir, homedir } from 'os';
 import config from '../config.js';
 import { listTemplates, getTemplateByName } from '../services/templates.js';
 import { renderTemplateFile } from '../services/templateExpansion.js';
-import { getPythonEnv, toolEnv, pipRedirect } from '../services/pythonEnv.js';
+import { getPythonEnv, toolEnv } from '../services/pythonEnv.js';
 import { summarizeTree, readSlice, clipOutput, OUTPUT_MAX_CHARS, STDERR_MAX_CHARS } from '../services/toolResultLimits.js';
 import { runShell } from '../services/shellRun.js';
 import { detectTestCommand, pytestAvailable, noTestCommandMessage } from '../services/testCommand.js';
 import { saveCurrent, testFor } from '../services/projects.js';
-import { findLlamaStop, llamaStopWarning, LLAMA_STOP_DENIED } from '../services/llamaGuard.js';
-import { findMailboxAccess, mailboxWarning, MAILBOX_DENIED } from '../services/mailGuard.js';
 import { isSecretFile, isModelsFile, redactSecretFile, redactionNote, grepRedacted } from '../services/secretFiles.js';
 import { fixPythonBooleans, tagLineCount, extractAddedLines, detectUncitedClaims, validateCitations, isToolGroupEnabled } from './index.js';
 import { agentsNoteFor } from '../services/projectAgents.js';
 import { workspaceFingerprint, createTestMemo, unchangedResult } from '../services/testRerun.js';
+import { worktreeCommand, escapesFolder, agentGitProblem, agentKillProblem, agentCdProblem, agentLumispecProblem, agentLumispecCommandProblem, agentCommandCheck } from '../services/agentCommandGuard.js';
 
 // Single source of truth for "what counts as source": used by the tree action
 // and as the candidate set for grep, so grep can never wander into
@@ -127,133 +125,11 @@ const originalSourceDir = config.envSourceDir ?? config.sourceDir;
  * app's SOURCE_DIR. Per call, nothing global changes — two agents in two folders run side by side
  * and the chat keeps its own. Same for the test command (`context.testCommand` / SOURCE_TEST).
  */
-/**
- * The `git worktree` subcommand in a source_git command (add, remove, list…), or null. Reads past
- * git's own leading options (`-c x=y`, `-C dir`…), so `-C . worktree add` is still seen. Pure.
- */
-export function worktreeCommand(cmd) {
-  const parts = String(cmd || '').trim().split(/\s+/);
-  let i = 0;
-  while (i < parts.length && parts[i].startsWith('-')) i += /^(-C|-c|--git-dir|--work-tree|--namespace)$/.test(parts[i]) ? 2 : 1;
-  if (parts[i] !== 'worktree') return null;
-  return parts[i + 1] && !parts[i + 1].startsWith('-') ? parts[i + 1] : 'list';
-}
-
-/** Git options that point a command at another folder or repository. Pure. */
-export function escapesFolder(cmd) {
-  return /(^|\s)(-C(\s|$)|--git-dir(=|\s|$)|--work-tree(=|\s|$))/.test(String(cmd || ''));
-}
-
-/**
- * What an agent may not do with git, in source_git or in a shell command (source_run): change the
- * worktree layout, point git at another folder, make a repository, or create / switch branches —
- * its folder and branch are set up by the app, and its work must land on that branch for the user
- * to merge. Seen 2026-12-10: two coders, each in its worktree, ran `git checkout -b wordcount`
- * through source_run and committed there, leaving agent/<id> empty. Text recognition over each
- * `git …` in the command, not a sandbox. → the reason (to follow the agent's name), or null. Pure.
- */
-export function agentGitProblem(command) {
-  for (const m of String(command || '').matchAll(/(?:^|[\s;&|(`])git\s+([^;&|\n`)]*)/g)) {
-    const rest = m[1].trim();
-    if (escapesFolder(rest)) return 'runs git only in its own folder; -C, --git-dir and --work-tree are not allowed.';
-    const wt = worktreeCommand(rest);
-    if (wt && wt !== 'list') return `cannot ${wt} worktrees: they are set up in the Agents panel. Work inside yours.`;
-    const sub = rest.split(/\s+/).filter(p => !p.startsWith('-'))[0];
-    if (sub === 'init') return 'cannot make a repository: its folder is already one.';
-    if (sub === 'switch' || (sub === 'checkout' && /(^|\s)-[bB](\s|$)/.test(rest)) || (sub === 'branch' && /(^|\s)-[mMcC](\s|$)/.test(rest))) {
-      return 'cannot create or switch branches: commit on the branch its folder is on, which is where the user merges from.';
-    }
-  }
-  return null;
-}
-
-/**
- * A kill in an agent's shell command that picks its targets by name, pattern or port instead of by a
- * PID it started: `killall`, `pkill`, `kill $(pgrep|pidof|ps|lsof|fuser …)`, `… | xargs kill`,
- * `fuser -k`, `kill … -1`. → the reason, or null. Allowed: `kill <pid>` / `$PID` / `$!` / `%job`, and
- * `pkill -f` / `pgrep -f` with an absolute path inside its own folder. Text recognition, like
- * agentGitProblem — not a sandbox. Why (2026-12-14, abc1 run, #7 in docs/dev/AGENTS_IMPROVING.md):
- * Tester and Coders ran `pkill -f test`, `pkill -9 -f test`, `kill $(pgrep -f test)` and
- * `pkill -9 -f kvstore` — any process with "test" or "kvstore" in its command line, which could be
- * the dev server, llama-server, the user's own programs or another agent's server in its worktree.
- */
-export function agentKillProblem(command, folder) {
-  const cmd = String(command || '');
-  const root = folder ? resolve(folder) : null;
-  const ownPath = (args) => {
-    if (!root || !/(^|\s)-\w*f\b/.test(args)) return false;              // only a full-command-line match (-f) on a path
-    const words = args.trim().split(/\s+/).filter(w => !w.startsWith('-'));
-    const pat = (words.at(-1) || '').replace(/^["']|["']$/g, '');
-    return pat.startsWith('/') && (pat === root || pat.startsWith(root + '/'));
-  };
-  const B = String.raw`(?:^|[\s;&|(\x60"'])`;   // a quote too: os.system("pkill …"), ['pkill', …]
-  // A match inside a command that only searches or prints text (grep -n pkill tests/*.c, a commit
-  // message, sed deleting the line) is not a kill: the first word of its segment decides.
-  const TEXT_ONLY = new Set(['grep', 'egrep', 'fgrep', 'rg', 'ag', 'git', 'echo', 'printf', 'sed', 'cat', 'head', 'tail', 'less', 'wc']);
-  // `at` is where the match starts — at the boundary before the word (a newline, a space): it is
-  // included, so the segment is the kill's own line, not the one before it (echo "…"\nkill %1).
-  const textOnly = (at) => {
-    const seg = cmd.slice(0, at + 1).split(/;|&&|\|\||\||\n/).at(-1);
-    return TEXT_ONLY.has((seg.trim().split(/\s+/)[0] || '').replace(/^.*\//, ''));
-  };
-  const hit = (re) => [...cmd.matchAll(re)].find(m => !textOnly(m.index));
-  let m;
-  if (hit(new RegExp(`${B}killall(?=[\\s'"]|$)`, 'g'))) return why('killall');
-  for (m of cmd.matchAll(new RegExp(`${B}pkill(?=[\\s'"]|$)([^;&|\\n\\x60)]*)`, 'g'))) if (!textOnly(m.index) && !ownPath(m[1])) return why(`pkill${m[1].trimEnd()}`);
-  for (m of cmd.matchAll(new RegExp(`${B}kill\\b[^;&|\\n]*?(?:\\$\\(|\\x60)\\s*(pgrep|pidof|ps|lsof|fuser)\\b([^)\\x60]*)`, 'g'))) {
-    if (!textOnly(m.index) && !(m[1] === 'pgrep' && ownPath(m[2]))) return why(`kill $(${m[1]}${m[2].trimEnd()})`);
-  }
-  if (hit(/\bxargs\b[^;&\n]*?\bkill\b/g)) return why('… | xargs kill');
-  // PIDs looked up by name and killed through a variable or a loop: PIDS=$(pgrep -f test); kill $PIDS,
-  // for p in $(pgrep -f test); do kill $p; done. Allowed when each one's working folder is checked
-  // (/proc/$p/cwd, the leftovers idiom below) or the lookup names a path inside its own folder.
-  const lookup = [...cmd.matchAll(new RegExp(`(?:\\$\\(|\\x60)\\s*(pgrep|pidof|lsof|fuser)\\b([^)\\x60]*)`, 'g'))].find(x => !textOnly(x.index) && !(x[1] === 'pgrep' && ownPath(x[2])));
-  if (lookup && hit(new RegExp(`${B}kill\\s`, 'g')) && !/\/proc\/\$\{?\w+\}?\/cwd/.test(cmd)) return why(`$(${lookup[1]}${lookup[2].trimEnd()}) … kill`);
-  if (hit(new RegExp(`${B}fuser\\b[^;&|\\n]*\\s-\\w*k`, 'g'))) return why('fuser -k');
-  if (hit(new RegExp(`${B}kill\\s+(?:-\\S+\\s+)+-1(?=$|[\\s;&|)\\x60])`, 'g'))) return why('kill -1');
-  // A job number (kill %1, kill -9 %%): commands run without job control, where the shell may not
-  // know its jobs (dash: "No such process", hidden by 2>/dev/null) — the server keeps running and a
-  // following `wait` hangs to the time limit. 7 of the 15 agent commands that hit the 120s limit in
-  // the abc1/runb01 logs did that (2026-12-14). Refused with the PID way, whatever the shell.
-  const job = hit(new RegExp(`${B}kill\\s+(?:-\\S+\\s+)*%[\\w%+-]*`, 'g'));
-  if (job) {
-    return `cannot stop a job by its number ("${job[0].trim()}"): commands here run without job control, so it may stop nothing — the program keeps running and a following "wait" hangs until the time limit. `
-      + 'Keep its PID instead: start it with "./prog … >/dev/null 2>&1 & PID=$!" and end the same command with "kill $PID; wait $PID".';
-  }
-  return null;
-
-  function why(what) {
-    return `cannot stop processes by name, pattern or port ("${what}"): that can stop processes that are not its own — another agent's server, the app, llama-server. `
-      + 'Stop what you start by its PID: start it with "./prog … >/dev/null 2>&1 & PID=$!" and end the same command with "kill $PID". '
-      + 'To stop your own leftovers from an earlier command: for p in $(pgrep -f <name>); do [ "$(readlink /proc/$p/cwd)" = "$PWD" ] && kill $p; done';
-  }
-}
+// The agent command checks live in services/agentCommandGuard.js (shared with the Tester's checks).
+export { worktreeCommand, escapesFolder, agentGitProblem, agentKillProblem, agentCdProblem, agentLumispecProblem, agentLumispecCommandProblem };
 
 export const projectRoot = (context) => context?.projectDir || config.sourceDir;
 
-/**
- * A `cd` in an agent's shell command that leaves its folder: an absolute (or ~) path outside it,
- * other than a temporary folder (Tester tries the program on samples under /tmp). → the reason, or
- * null. Text recognition, like agentGitProblem — not a sandbox. Why (2026-12-12, mdcheck run 15):
- * Lead's brief said "Project: /home/ols/mdcheck"; a Coder working in its copy ran
- * `cd /home/ols/mdcheck && npm test` five times, tested the real project instead of its own work,
- * and ran out of rounds. Pure apart from os.tmpdir().
- */
-export function agentCdProblem(command, folder) {
-  if (!folder) return null;
-  const root = resolve(folder);
-  const temps = [resolve(tmpdir()), '/tmp', '/var/tmp'];
-  const inside = (p, d) => p === d || p.startsWith(d.endsWith('/') ? d : d + '/');
-  for (const m of String(command || '').matchAll(/(?:^|[\s;&|(`])(?:cd|pushd)\s+(["']?)([^\s;&|)`"']+)\1/g)) {
-    let target = m[2];
-    if (target.startsWith('~')) target = homedir() + target.slice(1);
-    if (target.startsWith('$')) continue;           // a variable: cannot tell
-    const abs = resolve(root, target);
-    if (inside(abs, root) || temps.some(t => inside(abs, t))) continue;
-    return `works only in its own folder (${root}); "cd ${m[2]}" leaves it. Run the command without the cd: it already runs in that folder.`;
-  }
-  return null;
-}
 /**
  * A folder's test command and where it comes from: set for it on the Project button ('project'),
  * SOURCE_TEST when it is the folder .env names ('env'), worked out from what is in it ('detected',
@@ -269,26 +145,6 @@ export const projectTest = (dir) => testFor(dir, {
  * of it — a copy's own path has no setting), else its folder's (projectTest).
  */
 export const testCommandOf = (context) => context?.testCommand || projectTest(projectRoot(context)).command;
-
-/**
- * An agent run may not change its project's .lumispec folder: its own agents live there, and a
- * Coder's workspace holds a copy that would merge back (2026-12-12). The chat may, when asked. → message | null.
- */
-export function agentLumispecProblem(full, root, context) {
-  if (!context?.agent) return null;
-  const rel = full.slice(resolve(root).length + 1);
-  return rel === '.lumispec' || rel.startsWith('.lumispec/')
-    ? `Blocked: agent "${context.agent}" cannot change ${rel} — .lumispec holds the project's agents, and only the user changes them.`
-    : null;
-}
-
-/** The same rule for a command an agent runs: a .lumispec path next to something that writes. Text recognition, not a sandbox. → message | null. */
-export function agentLumispecCommandProblem(command, context) {
-  if (!context?.agent || !/\.lumispec\b/.test(command)) return null;
-  return /(^|[\s;&|(])(rm|mv|cp|tee|touch|mkdir|rmdir|ln|truncate|install)\b|sed\s+(-\w*\s+)*-i|>|\bgit\s+(rm|mv|checkout|restore|apply)\b/.test(command)
-    ? `Blocked: agent "${context.agent}" cannot change .lumispec — it holds the project's agents, and only the user changes them.`
-    : null;
-}
 
 /** With the Agents plugin on: `{ agentsNote }` when project `dir` has no agents (.lumispec/agents), else nothing. */
 export function agentsNote(dir) {
@@ -1027,29 +883,21 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
       execute: async ({ command }, context) => {
         if (!projectRoot(context)) return { error: 'SOURCE_DIR not configured in .env' };
         if (!command?.trim()) return { error: 'command is required' };
-        if (context?.agent) {
-          const why = agentGitProblem(command) || agentCdProblem(command, projectRoot(context)) || agentKillProblem(command, projectRoot(context));
-          if (why) return { error: `Blocked: agent "${context.agent}" ${why}` };
-        }
-        // A `pip install` that cannot reach run_python's interpreter (venv without pip → system pip)
-        // is answered with the right command instead of modifying the system Python (2026-11-07).
+        const sourceRoot = resolve(projectRoot(context));
+        // An agent's refusals, a `pip install` that cannot reach run_python's interpreter (venv
+        // without pip → system pip, answered with the right command, 2026-11-07), and the commands
+        // that always ask — shared with the Tester's checks (services/agentCommandGuard.js).
         const pyEnv = getPythonEnv(config.python.venvPath);
-        const redirect = pipRedirect(command, pyEnv);
-        if (redirect) return redirect;
+        const check = await agentCommandCheck(command, { folder: sourceRoot, context, pyEnv });
+        if (check.blocked) return check.suggestion ? { error: check.blocked, suggestion: check.suggestion } : { error: check.blocked };
         if (!context?.confirmFn) return { error: 'No confirmation channel available' };
 
-        const sourceRoot = resolve(projectRoot(context));
-        // Stopping llama-server ends the turn that asked for it: always the user's call, Autorun or not
-        const stop = await findLlamaStop(command, { cwd: sourceRoot });
-        const mailbox = stop ? null : await findMailboxAccess(command, { cwd: sourceRoot });
         let approved;
-        if (stop) {
-          approved = await context.confirmFn(`${llamaStopWarning(stop)}\n\nRun in ${sourceRoot}:\n${command}`);
-          if (!approved) return { denied: true, message: LLAMA_STOP_DENIED };
-        } else if (mailbox) {
-          // The mailbox is reached through the mail tool only: a command that signs in by itself always asks
-          approved = await context.confirmFn(`${mailboxWarning(mailbox)}\n\nRun in ${sourceRoot}:\n${command}`);
-          if (!approved) return { denied: true, message: MAILBOX_DENIED };
+        if (check.ask) {
+          // Stopping llama-server ends the turn that asked for it, and the mailbox is reached through
+          // the mail tool only: always the user's call, Autorun or not
+          approved = await context.confirmFn(check.ask);
+          if (!approved) return { denied: true, message: check.denied };
         } else if (context.autorun) {
           console.log(`[source_run] autorun enabled, skipping confirmation`);
           approved = true;

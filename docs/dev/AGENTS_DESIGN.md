@@ -1766,6 +1766,11 @@ on dev4 (Phase A may land as one).
    Autorun; broad kills, `.lumispec/` writes and leaving the folder are refused — moved out of
    `plugin-source.js` into one shared guard both use. One approval per batch when Autorun is off
    (decision 10). Tests: real shell commands — pass, fail, timeout, 127, flaky, a guard refusal.
+   **Built 2026-12-18:** `services/tester/runChecks.js` and `services/agentCommandGuard.js` — the
+   agent command checks moved out of `plugin-source.js` (re-exported there), plus
+   `agentCommandCheck()`, which `source_run` now uses for its own order (refusals → pip redirect →
+   always-ask → Autorun / approval). A timed-out check is not run again. Tests:
+   `test/testerRunChecks.test.js`.
 2. **Requirement rows** (`rows.js`, pure): finds "Spec: plans/x.md" in the task and reads R-numbers
    and their *Check:* lines in Planner's format; with no spec, validates the rows the model declares
    (unique ids, text). Tests: real Planner specs from the mdcheck runs, odd formatting.

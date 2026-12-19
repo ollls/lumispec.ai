@@ -63,6 +63,9 @@ src/
     testCommand.js         # detectTestCommand(dir): npm / pytest or unittest / cargo / go / make, worked out from the folder (pure parts tested)
     runFlags.js            # Flags of a turn the loops do not carry (Unattended): noteRunFlags middleware on the two turn routes, isUnattended(conversationId)
     shellRun.js            # runShell(): tool commands in their own process group, timeout ends the whole tree
+    agentCommandGuard.js   # what an agent's shell command may not do (git branches, cd out, kills by name, .lumispec writes) and what always asks (llama-server stop, mailbox): agentCommandCheck(), shared by source_run and the Tester's checks (tested)
+    tester/                # the sealed Tester (docs/dev/AGENTS_DESIGN.md, "Design 2026-12-18"), being built
+      runChecks.js         # runs the per-requirement check commands: guard, one approval per batch, time limit, flaky re-run; exit 0 = pass (tested)
     toolFormat.js          # tool-call syntax the prompt asks for (json | xml) from the model's chat template; prompt section, repair/reminder texts (pure parts tested)
     secretFiles.js         # .env / .models detection + value redaction for source_read (pure, tested)
     localGuard.js          # loopback Host + cross-site Origin checks, extension-only WebSocket (pure, tested)
