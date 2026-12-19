@@ -59,11 +59,11 @@ test('the chat is told its folder, and when it is no git repository', () => {
   assert.doesNotMatch(block, /mdcheck/, 'no agent line names a folder of its own');
 });
 
-test('Tester names its test file the project\'s way, not always .test.js', () => {
-  const p = BUILTINS.tester.defaults.prompt;
+test('Tester names its test file the project\'s way, not always .test.js', async () => {
+  const { testerPrompt } = await import('../src/services/tester/prompt.js');   // the sealed Tester (2026-12-18)
+  const p = testerPrompt({ testCommand: 'pytest' });
   assert.match(p, /named the way this project names its tests/);
-  assert.match(p, /test_<feature>_acceptance\.py for Python/);
-  assert.doesNotMatch(p, /in a new file: test\/acceptance-<feature>\.test\.js \(/);
+  assert.doesNotMatch(p, /\.test\.js/);
 });
 
 test('an agent\'s cd that leaves its folder is refused; its own subfolders and temp folders are not', async () => {

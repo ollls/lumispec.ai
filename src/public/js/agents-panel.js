@@ -163,8 +163,8 @@
 
   // The fields a built-in agent's shipped version sets (services/builtinAgents.js BUILTIN_FIELDS):
   // project folder, test command and On are the user's and never count as a change.
-  const BUILTIN_FIELDS = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'unattended', 'teamCalls', 'offeredTo', 'workspace', 'reportOnly', 'team', 'before', 'after', 'beforeReplaces', 'afterReplaces', 'prompt'];
-  const BUILTIN_LABELS = { name: 'name', description: 'what it does', useWhen: 'use when', notFor: 'not for', model: 'model', tools: 'tools', maxRounds: 'rounds', resultChars: 'answer size', tellLimits: 'tell limits', think: 'Think', unattended: 'Unattended', teamCalls: 'team calls', offeredTo: 'offered to', workspace: 'each run', reportOnly: 'report only', team: 'team', before: 'Before', after: 'After', beforeReplaces: 'Before replaces', afterReplaces: 'After replaces', prompt: 'prompt' };
+  const BUILTIN_FIELDS = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'unattended', 'teamCalls', 'offeredTo', 'workspace', 'reportOnly', 'checked', 'closer', 'team', 'before', 'after', 'closing', 'beforeReplaces', 'afterReplaces', 'prompt'];
+  const BUILTIN_LABELS = { name: 'name', description: 'what it does', useWhen: 'use when', notFor: 'not for', model: 'model', tools: 'tools', maxRounds: 'rounds', resultChars: 'answer size', tellLimits: 'tell limits', think: 'Think', unattended: 'Unattended', teamCalls: 'team calls', offeredTo: 'offered to', workspace: 'each run', reportOnly: 'report only', checked: 'checked by Tester', closer: 'Closer', team: 'team', before: 'Before', after: 'After', closing: 'Closing', beforeReplaces: 'Before replaces', afterReplaces: 'After replaces', prompt: 'prompt' };
 
   /**
    * A built-in's links (kinds in the shipped spec: { team: [kinds], before, after }) as the ids its
@@ -172,14 +172,14 @@
    */
   function resolveBuiltinLinks(links = {}, agents = []) {
     const idOf = (k) => agents.find(a => a.builtin === k)?.id || '';
-    return { team: (links.team || []).map(idOf).filter(Boolean), before: links.before ? idOf(links.before) : '', after: links.after ? idOf(links.after) : '' };
+    return { team: (links.team || []).map(idOf).filter(Boolean), before: links.before ? idOf(links.before) : '', after: links.after ? idOf(links.after) : '', closing: links.closing ? idOf(links.closing) : '' };
   }
 
   /** Which shipped fields the form now differs in (live, unsaved edits included). `links` = resolveBuiltinLinks(). Pure. */
   function builtinFormChanges(form, defaults, links = {}) {
     if (!form || !defaults) return [];
     const p = payloadFromForm(form);
-    const want = { beforeReplaces: false, afterReplaces: false, ...defaults, team: [], before: '', after: '', ...(Array.isArray(links) ? { team: links } : links) };
+    const want = { beforeReplaces: false, afterReplaces: false, checked: false, closer: false, ...defaults, team: [], before: '', after: '', closing: '', ...(Array.isArray(links) ? { team: links } : links) };
     const norm = (v) => (Array.isArray(v) ? [...v].map(String).sort().join(',') : String(v ?? '').replace(/\r\n/g, '\n').trim());
     return BUILTIN_FIELDS.filter(f => f in want && norm(p[f]) !== norm(want[f]))
       .filter(f => !(f === 'name' && new RegExp(`^${defaults.name}( \\d+)?$`).test(p.name)));   // "Coder 2" is its default name
@@ -187,8 +187,8 @@
 
   /** The form with one field back at its shipped value (not saved). Pure. */
   function revertBuiltinField(form, field, defaults, links = {}) {
-    const l = { team: [], before: '', after: '', ...(Array.isArray(links) ? { team: links } : links) };
-    const shipped = field in l ? l[field] : field in defaults ? defaults[field] : (field === 'beforeReplaces' || field === 'afterReplaces' ? false : undefined);
+    const l = { team: [], before: '', after: '', closing: '', ...(Array.isArray(links) ? { team: links } : links) };
+    const shipped = field in l ? l[field] : field in defaults ? defaults[field] : (['beforeReplaces', 'afterReplaces', 'checked', 'closer'].includes(field) ? false : undefined);
     return formFromAgent({ ...payloadFromForm(form), [field]: shipped });
   }
 
@@ -989,21 +989,23 @@
     const have = new Set(st.agents.filter(a => a.builtin && !a.app).map(a => a.builtin));
     const nameOf = (k) => (P.templates || []).find(t => t.kind === k)?.name || k;
     const copies = (P.templates || []).filter(t => t.workspace && t.workspace !== 'off').map(t => t.name);   // from the templates, never a fixed list
+    const checked = (P.templates || []).filter(t => t.checked).map(t => t.name);
     const rows = (P.templates || []).map(t => {
       const l = t.links || {};
-      const brings = [...(l.team || []), l.before, l.after].filter(Boolean).filter(k => !have.has(k));
+      const brings = [...(l.team || []), l.before, l.after, l.closing].filter(Boolean).filter(k => !have.has(k));
       if (have.has(t.kind)) return `<label class="off"><input type="checkbox" checked disabled><span><b>${esc(t.name)}</b> <small>already in this project</small></span></label>`;
       // A template whose plugin is off: set up anyway; said here so its skips are no surprise.
       const off = t.offPlugins || [];
       const runsAfter = (P.templates || []).filter(o => o.links?.after === t.kind).map(o => o.name);
       const offNote = off.length ? `<small style="color:#fbbf24">Needs the ${esc(off.join(' and '))} plugin${off.length === 1 ? ', which is' : 's, which are'} off: it is set up anyway, and ${runsAfter.length ? `skipped after ${esc(runsAfter.join(', '))}` : 'not offered'} until you turn ${off.length === 1 ? 'it' : 'them'} on in Plugins.</small>` : '';
       return `<label><input type="checkbox" data-act="setup-kind" data-kind="${esc(t.kind)}" ${st.setup.kinds.has(t.kind) ? 'checked' : ''}>
-        <span><b>${esc(t.name)}</b><small>${esc(t.description)}${brings.length ? ` Brings ${esc(brings.map(nameOf).join(', '))} with it.` : ''}</small>${offNote}</span></label>`;
+        <span><b>${esc(t.name)}</b><small>${esc(t.description)}${t.checked ? ' Checked by the Tester.' : ''}${brings.length ? ` Brings ${esc(brings.map(nameOf).join(', '))} with it.` : ''}</small>${offNote}</span></label>`;
     }).join('');
     return `<div class="ap-setup"><div class="ap-sec" style="border-top:0;margin-top:0;padding-top:0">Set up agents for this project<small>${esc(P.project || '')}</small></div>
       ${rows}
+      ${checked.length ? `<div class="ap-hint" style="margin-top:6px">The Tester is not a template: it is built into the app, the same for every project. ${esc(checked.join(' and '))} ${checked.length === 1 ? 'is' : 'are'} checked by it; on DONE, ${checked.length === 1 ? 'its' : 'their'} Closing runs, then ${checked.length === 1 ? 'its' : 'their'} After.</div>` : ''}
       <label style="margin-top:6px"><input type="checkbox" data-act="setup-gitignore" ${st.setup.gitignore ? 'checked' : ''}><span>Keep them out of git<small>adds <code>.lumispec/agents/</code> to the project's .gitignore. Otherwise they are committed with the project like any other file, once you commit them.</small></span></label>
-      <div class="${P.isRepo ? 'ap-hint' : 'ap-fieldwarn'}" style="margin-top:6px">Agents that work in a copy of the project per run${copies.length ? ` (${esc(copies.join(', '))})` : ''} need a git repository with at least one commit — without one they work in this folder, one after another. In a terminal, in the project folder:<br>1. <code>git init</code>${P.isRepo ? ' (done: this folder is a git repository)' : ''}<br>2. Set up the agents here<br>3. <code>git add .lumispec &amp;&amp; git commit -m "Agents"</code></div>
+      <div class="${P.isRepo ? 'ap-hint' : 'ap-fieldwarn'}" style="margin-top:6px">Agents that work in a copy of the project per run${copies.length ? ` (${esc(copies.join(', '))})` : ''} need a git repository with at least one commit — without one they work in this folder, one after another${checked.length ? ', and the Tester gives no verdict' : ''}. In a terminal, in the project folder:<br>1. <code>git init</code>${P.isRepo ? ' (done: this folder is a git repository)' : ''}<br>2. Set up the agents here<br>3. <code>git add .lumispec &amp;&amp; git commit -m "Agents"</code></div>
       <div style="display:flex;gap:8px;margin-top:10px"><button class="ap-btn primary" data-act="setup-go" ${st.setup.kinds.size ? '' : 'disabled'}>Set up</button><button class="ap-btn" data-act="setup-cancel">Cancel</button></div>
       <div class="ap-hint" style="margin-top:6px">Nothing is committed for you: do step 3 before the first run.</div></div>`;
   }

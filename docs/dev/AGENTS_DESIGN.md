@@ -1971,6 +1971,31 @@ on dev4 (Phase A may land as one).
     loses `after`; prompts trimmed (Lead's Tester and report-branch lines, Coder / Coder Solo's "the
     Tester tries it after you", Closer's verdict and protocol lines); links gain a "closing" kind; the
     Tester's history entries go; the setup dialog's wording. Tests: `builtinAgents`, `projectAgents`.
+    **Built 2026-12-18:** `BUILTIN_ORDER` has no `tester`; Lead and Coder Solo carry `checked: true`
+    and links `{ after: 'wiki', closing: 'closer' }` (Lead keeps `team: ['coder']`); Closer carries
+    `closer: true` and no links. `LINK_FIELDS`, `builtinLinks()`, `builtinKindsWith()` and the panel's
+    `resolveBuiltinLinks()` know `closing`, so setting up Lead or Coder Solo brings Closer with it, and
+    a user's own "Closer" pushes the built-in to `closer-2` with the links following it.
+    `BUILTIN_FIELDS` (server and panel) add `checked`, `closer`, `closing`: unticking Checked by Tester
+    or changing Closing shows ↺ and reverts. Prompts: Coder / Coder Solo lose "the Tester tries it
+    after you" (the generated section says it); Lead loses its Tester line and the report-branch
+    merge line, which became one general line — a merge or fix its task asks for, the Tester's hint
+    included, is a Coder's work, since Lead changes nothing itself. Closer's prompt keeps only its
+    own work (docs/<name>.md with Differences and Pitfalls, the README link, the spec's "Status:
+    built" line, a clean tree); the verdict, NOT DONE path and branch-settling steps are gone: the
+    verdict is the Tester's, and settling comes from the generated contract. **History dropped**
+    (no migration, as decided): `BUILTIN_PREVIOUS` keeps Planner and Project only; every PREV
+    constant of Coder, Coder Solo, Lead, Tester and Closer went, with the migration tests that used
+    them. One fix beside it: a checked *coordinator* working in the project folder (Lead) is no
+    longer told to commit — it writes nothing, its members' work arrives committed
+    (`buildAgentPrompt` passes `inFolder` only when there is no team). Setup dialog: a checked
+    template says "Checked by the Tester."; a note says the Tester is built into the app, not a
+    template, and which templates it checks; the git note adds that without a repository the
+    Tester gives no verdict (`projectAgentsStatus` templates carry `checked`). A Lead set up in a
+    folder that is not a git repository has one warning, the git one: expected. Tests:
+    `builtinAgents` (presets, links, the user's own Closer, Closer's prompt), `projectAgents`
+    (setup set, update from template with Project and a missing Closer), `agentsPanel` (closing
+    link, checked/closing revert), `agentFolders` (test file naming now from the sealed prompt).
 14. **The old protocol removed**: `reportVerdict()`, `settleReport()`, the NOT DONE note, the branch
     line for "a Replace After of a Report only agent"; the generic Report only note stays; the old
     Closer DONE / NOT DONE tests replaced.

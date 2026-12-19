@@ -847,14 +847,14 @@ function writeBuiltin(kind, env, root, now) {
   return id;
 }
 
-/** `kinds` plus every built-in they name (Lead → Coder, Planner, Tester), in BUILTIN_ORDER. Pure. */
+/** `kinds` plus every built-in they name (Lead → Coder, Project, Closer), in BUILTIN_ORDER. Pure. */
 export function builtinKindsWith(kinds = []) {
   const want = new Set(kinds.filter(k => BUILTINS[k]));
   for (let grew = true; grew;) {
     grew = false;
     for (const k of [...want]) {
       const l = BUILTINS[k].links || {};
-      for (const dep of [...(l.team || []), l.before, l.after].filter(Boolean)) if (!want.has(dep)) { want.add(dep); grew = true; }
+      for (const dep of [...(l.team || []), l.before, l.after, l.closing].filter(Boolean)) if (!want.has(dep)) { want.add(dep); grew = true; }
     }
   }
   return BUILTIN_ORDER.filter(k => want.has(k));
@@ -934,7 +934,7 @@ export function projectAgentsStatus(env = {}, project = config.sourceDir, root =
     exists: isDir(root),
     count: listAgents(env, root).filter(a => !a.app).length,
     isRepo: existsSync(join(dir, '.git')),
-    templates: BUILTIN_ORDER.map(kind => ({ kind, name: BUILTINS[kind].defaults.name, description: BUILTINS[kind].defaults.description, workspace: BUILTINS[kind].defaults.workspace, links: BUILTINS[kind].links || {}, offPlugins: offPluginsOf(BUILTINS[kind].defaults.tools, env.tools) })),
+    templates: BUILTIN_ORDER.map(kind => ({ kind, name: BUILTINS[kind].defaults.name, description: BUILTINS[kind].defaults.description, workspace: BUILTINS[kind].defaults.workspace, checked: !!BUILTINS[kind].defaults.checked, links: BUILTINS[kind].links || {}, offPlugins: offPluginsOf(BUILTINS[kind].defaults.tools, env.tools) })),
   };
 }
 

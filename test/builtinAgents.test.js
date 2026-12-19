@@ -33,14 +33,14 @@ test('ensureBuiltinAgents writes Coder, then Lead with Coder as its team; valid,
   assert.equal(unavailableReason(lead), null, 'Lead is offered to the chat');
   assert.equal(unavailableReason(all.find(a => a.builtin === 'planner')), null, 'Planner is offered to the chat');
   assert.match(unavailableReason(coder), /offered only to its coordinator \(Lead\)/, 'Coder is for coordinators');
-  assert.match(agentsSection(all, ENV.models), /- Lead — .*team: Coder.*Tester runs after it/);
+  assert.match(agentsSection(all, ENV.models), /- Lead — .*team: Coder.*checked by the Tester/);
   assert.match(agentsSection(all, ENV.models), /- Planner — .*Lead runs after it/);
-  assert.match(agentsSection(all, ENV.models), /- Coder Solo — .*several calls can run at once.*Tester runs after it/);
-  assert.doesNotMatch(agentsSection(all, ENV.models), /- (Coder|Tester) —/);
+  assert.match(agentsSection(all, ENV.models), /- Coder Solo — .*several calls can run at once.*checked by the Tester/);
+  assert.doesNotMatch(agentsSection(all, ENV.models), /- (Coder|Tester|Closer) —/);
   assert.doesNotMatch(agentsSection(all, ENV.models), /workspace/i, 'the chat is not told about workspaces');
   assert.match(readFileSync(join(root, 'lead.md'), 'utf-8'), /^builtin: lead$/m);
   ensureBuiltinAgents(ENV, root);
-  assert.equal(listAgents(ENV, root).length, 8, 'not written twice');
+  assert.equal(listAgents(ENV, root).length, 7, 'not written twice');
   assert.deepEqual(changesFromBuiltin(lead, all), []);
   assert.deepEqual(changesFromBuiltin(coder, all), []);
 });
@@ -87,11 +87,11 @@ test('REST: listing writes nothing; setup writes the templates, they carry built
     assert.deepEqual((await (await fetch(url)).json()).filter(a => a.builtin), [], 'templates are never written by a listing');
     const status = await (await fetch(`${url}/project`)).json();
     assert.equal(status.count, 0);
-    assert.deepEqual(status.templates.map(t => t.kind), ['coder', 'wiki', 'closer', 'tester', 'lead', 'planner', 'coder-solo', 'explainer']);
+    assert.deepEqual(status.templates.map(t => t.kind), ['coder', 'wiki', 'closer', 'lead', 'planner', 'coder-solo', 'explainer'], 'no Tester template: the Tester is sealed (2026-12-18)');
     const setup = await fetch(`${url}/setup`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) });
     assert.equal(setup.status, 201);
     const list = await (await fetch(url)).json();
-    assert.deepEqual(list.filter(a => a.builtin).map(a => [a.id, a.builtinChanges]).sort(), [['closer', []], ['coder', []], ['coder-solo', []], ['explainer', []], ['lead', []], ['planner', []], ['tester', []], ['wiki', []]]);
+    assert.deepEqual(list.filter(a => a.builtin).map(a => [a.id, a.builtinChanges]).sort(), [['closer', []], ['coder', []], ['coder-solo', []], ['explainer', []], ['lead', []], ['planner', []], ['wiki', []]]);
     const opts = await (await fetch(`${url}/options`)).json();
     assert.equal(opts.builtins.lead.defaults.name, 'Lead');
     assert.equal(opts.builtins.coder.hint, undefined, 'no hand-written hint: the panel says nothing about a template that its fields do not');
@@ -108,8 +108,8 @@ test('REST: listing writes nothing; setup writes the templates, they carry built
     assert.equal(parseAgentFile(readFileSync(join(root, 'coder.md'), 'utf-8'), 'coder').maxRounds, String(BUILTINS.coder.defaults.maxRounds));
     assert.deepEqual((await (await fetch(`${url}/lead`)).json()).team, ['coder'], 'Lead still leads it');
     // the project's own now: Delete deletes it
-    assert.equal((await fetch(`${url}/tester`, { method: 'DELETE' })).status, 200);
-    assert.ok(!existsSync(join(root, 'tester.md')));
+    assert.equal((await fetch(`${url}/explainer`, { method: 'DELETE' })).status, 200);
+    assert.ok(!existsSync(join(root, 'explainer.md')));
     assert.equal((await fetch(`${url}/planner/reset`, { method: 'POST' })).status, 200);
   } finally { server.close(); }
 });
@@ -130,7 +130,7 @@ test('Duplicate: every setting and the prompt, "<name> copy", off, never a built
   assert.equal(copy.builtin, undefined, 'the copy is the user\'s own');
   assert.deepEqual(copy.team, ['coder']);
   assert.equal(copy.maxRounds, 7);
-  assert.equal(copy.prompt, STARTERS_LEAD_PROMPT());
+  assert.equal(copy.prompt, BUILTINS.lead.defaults.prompt);
   assert.equal(duplicateAgent('lead', ENV, root).agent.name, 'Lead copy 2');
   assert.equal(duplicateAgent('ghost', ENV, root).status, 404);
 
@@ -146,70 +146,23 @@ test('Duplicate: every setting and the prompt, "<name> copy", off, never a built
   updateAgent(copy.id, { description: 'Builds things my way.', useWhen: 'I say "my way"' }, ENV, root);
   assert.ok(listAgents(ENV, root).every(a => !a.warnings.some(w => w.lookalike)), 'its own line: no longer a twin');
 });
-const STARTERS_LEAD_PROMPT = () => BUILTINS.lead.defaults.prompt;
 
-test('built-in agents written with an earlier default move to the new one; fields the user changed stay', async () => {
-  const { BUILTIN_PREVIOUS } = await import('../src/services/builtinAgents.js');
-  const root = temp();
-  ensureBuiltinAgents(ENV, root);
-  const old = BUILTIN_PREVIOUS.lead[0];
-  updateAgent('lead', { maxRounds: old.maxRounds, tools: old.tools, prompt: old.prompt }, ENV, root);
-  updateAgent('coder', { maxRounds: 9, prompt: BUILTIN_PREVIOUS.coder[0].prompt }, ENV, root);   // 9: the user's own
-  ensureBuiltinAgents(ENV, root);
-  const all = listAgents(ENV, root);
-  const lead = all.find(a => a.id === 'lead'), coder = all.find(a => a.id === 'coder');
-  assert.equal(lead.maxRounds, BUILTINS.lead.defaults.maxRounds);
-  assert.deepEqual(lead.tools, BUILTINS.lead.defaults.tools, 'no run tool: Lead changes nothing itself');
-  assert.equal(lead.prompt, BUILTINS.lead.defaults.prompt);
-  assert.equal(coder.prompt, BUILTINS.coder.defaults.prompt, 'an untouched old prompt moves on');
-  assert.equal(coder.maxRounds, 9, 'a value the user set stays');
-  assert.deepEqual(changesFromBuiltin(lead, all), []);
-});
-
-test('a Lead with the round-2 prompt moves to the current one', async () => {
-  const { BUILTIN_PREVIOUS } = await import('../src/services/builtinAgents.js');
-  const root = temp();
-  ensureBuiltinAgents(ENV, root);
-  updateAgent('lead', { prompt: BUILTIN_PREVIOUS.lead[1].prompt }, ENV, root);
-  ensureBuiltinAgents(ENV, root);
-  const lead = listAgents(ENV, root).find(a => a.id === 'lead');
-  assert.equal(lead.prompt, BUILTINS.lead.defaults.prompt);
-});
-
-test('a Lead and Coder as shipped before workspaces became invisible move on; the workspace tool is dropped on read', async () => {
-  const { BUILTIN_PREVIOUS } = await import('../src/services/builtinAgents.js');
-  const root = temp();
-  ensureBuiltinAgents(ENV, root);
-  const [, l2, l3] = BUILTIN_PREVIOUS.lead;
-  updateAgent('lead', { prompt: l3.prompt, description: l3.description }, ENV, root);
-  updateAgent('coder', { prompt: BUILTIN_PREVIOUS.coder[1].prompt }, ENV, root);
-  // The file as it was written then: tools with "workspace" (updateAgent would drop it now).
-  const f = join(root, 'lead.md');
-  writeFileSync(f, readFileSync(f, 'utf-8').replace(/^tools: .*$/m, `tools: ${l2.tools.join(', ')}`));
-  const before = listAgents(ENV, root).find(a => a.id === 'lead');
-  assert.deepEqual(before.tools, ['source_read', 'agent_source_run', 'source_test'], 'workspace dropped and source_run renamed on read');
-  assert.equal(unavailableReason(before), null, 'still offered');
-  ensureBuiltinAgents(ENV, root);
-  const all = listAgents(ENV, root);
-  assert.deepEqual(changesFromBuiltin(all.find(a => a.id === 'lead'), all), []);
-  assert.deepEqual(changesFromBuiltin(all.find(a => a.id === 'coder'), all), []);
-  assert.doesNotMatch(readFileSync(f, 'utf-8'), /workspace, /, 'rewritten without it');
-});
-
-test('the presets: Planner for the chat with Lead after it (Replace), Lead with Tester after it, Coder Solo with Tester after it; Coder and Tester for other agents only; the coders Unattended', () => {
+test('the presets: Planner for the chat with Lead after it (Replace); Lead and Coder Solo checked by the Tester, Closer closing, Project after; Coder and Closer for other agents only; the coders Unattended', () => {
   const root = temp();
   const all = ensureBuiltinAgents(ENV, root);
   const by = (k) => all.find(a => a.builtin === k);
-  assert.deepEqual(all.filter(a => a.builtin).map(a => a.id).sort(), ['closer', 'coder', 'coder-solo', 'explainer', 'lead', 'planner', 'tester', 'wiki']);
-  assert.deepEqual([by('tester').after, by('tester').afterReplaces], ['closer', true], 'Closer runs after Tester and its verdict replaces Tester\'s answer');
-  assert.deepEqual([by('closer').offeredTo, by('closer').unattended, by('closer').after, by('closer').afterReplaces, by('closer').workspace], ['team', true, 'wiki', false, 'auto'], 'Closer: not for the chat, never stops to ask, Wiki after it (its answer stays), its own workspace');
-  assert.deepEqual([by('lead').team, by('lead').before, by('lead').after], [['coder'], '', 'tester']);
-  assert.deepEqual([by('planner').before, by('planner').after, by('planner').afterReplaces], ['', 'lead', true], 'Lead builds from the request and the spec; its answer comes back');
-  assert.deepEqual([by('coder-solo').before, by('coder-solo').after], ['', 'tester']);
-  assert.deepEqual([by('coder').before, by('coder').after], ['', ''], 'no Tester per briefed part');
-  for (const k of ['tester', 'coder']) assert.equal(by(k).offeredTo, 'team', k);
+  assert.deepEqual(all.filter(a => a.builtin).map(a => a.id).sort(), ['closer', 'coder', 'coder-solo', 'explainer', 'lead', 'planner', 'wiki']);
+  assert.ok(!BUILTINS.tester, 'the Tester is sealed, not a template (2026-12-18)');
+  assert.deepEqual([by('closer').closer, by('closer').offeredTo, by('closer').unattended, by('closer').after, by('closer').workspace], [true, 'team', true, '', 'auto'], 'Closer: ☐ Closer, not for the chat, never stops to ask, no After of its own, its own workspace');
+  for (const k of ['lead', 'coder-solo']) {
+    assert.deepEqual([by(k).checked, by(k).closing, by(k).before, by(k).after, by(k).afterReplaces], [true, 'closer', '', 'wiki', false], `${k}: checked; on DONE Closer, then Project`);
+  }
+  assert.deepEqual(by('lead').team, ['coder']);
+  assert.deepEqual([by('planner').before, by('planner').after, by('planner').afterReplaces, by('planner').checked], ['', 'lead', true, false], 'Lead builds from the request and the spec; its answer comes back');
+  assert.deepEqual([by('coder').before, by('coder').after, by('coder').checked], ['', '', false], 'no Tester per briefed part');
+  for (const k of ['closer', 'coder']) assert.equal(by(k).offeredTo, 'team', k);
   for (const k of ['planner', 'lead', 'coder-solo']) assert.equal(by(k).offeredTo, 'chat', k);
-  assert.deepEqual(['coder', 'coder-solo', 'planner', 'lead', 'tester'].map(k => by(k).unattended), [true, true, false, false, false], 'the coders never stop to ask');
+  assert.deepEqual(['coder', 'coder-solo', 'planner', 'lead'].map(k => by(k).unattended), [true, true, false, false], 'the coders never stop to ask');
   assert.equal(by('lead').teamCalls, 30, 'room for parts built again and two rounds of fixes (abc 2026-12-13, abc1 2026-12-14)');
   const lp = by('lead').prompt;
   assert.match(lp, /keep at least two of them for fixes/, 'Lead keeps calls for fixes');
@@ -220,8 +173,10 @@ test('the presets: Planner for the chat with Lead after it (Replace), Lead with 
   assert.match(lp, /your next call is the fix — before any new part/, 'a broken build is fixed first');
   assert.match(lp, /a stub with its own main\(\), or one that includes the code.s source files instead of building against them is not a test/, 'placeholder tests are sent back');
   assert.match(lp, /First line: whether the project builds and its tests pass now/);
-  assert.deepEqual(builtinChanges(by('lead'), BUILTINS.lead.defaults, { team: ['coder'], after: 'tester' }), [], 'as shipped: no ↺');
-  assert.deepEqual(builtinChanges({ ...by('lead'), teamCalls: 6 }, BUILTINS.lead.defaults, { team: ['coder'], after: 'tester' }), ['teamCalls']);
+  const leadLinks = { team: ['coder'], after: 'wiki', closing: 'closer' };
+  assert.deepEqual(builtinChanges(by('lead'), BUILTINS.lead.defaults, leadLinks), [], 'as shipped: no ↺');
+  assert.deepEqual(builtinChanges({ ...by('lead'), teamCalls: 6 }, BUILTINS.lead.defaults, leadLinks), ['teamCalls']);
+  assert.deepEqual(builtinChanges({ ...by('lead'), checked: false, closing: '' }, BUILTINS.lead.defaults, leadLinks).sort(), ['checked', 'closing'], 'Checked by Tester and Closing count as changes');
   assert.deepEqual(builtinChanges(by('coder'), BUILTINS.coder.defaults, {}), [], 'no teamCalls in a member\'s template: 6 = not changed');
   assert.deepEqual(by('planner').tools, ['source_read', 'source_write', 'source_git'], 'Planner reads, writes and commits its spec file');
   assert.equal(by('planner').maxRounds, 80, 'every template: 80 (copies may lower it)');
@@ -230,16 +185,12 @@ test('the presets: Planner for the chat with Lead after it (Replace), Lead with 
   assert.doesNotMatch(by('planner').prompt, /8,000/, 'the file is not cut, and neither is it capped');
   assert.match(by('lead').prompt, /Never point it at the spec file/);
   assert.match(by('lead').prompt, /a "Read:" line and a "Facts:" list/);
-  // run tools (2026-12-12): Lead has none; Tester and Coder Solo run commands with agent_source_run, never source_run.
+  // run tools (2026-12-12): Lead has none; Coder Solo runs commands with agent_source_run, never source_run.
   // Coder too since 2026-12-14 (abc1: Lead's "run make CC=gcc test" briefs failed, Coders edited the Makefile instead)
   assert.deepEqual(by('lead').tools, ['source_read', 'source_test']);
   assert.deepEqual(by('coder').tools, ['source_read', 'source_write', 'source_edit', 'agent_source_run', 'source_git', 'source_test']);
   assert.match(by('coder').prompt, /Do not try the program by hand.*agent_source_run is for what tests cannot do.*a command your task names/);
-  // report only (2026-12-14, abc1 #6/#15): Tester's files never merge; it proposes build changes in its report
-  assert.deepEqual(['tester', 'coder', 'coder-solo', 'lead', 'planner'].map(k => by(k).reportOnly), [true, false, false, false, false]);
-  assert.match(by('tester').prompt, /Your folder is a copy: nothing you write is brought into the project/);
-  assert.match(by('tester').prompt, /never the build file/);
-  assert.doesNotMatch(by('tester').prompt, /your commit is already in the project/);
+  assert.ok(all.filter(a => a.builtin).every(a => !a.reportOnly), 'no Report only template: the Tester\'s files are settled by the closer');
   // step 2 (abc1 #1, #2, #14, #5)
   const lead2 = by('lead').prompt;
   assert.match(lead2, /go through the spec's acceptance criteria one by one .* A criterion with no test, or a failing one, is not done/, '#1');
@@ -248,10 +199,8 @@ test('the presets: Planner for the chat with Lead after it (Replace), Lead with 
   assert.match(lead2, /under "Rules from the request:"\. Never reword one, and never overrule one with your own judgment/, '#14');
   assert.match(lead2, /and a \.gitignore for its build output \(compiled programs, object files\)/, '#5');
   for (const k of ['coder', 'coder-solo']) assert.match(by(k).prompt, /No stubs: every function does what its task says/, k);
-  assert.match(by('tester').prompt, /Its acceptance criteria are part of your check/);
-  assert.match(by('tester').prompt, /one row per requirement and acceptance criterion \(R1, R2, …\): the test of yours that checks it and its result — pass, fail, or untested and why/);
   for (const k of ['lead', 'coder', 'coder-solo']) assert.match(by(k).prompt, /One passing run after your last change is enough/, `${k}: no reruns to be sure (abc1 #13)`);
-  for (const k of ['tester', 'coder-solo', 'coder']) assert.ok(by(k).tools.includes('agent_source_run') && !by(k).tools.includes('source_run'), k);
+  for (const k of ['coder-solo', 'coder']) assert.ok(by(k).tools.includes('agent_source_run') && !by(k).tools.includes('source_run'), k);
   assert.match(by('lead').prompt, /You change nothing yourself/);
   assert.match(by('lead').prompt, /find it in the code with source_read grep/);
   assert.match(by('planner').prompt, /only as copied from code you read/);
@@ -259,93 +208,41 @@ test('the presets: Planner for the chat with Lead after it (Replace), Lead with 
     assert.match(by(k).prompt, /source_test \{"path": "test\/x\.test\.js"\}/, k);
     assert.match(by(k).prompt, /Do not try the program by hand/, k);
   }
-  assert.match(by('tester').prompt, /agent_source_run on small samples you make in a temporary folder under \/tmp/);
   assert.doesNotMatch(Object.values(BUILTINS).map(b => b.defaults.prompt).join('\n'), /\bsource_run\b(?<!agent_source_run)/, 'no shipped prompt names the chat\'s source_run');
   assert.match(by('lead').prompt, /code and a new test file of more than a few tests are two parts/);
   assert.match(by('coder').prompt, /read another file only when a fact you need is missing/);
-  assert.equal(by('planner').workspace, 'auto', 'its spec is committed into the project, so every Coder and Tester copy has it');
+  assert.equal(by('planner').workspace, 'auto', 'its spec is committed into the project, so every Coder copy and the Tester have it');
   assert.match(by('planner').prompt, /plans\/<name>\.md/);
   assert.match(by('planner').prompt, /decisions, never how you reached them/);
   assert.match(by('planner').description, /plans\/<name>\.md/, 'Lead is told of the file in its Before section');
   assert.match(by('lead').prompt, /names a spec file/);
-  assert.match(by('tester').prompt, /names a spec file/);
-  assert.match(by('tester').prompt, /Never name a branch/);
   for (const k of ['coder', 'coder-solo']) {
     assert.match(by(k).prompt, /run your own test file only/, k);
     assert.match(by(k).prompt, /use source_edit with only the lines that change/, k);
     assert.match(by(k).prompt, /Commit whenever it builds and its tests pass/, k);
   }
-  assert.equal(by('tester').maxRounds, 80);
-  assert.equal(by('tester').workspace, 'auto');
-  assert.match(by('tester').prompt, /Commit your test file as soon as it is written/);
-  assert.match(by('lead').prompt, /A Tester checks the finished feature from outside after you/);
+  // 2026-12-18: what they are told of the Tester is generated from Checked by Tester, never written in a template
+  for (const k of ['lead', 'coder', 'coder-solo', 'closer']) assert.doesNotMatch(by(k).prompt, /the Tester tries it|A Tester checks|report\/…|DONE or NOT DONE|Decide first/, k);
   assert.ok(all.filter(a => a.builtin).every(a => a.model === 'main'));
   for (const a of all.filter(x => x.builtin)) assert.deepEqual(changesFromBuiltin(a, all), [], a.name);
   assert.ok(listAgents(ENV, root).every(a => !a.warnings.some(w => w.lookalike)), 'Coder and Coder Solo never sit side by side in the chat');
 });
 
-test('installed agents as shipped before agent_source_run move on: Lead loses the run tool, Coder gets agent_source_run, Tester and Coder Solo get agent_source_run; a changed tool list stays', async () => {
-  const { BUILTIN_PREVIOUS } = await import('../src/services/builtinAgents.js');
+test('the user\'s own "Closer": the built-in is numbered and Lead and Coder Solo close with the built-in\'s id; Reset puts the links back', () => {
   const root = temp();
-  ensureBuiltinAgents(ENV, root);
-  // the entry with the earlier prompt and source_run in its tools (Planner never had a run tool)
-  const prev = (k) => BUILTIN_PREVIOUS[k].findLast(o => o.prompt && (k === 'planner' || o.tools?.includes('source_run')));
-  for (const k of ['lead', 'coder', 'tester', 'coder-solo']) {
-    const f = join(root, `${k}.md`);
-    // the file as written before: source_run in its tools, the earlier prompt
-    updateAgent(k, { prompt: prev(k).prompt }, ENV, root);
-    writeFileSync(f, readFileSync(f, 'utf-8').replace(/^tools: .*$/m, `tools: ${prev(k).tools.join(', ')}`));
-  }
-  updateAgent('planner', { prompt: prev('planner').prompt }, ENV, root);
-  // one the user changed: Coder Solo with source_git removed keeps its own list
-  const solo = join(root, 'coder-solo.md');
-  writeFileSync(solo, readFileSync(solo, 'utf-8').replace(/^tools: .*$/m, 'tools: source_read, source_write, source_edit, source_run, source_test'));
-  ensureBuiltinAgents(ENV, root);
-  const all = listAgents(ENV, root);
-  const by = (k) => all.find(a => a.id === k);
-  for (const k of ['lead', 'coder', 'tester', 'planner']) assert.deepEqual(changesFromBuiltin(by(k), all), [], k);
-  assert.deepEqual(by('lead').tools, ['source_read', 'source_test']);
-  assert.deepEqual(by('coder').tools, BUILTINS.coder.defaults.tools);
-  assert.deepEqual(by('coder-solo').tools, ['source_read', 'source_write', 'source_edit', 'agent_source_run', 'source_test'], 'the user\'s list, source_run renamed');
-  assert.equal(by('coder-solo').prompt, BUILTINS['coder-solo'].defaults.prompt);
-  assert.doesNotMatch(readFileSync(join(root, 'tester.md'), 'utf-8'), /^tools: .*\bsource_run\b(?<!agent_source_run)/m);
-});
-
-test('the user\'s own "Tester": the built-in is numbered and Lead and Coder Solo point at the built-in\'s id; Reset puts the links back', () => {
-  const root = temp();
-  createAgent({ name: 'Tester', description: 'Mine.', prompt: 'p' }, ENV, root);
+  createAgent({ name: 'Closer', description: 'Mine.', prompt: 'p' }, ENV, root);
   const all = ensureBuiltinAgents(ENV, root);
-  const t = all.find(a => a.builtin === 'tester');
-  assert.deepEqual([t.id, t.name], ['tester-2', 'Tester 2']);
-  assert.equal(all.find(a => a.builtin === 'lead').after, 'tester-2');
-  assert.equal(all.find(a => a.builtin === 'coder-solo').after, 'tester-2');
+  const c = all.find(a => a.builtin === 'closer');
+  assert.deepEqual([c.id, c.name], ['closer-2', 'Closer 2']);
+  assert.equal(all.find(a => a.builtin === 'lead').closing, 'closer-2');
+  assert.equal(all.find(a => a.builtin === 'coder-solo').closing, 'closer-2');
+  for (const a of all.filter(x => x.builtin)) assert.deepEqual(a.errors, [], a.name);
   assert.match(updateAgent('lead', { before: 'planner' }, ENV, root).errors[0].message, /loop/i, 'Planner already runs Lead after it');
-  updateAgent('lead', { after: '', before: 'coder-solo' }, ENV, root);
+  updateAgent('lead', { after: '', closing: 'none' }, ENV, root);
   let now = listAgents(ENV, root);
-  assert.deepEqual(changesFromBuiltin(now.find(a => a.id === 'lead'), now).sort(), ['after', 'before']);
+  assert.deepEqual(changesFromBuiltin(now.find(a => a.id === 'lead'), now).sort(), ['after', 'closing']);
   const { agent } = resetBuiltinAgent('lead', ENV, root);
-  assert.deepEqual([agent.before, agent.after], ['', 'tester-2']);
-});
-
-test('installed Lead and Coder move to the step-6 defaults where untouched: Before / After set, Coder for coordinators; a changed prompt stays', async () => {
-  const { BUILTIN_PREVIOUS } = await import('../src/services/builtinAgents.js');
-  const root = temp();
-  ensureBuiltinAgents(ENV, root);
-  const prev = BUILTIN_PREVIOUS.lead.find(p => p.notFor);
-  // As installed before step 6: no Before / After, the old prompt and Not for; Coder offered to the chat.
-  updateAgent('lead', { before: '', after: '', prompt: 'My own Lead prompt.', notFor: prev.notFor }, ENV, root);
-  updateAgent('coder', { offeredTo: 'chat' }, ENV, root);
-  ensureBuiltinAgents(ENV, root);
-  const all = listAgents(ENV, root);
-  const lead = all.find(a => a.id === 'lead');
-  assert.deepEqual([lead.before, lead.after], ['', 'tester']);
-  assert.equal(lead.notFor, BUILTINS.lead.defaults.notFor);
-  assert.equal(lead.prompt, 'My own Lead prompt.', 'a prompt the user changed stays');
-  assert.deepEqual(changesFromBuiltin(lead, all), ['prompt']);
-  assert.equal(all.find(a => a.id === 'coder').offeredTo, 'team');
-  updateAgent('lead', { prompt: prev.prompt }, ENV, root);
-  ensureBuiltinAgents(ENV, root);
-  assert.equal(listAgents(ENV, root).find(a => a.id === 'lead').prompt, BUILTINS.lead.defaults.prompt, 'the step-4 prompt, untouched, moves on');
+  assert.deepEqual([agent.after, agent.closing], ['wiki', 'closer-2']);
 });
 
 test('an installed Planner as shipped before spec files moves on: tools, workspace, description and prompt; one the user changed stays', async () => {
@@ -383,7 +280,6 @@ test('templates: tests go out with the code, the test target runs what exists, t
     assert.match(p, /Test through the functions the program itself calls/, k);
     assert.match(p, /\$LUMISPEC_PORT_BASE \(up to \$LUMISPEC_PORT_COUNT ports from it\) when it is set, else a default/, k);
   }
-  assert.match(BUILTINS.tester.defaults.prompt, /takes its port from the environment: \$LUMISPEC_PORT_BASE/);
   assert.match(BUILTINS.planner.defaults.prompt, /serves on a port: one requirement says the port is set at start/);
 });
 
@@ -397,7 +293,7 @@ test('Planner states each input\'s limits and what happens outside them; the por
 });
 
 // The Wiki agent (2026-12-14): runs after Closer and for the chat; works in the project folder.
-test('Wiki: wiki tools, offered to the chat, no workspace (a copy makes every entry stale), Closer runs it after', () => {
+test('Wiki: wiki tools, offered to the chat, no workspace (a copy makes every entry stale), the checked agents run it after', () => {
   const w = BUILTINS.wiki.defaults;
   assert.deepEqual(w.tools, ['wiki_scan', 'wiki_index', 'wiki_remove', 'source_read', 'source_write', 'source_git'], 'source_write for PROJECT.md, wiki_remove for orphans (2026-12-15)');
   assert.equal(w.offeredTo, 'chat');
@@ -408,20 +304,24 @@ test('Wiki: wiki tools, offered to the chat, no workspace (a copy makes every en
   assert.match(w.prompt, /Remove each orphan's entry: wiki_remove \{"path": "<its wikiPath>"\}/);
   assert.match(w.prompt, /When nothing changed, commit nothing/);
   assert.match(w.prompt, /"Wiki up to date" when nothing changed/);
-  assert.deepEqual(BUILTINS.closer.links, { after: 'wiki' });
-  assert.ok(BUILTIN_ORDER.indexOf('wiki') < BUILTIN_ORDER.indexOf('closer'), 'written before Closer, so Closer can name its id');
+  assert.equal(BUILTINS.closer.links, undefined, 'since 2026-12-18 Project runs after the checked agent, on DONE, after its Closing');
+  for (const k of ['lead', 'coder-solo']) {
+    assert.deepEqual(BUILTINS[k].links.after, 'wiki', k);
+    assert.ok(BUILTIN_ORDER.indexOf('wiki') < BUILTIN_ORDER.indexOf(k) && BUILTIN_ORDER.indexOf('closer') < BUILTIN_ORDER.indexOf(k), `${k}: written after the agents it names`);
+  }
 });
 
 // #38 (2026-12-14): Closer documents what was built and marks the spec.
-test('Closer: on DONE writes docs/<name>.md from the code, with the differences from the spec; marks the spec either way', () => {
+test('Closer: documents what was built from the code, with the differences from the spec; marks the spec built; the verdict is not its to give', () => {
   const p = BUILTINS.closer.defaults.prompt;
-  assert.match(p, /On DONE, document what was built: write docs\/<name>\.md, with <name> as in the spec's file \(plans\/<name>\.md, named in your task\)/);
+  assert.equal(BUILTINS.closer.defaults.closer, true, 'the generated contract brings the branch-settling steps (texts.js closerContract)');
+  assert.match(p, /Document what was built: write docs\/<name>\.md, with <name> as in the spec's file \(plans\/<name>\.md, named in your task\)/);
   assert.match(p, /Write it from the code and from the program itself \(its --help, run with agent_source_run\), never from the spec/);
   assert.match(p, /a section "Differences from the spec": each requirement built otherwise or not at all, and each whose tests check only part of it, or "None"/);
   assert.match(p, /The README stays short .* links to docs\/<name>\.md/);
-  assert.match(p, /"Status: built — documented in docs\/<name>\.md" on DONE, "Status: not done — <the failing requirements>" on NOT DONE/);
-  assert.match(p, /is NOT DONE: then bring nothing in and change nothing but the spec's status line \(below\)/);
-  assert.match(p, /the document you wrote \(docs\/<name>\.md\)\.$/m);
+  assert.match(p, /"Status: built — documented in docs\/<name>\.md"/);
+  assert.doesNotMatch(p, /NOT DONE|Decide first|merge <branch>|reset --hard/, 'the verdict is the Tester\'s; settling the branch is in the contract');
+  assert.match(p, /The document you wrote \(docs\/<name>\.md\) and the commit hash\.$/m);
   assert.equal(BUILTINS.closer.defaults.maxRounds, 50);
 });
 
@@ -429,17 +329,13 @@ test('Closer: on DONE writes docs/<name>.md from the code, with the differences 
 // the process, not the code — nobody owned the result against the request.
 test('runb02: requirement coverage, evidence, honest tests, commit points, a shared build file, a repeated request continues', () => {
   const p = (k) => BUILTINS[k].defaults.prompt;
-  // #54: every requirement has a check (Planner), a row (Tester), and DONE needs a passing test for each (Closer)
+  // #54: every requirement has a check (Planner); the sealed Tester holds a row for each (2026-12-18)
   assert.match(p('planner'), /Under each requirement, a line "Check:"/);
-  assert.match(p('tester'), /Every requirement has a row: one you did not test is "untested", never left out/);
-  assert.match(p('closer'), /Decide first, before any tool call, from the Tester's answer alone: DONE needs a passing test for every requirement/, '#46: the NOT DONE path first');
-  assert.match(p('closer'), /each requirement with no passing test, by number/);
   // #55: evidence, no silent skips
   for (const k of ['lead', 'closer']) assert.match(p(k), /names its evidence .* or says "not checked"/, k);
   for (const k of ['coder', 'coder-solo']) assert.match(p(k), /each step of your task you could not do as written, with why — never dropped/, k);
-  assert.match(p('tester'), /What you did not check is "not checked" — never assumed/);
   // #43: a test that cannot reach what it checks fails
-  for (const k of ['tester', 'coder', 'coder-solo']) assert.match(p(k), /A test that cannot reach what it checks .* fails, naming why\. Never return early/, k);
+  for (const k of ['coder', 'coder-solo']) assert.match(p(k), /A test that cannot reach what it checks .* fails, naming why\. Never return early/, k);
   // #44 and #32: commit points; no debug output
   for (const k of ['coder', 'coder-solo']) {
     assert.match(p(k), /Commit whenever it builds and its tests pass, a fix to a test included, and before you rewrite a file or a function/, k);
@@ -455,8 +351,6 @@ test('runb02: requirement coverage, evidence, honest tests, commit points, a sha
   // #56, #33: debug briefs have a stop; briefs carry decisions only
   assert.match(p('lead'), /with 15 rounds left, stop and report what you found and what you ruled out/);
   assert.match(p('lead'), /A brief states decisions only/);
-  // #51: Tester reports, it does not debug
-  assert.match(p('tester'), /neither is finding why it fails/);
 });
 
 test('Explainer (#57): a read-only question agent for the chat; Wiki routes questions to it', () => {
@@ -471,22 +365,6 @@ test('Explainer (#57): a read-only question agent for the chat; Wiki routes ques
   const ex = all.find(a => a.builtin === 'explainer');
   assert.equal(unavailableReason(ex), null, 'offered to the chat');
   assert.match(agentsSection(all, ENV.models), /- Explainer — /);
-});
-
-test('templates as shipped until 2026-12-15 move to the runb02 ones; a prompt the user changed stays', async () => {
-  const { BUILTIN_PREVIOUS } = await import('../src/services/builtinAgents.js');
-  const { builtinOutdated, updateFromTemplate } = await import('../src/services/agents.js');
-  const root = temp();
-  ensureBuiltinAgents(ENV, root);
-  for (const k of ['coder', 'coder-solo', 'lead', 'tester', 'closer', 'planner']) updateAgent(k, { prompt: BUILTIN_PREVIOUS[k].at(-1).prompt }, ENV, root);
-  updateAgent('wiki', { notFor: BUILTIN_PREVIOUS.wiki.find(o => o.notFor).notFor }, ENV, root);
-  updateAgent('tester', { prompt: `${BUILTIN_PREVIOUS.tester.at(-1).prompt}\n- my own line` }, ENV, root);
-  const all = listAgents(ENV, root);
-  for (const k of ['coder', 'coder-solo', 'lead', 'closer', 'planner']) assert.deepEqual(builtinOutdated(all.find(a => a.id === k), all).fields, ['prompt'], k);
-  assert.deepEqual(builtinOutdated(all.find(a => a.id === 'wiki'), all).fields, ['notFor']);
-  assert.deepEqual(builtinOutdated(all.find(a => a.id === 'tester'), all).fields, [], 'the user\'s own prompt is never listed');
-  assert.deepEqual(updateFromTemplate('lead', ENV, root).updated, ['prompt']);
-  assert.equal(listAgents(ENV, root).find(a => a.id === 'lead').prompt, BUILTINS.lead.defaults.prompt);
 });
 
 // PROJECT.md (2026-12-15): the project's briefing, built by Wiki, delivered in full to every agent.
@@ -507,19 +385,6 @@ test('PROJECT.md: Wiki builds it after the wiki and indexes it last, keeps the h
   assert.match(w, /A fact is what you read in a file or a command's output in this run/);
   assert.match(w, /source_git "ls-files <path>" for committed or ignored\. What you did not check stays out/);
   assert.match(BUILTINS.closer.defaults.prompt, /a section "Pitfalls found": what this build ran into that the next one must avoid/);
-});
-
-test('templates as shipped before PROJECT.md move on: Wiki (tools, description, prompt) and Closer', async () => {
-  const { BUILTIN_PREVIOUS } = await import('../src/services/builtinAgents.js');
-  const { builtinOutdated } = await import('../src/services/agents.js');
-  const root = temp();
-  ensureBuiltinAgents(ENV, root);
-  const { tools, description, useWhen, prompt } = BUILTIN_PREVIOUS.wiki.at(-7);
-  updateAgent('wiki', { tools, description, useWhen, prompt }, ENV, root);
-  updateAgent('closer', { prompt: BUILTIN_PREVIOUS.closer.at(-1).prompt }, ENV, root);
-  const all = listAgents(ENV, root);
-  assert.deepEqual(builtinOutdated(all.find(a => a.id === 'wiki'), all).fields.sort(), ['description', 'prompt', 'tools', 'useWhen']);
-  assert.deepEqual(builtinOutdated(all.find(a => a.id === 'closer'), all).fields, ['prompt']);
 });
 
 test('Wiki as first shipped with PROJECT.md (ae2bca4) moves to the one that checks a fact before stating it', async () => {
@@ -582,7 +447,7 @@ test('Wiki with the 4,000-character cap and the every-run re-index moves on', as
   assert.deepEqual(builtinOutdated(all.find(a => a.id === 'wiki'), all).fields, ['prompt']);
 });
 
-test('Wiki is named Project (2026-12-17): a project\'s "Wiki" is behind the template and updates; the id and Closer\'s After stay', async () => {
+test('Wiki is named Project (2026-12-17): a project\'s "Wiki" is behind the template and updates; the id and the After links to it stay', async () => {
   const { BUILTIN_PREVIOUS } = await import('../src/services/builtinAgents.js');
   const { builtinOutdated, updateFromTemplate } = await import('../src/services/agents.js');
   assert.equal(BUILTINS.wiki.defaults.name, 'Project');
@@ -591,16 +456,14 @@ test('Wiki is named Project (2026-12-17): a project\'s "Wiki" is behind the temp
   ensureBuiltinAgents(ENV, root);
   const { name, description, useWhen } = BUILTIN_PREVIOUS.wiki[0];
   updateAgent('wiki', { name, description, useWhen }, ENV, root);
-  updateAgent('closer', { prompt: BUILTIN_PREVIOUS.closer.at(-1).prompt }, ENV, root);
   let all = listAgents(ENV, root);
   assert.equal(all.find(a => a.id === 'wiki').name, 'Wiki');
   assert.deepEqual(builtinOutdated(all.find(a => a.id === 'wiki'), all).fields.sort(), ['description', 'name', 'useWhen']);
-  assert.deepEqual(builtinOutdated(all.find(a => a.id === 'closer'), all).fields, ['prompt']);
   updateFromTemplate('wiki', ENV, root);
   all = listAgents(ENV, root);
   const p = all.find(a => a.id === 'wiki');
   assert.equal(p.name, 'Project');
-  assert.equal(all.find(a => a.id === 'closer').after, 'wiki');
+  assert.equal(all.find(a => a.id === 'lead').after, 'wiki');
   assert.deepEqual(changesFromBuiltin(p, all), []);
   // A Wiki the user renamed keeps its own name.
   updateAgent('wiki', { name: 'Docs keeper' }, ENV, root);

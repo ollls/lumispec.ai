@@ -267,7 +267,9 @@ export function buildAgentPrompt(agent, { fmt = 'json', model, describe = descri
   const own = agent.prompt || `You are "${agent.name}", an assistant that completes one task and reports the result.`;
   const role = `\n\n## Where your answer goes
 You were called by another assistant to do one task. Your final answer goes back to it, not to the user, and it is all that assistant will see of your work: make it complete and self-contained — facts, figures, names, sources — with no questions back and no offers of further help.`;
-  const tester = (agent.checked ? checkedSection({ inFolder: agent.inFolder, after: agent.stages?.after?.name || null }) : '') + (agent.closer ? closerContract() : '');
+  // A coordinator writes nothing itself — its members' work arrives committed — so only an agent
+  // with no team is told to commit.
+  const tester = (agent.checked ? checkedSection({ inFolder: agent.inFolder && !agent.team, after: agent.stages?.after?.name || null }) : '') + (agent.closer ? closerContract() : '');
   const limits = (tools) => stagesSection(agent.stages) + tester + stopModeSection(agent.stopMode) + (agent.tellLimits ? limitsSection(agent, { tools }) : '');
   const team = teamSection(agent.team) + projectSection(agent) + projectPageSection(agent, projectPage);
   if (!agent.tools.length && !agent.team) return { prompt: own + role + limits(false) + NO_TOOLS_LINE, missing: [] };

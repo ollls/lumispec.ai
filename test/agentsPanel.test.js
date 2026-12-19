@@ -260,17 +260,22 @@ test('built-in agents: live list of changed shipped fields, one-field revert, th
 
 test('built-in links: kinds resolved to this install\'s ids; Before and After count as changes and revert', async () => {
   const { BUILTINS } = await import('../src/services/builtinAgents.js');
-  const agents = [{ id: 'coder', builtin: 'coder' }, { id: 'planner', builtin: 'planner' }, { id: 'tester-2', builtin: 'tester' }, { id: 'tester', name: 'Tester' }];
+  const agents = [{ id: 'coder', builtin: 'coder' }, { id: 'planner', builtin: 'planner' }, { id: 'wiki', builtin: 'wiki' }, { id: 'closer-2', builtin: 'closer' }, { id: 'closer', name: 'Closer' }];
   const links = plain(H.resolveBuiltinLinks(BUILTINS.lead.links, agents));
-  assert.deepEqual(links, { team: ['coder'], before: '', after: 'tester-2' }, 'the user\'s own "tester" is not the built-in');
-  assert.deepEqual(plain(H.resolveBuiltinLinks(BUILTINS.planner.links, [...agents, { id: 'lead', builtin: 'lead' }])), { team: [], before: '', after: 'lead' });
+  assert.deepEqual(links, { team: ['coder'], before: '', after: 'wiki', closing: 'closer-2' }, 'the user\'s own "closer" is not the built-in');
+  assert.deepEqual(plain(H.resolveBuiltinLinks(BUILTINS.planner.links, [...agents, { id: 'lead', builtin: 'lead' }])), { team: [], before: '', after: 'lead', closing: '' });
   const d = BUILTINS.lead.defaults;
   const shipped = H.formFromAgent({ ...d, ...links });
   assert.deepEqual(plain(H.builtinFormChanges(shipped, d, links)), []);
   const noAfter = { ...shipped, after: '' };
   assert.deepEqual(plain(H.builtinFormChanges(noAfter, d, links)), ['after']);
   assert.deepEqual(plain(H.builtinFormChanges(H.revertBuiltinField(noAfter, 'after', d, links), d, links)), []);
-  assert.deepEqual(plain(H.resolveBuiltinLinks(undefined, agents)), { team: [], before: '', after: '' });
+  // Checked by Tester and Closing (2026-12-18): changes like any field, and revert to the template's
+  const unchecked = { ...shipped, checked: false, closing: 'none' };
+  assert.deepEqual(plain(H.builtinFormChanges(unchecked, d, links)).sort(), ['checked', 'closing']);
+  const back = H.revertBuiltinField(H.revertBuiltinField(unchecked, 'checked', d, links), 'closing', d, links);
+  assert.deepEqual(plain(H.builtinFormChanges(back, d, links)), []);
+  assert.deepEqual(plain(H.resolveBuiltinLinks(undefined, agents)), { team: [], before: '', after: '', closing: '' });
 });
 
 // 2026-12-14: a step skipped because its plugin is off is visible before a run, on both agents.

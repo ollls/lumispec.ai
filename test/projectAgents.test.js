@@ -38,23 +38,26 @@ test('the current project follows config.sourceDir (what source_project switches
 });
 
 test('setup: a template brings the templates it names; nothing written twice; nothing committed', () => {
-  assert.deepEqual(builtinKindsWith(['lead']), ['coder', 'wiki', 'closer', 'tester', 'lead'], 'Lead brings Coder and Tester, Tester brings Closer, Closer brings Wiki');
-  assert.deepEqual(builtinKindsWith(['planner']), ['coder', 'wiki', 'closer', 'tester', 'lead', 'planner'], 'Planner brings Lead, which brings Coder and Tester (and Closer, and Wiki)');
+  assert.deepEqual(builtinKindsWith(['lead']), ['coder', 'wiki', 'closer', 'lead'], 'Lead brings Coder (team), Project (After) and Closer (Closing)');
+  assert.deepEqual(builtinKindsWith(['planner']), ['coder', 'wiki', 'closer', 'lead', 'planner'], 'Planner brings Lead, which brings the rest');
   assert.deepEqual(builtinKindsWith(['coder']), ['coder']);
   const p = temp();
   const out = setupProjectAgents({ kinds: ['planner'], env: ENV, project: p });
-  assert.deepEqual(out.written.map(w => w.kind), ['coder', 'wiki', 'closer', 'tester', 'lead', 'planner']);
-  assert.deepEqual(out.added, ['coder', 'wiki', 'closer', 'tester', 'lead']);
+  assert.deepEqual(out.written.map(w => w.kind), ['coder', 'wiki', 'closer', 'lead', 'planner']);
+  assert.deepEqual(out.added, ['coder', 'wiki', 'closer', 'lead']);
   const lead = out.agents.find(a => a.id === 'lead');
   assert.deepEqual(lead.team, ['coder']);
   assert.equal(lead.before, '');
-  assert.equal(lead.after, 'tester');
+  assert.deepEqual([lead.checked, lead.closing, lead.after], [true, 'closer', 'wiki']);
   assert.equal(out.agents.find(a => a.id === 'planner').after, 'lead');
-  assert.deepEqual([out.agents.find(a => a.id === 'tester').after, out.agents.find(a => a.id === 'tester').afterReplaces], ['closer', true], 'Closer settles Tester\'s report');
+  assert.equal(out.agents.find(a => a.id === 'closer').closer, true, 'Closer closes after the Tester\'s DONE');
+  assert.ok(out.agents.every(a => !a.errors.length), 'the set as written is valid');
+  assert.deepEqual(out.agents.flatMap(a => a.warnings.map(w => `${a.id}: ${w.field}`)), ['lead: checked'], 'only: no git repository here, so the Tester could give no verdict');
   const again = setupProjectAgents({ kinds: ['lead', 'coder-solo'], env: ENV, project: p });
   assert.deepEqual(again.written.map(w => w.kind), ['coder-solo']);
-  assert.deepEqual(again.skipped, ['coder', 'wiki', 'closer', 'tester', 'lead']);
-  assert.deepEqual(readdirSync(join(p, '.lumispec', 'agents')).sort(), ['closer.md', 'coder-solo.md', 'coder.md', 'lead.md', 'planner.md', 'tester.md', 'wiki.md']);
+  assert.deepEqual(again.skipped, ['coder', 'wiki', 'closer', 'lead']);
+  assert.deepEqual(readdirSync(join(p, '.lumispec', 'agents')).sort(), ['closer.md', 'coder-solo.md', 'coder.md', 'lead.md', 'planner.md', 'wiki.md']);
+  assert.match(setupProjectAgents({ kinds: ['tester'], env: ENV, project: p }).error, /No template called "tester"/, 'the Tester is sealed, not a template');
   assert.match(setupProjectAgents({ kinds: ['wizard'], env: ENV, project: p }).error, /No template called "wizard"/);
   assert.match(setupProjectAgents({ kinds: [], env: ENV, project: p }).error, /at least one/);
 });
@@ -63,7 +66,7 @@ test('setup with gitignore: one line added once, the rest of .gitignore kept', (
   const p = temp();
   writeFileSync(join(p, '.gitignore'), 'node_modules');
   setupProjectAgents({ kinds: ['coder'], gitignore: true, env: ENV, project: p });
-  setupProjectAgents({ kinds: ['tester'], gitignore: true, env: ENV, project: p });
+  setupProjectAgents({ kinds: ['closer'], gitignore: true, env: ENV, project: p });
   assert.equal(readFileSync(join(p, '.gitignore'), 'utf-8'), `node_modules\n${AGENTS_GITIGNORE_LINE}\n`);
 });
 
@@ -128,8 +131,8 @@ test('the chat sees the current project\'s agents only — never the designer, n
     assert.match(pluginAgents.cardStatus().text, /^No agents yet/);
     pluginAgents.promptTail({});
     assert.ok(!existsSync(join(p, '.lumispec')), 'the chat\'s prompt writes nothing');
-    setupProjectAgents({ kinds: ['coder-solo', 'tester'], env: ENV, project: p });
-    assert.match(pluginAgents.cardStatus().text, /of 4 agents/, 'the project\'s four (Tester brings Closer, Closer brings Wiki), no designer');
+    setupProjectAgents({ kinds: ['coder-solo'], env: ENV, project: p });
+    assert.match(pluginAgents.cardStatus().text, /of 3 agents/, 'the project\'s three (Coder Solo brings Project and Closer), no designer');
   } finally { config.sourceDir = was; }
 });
 
@@ -200,31 +203,33 @@ test('update from template: out-of-date fields and missing templates; the user\'
   const { builtinOutdated, updateFromTemplate, updateAgent } = await import('../src/services/agents.js');
   const { BUILTINS, BUILTIN_PREVIOUS } = await import('../src/services/builtinAgents.js');
   const p = temp();
-  setupProjectAgents({ kinds: ['tester'], env: ENV, project: p });
+  setupProjectAgents({ kinds: ['coder-solo'], env: ENV, project: p });
   const root = projectAgentsRoot(p);
   rmSync(join(root, 'closer.md'));
-  // A Tester written by the template before Closer, with one change of the user's own.
-  const old = BUILTIN_PREVIOUS.tester.at(-2).prompt;   // before the port line and the branch wording
-  assert.ok(updateAgent('tester', { prompt: old, after: '', afterReplaces: false, maxRounds: 55 }, ENV, root).agent);
   const all = () => listAgents(ENV, root);
-  const t = () => all().find(a => a.id === 'tester');
-  const o = builtinOutdated(t(), all());
-  assert.deepEqual(o.fields.sort(), ['afterReplaces', 'prompt'], 'never changed by the user: behind the template');
-  assert.deepEqual(o.missing, ['closer'], 'the template now names Closer');
-  assert.ok(!o.fields.includes('maxRounds'), 'the user\'s change is not "out of date"');
+  const by = (id) => all().find(a => a.id === id);
+  // A template it names is missing: Coder Solo's Closing.
+  assert.deepEqual(builtinOutdated(by('coder-solo'), all()), { fields: [], missing: ['closer'] }, 'the template names Closer');
+  const r1 = updateFromTemplate('coder-solo', ENV, root);
+  assert.deepEqual([r1.added, r1.updated], [['closer'], []]);
+  assert.equal(by('coder-solo').closing, 'closer', 'linked to the Closer it added');
+  assert.deepEqual(builtinOutdated(by('coder-solo'), all()), { fields: [], missing: [] });
 
-  const r = updateFromTemplate('tester', ENV, root);
-  assert.deepEqual(r.added, ['closer']);
-  assert.deepEqual(r.updated.sort(), ['after', 'afterReplaces', 'prompt']);
-  assert.equal(t().prompt, BUILTINS.tester.defaults.prompt);
-  assert.deepEqual([t().after, t().afterReplaces], ['closer', true], 'linked to the Closer it added');
-  assert.equal(t().maxRounds, 55, 'the user\'s change stays (Reset to template would undo it)');
-  assert.deepEqual(builtinOutdated(t(), all()), { fields: [], missing: [] }, 'up to date now');
-  assert.deepEqual(updateFromTemplate('tester', ENV, root), { agent: t(), added: [], updated: [] }, 'again: nothing to do');
+  // Fields as an earlier template wrote them, with one change of the user's own.
+  const { name, description, useWhen } = BUILTIN_PREVIOUS.wiki[0];
+  assert.ok(updateAgent('wiki', { name, description, useWhen, maxRounds: 55 }, ENV, root).agent);
+  const o = builtinOutdated(by('wiki'), all());
+  assert.deepEqual(o.fields.sort(), ['description', 'name', 'useWhen'], 'never changed by the user: behind the template');
+  assert.ok(!o.fields.includes('maxRounds'), 'the user\'s change is not "out of date"');
+  const r2 = updateFromTemplate('wiki', ENV, root);
+  assert.deepEqual(r2.updated.sort(), ['description', 'name', 'useWhen']);
+  assert.equal(by('wiki').name, BUILTINS.wiki.defaults.name);
+  assert.equal(by('wiki').maxRounds, 55, 'the user\'s change stays (Reset to template would undo it)');
+  assert.deepEqual(updateFromTemplate('wiki', ENV, root), { agent: by('wiki'), added: [], updated: [] }, 'again: nothing to do');
 
   // A prompt the user rewrote is never "out of date", whatever the template does.
-  updateAgent('tester', { prompt: 'My own tester prompt.' }, ENV, root);
-  assert.deepEqual(builtinOutdated(t(), all()).fields, []);
+  updateAgent('wiki', { prompt: 'My own prompt.' }, ENV, root);
+  assert.deepEqual(builtinOutdated(by('wiki'), all()).fields, []);
   assert.match(updateFromTemplate('nobody', ENV, root).error, /was not made from a template/);
 });
 
