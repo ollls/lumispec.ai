@@ -9,6 +9,7 @@ import express from 'express';
 import {
   validateAgent, renderAgentFile, parseAgentFile, runnableAgent, parseToolList, slugify,
   listAgents, createAgent, updateAgent, deleteAgent, findAgent, NEW_AGENT_DEFAULTS, unavailableReason, needsToolsHint, cannotRunReason,
+  closingOf, envAt, duplicateAgent,
 } from '../src/services/agents.js';
 import { createAgentRouter, modelOptions } from '../src/routes/agents.js';
 
@@ -282,4 +283,103 @@ test('the real switch list: aliases come from Models, the first entry of each ty
     assert.equal(modelIdFor('gpt'), null);
     assert.equal(validateAgent({ ...RESEARCHER, model: 'claude' }, { ...ENV, models: modelOptions() }).agent.model, 'claude-opus');
   } finally { resetModels(); }
+});
+
+// ── Checked by Tester, Closing, Closer (docs/dev/AGENTS_DESIGN.md, Design 2026-12-18, build step 7) ──
+
+const BUILDER = { name: 'Lead', description: 'Builds a feature with its team and reports what changed.', prompt: 'Build it.' };
+const CLOSER = { name: 'Closer', description: 'Settles the Tester\'s branch and documents the change.', prompt: 'Close it.' };
+const msgs = (list, field) => list.filter(x => x.field === field).map(x => x.message).join(' | ');
+
+test('checked / closing / closer: saved only when set, read back, handed to the runner', () => {
+  const v = validateAgent({ ...NEW_AGENT_DEFAULTS, ...BUILDER, checked: 'true', closing: 'Closer' }, ENV);
+  assert.deepEqual(v.errors, []);
+  assert.equal(v.agent.checked, true);
+  assert.equal(v.agent.closing, 'closer');
+  assert.equal(v.agent.closer, false);
+  const text = renderAgentFile({ ...v.agent, created: 'c', updated: 'u' });
+  assert.match(text, /\nchecked: true\nclosing: closer\n/);
+  assert.doesNotMatch(text, /closer: /);
+  const back = validateAgent(parseAgentFile(text, 'lead'), ENV).agent;
+  assert.equal(back.checked, true); assert.equal(back.closing, 'closer');
+  assert.deepEqual([runnableAgent(back).checked, runnableAgent(back).closing, runnableAgent(back).closer], [true, 'closer', false]);
+  const plain = renderAgentFile({ ...validateAgent({ ...NEW_AGENT_DEFAULTS, ...BUILDER }, ENV).agent, created: 'c', updated: 'u' });
+  assert.doesNotMatch(plain, /checked|closing|closer/, 'an ordinary agent\'s file is as before');
+});
+
+test('closer: always a workspace and other agents only; never checked, never an app agent', () => {
+  const v = validateAgent({ ...NEW_AGENT_DEFAULTS, ...CLOSER, closer: true }, ENV);
+  assert.deepEqual(v.errors, []);
+  assert.equal(v.agent.workspace, 'auto');
+  assert.equal(v.agent.offeredTo, 'team');
+  assert.match(renderAgentFile({ ...v.agent, created: 'c', updated: 'u' }), /\ncloser: true\n/);
+  assert.equal(validateAgent({ ...NEW_AGENT_DEFAULTS, ...CLOSER, closer: true, workspace: 'git' }, { ...ENV, workspaceIds: ['git'] }).agent.workspace, 'git', 'a chosen provider stays');
+  assert.match(msgs(validateAgent({ ...NEW_AGENT_DEFAULTS, ...CLOSER, closer: true, checked: true }, ENV).errors, 'checked'), /A Closer is not checked by the Tester/);
+  assert.match(msgs(validateAgent({ ...NEW_AGENT_DEFAULTS, ...CLOSER, closer: true, app: 'designer' }, ENV).errors, 'closer'), /app agent cannot be a Closer/);
+  assert.match(msgs(validateAgent({ ...NEW_AGENT_DEFAULTS, ...BUILDER, checked: true, app: 'designer' }, ENV).errors, 'checked'), /app agent is not checked/);
+});
+
+test('checked: Report only is refused with it; a team member and a project without git are warned', () => {
+  assert.match(msgs(validateAgent({ ...NEW_AGENT_DEFAULTS, ...BUILDER, checked: true, reportOnly: true, workspace: 'auto' }, ENV).errors, 'checked'), /Report only keeps its work out of the project/);
+  const coder = validateAgent({ ...NEW_AGENT_DEFAULTS, ...BUILDER, name: 'Coder', id: 'coder', checked: true }, { ...ENV, others: [{ id: 'lead', name: 'Lead', team: ['coder'] }] });
+  assert.match(msgs(coder.warnings, 'checked'), /in the team of "Lead": inside a team it is checked on every part/);
+  assert.match(msgs(validateAgent({ ...NEW_AGENT_DEFAULTS, ...BUILDER, checked: true }, { ...ENV, gitRepo: false }).warnings, 'checked'), /not a git repository.*no verdict/);
+  assert.equal(msgs(validateAgent({ ...NEW_AGENT_DEFAULTS, ...BUILDER, checked: true }, { ...ENV, gitRepo: true }).warnings, 'checked'), '');
+  assert.equal(msgs(validateAgent({ ...NEW_AGENT_DEFAULTS, ...BUILDER, checked: false }, { ...ENV, gitRepo: false }).warnings, 'checked'), '', 'unchecked: no warning');
+});
+
+test('closing: a name that is gone or not a Closer, several Closers and no choice, itself, a loop', () => {
+  const closer = { id: 'closer', name: 'Closer', closer: true };
+  const docs = { id: 'docs', name: 'Docs', closer: 'true' };   // raw, as listAgents passes it
+  const plain = { id: 'wiki', name: 'Wiki' };
+  const v = (fields, others) => validateAgent({ ...NEW_AGENT_DEFAULTS, ...BUILDER, id: 'lead', checked: true, ...fields }, { ...ENV, others });
+  assert.match(msgs(v({ closing: 'gone' }, [closer]).warnings, 'closing'), /no agent "gone": after a DONE nothing closes/);
+  assert.match(msgs(v({ closing: 'wiki' }, [closer, plain]).warnings, 'closing'), /"Wiki" is not marked Closer/);
+  assert.match(msgs(v({}, [closer, docs]).warnings, 'closing'), /Several agents are Closers \(Closer, Docs\): pick one in Closing, or None/);
+  assert.equal(msgs(v({}, [closer]).warnings, 'closing'), '', 'one Closer: the default');
+  assert.equal(msgs(v({ closing: 'none' }, [closer, docs]).warnings, 'closing'), '', 'None is a choice');
+  assert.equal(msgs(v({ closing: 'docs' }, [closer, docs]).warnings, 'closing'), '');
+  assert.match(msgs(v({ closing: 'lead' }, [closer]).errors, 'closing'), /its own Closing/);
+  const looping = { id: 'closer', name: 'Closer', closer: true, after: 'lead' };
+  assert.match(msgs(v({ closing: 'closer' }, [looping]).errors, 'closing'), /This makes a loop: Lead → \(Closing\) Closer → \(After\) Lead/);
+  assert.match(msgs(v({}, [looping]).errors, 'closing'), /loop/, 'the default closer counts too');
+  assert.deepEqual(v({ checked: false, closing: 'closer' }, [looping]).errors, [], 'unchecked: Closing means nothing, no loop');
+});
+
+test('after: a Closer named in an ordinary After is warned', () => {
+  const v = validateAgent({ ...NEW_AGENT_DEFAULTS, ...BUILDER, after: 'closer' }, { ...ENV, others: [{ id: 'closer', name: 'Closer', closer: true }] });
+  assert.match(msgs(v.warnings, 'after'), /"Closer" is a Closer: a closer runs from Checked by Tester/);
+});
+
+test('closingOf: the named Closer, else the only one; none, several, gone or unmarked → null', () => {
+  const c1 = { id: 'closer', name: 'Closer', closer: true }, c2 = { id: 'docs', name: 'Docs', closer: true }, w = { id: 'wiki', name: 'Wiki' };
+  const lead = (closing, checked = true) => ({ id: 'lead', name: 'Lead', checked, closing });
+  assert.equal(closingOf(lead(''), [c1, w]), c1);
+  assert.equal(closingOf(lead(''), [c1, c2]), null);
+  assert.equal(closingOf(lead('Docs'), [c1, c2]), c2);
+  assert.equal(closingOf(lead('none'), [c1]), null);
+  assert.equal(closingOf(lead('wiki'), [c1, w]), null);
+  assert.equal(closingOf(lead('closer', false), [c1]), null);
+});
+
+test('listAgents: a Closer is reachable through Closing, and the project\'s git is found', () => {
+  const project = tempRoot();
+  const root = join(project, '.lumispec', 'agents');
+  const env = { ...ENV, gitRepo: undefined };
+  assert.ok(createAgent({ ...CLOSER, closer: true }, env, root).agent);
+  let closer = listAgents(env, root).find(a => a.id === 'closer');
+  assert.match(msgs(closer.warnings, 'offeredTo'), /No checked agent closes with it/);
+  assert.ok(createAgent({ ...BUILDER, checked: true }, env, root).agent);
+  const all = listAgents(env, root);
+  closer = all.find(a => a.id === 'closer');
+  assert.equal(msgs(closer.warnings, 'offeredTo'), '');
+  assert.deepEqual(closer.closingFor, ['Lead']);
+  assert.match(unavailableReason(closer), /closing after the Tester's DONE on Lead/);
+  assert.match(msgs(all.find(a => a.id === 'lead').warnings, 'checked'), /not a git repository/);
+  writeFileSync(join(project, '.git'), 'gitdir: elsewhere\n');   // a worktree's .git is a file
+  assert.equal(envAt({}, root).gitRepo, true);
+  assert.equal(envAt({}, tempRoot()).gitRepo, undefined, 'not a project\'s agents folder');
+  const copy = duplicateAgent('closer', env, root);
+  assert.equal(copy.agent.closer, true, 'a duplicate keeps the box');
+  assert.equal(updateAgent('lead', { closing: 'none' }, env, root).agent.closing, 'none');
 });

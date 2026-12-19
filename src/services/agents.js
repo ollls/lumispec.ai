@@ -27,6 +27,9 @@
  *   project / testCommand        (retired 2026-12-12: ignored on read, dropped on save — an agent works in the project folder)
  *   workspace: auto              (only when set: each run in a workspace of its own — auto or a provider id)
  *   reportOnly: true             (only when on, with a workspace: its work is never brought into the project; its branch is kept and named)
+ *   checked: true                (only when on: the sealed Tester checks its work; then Closing on DONE, then After — services/tester/)
+ *   closing: closer              (only when set, on a checked agent: the closer run on DONE — a Closer-marked agent's id, or none; blank = the only closer)
+ *   closer: true                 (only when on: a Closer — run on the Tester's DONE from a checked agent's Closing; always a workspace, other agents only)
  *   app: designer                (only on an app agent: see APP_AGENT_KINDS)
  *   builtin: lead                (only on a built-in agent: see services/builtinAgents.js)
  *   created: 2026-12-09T19:00:00.000Z
@@ -108,6 +111,9 @@ export const NEW_AGENT_DEFAULTS = Object.freeze({
   testCommand: '',
   workspace: 'off',
   reportOnly: false,
+  checked: false,
+  closing: '',
+  closer: false,
   before: '',
   beforeReplaces: false,
   after: '',
@@ -147,15 +153,37 @@ export function inTeam(team, a) {
   return (team || []).some(m => lower(m) === a.id || lower(m) === lower(a.name));
 }
 
+/** Is this agent a Closer / checked by the Tester? Stored values are booleans, or 'true' in a raw file. Pure. */
+export const isCloser = (a) => a?.closer === true || lower(a?.closer) === 'true';
+export const isChecked = (a) => a?.checked === true || lower(a?.checked) === 'true';
+export const CLOSING_NONE = 'none';
+
 /**
- * The agents a call of `a` can start: its team members, its Before and its After, each with the
- * field that names it. Entries are ids or names, as in a team. → [{ via, agent }]. Pure.
+ * The closer a checked agent's DONE goes to (docs/dev/AGENTS_DESIGN.md, "Closing: the Closer
+ * type"): the one its Closing names when that agent is still a Closer; blank → the only Closer there
+ * is; none, several and no choice, or a name that is gone or no longer a Closer → null (the Tester's
+ * branch is left for the user). Pure.
+ */
+export function closingOf(a, all) {
+  if (!isChecked(a)) return null;
+  const ref = lower(a.closing).trim();
+  if (ref === CLOSING_NONE) return null;
+  const closers = all.filter(x => x !== a && x.id !== a.id && isCloser(x) && !x.app);
+  if (!ref) return closers.length === 1 ? closers[0] : null;
+  return closers.find(x => inTeam([ref], x)) || null;
+}
+
+/**
+ * The agents a call of `a` can start: its team members, its Before, its After and its closer, each
+ * with the field that names it. Entries are ids or names, as in a team. → [{ via, agent }]. Pure.
  */
 export function callEdges(a, all) {
   const find = (ref) => all.find(x => x !== a && inTeam([ref], x));
   const out = [];
   for (const m of a.team || []) { const o = find(m); if (o) out.push({ via: 'team', agent: o }); }
   for (const via of STAGES) { if (a[via]) { const o = find(a[via]); if (o) out.push({ via, agent: o }); } }
+  const c = closingOf(a, all);
+  if (c) out.push({ via: 'closing', agent: c });
   return out;
 }
 
@@ -238,7 +266,7 @@ export function needsToolsHint(text) {
  * @param env.others  the other agents (unique names, team and Before / After rules): [{ id, name, team?, before?, after?, app? }]
  * → { agent, errors: [{ field, message }], warnings: [{ field, message }] }
  */
-export function validateAgent(input = {}, { tools = [], models = [], others = [], dirExists = isDir, workspaceIds = registeredProviders().map(r => r.provider.id) } = {}) {
+export function validateAgent(input = {}, { tools = [], models = [], others = [], dirExists = isDir, workspaceIds = registeredProviders().map(r => r.provider.id), gitRepo } = {}) {
   const errors = [], warnings = [];
   const err = (field, message) => errors.push({ field, message });
   const warn = (field, message, blocks = false) => warnings.push(blocks ? { field, message, blocks } : { field, message });
@@ -329,7 +357,7 @@ export function validateAgent(input = {}, { tools = [], models = [], others = []
     const leaders = others.filter(o => inTeam(o.team, self));
     if (leaders.length) err('team', `It is in the team of ${leaders.map(l => `"${l.name}"`).join(', ')}: a team member cannot lead a team of its own (one level only).`);
   }
-  const offeredTo = OFFERED_TO.includes(input.offeredTo) ? input.offeredTo : 'chat';
+  let offeredTo = OFFERED_TO.includes(input.offeredTo) ? input.offeredTo : 'chat';
 
   // Before and After: one agent each, run first and last around this one's every call.
   const stage = {};
@@ -346,10 +374,45 @@ export function validateAgent(input = {}, { tools = [], models = [], others = []
     else if (o.app) err(field, `"${o.name}" is an app agent: it runs only for its own feature.`);
   }
   const tellBeforeAfter = toBool(input.tellBeforeAfter, NEW_AGENT_DEFAULTS.tellBeforeAfter);
-  if (!errors.some(e => STAGES.includes(e.field) || e.field === 'team')) {
-    const loop = stageLoop({ ...self, team, before: stage.before, after: stage.after }, others);
+
+  // Checked by Tester, Closing, Closer (docs/dev/AGENTS_DESIGN.md, "Design 2026-12-18: the Tester,
+  // one sealed role"). Values are kept as set either way; only their meaning depends on the box.
+  const checked = toBool(input.checked, NEW_AGENT_DEFAULTS.checked);
+  const closer = toBool(input.closer, NEW_AGENT_DEFAULTS.closer);
+  const closing = lower(oneLine(input.closing));
+  if (app && checked) err('checked', 'An app agent is not checked by the Tester: it runs only for its own feature.');
+  if (app && closer) err('closer', 'An app agent cannot be a Closer: it runs only for its own feature.');
+  if (closer && checked) err('checked', 'A Closer is not checked by the Tester: it runs after the check, on DONE.');
+  if (checked && reportOnly) err('checked', 'Report only keeps its work out of the project, so the Tester would check the project without it: untick one of the two.');
+  if (checked && !app) {
+    const closers = others.filter(o => isCloser(o) && !o.app);
+    if (closing && (closing === lower(self.id) || closing === lower(name))) err('closing', 'An agent cannot be its own Closing.');
+    else if (!closing && closers.length > 1) warn('closing', `Several agents are Closers (${closers.map(o => o.name).join(', ')}): pick one in Closing, or None. Until then nothing closes after a DONE.`);
+    else if (closing && closing !== CLOSING_NONE) {
+      const o = others.find(x => inTeam([closing], x));
+      if (!o) warn('closing', `There is no agent "${closing}": after a DONE nothing closes, and the Tester's branch is left for you.`);
+      else if (!isCloser(o)) warn('closing', `"${o.name}" is not marked Closer: after a DONE nothing closes, and the Tester's branch is left for you. Tick Closer on it, or pick another.`);
+    }
+    if (gitRepo === false) warn('checked', 'The project is not a git repository, so the Tester cannot tell the change apart: its check gives no verdict.');
+    const leaders = others.filter(o => inTeam(o.team, self));
+    if (leaders.length) warn('checked', `It is in the team of ${leaders.map(l => `"${l.name}"`).join(', ')}: inside a team it is checked on every part it is given, and each NOT DONE goes back to the coordinator.`);
+  }
+  if (stage.after) {
+    const o = others.find(x => inTeam([stage.after], x));
+    if (o && isCloser(o)) warn('after', `"${o.name}" is a Closer: a closer runs from Checked by Tester (its Closing), not as an After.`);
+  }
+  // A closer merges the Tester's branch, so it works in a workspace, and the chat never calls it.
+  let workspaceIn = input.workspace;
+  let offeredToIn = input.offeredTo;
+  if (closer && !app) {
+    if (!workspaceIn || oneLine(workspaceIn).toLowerCase() === 'off') workspaceIn = 'auto';
+    offeredToIn = 'team';
+  }
+
+  if (!errors.some(e => STAGES.includes(e.field) || e.field === 'team' || e.field === 'closing')) {
+    const loop = stageLoop({ ...self, team, before: stage.before, after: stage.after, checked, closing }, others);
     if (loop) {
-      const label = { team: 'team', before: 'Before', after: 'After' };
+      const label = { team: 'team', before: 'Before', after: 'After', closing: 'Closing' };
       const steps = loop.map(s => `→ (${label[s.via]}) ${s.name}`).join(' ');
       err(loop[0].via, `This makes a loop: ${name} ${steps}. A call would never end.`);
     }
@@ -363,15 +426,16 @@ export function validateAgent(input = {}, { tools = [], models = [], others = []
   // Nor a test command of its own (same day): the folder's command (Project button, data/projects.json)
   // or one worked out from the folder. A `testCommand:` line in an older file is ignored and dropped.
   const testCommand = '';
+  if (OFFERED_TO.includes(offeredToIn)) offeredTo = offeredToIn;
   if (app && offeredTo !== 'chat') err('offeredTo', 'An app agent is never offered to anyone.');
   // Each run in a workspace of its own (src/workspaces/): off, auto, or a provider id.
-  const workspace = oneLine(input.workspace || 'off').toLowerCase();
+  const workspace = oneLine(workspaceIn || 'off').toLowerCase();
   if (!/^[a-z][\w-]{0,30}$/.test(workspace)) err('workspace', 'Workspace is off, auto or a provider\'s id.');
   else if (workspaceIds && !['off', 'auto', ...workspaceIds].includes(workspace)) warn('workspace', `There is no workspace provider "${workspace}": its runs work in its project folder, one at a time.`);
   if (app && workspace !== 'off') err('workspace', 'An app agent works in no workspace.');
 
   return {
-    agent: { name, description, useWhen, notFor, model, tools: toolNames, maxRounds, resultChars, tellLimits, think, unattended, enabled, team, teamCalls, offeredTo, project, testCommand, workspace, reportOnly, ...stage, tellBeforeAfter, prompt, ...(app ? { app } : {}), ...(builtin ? { builtin } : {}) },
+    agent: { name, description, useWhen, notFor, model, tools: toolNames, maxRounds, resultChars, tellLimits, think, unattended, enabled, team, teamCalls, offeredTo, project, testCommand, workspace, reportOnly, checked, closing, closer, ...stage, tellBeforeAfter, prompt, ...(app ? { app } : {}), ...(builtin ? { builtin } : {}) },
     errors,
     warnings,
   };
@@ -391,7 +455,7 @@ resultChars: ${a.resultChars}
 tellLimits: ${a.tellLimits === false ? 'false' : 'true'}
 think: ${a.think ? 'true' : 'false'}
 ${a.unattended ? 'unattended: true\n' : ''}enabled: ${a.enabled ? 'true' : 'false'}
-${a.team?.length ? `team: ${a.team.join(', ')}\n` : ''}${a.team?.length && a.teamCalls != null && Number(a.teamCalls) !== MAX_TEAM_CALLS ? `teamCalls: ${a.teamCalls}\n` : ''}${a.offeredTo === 'team' ? 'offeredTo: team\n' : ''}${a.project ? `project: ${oneLine(a.project)}\n` : ''}${a.testCommand ? `testCommand: ${oneLine(a.testCommand)}\n` : ''}${a.workspace && a.workspace !== 'off' ? `workspace: ${oneLine(a.workspace)}\n` : ''}${a.reportOnly ? 'reportOnly: true\n' : ''}${a.before ? `before: ${oneLine(a.before)}\n` : ''}${a.before && a.beforeReplaces ? 'beforeReplaces: true\n' : ''}${a.after ? `after: ${oneLine(a.after)}\n` : ''}${a.after && a.afterReplaces ? 'afterReplaces: true\n' : ''}${a.tellBeforeAfter === false ? 'tellBeforeAfter: false\n' : ''}${a.app ? `app: ${a.app}\n` : ''}${a.builtin ? `builtin: ${a.builtin}\n` : ''}created: ${a.created}
+${a.team?.length ? `team: ${a.team.join(', ')}\n` : ''}${a.team?.length && a.teamCalls != null && Number(a.teamCalls) !== MAX_TEAM_CALLS ? `teamCalls: ${a.teamCalls}\n` : ''}${a.offeredTo === 'team' ? 'offeredTo: team\n' : ''}${a.project ? `project: ${oneLine(a.project)}\n` : ''}${a.testCommand ? `testCommand: ${oneLine(a.testCommand)}\n` : ''}${a.workspace && a.workspace !== 'off' ? `workspace: ${oneLine(a.workspace)}\n` : ''}${a.reportOnly ? 'reportOnly: true\n' : ''}${a.checked ? 'checked: true\n' : ''}${a.closing ? `closing: ${oneLine(a.closing)}\n` : ''}${a.closer ? 'closer: true\n' : ''}${a.before ? `before: ${oneLine(a.before)}\n` : ''}${a.before && a.beforeReplaces ? 'beforeReplaces: true\n' : ''}${a.after ? `after: ${oneLine(a.after)}\n` : ''}${a.after && a.afterReplaces ? 'afterReplaces: true\n' : ''}${a.tellBeforeAfter === false ? 'tellBeforeAfter: false\n' : ''}${a.app ? `app: ${a.app}\n` : ''}${a.builtin ? `builtin: ${a.builtin}\n` : ''}created: ${a.created}
 updated: ${a.updated}
 ---
 
@@ -428,6 +492,9 @@ export function parseAgentFile(text, id) {
     testCommand: '',        // retired: the project folder's command is used (services/projects.js)
     workspace: fm.workspace ?? 'off',
     reportOnly: fm.reportOnly ?? 'false',
+    checked: fm.checked ?? 'false',
+    closing: fm.closing ?? '',
+    closer: fm.closer ?? 'false',
     before: fm.before ?? '',
     beforeReplaces: fm.beforeReplaces ?? 'false',
     after: fm.after ?? '',
@@ -459,6 +526,9 @@ export function runnableAgent(a) {
     testCommand: a.testCommand || '',
     workspace: a.workspace || 'off',
     reportOnly: a.reportOnly === true,
+    checked: a.checked === true,
+    closing: a.closing || '',
+    closer: a.closer === true,
   };
 }
 
@@ -496,12 +566,12 @@ export function unavailableReason(a) {
   const why = cannotRunReason(a);
   if (why) return why;
   if (a.offeredTo === 'team') {
-    const leaders = a.leaders || [], users = a.stagedBy || [];
-    if (!leaders.length && !users.length) return 'offered only to other agents, and no coordinator has it in its team and no agent runs it before or after itself';
+    const leaders = a.leaders || [], users = a.stagedBy || [], closes = a.closingFor || [];
+    if (!leaders.length && !users.length && !closes.length) return 'offered only to other agents, and no coordinator has it in its team and no agent runs it before or after itself';
     const coord = leaders.length ? `its coordinator${leaders.length === 1 ? '' : 's'} (${leaders.join(', ')})` : '';
-    if (!users.length) return `offered only to ${coord}`;
-    const staged = `running before or after ${users.join(', ')}`;
-    return `offered only to other agents: ${coord ? `${coord}, and ` : ''}${staged}`;
+    const parts = [coord, users.length ? `running before or after ${users.join(', ')}` : '', closes.length ? `closing after the Tester's DONE on ${closes.join(', ')}` : ''].filter(Boolean);
+    if (parts.length === 1 && coord) return `offered only to ${coord}`;
+    return `offered only to other agents: ${parts.join(', and ')}`;
   }
   return null;
 }
@@ -522,6 +592,7 @@ export function pluginsOffOnly(a) {
  */
 export function checkStages(agents) {
   for (const a of agents) a.stagedBy = agents.filter(x => x !== a && STAGES.some(f => x[f] && inTeam([x[f]], a))).map(x => x.name);
+  for (const a of agents) a.closingFor = agents.filter(x => x !== a && closingOf(x, agents) === a).map(x => x.name);
   let added = false;
   for (let pass = 0; pass <= agents.length; pass++) {
     let changed = false;
@@ -570,8 +641,10 @@ export function checkTeams(agents) {
     if (!usable.length) c.warnings.push({ field: 'team', blocks: true, message: 'No one in its team can run now, so it is not offered.' });
   }
   for (const a of agents) {
-    if (a.offeredTo === 'team' && !a.leaders.length && !a.stagedBy?.length && !a.app) {
-      a.warnings.push({ field: 'offeredTo', message: 'It is offered only to other agents, and none has it in its team or as Before or After: nothing can call it.' });
+    if (a.offeredTo === 'team' && !a.leaders.length && !a.stagedBy?.length && !a.closingFor?.length && !a.app) {
+      a.warnings.push({ field: 'offeredTo', message: isCloser(a)
+        ? 'No checked agent closes with it (Closing): nothing runs it.'
+        : 'It is offered only to other agents, and none has it in its team or as Before or After: nothing can call it.' });
     }
   }
   checkStages(agents);   // a member left out of every team blocks an agent that runs it before or after
@@ -619,7 +692,7 @@ export function duplicateAgent(id, env = {}, root = projectAgentsRoot(), now = n
   const base = `${src.name.slice(0, MAX_NAME_CHARS - 8).trim()} copy`;
   let name = base, n = 2;
   while (taken.has(name.toLowerCase())) name = `${base} ${n++}`;
-  const fields = ['description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'unattended', 'team', 'teamCalls', 'offeredTo', 'project', 'testCommand', 'workspace', 'reportOnly', 'before', 'beforeReplaces', 'after', 'afterReplaces', 'tellBeforeAfter', 'prompt'];
+  const fields = ['description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'unattended', 'team', 'teamCalls', 'offeredTo', 'project', 'testCommand', 'workspace', 'reportOnly', 'checked', 'closing', 'closer', 'before', 'beforeReplaces', 'after', 'afterReplaces', 'tellBeforeAfter', 'prompt'];
   return createAgent({ ...Object.fromEntries(fields.map(f => [f, src[f]])), name, enabled: false }, env, root, now);
 }
 
@@ -633,6 +706,19 @@ function writeAtomic(path, text) {
   renameSync(tmp, path);
 }
 
+/**
+ * `env` with `gitRepo` for a project's agents folder (<project>/.lumispec/agents): is the project a
+ * git repository? A checked agent there gets no verdict otherwise. Left as given when set, or when
+ * the folder is not a project's (the app's own agents).
+ */
+export function envAt(env = {}, root) {
+  if (env.gitRepo !== undefined || !root) return env;
+  const r = resolve(root);
+  if (!r.endsWith(join(PROJECT_AGENTS_DIR))) return env;
+  const project = r.slice(0, -join(PROJECT_AGENTS_DIR).length).replace(/[\\/]+$/, '');
+  return { ...env, gitRepo: existsSync(join(project, '.git')) };
+}
+
 /** Every agent file, parsed and checked against `env`: [{ id, …fields, errors, warnings }]. */
 export function listAgents(env = {}, root = projectAgentsRoot()) {
   let files = [];
@@ -643,8 +729,8 @@ export function listAgents(env = {}, root = projectAgentsRoot()) {
     try { return parseAgentFile(readFileSync(join(root, f), 'utf-8'), id); } catch { return null; }
   }).filter(Boolean);
   return checkTeams(raws.map(raw => {
-    const others = raws.filter(o => o.id !== raw.id).map(o => ({ id: o.id, name: oneLine(o.name), team: o.team, before: o.before, after: o.after, app: o.app }));
-    const { agent, errors, warnings } = validateAgent(raw, { ...env, others });
+    const others = raws.filter(o => o.id !== raw.id).map(o => ({ id: o.id, name: oneLine(o.name), team: o.team, before: o.before, after: o.after, app: o.app, checked: o.checked, closing: o.closing, closer: o.closer }));
+    const { agent, errors, warnings } = validateAgent(raw, { ...envAt(env, root), others });
     const feature = agent.app ? { feature: APP_AGENT_KINDS[agent.app].feature } : {};
     return { id: raw.id, ...agent, ...feature, created: raw.created, updated: raw.updated, errors, warnings };
   }));
@@ -667,7 +753,7 @@ export function createAgent(input, env = {}, root = projectAgentsRoot(), now = n
   if (!root) return NO_PROJECT;
   const existing = listAgents(env, root);
   const { app: _app, builtin: _builtin, ...fields } = input || {};   // app and built-in agents come only from ensure…()
-  const v = validateAgent({ ...NEW_AGENT_DEFAULTS, ...fields }, { ...env, others: existing });
+  const v = validateAgent({ ...NEW_AGENT_DEFAULTS, ...fields }, { ...envAt(env, root), others: existing });
   if (v.errors.length) return { errors: v.errors, status: 400 };
   mkdirSync(root, { recursive: true });
   // Ids that are routes under /api/agents get a suffix, so an agent called "Events" stays reachable.
@@ -686,11 +772,11 @@ export function updateAgent(id, changes, env = {}, root = projectAgentsRoot(), n
   const all = listAgents(env, root);
   const current = all.find(a => a.id === id);
   if (!current) return { error: `No agent "${id}".`, status: 404 };
-  const fields = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'unattended', 'enabled', 'team', 'teamCalls', 'offeredTo', 'project', 'testCommand', 'workspace', 'reportOnly', 'before', 'beforeReplaces', 'after', 'afterReplaces', 'tellBeforeAfter', 'prompt'];
+  const fields = ['name', 'description', 'useWhen', 'notFor', 'model', 'tools', 'maxRounds', 'resultChars', 'tellLimits', 'think', 'unattended', 'enabled', 'team', 'teamCalls', 'offeredTo', 'project', 'testCommand', 'workspace', 'reportOnly', 'checked', 'closing', 'closer', 'before', 'beforeReplaces', 'after', 'afterReplaces', 'tellBeforeAfter', 'prompt'];
   const merged = { id, ...Object.fromEntries(fields.map(f => [f, changes[f] !== undefined ? changes[f] : current[f]])) };
   if (current.app) merged.app = current.app;   // an app agent stays one, whatever the request says
   if (current.builtin) merged.builtin = current.builtin;   // so does a built-in agent
-  const v = validateAgent(merged, { ...env, others: all.filter(a => a.id !== id) });
+  const v = validateAgent(merged, { ...envAt(env, root), others: all.filter(a => a.id !== id) });
   if (v.errors.length) return { errors: v.errors, status: 400 };
   const stored = { ...v.agent, created: current.created || now.toISOString(), updated: now.toISOString() };
   writeAtomic(fileOf(root, id), renderAgentFile(stored));

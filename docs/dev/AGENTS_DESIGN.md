@@ -1866,6 +1866,21 @@ on dev4 (Phase A may land as one).
    verdict: not a git repository"); a checked team member (the per-part note); several closers and no
    choice. A closer always has a workspace and *other agents only*; "nothing can call it" counts
    Closing. Tests: `test/agents.test.js`.
+   **Built 2026-12-18:** `checked: true`, `closing: <id>|none`, `closer: true` — stored only when set,
+   so an ordinary agent's file is as before; in `runnableAgent()`, Duplicate (a copy keeps Closer)
+   and Update. `closingOf(a, all)` is the one rule for which closer runs: the named one while it is
+   still a Closer; blank → the only Closer; none, several and no choice, gone or unmarked → null (the
+   branch is left for the user). It is also a call edge, so a loop through Closing is refused like
+   one through After (the default closer counts). **Changed from the list above:** Closing naming a
+   non-closer is a *warning*, not an error, as the design's Closer section says for a closer later
+   unmarked or deleted — the editor offers only closers, so only a later change or a hand edit gets
+   there, and refusing the checked agent's save for it would be wrong. **Added:** *Checked* with
+   *Report only* is an error (its work never reaches the project, so the Tester would check the
+   project without it); an app agent can be neither. A closer's workspace (off → auto; a provider
+   chosen stays) and *other agents only* are set on save, not refused. The git warning comes from
+   `envAt()` (the project of a `.lumispec/agents` folder has `.git`, a worktree's file too). The
+   Closer's "nothing can call it" and `unavailableReason()` count Closing (`closingFor`).
+   Found while testing: a new agent has no id yet, so a blank Closing matched it as "its own".
 8. **Runner** (`plugin-agents.js` `runStaged`): the base commit recorded before the checked agent runs
    (its workspace's `base`, or the folder's HEAD); after it, the Tester service; DONE → the closer
    (task from the service) → report branches deleted → `after`; NOT DONE → the result with `check` and
