@@ -1814,6 +1814,16 @@ on dev4 (Phase A may land as one).
    created, never a file that existed when its run began — the ledger's changed-after-fail rule
    rests on the program staying fixed (found while building step 3). Tests: a real repo with a
    change.
+   **Built 2026-12-18:** `services/tester/blind.js`. Refused = every changed file except docs and
+   markdown, README / LICENSE / CHANGELOG, `plans/`, `docs/` and build files (Makefile, package.json,
+   CMakeLists.txt, Cargo.toml, `*.mk` …). Its own tools are checked before they run (read, a grep
+   inside a refused file, writes); grep results lose the refused files' lines, with a note. Shell
+   commands: a reading command (cat, sed, grep, cp, an interpreter given `-c` / `-e` code …) naming
+   a refused file by path or name, a recursive grep, `rg` / `ag`, and git's history commands (show,
+   diff, log, blame …) are refused; running the program by its path is not reading it. **Writes are
+   enforced, not only checked:** `preexistingChanges()` reads `git status` so the orchestrator can
+   undo what a shell command changed in a pre-existing file before each commit (step 6). Tests:
+   `test/testerBlind.test.js` on a real repo.
 6. **The orchestrator** (`index.js`, `check({…})`). **Spike first:** the Tester's two tools —
    *declare requirements* (no spec) and *run my checks* (the code commits the test file, runs the
    checks and returns results, so the model can fix a broken test and call again) — through
