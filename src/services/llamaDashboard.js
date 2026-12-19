@@ -15,10 +15,12 @@
 // cache per section, so the panel can poll every few seconds.
 
 import { execFile } from 'child_process';
-import { readdir, readFile, readlink } from 'fs/promises';
+import { readdir, readFile, readlink, realpath } from 'fs/promises';
 import { existsSync } from 'fs';
-import { dirname, join } from 'path';
-import config from '../config.js';
+import { dirname, join, basename } from 'path';
+import { release as osRelease } from 'os';
+import { clientFor } from './models/index.js';
+import { llamaServer, llamaServers, llamaFetch } from './models/current.js';
 import slots from './slots.js';
 
 // ── Pure parsers ─────────────────────────────────────
@@ -90,6 +92,85 @@ export function parseNvidiaSmi(gpuCsv, appsCsv = '') {
     if (pid && mem != null) apps[pid] = (apps[pid] || 0) + mem;
   }
   return { gpus, apps };
+}
+
+// ── AMD (amdgpu driver, read from sysfs and /proc) ──
+// The kernel driver publishes what the GPU card needs in files, with or without ROCm installed, so
+// no tool is started on the 2-second poll (amd-smi took 170 ms, rocm-smi 90 ms; a sysfs read 2 ms).
+// amd-smi is used once, for the card's marketing name, which sysfs does not carry.
+
+const B_PER_MIB = 1024 * 1024;
+
+/**
+ * One amdgpu card's files → the shape parseNvidiaSmi gives. Pure.
+ * `files`: { index, pdev, vramUsed, vramTotal, busy, hwmon: { temp1_input, temp1_label, …, power1_average },
+ *            name?, driver? } — raw file contents (strings).
+ * Temperature: `tempC` is the edge sensor (what the 85 °C alert compares, like NVIDIA's core reading);
+ * the junction (hottest spot) runs much hotter under normal load and is reported as `junctionC`.
+ */
+export function amdGpuFromSysfs(files) {
+  const total = num(files.vramTotal);
+  if (!total) return null;
+  const hw = files.hwmon || {};
+  const temps = {};
+  for (const k of Object.keys(hw)) {
+    const m = /^temp(\d+)_input$/.exec(k);
+    if (!m) continue;
+    const label = String(hw[`temp${m[1]}_label`] || `temp${m[1]}`).trim().toLowerCase();
+    const v = num(hw[k]);
+    if (v != null) temps[label] = Math.round(v / 1000);
+  }
+  const powerUw = num(hw.power1_average) ?? num(hw.power1_input);
+  return {
+    index: files.index ?? 0,
+    name: files.name || 'AMD GPU',
+    memUsedMiB: Math.round((num(files.vramUsed) || 0) / B_PER_MIB),
+    memTotalMiB: Math.round(total / B_PER_MIB),
+    utilPct: num(files.busy),
+    tempC: temps.edge ?? temps.temp1 ?? Object.values(temps)[0] ?? null,
+    junctionC: temps.junction ?? null,
+    powerW: powerUw != null ? Math.round(powerUw / 1e6) : null,
+    driver: files.driver || '',
+    pdev: files.pdev || null,
+  };
+}
+
+/**
+ * The DRM fdinfo of one process (`/proc/<pid>/fdinfo/*` texts) → VRAM it holds per GPU, MiB, keyed
+ * by PCI address (`drm-pdev`). Several descriptors can share one DRM client: counted once. Pure.
+ */
+export function parseDrmFdinfo(texts) {
+  const seen = new Set();
+  const out = {};
+  for (const text of texts || []) {
+    const field = k => (new RegExp(`^${k}:\\s*(.+)$`, 'm').exec(String(text)) || [])[1]?.trim();
+    const pdev = field('drm-pdev');
+    // drm-resident-vram (kernels with the newer keys), else the legacy drm-memory-vram, else total.
+    const vram = field('drm-resident-vram') ?? field('drm-memory-vram') ?? field('drm-total-vram');
+    if (!pdev || !vram) continue;
+    const key = `${pdev}#${field('drm-client-id') ?? Math.random()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const m = /^(\d+)\s*(KiB|MiB|GiB)?/.exec(vram);
+    if (!m) continue;
+    const mib = Number(m[1]) / ({ KiB: 1024, MiB: 1, GiB: 1 / 1024 }[m[2] || 'KiB'] ?? 1024);
+    out[pdev] = (out[pdev] || 0) + mib;
+  }
+  for (const k of Object.keys(out)) out[k] = Math.round(out[k]);
+  return out;
+}
+
+/** `amd-smi static --asic --bus --json` → { [PCI address]: marketing name }. Pure. */
+export function amdNamesFromSmi(text) {
+  const names = {};
+  try {
+    const d = JSON.parse(text);
+    for (const g of Array.isArray(d) ? d : d?.gpu_data || []) {
+      const bdf = g?.bus?.bdf, name = g?.asic?.market_name;
+      if (bdf && name && name !== 'N/A') names[String(bdf).toLowerCase()] = name;
+    }
+  } catch { /* not JSON: no names */ }
+  return names;
 }
 
 // Kernel journal lines (`journalctl -o short-iso`) → Xid events, oldest first.
@@ -216,7 +297,7 @@ const MAX_SAMPLES = 500;
 const samples = [];
 let recordingSince = Date.now();
 
-// Called by both tool loops and collectChatCompletion with the raw `timings` of a completion.
+// Called by both tool loops and the llama client's complete() with the raw `timings` of a completion.
 export function recordTimings(timings) {
   const s = speedOf(timings);
   if (!s) return null;
@@ -235,15 +316,25 @@ const run = (cmd, args, { timeout = 4000, cwd } = {}) => new Promise((resolve) =
   });
 });
 
+// Every reading describes the watched llama-server (models/current.js llamaServer()): when another
+// one is watched (a switch between two llama-servers, an edited address) they are all dropped, so
+// the panel never shows one server's process, GPU or model under another's address.
 const cache = new Map();   // key → { at, value, pending }
+let cacheUrl;
+function followServer() {
+  const url = llamaServer()?.url ?? null;
+  if (url !== cacheUrl) { cache.clear(); cacheUrl = url; }
+}
 async function cached(key, ttlMs, fn, force = false) {
+  followServer();
   const hit = cache.get(key);
   if (hit && !force && Date.now() - hit.at < ttlMs) return hit.value;
   if (hit?.pending) return hit.pending;
   const pending = (async () => {
     let value;
+    const url = cacheUrl;
     try { value = await fn(); } catch (e) { value = { error: e.message }; }
-    cache.set(key, { at: Date.now(), value });
+    if (llamaServer()?.url === url) cache.set(key, { at: Date.now(), value });   // not kept for a server watched since
     return value;
   })();
   cache.set(key, { ...(hit || { at: 0, value: null }), pending });
@@ -251,24 +342,29 @@ async function cached(key, ttlMs, fn, force = false) {
 }
 
 async function getJson(path, timeoutMs = 3000) {
-  const res = await fetch(`${config.llama.baseUrl}${path}`, { signal: AbortSignal.timeout(timeoutMs) });
+  const res = await llamaFetch(path, { signal: AbortSignal.timeout(timeoutMs) });
   if (!res.ok) throw new Error(`${path} ${res.status}`);
   return res.json();
 }
 
 function llamaUrl() {
-  try { return new URL(config.llama.baseUrl); } catch { return null; }
+  try { return new URL(llamaServer()?.url); } catch { return null; }
 }
 export function isLocalHost(hostname) {
   return ['localhost', '127.0.0.1', '::1', '[::1]', '0.0.0.0'].includes(String(hostname || '').toLowerCase());
 }
 
 async function collectServer() {
+  const watched = llamaServer();
   const [props, models] = await Promise.all([
     getJson('/props').catch(() => null),
     getJson('/v1/models').catch(() => null),
   ]);
   if (!props) return { reachable: false };
+  // The tool-call format follows the model this server has loaded: noted on the server asked (taken
+  // before the request), never on whichever is watched when the answer arrives — another server's
+  // chat template would flip that server's prompt.
+  if (watched) clientFor({ id: watched.id }).noteProps(props);
   const meta = models?.data?.[0]?.meta || {};
   const bi = parseBuildInfo(props.build_info);
   return {
@@ -304,13 +400,11 @@ function collectSlots() {
   }));
 }
 
-// The llama-server process behind LLAMA_URL, when it runs on this machine.
-async function collectProcess() {
-  const url = llamaUrl();
-  if (!url || !isLocalHost(url.hostname) || process.platform !== 'linux') return null;
-  const wantPort = url.port || (url.protocol === 'https:' ? '443' : '80');
+/** Every llama-server process on this machine (Linux; [] elsewhere): { pid, argv, flags, port }. */
+export async function llamaServerProcesses() {
+  if (process.platform !== 'linux') return [];
   let pids;
-  try { pids = (await readdir('/proc')).filter(n => /^\d+$/.test(n)); } catch { return null; }
+  try { pids = (await readdir('/proc')).filter(n => /^\d+$/.test(n)); } catch { return []; }
   const found = [];
   for (const pid of pids) {
     try {
@@ -321,7 +415,19 @@ async function collectProcess() {
       found.push({ pid: Number(pid), argv, flags, port: flagValue(flags, '--port') || '8080' });
     } catch { /* gone, or not ours */ }
   }
-  const proc = found.find(p => p.port === wantPort) || (found.length === 1 ? found[0] : null);
+  return found;
+}
+
+// The process of the watched llama-server (models/current.js llamaServer()), when it runs on this machine.
+async function collectProcess() {
+  const url = llamaUrl();
+  if (!url || !isLocalHost(url.hostname) || process.platform !== 'linux') return null;
+  const wantPort = url.port || (url.protocol === 'https:' ? '443' : '80');
+  const found = await llamaServerProcesses();
+  // No process on the port: the only llama-server running is taken for it (a port set some other
+  // way than --port) — but only while Models has one llama-server here, else it may be the other.
+  const localServers = llamaServers().filter(m => { try { return isLocalHost(new URL(m.url).hostname); } catch { return false; } });
+  const proc = found.find(p => p.port === wantPort) || (found.length === 1 && localServers.length <= 1 ? found[0] : null);
   if (!proc) return null;
   const [exe, cwd, ps] = await Promise.all([
     readlink(`/proc/${proc.pid}/exe`).catch(() => null),
@@ -345,10 +451,76 @@ async function collectGpu(pid) {
     run('nvidia-smi', ['--query-gpu=index,name,memory.used,memory.total,utilization.gpu,temperature.gpu,power.draw,driver_version', '--format=csv,noheader,nounits']),
     run('nvidia-smi', ['--query-compute-apps=pid,used_memory', '--format=csv,noheader,nounits']),
   ]);
-  if (!gpuCsv) return null;
+  if (!gpuCsv) return collectAmdGpu(pid);
   const { gpus, apps } = parseNvidiaSmi(gpuCsv, appsCsv || '');
+  if (!gpus.length) return collectAmdGpu(pid);
+  return { vendor: 'nvidia', gpus, llamaMiB: pid != null ? apps[pid] ?? null : null };
+}
+
+const readText = path => readFile(path, 'utf-8').catch(() => null);
+
+// Marketing names by PCI address, asked of amd-smi once per app run (null until then, {} if absent).
+let amdNames = null;
+async function amdNamesOnce(rocmRoot) {
+  if (amdNames) return amdNames;
+  for (const cmd of ['amd-smi', rocmRoot && join(rocmRoot, 'bin', 'amd-smi')].filter(Boolean)) {
+    const out = await run(cmd, ['static', '--asic', '--bus', '--json'], { timeout: 8000 });
+    if (out) return (amdNames = amdNamesFromSmi(out));
+  }
+  return (amdNames = {});
+}
+
+// The ROCm that llama-server actually loaded (its libamdhip64), else /opt/rocm: root and version.
+async function rocmOf(pid) {
+  const maps = pid != null ? await readText(`/proc/${pid}/maps`) : null;
+  const lib = maps && /(\/\S+)\/lib\/libamdhip64\.so/.exec(maps);
+  for (const root of [lib?.[1], '/opt/rocm'].filter(Boolean)) {
+    const v = (await readText(join(root, '.info', 'version')))?.trim();
+    if (v) return { root, version: v };
+  }
+  return { root: lib?.[1] || null, version: null };
+}
+
+async function collectAmdGpu(pid) {
+  let entries;
+  try { entries = await readdir('/sys/class/drm'); } catch { return null; }
+  const cards = entries.filter(n => /^card\d+$/.test(n)).sort((a, b) => Number(a.slice(4)) - Number(b.slice(4)));
+  const found = [];
+  for (const card of cards) {
+    const dev = `/sys/class/drm/${card}/device`;
+    if ((await readText(`${dev}/vendor`))?.trim() !== '0x1002') continue;
+    const [vramUsed, vramTotal, busy, pdevPath] = await Promise.all([
+      readText(`${dev}/mem_info_vram_used`), readText(`${dev}/mem_info_vram_total`),
+      readText(`${dev}/gpu_busy_percent`), realpath(dev).catch(() => null),
+    ]);
+    if (!vramTotal) continue;
+    const hwmon = {};
+    const hwDir = (await readdir(`${dev}/hwmon`).catch(() => []))[0];
+    if (hwDir) {
+      const names = (await readdir(`${dev}/hwmon/${hwDir}`).catch(() => []))
+        .filter(n => /^temp\d+_(input|label)$|^power1_(average|input)$/.test(n));
+      await Promise.all(names.map(async n => { hwmon[n] = await readText(`${dev}/hwmon/${hwDir}/${n}`); }));
+    }
+    found.push({ vramUsed, vramTotal, busy, hwmon, pdev: pdevPath ? basename(pdevPath).toLowerCase() : null });
+  }
+  if (!found.length) return null;
+
+  const rocm = await rocmOf(pid);
+  const names = await amdNamesOnce(rocm.root);
+  const driver = `amdgpu · Linux ${osRelease()}${rocm.version ? ` · ROCm ${rocm.version}` : ''}`;
+  let held = {};
+  if (pid != null) {
+    const fds = (await readdir(`/proc/${pid}/fdinfo`).catch(() => [])).slice(0, 512);
+    held = parseDrmFdinfo(await Promise.all(fds.map(fd => readText(`/proc/${pid}/fdinfo/${fd}`))));
+  }
+  const gpus = found.map((f, index) => {
+    const g = amdGpuFromSysfs({ ...f, index, name: names[f.pdev], driver });
+    if (g) g.llamaMiB = f.pdev && held[f.pdev] != null ? held[f.pdev] : null;
+    return g;
+  }).filter(Boolean);
   if (!gpus.length) return null;
-  return { gpus, llamaMiB: pid != null ? apps[pid] ?? null : null };
+  const mine = gpus.map(g => g.llamaMiB).filter(v => v != null);
+  return { vendor: 'amd', gpus, llamaMiB: pid != null && mine.length ? mine.reduce((a, b) => a + b, 0) : null };
 }
 
 // `-t kernel`, not `-k`: -k is the current boot only, and an Xid usually predates it.
@@ -364,7 +536,7 @@ async function collectXid() {
 }
 
 async function collectMetrics() {
-  const res = await fetch(`${config.llama.baseUrl}/metrics`, { signal: AbortSignal.timeout(3000) });
+  const res = await llamaFetch('/metrics', { signal: AbortSignal.timeout(3000) });
   if (!res.ok) return null;
   const { values, labeled } = parsePrometheus(await res.text());
   const drafted = values.spec_decode_num_draft_tokens_total || 0;
@@ -476,7 +648,8 @@ export function buildAlerts({ server, gpu, xid, updates }) {
 // (for example during the rebuild the card just suggested).
 let lastExe = null;
 
-export async function getDashboard({ checkUpdates = false } = {}) {
+export async function getDashboard({ checkUpdates = false, model = clientFor() } = {}) {
+  // `model`: the one answering — a tool call passes its turn's (the selection may have changed since).
   const [server, proc] = await Promise.all([
     cached('server', 15_000, collectServer),
     cached('process', 5_000, collectProcess),
@@ -503,14 +676,33 @@ export async function getDashboard({ checkUpdates = false } = {}) {
     if (checkUpdates) updates = await p; else p.catch(() => {});
   }
   const speed = { since: new Date(recordingSince).toISOString(), ...summarizeSpeed(samples) };
+  // Xid is an NVIDIA driver line: on any other GPU "no Xid events" would read as a clean bill of health.
+  const shownXid = gpu?.vendor === 'nvidia' ? xid : null;
   return {
     at: new Date().toISOString(),
-    backend: config.llm.backend,
-    url: config.llama.baseUrl,
+    backend: model.kind,          // display only
+    answering: answeringOf(model),
+    url: llamaServer()?.url ?? null,
     local,
     platform: process.platform,
-    server, process: proc, slots: collectSlots(), gpu, xid, metrics, speed, checkout, updates,
-    alerts: buildAlerts({ server, gpu, xid, updates }),
+    server, process: proc, slots: collectSlots(), gpu, xid: shownXid, metrics, speed, checkout, updates,
+    toolFormat: model.toolFormatInfo(),
+    alerts: buildAlerts({ server, gpu, xid: shownXid, updates }),
+  };
+}
+
+/**
+ * The client answering the chat now, as data for the panel and llm_status: `local` is true when it
+ * is the llama-server this dashboard describes (compared by address, never by kind name).
+ */
+export function answeringOf(model) {
+  return {
+    kind: model.kind,
+    label: model.label,
+    model: model.model || null,
+    remote: model.remote,
+    recipient: model.dataRecipient,
+    local: !!model.serverUrl && model.serverUrl === llamaServer()?.url,
   };
 }
 
@@ -523,11 +715,17 @@ const gb = bytes => (Number.isFinite(bytes) && bytes > 0 ? Math.round(bytes / 1e
  * test/llamaDashboard.test.js covers it. `host` = { cpu, threads, ramBytes } of the app's machine.
  * Sections the dashboard could not read are left out rather than reported as null.
  */
-export function runtimeSummary(dash, { host = null, claudeModel = null } = {}) {
+export function runtimeSummary(dash, { host = null } = {}) {
   const out = { backend: dash.backend };
-  if (dash.backend === 'claude') {
-    out.model = claudeModel;
-    out.note = 'Answers come from the Anthropic API; no local speed or GPU figures apply to them. The local llama-server below is not the model answering.';
+  // Whether this server is the one answering is data from the dashboard (answeringOf()), not a
+  // backend name; an older dashboard object without it describes the server that answers.
+  const a = dash.answering;
+  const here = a ? a.local : true;
+  if (!here) {
+    out.model = a.model || a.label;
+    out.note = a.recipient
+      ? `Answers come from the ${a.recipient} API; no local speed or GPU figures apply to them. The local llama-server below is not the model answering.`
+      : `Answers come from ${a.label}, not from the llama-server below; its speed and GPU figures do not describe them.`;
   }
   const s = dash.server;
   if (!s?.reachable) {
@@ -540,8 +738,9 @@ export function runtimeSummary(dash, { host = null, claudeModel = null } = {}) {
       contextWindow: s.nCtx, trainedContext: s.nCtxTrain || null, slots: s.totalSlots,
       llamaCppBuild: s.buildInfo || null, url: dash.url,
     };
-    if (dash.backend !== 'claude') out.model = s.model;
+    if (here) out.model = s.model;
   }
+  if (dash.toolFormat) out.toolCallFormat = `${dash.toolFormat.format}${dash.toolFormat.framing ? ` in ${dash.toolFormat.framing}` : ''} (${dash.toolFormat.source})`;
   if (dash.process) {
     out.process = { command: dash.process.command, uptimeSec: dash.process.uptimeSec, ramGB: gb(dash.process.rssBytes) };
   }
@@ -549,8 +748,8 @@ export function runtimeSummary(dash, { host = null, claudeModel = null } = {}) {
   if (slot) out.sampling = { ...slot.sampling, speculative: slot.speculative || null };
   if (dash.gpu?.gpus?.length) {
     out.gpu = dash.gpu.gpus.map(g => ({
-      name: g.name, vramUsedMiB: g.memUsedMiB, vramTotalMiB: g.memTotalMiB,
-      tempC: g.tempC, powerW: g.powerW, driver: g.driver,
+      vendor: dash.gpu.vendor || null, name: g.name, vramUsedMiB: g.memUsedMiB, vramTotalMiB: g.memTotalMiB,
+      tempC: g.tempC, ...(g.junctionC != null ? { junctionC: g.junctionC } : {}), powerW: g.powerW, driver: g.driver,
     }));
     if (dash.gpu.llamaMiB != null) out.llamaServerVramMiB = dash.gpu.llamaMiB;
   }

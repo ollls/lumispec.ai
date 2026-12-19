@@ -456,17 +456,23 @@ export default {
   group: 'finance',
   label: 'E*TRADE Finance',
   description: 'Portfolio, quotes, option chains, orders, and account management via E*TRADE.',
+  // Off until the user turns it on (2026-12-15): it needs E*TRADE keys in .env and a sign-in first,
+  // so a fresh clone does not start with a plugin that cannot work yet.
+  defaults: { enabled: false },
   condition: () => etrade.isAuthenticated(),
   status: {
     label: 'E*TRADE',
     interval: 0,
     poll: async () => {
+      // Shown grey rather than hidden: an enabled plugin whose item silently vanished read as broken.
       const configured = !!(config.etrade.consumerKey && config.etrade.consumerSecret);
-      if (!configured) return null;
+      if (!configured) return 'unconfigured';
       return etrade.isAuthenticated() ? 'ok' : 'unauth';
     },
     auth: {
+      unconfiguredHelp: 'Set ETRADE_CONSUMER_KEY and ETRADE_CONSUMER_SECRET in the app\'s .env (keys from developer.etrade.com), then restart the app.',
       start: async () => {
+        if (!config.etrade.consumerKey || !config.etrade.consumerSecret) throw new Error('E*TRADE keys are not set in .env');
         const url = await etrade.getAuthorizeUrl();
         return { url };
       },

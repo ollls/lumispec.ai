@@ -76,3 +76,39 @@ test('the per-fetch cap is an option, defaulting to FETCH_MAX_CHARS', async () =
   assert.ok(small.markdown.length <= 1520, String(small.markdown.length));
   assert.ok(small.markdown.endsWith('[...truncated]'));
 });
+
+// The shape of an AP story page (apnews.com, 2026-12-09, measured in Chrome): a mega-menu and
+// rails of headline links hold most of the text — 344 headline links, 49% of the page — around a
+// story that is 13% of it. The index check rendered it as "Index page: 75 linked stories", and the
+// model told the user AP had blocked the fetch. Synthetic: the real page is not ours to commit.
+function storyPage({ head = '<meta property="og:type" content="article">', mainTag = 'main' } = {}) {
+  const menu = Array.from({ length: 120 }, (_, i) => `<li><a href="/hub/topic-${i}">Menu topic number ${i} with a long enough name</a></li>`).join('');
+  const rail = Array.from({ length: 80 }, (_, i) => `<li><a href="/article/other-${i}">Other headline number ${i} that is long enough to count</a></li>`).join('');
+  const story = Array.from({ length: 10 }, (_, i) => `<p>Story paragraph ${i}: KYIV (AP) — ordinary reporting prose, a few sentences long, the kind Readability keeps.</p>`).join('');
+  return `<!DOCTYPE html><html><head><title>Story headline | News</title>${head}</head><body>
+<header><nav><ul>${menu}</ul></nav></header>
+<${mainTag}><h1>Story headline</h1><div class="StoryBody">${story}</div><aside><ul>${rail}</ul></aside></${mainTag}>
+<footer><ul>${rail}</ul></footer></body></html>`;
+}
+
+test('a page declaring og:type article is read as the story, never as an index page', () => {
+  const { markdown } = htmlToMarkdown(storyPage(), 'https://news.example.com/', { maxChars: 20000 });
+  assert.ok(!markdown.includes('Index page:'), markdown.slice(0, 200));
+  assert.ok(markdown.includes('Story paragraph 0: KYIV (AP)'), markdown.slice(0, 300));
+  assert.ok(markdown.includes('Story paragraph 9'));
+  assert.ok(!markdown.includes('Menu topic number'), 'the menu is not the story');
+});
+
+test('article:published_time and JSON-LD NewsArticle count as declaring an article; <article> is the region without <main>', () => {
+  for (const head of ['<meta property="article:published_time" content="2026-12-09T10:00:00Z">',
+    '<script type="application/ld+json">{"@context":"https://schema.org","@type":"NewsArticle","headline":"x"}</script>']) {
+    const { markdown } = htmlToMarkdown(storyPage({ head, mainTag: 'article' }), 'https://news.example.com/', { maxChars: 20000 });
+    assert.ok(!markdown.includes('Index page:'), head);
+    assert.ok(markdown.includes('Story paragraph 9'), head);
+  }
+});
+
+test('the same page with no article declaration is still judged by the index check', () => {
+  const { markdown } = htmlToMarkdown(storyPage({ head: '<meta property="og:type" content="website">' }), 'https://news.example.com/');
+  assert.ok(markdown.includes('Index page:'), markdown.slice(0, 200));
+});

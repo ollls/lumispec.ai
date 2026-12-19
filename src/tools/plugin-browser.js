@@ -26,7 +26,8 @@ import config from '../config.js';
 import bridge from '../services/browserBridge.js';
 import { readPluginConfig, logToolCall } from './index.js';
 import { webFetchRedirect } from './plugin-amazon.js';
-import { runWebSearch, runWebFetch, htmlToMarkdown, parseDdgHtml, FETCH_MAX_CHARS, getFetchMaxChars, fetchMaxCharsField, getResearchLimits, cachedResearchLimits, researchLimitLine, researchLimitFields, visibleText, renderedText } from './plugin-web.js';
+import { runWebSearch, runWebFetch, fileKindOfUrl, BINARY_URL_ERROR, htmlToMarkdown, parseDdgHtml, FETCH_MAX_CHARS, getFetchMaxChars, fetchMaxCharsField, getResearchLimits, cachedResearchLimits, researchLimitLine, researchLimitFields, visibleText, renderedText } from './plugin-web.js';
+import { addCollapsedText } from '../services/collapsedSections.js';
 export { visibleText } from './plugin-web.js'; // kept for callers/tests that import it from here
 
 // Version of the extension source shipped in this checkout. Compared with the version the
@@ -836,6 +837,18 @@ export default {
         // While Amazon Cart is on, Amazon pages go through its tool only (docs/AMAZON_CART.md).
         const amazon = webFetchRedirect(url);
         if (amazon) return amazon;
+        // An address that is a file is never opened in Chrome: the browser would download it into
+        // the user's Downloads folder and the hidden tab would never finish loading.
+        const fileKind = fileKindOfUrl(url);
+        if (fileKind === 'binary') return { url, error: BINARY_URL_ERROR };
+        if (fileKind === 'data') {
+          try {
+            const res = await runWebFetch(url, { view });
+            return { ...res, _tier: `${res._tier || 'http'} (a data file: fetched directly, not opened in the browser)` };
+          } catch (err) {
+            return { url, error: `Could not fetch that file: ${err.message}` };
+          }
+        }
         const offline = offlineReason();
         if (offline) return fallbackFetch(url, offline, null, view);
 
@@ -897,7 +910,7 @@ export default {
             // problem and the reason alone cannot be debugged after the fact.
             const saved = dumpPage('fetch-thin', page);
             const detail = `page had ${page.textChars ?? '?'} chars of visible text${page.domChars ? ` of ${page.domChars} in the DOM` : ''}${page.truncated ? ', HTML truncated at the extension cap' : ''}${saved ? `; saved to ${saved}` : ''}`;
-            const text = (page.textChars || 0) >= REAL_PAGE_MIN_TEXT ? (page.text ? renderedText(page.text, maxChars) : visibleText(page.html, maxChars)) : '';
+            const text = (page.textChars || 0) >= REAL_PAGE_MIN_TEXT ? (page.text ? renderedText(addCollapsedText(page.text, page.html), maxChars) : visibleText(page.html, maxChars)) : '';
             if (text.length >= MIN_USEFUL_CHARS) {
               // Chrome saw a real page. Hand over its visible text; never swap the user's session
               // for a cookie-less re-fetch of a page that already loaded.
@@ -968,7 +981,8 @@ function renderFetched(page, url, view, maxChars, tier) {
     // The page as laid out on screen. Extensions before v0.6.0 do not send innerText;
     // approximate from the markup and say so.
     const fromScreen = typeof page.text === 'string' && page.text.trim().length > 0;
-    const content = fromScreen ? renderedText(page.text, maxChars) : visibleText(page.html, maxChars);
+    // Collapsed sections (accordions, closed <details>) are added from the markup: innerText leaves them out.
+    const content = fromScreen ? renderedText(addCollapsedText(page.text, page.html), maxChars) : visibleText(page.html, maxChars);
     if (content.length >= MIN_USEFUL_CHARS) {
       const out = { url: page.url || url, title: page.title, content, view: 'text', _tier: page.textSource === 'styleWalk' ? `${tier}, on-screen text by style walk (innerText had no layout)` : tier };
       if (!fromScreen) out.note = 'Visible text approximated from the markup: the connected extension predates v0.6.0 and does not send the on-screen text. Reload it at chrome://extensions.';
@@ -1020,7 +1034,7 @@ export async function readUserTab({ spec, url, view, context, deps = {} }) {
   const tier = `extension (your open tab, read in place, ${page.ms} ms)`;
   let result = renderFetched(page, t.url, view, maxChars, tier);
   if (!result) {
-    const text = (page.textChars || 0) >= REAL_PAGE_MIN_TEXT ? (page.text ? renderedText(page.text, maxChars) : visibleText(page.html, maxChars)) : '';
+    const text = (page.textChars || 0) >= REAL_PAGE_MIN_TEXT ? (page.text ? renderedText(addCollapsedText(page.text, page.html), maxChars) : visibleText(page.html, maxChars)) : '';
     if (text.length >= MIN_USEFUL_CHARS) {
       result = { url: page.url || t.url, title: page.title || t.title, content: text, _tier: `${tier}, visible text: article extraction found nothing`, note: 'Content is the page\'s visible text in reading order, not an extracted article.' };
     } else {

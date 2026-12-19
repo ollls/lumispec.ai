@@ -1,15 +1,19 @@
 import { mkdir, writeFile, readFile, stat, unlink } from 'fs/promises';
+import { noMatchHelp } from '../services/editMatch.js';
 import { join, resolve, basename, extname } from 'path';
 import config from '../config.js';
 import { listTemplates, getTemplateByName } from '../services/templates.js';
 import { renderTemplateFile } from '../services/templateExpansion.js';
-import { getPythonEnv, toolEnv, pipRedirect } from '../services/pythonEnv.js';
-import { summarizeTree } from '../services/toolResultLimits.js';
+import { getPythonEnv, toolEnv } from '../services/pythonEnv.js';
+import { summarizeTree, readSlice, clipOutput, OUTPUT_MAX_CHARS, STDERR_MAX_CHARS } from '../services/toolResultLimits.js';
 import { runShell } from '../services/shellRun.js';
-import { findLlamaStop, llamaStopWarning, LLAMA_STOP_DENIED } from '../services/llamaGuard.js';
-import { findMailboxAccess, mailboxWarning, MAILBOX_DENIED } from '../services/mailGuard.js';
-import { isSecretFile, redactEnv, grepRedacted, REDACTION_NOTE } from '../services/secretFiles.js';
-import { fixPythonBooleans, tagLineCount, extractAddedLines, detectUncitedClaims, validateCitations } from './index.js';
+import { detectTestCommand, pytestAvailable, noTestCommandMessage } from '../services/testCommand.js';
+import { saveCurrent, testFor } from '../services/projects.js';
+import { isSecretFile, isModelsFile, redactSecretFile, redactionNote, grepRedacted } from '../services/secretFiles.js';
+import { fixPythonBooleans, tagLineCount, extractAddedLines, detectUncitedClaims, validateCitations, isToolGroupEnabled } from './index.js';
+import { agentsNoteFor } from '../services/projectAgents.js';
+import { workspaceFingerprint, createTestMemo, unchangedResult } from '../services/testRerun.js';
+import { worktreeCommand, escapesFolder, agentGitProblem, agentKillProblem, agentCdProblem, agentLumispecProblem, agentLumispecCommandProblem, agentCommandCheck } from '../services/agentCommandGuard.js';
 
 // Single source of truth for "what counts as source": used by the tree action
 // and as the candidate set for grep, so grep can never wander into
@@ -23,6 +27,33 @@ export async function listSourceFiles(sourceRoot) {
   const { execSync } = await import('child_process');
   const output = execSync(TREE_FIND_CMD, { cwd: sourceRoot, encoding: 'utf-8', timeout: 5000 });
   return output.trim().split('\n').filter(Boolean).map(f => f.replace(/^\.\//, ''));
+}
+
+/**
+ * The files a grep with "path" searches: that one file, or everything under that directory.
+ * No path → every file. Pure. 2026-11-30: `grep { path: "Blank.md" }` ignored the path and
+ * searched 301 files (1,086 matches, the first 50 from other files).
+ */
+/**
+ * The action a source_read call runs: the one it names, else "read" with a path, "grep" with a
+ * pattern, "tree" with neither. One rule for execute() and the `reads` declaration the agent loop
+ * uses, so the two cannot disagree (until 2026-12-12 `reads` knew only a named action, and the
+ * local model names none). A "read" of a folder still becomes a tree inside execute().
+ */
+export function sourceReadAction({ action, path, pattern } = {}) {
+  if (action) return action;
+  if (path) return 'read';
+  if (pattern) return 'grep';
+  return 'tree';
+}
+
+export function grepScope(all, path) {
+  const p = String(path ?? '').trim().replace(/^\.\//, '').replace(/\/+$/, '');
+  if (!p || p === '.') return { files: all };
+  if (all.includes(p)) return { files: [p], file: true, path: p };
+  const under = all.filter(f => f.startsWith(p + '/'));
+  if (under.length) return { files: under, path: p };
+  return { files: [], path: p, error: `"${p}" is not a file or directory of this project — nothing was searched. Use action "tree" to list files.` };
 }
 
 // Convert a file glob to a RegExp. Supports *, ?, **, and {a,b}.
@@ -86,10 +117,61 @@ async function runCiteCheck(diff, newContent, filePath, sourceRoot) {
 }
 
 // Original SOURCE_DIR from .env — used by source_project to reset
-const originalSourceDir = config.sourceDir;
+const originalSourceDir = config.envSourceDir ?? config.sourceDir;
+
+/**
+ * The folder the source tools act in for this call: an agent's own project folder
+ * (`context.projectDir`, set by services/agentLoop.js from the agent's `project` field) or the
+ * app's SOURCE_DIR. Per call, nothing global changes — two agents in two folders run side by side
+ * and the chat keeps its own. Same for the test command (`context.testCommand` / SOURCE_TEST).
+ */
+// The agent command checks live in services/agentCommandGuard.js (shared with the Tester's checks).
+export { worktreeCommand, escapesFolder, agentGitProblem, agentKillProblem, agentCdProblem, agentLumispecProblem, agentLumispecCommandProblem };
+
+export const projectRoot = (context) => context?.projectDir || config.sourceDir;
+
+/**
+ * A folder's test command and where it comes from: set for it on the Project button ('project'),
+ * SOURCE_TEST when it is the folder .env names ('env'), worked out from what is in it ('detected',
+ * services/testCommand.js), or none. → { command, source }.
+ */
+export const projectTest = (dir) => testFor(dir, {
+  envDir: originalSourceDir, envTest: config.sourceTest,
+  detect: (d) => detectTestCommand(d, { hasPytest: () => pytestAvailable(toolEnv(getPythonEnv(config.python.venvPath))) }),
+});
+
+/**
+ * The test command for this call: the one an agent run carries (its project's, passed into a copy
+ * of it — a copy's own path has no setting), else its folder's (projectTest).
+ */
+export const testCommandOf = (context) => context?.testCommand || projectTest(projectRoot(context)).command;
+
+/** With the Agents plugin on: `{ agentsNote }` when project `dir` has no agents (.lumispec/agents), else nothing. */
+export function agentsNote(dir) {
+  let on = false;
+  try { on = isToolGroupEnabled('agents'); } catch { /* plugins not loaded */ }
+  const note = on ? agentsNoteFor(dir) : null;
+  return note ? { agentsNote: note } : {};
+}
+
+/** Switch the chat's project folder and remember it across restarts (Project button and source_project). */
+export function switchProject(dir) {
+  config.sourceDir = dir;
+  try { saveCurrent(dir); } catch (err) { console.warn(`[projects] could not save the project folder: ${err.message}`); }
+}
 
 // ── source_edit helpers ────────────────────────────────
 const fileEditLocks = new Map();
+
+// An agent's last source_test per run + folder + command, to answer an identical call on an
+// unchanged folder without running it (services/testRerun.js). Agents only: the chat is unchanged.
+const testMemo = createTestMemo();
+
+/**
+ * `.models` holds the API keys and where each may be sent (`sentTo`): an edit through the tools —
+ * under Autorun, without a prompt — could send a key anywhere. Models change in the Models menu.
+ */
+const MODELS_WRITE_REFUSED = '.models (models and API keys) is not changed with the source tools: the user changes models and keys in the Models menu.';
 
 async function withFileLock(filePath, fn) {
   const prev = fileEditLocks.get(filePath) || Promise.resolve();
@@ -121,7 +203,35 @@ function simpleDiff(oldContent, newContent, filePath) {
   return out.join('\n');
 }
 
-export default {
+/**
+ * The test command for one file: the suite's command with the file added — after "--" for an
+ * npm / pnpm / yarn script, so the script's own runner gets it (`npm test -- test/x.test.js` →
+ * `node --test test/x.test.js`). make, cargo and go take no file there, so a path is refused for
+ * them. The file must be inside the folder. → { command } or { error }. Why (2026-12-12): Coders
+ * lost source_run, which they used to run their own test file while fixing instead of the whole
+ * suite (~8K chars of output a run).
+ */
+export async function testFileCommand(suite, file, root) {
+  if (/^\s*(make|cargo|go)\b/.test(suite)) return { error: `This project's test command (${suite}) cannot run one file: call source_test without "path".` };
+  const full = resolve(root, file);
+  if (full !== root && !full.startsWith(root + '/')) return { error: `"${file}" is outside the project folder.` };
+  const st = await stat(full).catch(() => null);
+  // A folder (".", "test") means the tests in general: the whole suite (2026-12-12, mdcheck run 28:
+  // a Coder sent "test", Lead ".").
+  if (st?.isDirectory()) return { command: suite, whole: true };
+  if (!st?.isFile()) return { error: `No test file "${file}" in the project folder.` };
+  const rel = full.slice(root.length + 1);
+  const quoted = `'${rel.replace(/'/g, `'\\''`)}'`;
+  if (/^\s*(npm|pnpm|yarn)\s+(run\s+)?test\s*$/.test(suite)) {
+    // A test script that names its own files (node --test "test/**/*.test.js") would run them all
+    // plus this one: run node's runner on the file alone.
+    const pkg = JSON.parse(await readFile(join(root, 'package.json'), 'utf-8').catch(() => '{}'));
+    if (/^\s*node\s+--test\b/.test(pkg?.scripts?.test || '')) return { command: `node --test ${quoted}` };
+  }
+  return { command: /^\s*(npm|pnpm|yarn)\b/.test(suite) ? `${suite} -- ${quoted}` : `${suite} ${quoted}` };
+}
+
+const plugin = {
   group: 'source',
   label: 'Source Code',
   description: 'Read, write, edit, and manage source code files. Git operations, project switching, and test runner.',
@@ -155,6 +265,8 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         path: 'string (optional, absolute path for switch action)',
       },
       execute: async ({ action, path: targetPath }, context) => {
+        // An agent's folder is set on the agent; switching would move the chat and every other agent.
+        if (context?.agent) return { error: `Agent "${context.agent}" cannot switch projects: its folder is ${projectRoot(context)}. Set another one on the agent in the Agents panel.` };
         if (!context?.confirmFn) return { error: 'No confirmation channel available' };
 
         switch (action) {
@@ -167,8 +279,8 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
             const prev = config.sourceDir;
             const approved = await context.confirmFn(`Reset source directory:\n  from: ${prev}\n  to:   ${originalSourceDir}`);
             if (!approved) return { denied: true, message: 'User denied project reset.' };
-            config.sourceDir = originalSourceDir;
-            return { switched: true, previous: prev, current: config.sourceDir };
+            switchProject(originalSourceDir);
+            return { switched: true, previous: prev, current: config.sourceDir, ...agentsNote(config.sourceDir) };
           }
 
           case 'switch': {
@@ -186,8 +298,8 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
             const prev = config.sourceDir;
             const approved = await context.confirmFn(`Switch source directory:\n  from: ${prev || '(not set)'}\n  to:   ${full}`);
             if (!approved) return { denied: true, message: 'User denied project switch.' };
-            config.sourceDir = full;
-            return { switched: true, previous: prev || '(not set)', current: full };
+            switchProject(full);
+            return { switched: true, previous: prev || '(not set)', current: full, ...agentsNote(full) };
           }
 
           case 'tree': {
@@ -215,27 +327,45 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
       description: 'Read this application\'s own source code. This is YOUR source code — use it to understand how you work, review your own implementation, or help the user modify you.\n\n'
         + 'Actions:\n'
         + '- "tree": list source files (excludes node_modules/.git/data/logs). Optional "path" lists one subdirectory. A tree over 300 files comes back summarized: top-level layout with counts plus the first 300 paths — then narrow with "path" or use grep\n'
-        + '- "read": read a file. Requires "path" (relative to project root, e.g. "src/server.js")\n'
-        + '- "grep": search source code. Requires "pattern" (extended regex). Optional "glob" to filter files: no "/" matches file names (e.g. "*.js"), with "/" matches the path from project root (e.g. "src/tools/*.js", "**/plugin-etrade.js"). node_modules/.git/data/logs are always excluded',
+        + '- "read": read a file. Requires "path" (relative to project root, e.g. "src/server.js"). One call returns up to 15,000 chars of whole lines; a longer file comes back with "fromLine", "toLine" and a note naming the "offset" for the next part. Optional "offset" (line to start at, 1 = first) and "limit" (number of lines)\n'
+        + '- "grep": search source code. Requires "pattern" (extended regex). Optional "path" searches only that file or directory. Optional "glob" to filter files: no "/" matches file names (e.g. "*.js"), with "/" matches the path from project root (e.g. "src/tools/*.js", "**/plugin-etrade.js"). node_modules/.git/data/logs are always excluded',
+      // agentLoop: a reread after a change is not a repeat, and an older copy is replaced. The action
+      // comes from sourceReadAction(), as in execute: mdcheck run 23's Coders never named it.
+      reads: (args) => { const a = sourceReadAction(args); return a === 'read' || a === 'grep' ? args.path || null : null; },
       parameters: {
         action: 'string (tree, read, grep)',
-        path: 'string (optional: file path for read; subdirectory for tree)',
+        path: 'string (optional: file path for read; subdirectory for tree; file or directory to search for grep)',
+        offset: 'number (optional, read: line to start at, 1 = first line)',
+        limit: 'number (optional, read: how many lines)',
         pattern: 'string (optional, regex for grep)',
         glob: 'string (optional, file glob for grep: "*.js" matches names, "src/**/*.js" matches paths)',
       },
-      execute: async ({ action, path: filePath, pattern, glob: fileGlob }) => {
-        if (!action && filePath) action = 'read';
-        if (!action && pattern) action = 'grep';
-        if (!action) action = 'tree';
+      execute: async ({ action, path: filePath, pattern, glob: fileGlob, offset, limit, startLine, endLine }, context) => {
+        // The names the model reaches for when it has not read the description (2026-11-30)
+        if (offset == null && startLine != null) offset = startLine;
+        if (limit == null && endLine != null && Number(endLine) >= (Number(offset) || 1)) limit = Number(endLine) - (Number(offset) || 1) + 1;
+        action = sourceReadAction({ action, path: filePath, pattern });
 
-        if (!config.sourceDir) return { error: 'SOURCE_DIR not configured in .env' };
-        const sourceRoot = resolve(config.sourceDir);
+        if (!projectRoot(context)) return { error: 'SOURCE_DIR not configured in .env' };
+        const sourceRoot = resolve(projectRoot(context));
+
+        // A folder given to "read" (or a path of "tree", ".", "/") is a tree of it, not an error:
+        // agents read "src", "test/" and "tree" on 2026-12-11 and each call failed (EISDIR /
+        // File not found) — four or so of every agent's calls in a run.
+        let folderNote = null;
+        if (action === 'read' && filePath?.trim()) {
+          const p = filePath.trim();
+          const full = resolve(sourceRoot, p);
+          const st = full.startsWith(sourceRoot) ? await stat(full).catch(() => null) : null;
+          if (st?.isDirectory()) { action = 'tree'; folderNote = `"${p}" is a folder: here are its files. Read one with its full path.`; }
+          else if (!st && /^(tree|\.\/?|\/)$/.test(p)) { action = 'tree'; filePath = ''; folderNote = 'Listed the project\'s files: "tree" is an action, not a path.'; }
+        }
 
         switch (action) {
           case 'tree': {
             const { execSync } = await import('child_process');
             // Optional subdirectory: lets the model walk a large repository one folder at a time
-            const subdir = (filePath || '').trim().replace(/^\.\/|\/$/g, '');
+            const subdir = (filePath || '').trim().replace(/^\.\/?$|^\/$/, '').replace(/^\.\/|\/$/g, '');
             const treeRoot = subdir ? resolve(sourceRoot, subdir) : sourceRoot;
             if (!treeRoot.startsWith(sourceRoot)) return { error: 'Path escapes source directory' };
             try {
@@ -244,7 +374,8 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
                 { cwd: treeRoot, encoding: 'utf-8', timeout: 5000 }
               );
               const files = output.trim().split('\n').filter(Boolean).map(f => subdir ? `${subdir}/${f.replace(/^\.\//, '')}` : f);
-              return summarizeTree(files, { root: sourceRoot, subdir });
+              const out = summarizeTree(files, { root: sourceRoot, subdir });
+              return folderNote ? { ...out, note: out.note ? `${folderNote} ${out.note}` : folderNote } : out;
             } catch (err) {
               if (err.code === 'ENOENT' || /No such file/.test(err.message)) return { error: `Directory not found: ${subdir}` };
               return { error: err.message };
@@ -257,10 +388,10 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
             try {
               let content = await readFile(full, 'utf-8');
               const secret = isSecretFile(full);
-              if (secret) content = redactEnv(content);
-              const lines = content.split('\n').length;
-              if (content.length > 15000) content = content.slice(0, 15000) + '\n...[truncated]';
-              return secret ? { path: filePath, lines, content, note: REDACTION_NOTE } : { path: filePath, lines, content };
+              if (secret) content = redactSecretFile(full, content);
+              const part = { path: filePath, ...readSlice(content, { offset, limit }) };
+              if (secret) part.note = part.note ? `${redactionNote(full)} ${part.note}` : redactionNote(full);
+              return part;
             } catch (err) {
               if (err.code === 'ENOENT') {
                 const dirName = basename(sourceRoot);
@@ -281,9 +412,12 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
               // and silently matches nothing for globs containing "/").
               const all = await listSourceFiles(sourceRoot);
               const globStr = fileGlob?.trim();
+              const scoped = grepScope(all, filePath);
+              if (scoped.error) return { pattern, path: scoped.path, filesSearched: 0, matchCount: 0, matches: [], warning: scoped.error };
+              // A file named by "path" is searched whatever its extension
               const matched = globStr
-                ? all.filter(f => matchGlob(globStr, f))
-                : all.filter(f => GREP_DEFAULT_EXTS.includes(extname(f)));
+                ? scoped.files.filter(f => matchGlob(globStr, f))
+                : scoped.file ? scoped.files : scoped.files.filter(f => GREP_DEFAULT_EXTS.includes(extname(f)));
               // .env files are searched here, over their redacted text, never by grep itself
               const secretFiles = matched.filter(isSecretFile);
               const files = matched.filter(f => !isSecretFile(f));
@@ -292,7 +426,7 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
                 try { secretLines.push(...grepRedacted(f, await readFile(resolve(sourceRoot, f), 'utf-8'), pattern)); } catch { /* unreadable: skip */ }
               }
               if (!files.length && secretFiles.length) {
-                return { pattern, glob: globStr || null, filesSearched: secretFiles.length, matchCount: secretLines.length, matches: secretLines.slice(0, 50), note: REDACTION_NOTE };
+                return { pattern, glob: globStr || null, filesSearched: secretFiles.length, matchCount: secretLines.length, matches: secretLines.slice(0, 50), note: redactionNote(secretFiles[0]) };
               }
               if (!files.length) {
                 return {
@@ -332,7 +466,8 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
                 }
               }
               const base = { pattern, glob: globStr || null, filesSearched: matched.length, matchCount: lines.length };
-              if (secretFiles.length) base.note = REDACTION_NOTE;
+              if (scoped.path) base.path = scoped.path;
+              if (secretFiles.length) base.note = redactionNote(secretFiles[0]);
               if (overflowed) {
                 base.matchCount = `${lines.length}+`;
                 base.warning = `output exceeded ${MAX_OUT / 1024 / 1024}MB; matchCount is a lower bound. Narrow the pattern or add a glob.`;
@@ -359,7 +494,7 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         path: 'string (optional, relative file path)',
       },
       execute: async ({ name, path: filePath }, context) => {
-        if (!config.sourceDir) return { error: 'SOURCE_DIR not configured in .env' };
+        if (!projectRoot(context)) return { error: 'SOURCE_DIR not configured in .env' };
         if (!name?.trim()) {
           const all = listTemplates();
           if (!all.length) return { error: 'No templates saved' };
@@ -375,9 +510,10 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         const safeName = tpl.name.replace(/[^a-zA-Z0-9_-]/g, '_');
         if (!filePath?.trim()) filePath = `${safeName}.html`;
 
-        const sourceRoot = resolve(config.sourceDir);
+        const sourceRoot = resolve(projectRoot(context));
         const full = resolve(sourceRoot, filePath);
         if (!full.startsWith(sourceRoot)) return { error: 'Path escapes source directory' };
+        if (isModelsFile(full)) return { error: MODELS_WRITE_REFUSED };
 
         // Notes go back in as the leading comment, so the file re-saves through the same split.
         const content = renderTemplateFile(tpl);
@@ -412,21 +548,24 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         + '- "path": relative file path (e.g. "src/services/newFile.js")\n'
         + '- "content": the full file content to write\n\n'
         + 'Creates parent directories automatically. Shows a diff preview to the user. Requires user approval unless autorun is enabled.',
+      writes: (args) => args.path,
       parameters: {
         path: 'string (relative file path)',
         content: 'string (file content)',
       },
       execute: async ({ path: filePath, content }, context) => {
-        if (!config.sourceDir) return { error: 'SOURCE_DIR not configured in .env' };
+        if (!projectRoot(context)) return { error: 'SOURCE_DIR not configured in .env' };
         if (!filePath?.trim()) return { error: 'path is required' };
         if (content == null) return { error: 'content is required' };
         if (!context?.confirmFn) return { error: 'No confirmation channel available' };
 
         const { resolve: resolvePath, dirname } = await import('path');
         const { mkdir: mkdirFn, writeFile: fsWriteFile } = await import('fs/promises');
-        const sourceRoot = resolvePath(config.sourceDir);
+        const sourceRoot = resolvePath(projectRoot(context));
         const full = resolvePath(sourceRoot, filePath);
         if (!full.startsWith(sourceRoot)) return { error: 'Path escapes source directory' };
+        { const lp = agentLumispecProblem(full, sourceRoot, context); if (lp) return { error: lp }; }
+        if (isModelsFile(full)) return { error: MODELS_WRITE_REFUSED };
 
         if (filePath.endsWith('.py')) content = fixPythonBooleans(content);
 
@@ -468,20 +607,23 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         + '- old_string must be unique in the file. If multiple matches found, the tool returns all match locations — retry with more surrounding context.\n'
         + '- Copy old_string exactly from source_read output, including indentation.\n'
         + '- A color-coded diff is always shown to the user. Requires approval unless autorun is enabled.',
+      writes: (args) => args.path,
       parameters: {
         path: 'string (relative file path)',
         old_string: 'string (exact text to find, or empty to create new file)',
         new_string: 'string (replacement text)',
       },
       execute: async ({ path: filePath, old_string: oldStr, new_string: newStr }, context) => {
-        if (!config.sourceDir) return { error: 'SOURCE_DIR not configured in .env' };
+        if (!projectRoot(context)) return { error: 'SOURCE_DIR not configured in .env' };
         if (!filePath?.trim()) return { error: 'path is required' };
         if (newStr == null) return { error: 'new_string is required' };
         if (!context?.confirmFn) return { error: 'No confirmation channel available' };
 
-        const sourceRoot = resolve(config.sourceDir);
+        const sourceRoot = resolve(projectRoot(context));
         const full = resolve(sourceRoot, filePath);
         if (!full.startsWith(sourceRoot)) return { error: 'Path escapes source directory' };
+        { const lp = agentLumispecProblem(full, sourceRoot, context); if (lp) return { error: lp }; }
+        if (isModelsFile(full)) return { error: MODELS_WRITE_REFUSED };
 
         // CREATE mode
         if (!oldStr) {
@@ -569,7 +711,7 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
           }
 
           if (matchCount === 0) {
-            return { error: 'No match found for old_string', hint: 'Verify current file content with source_read.', fileLines: content.split('\n').length };
+            return noMatchHelp(content, oldStr);
           }
           if (matchCount > 1) {
             return { error: `Found ${matchCount} matches — old_string must be unique. Include more surrounding context.`, matches: matchPositions };
@@ -605,17 +747,20 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         + 'Parameters:\n'
         + '- "path": relative file path to delete (e.g. "src/services/old.js")\n\n'
         + 'Requires user approval unless autorun is enabled.',
+      writes: (args) => args.path,
       parameters: {
         path: 'string (relative file path)',
       },
       execute: async ({ path: filePath }, context) => {
-        if (!config.sourceDir) return { error: 'SOURCE_DIR not configured in .env' };
+        if (!projectRoot(context)) return { error: 'SOURCE_DIR not configured in .env' };
         if (!filePath?.trim()) return { error: 'path is required' };
         if (!context?.confirmFn) return { error: 'No confirmation channel available' };
 
-        const sourceRoot = resolve(config.sourceDir);
+        const sourceRoot = resolve(projectRoot(context));
         const full = resolve(sourceRoot, filePath);
         if (!full.startsWith(sourceRoot)) return { error: 'Path escapes source directory' };
+        { const lp = agentLumispecProblem(full, sourceRoot, context); if (lp) return { error: lp }; }
+        if (isModelsFile(full)) return { error: MODELS_WRITE_REFUSED };
 
         let fileStats;
         try {
@@ -657,11 +802,11 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         command: 'string (git subcommand + args, without "git" prefix)',
       },
       execute: async ({ command }, context) => {
-        if (!config.sourceDir) return { error: 'SOURCE_DIR not configured in .env' };
+        if (!projectRoot(context)) return { error: 'SOURCE_DIR not configured in .env' };
         if (!command?.trim()) return { error: 'command is required — use {"command": "status"} not {"action": "status"}' };
         if (!context?.confirmFn) return { error: 'No confirmation channel available' };
 
-        const sourceRoot = resolve(config.sourceDir);
+        const sourceRoot = resolve(projectRoot(context));
         const parts = command.trim().split(/\s+/);
         const sub = parts[0];
         const fullCmd = command.trim();
@@ -675,12 +820,22 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         for (const b of blocked) {
           if (b.match()) return { error: `Blocked: ${b.reason}` };
         }
+        const wt = worktreeCommand(fullCmd);
+        if (context.agent) {
+          // An agent's folder and branch are set up by the app (Agents panel); it works inside them.
+          if (wt && wt !== 'list') return { error: `Blocked: agent "${context.agent}" cannot ${wt} worktrees. The app makes a workspace for a run when the agent needs one; you work inside the folder you were given.` };
+          if (escapesFolder(fullCmd)) return { error: `Blocked: agent "${context.agent}" runs git only in its own folder (${sourceRoot}); -C, --git-dir and --work-tree are not allowed.` };
+          const why = agentGitProblem(`git ${fullCmd}`);
+          if (why) return { error: `Blocked: agent "${context.agent}" ${why}` };
+        }
 
         const safe = ['status', 'diff', 'log', 'show', 'blame', 'shortlog', 'describe', 'remote', 'ls-files', 'rev-parse'];
         const isBranchList = sub === 'branch' && (parts.includes('-l') || parts.includes('--list') || parts.includes('-a') || parts.includes('-r') || parts.length === 1);
         const isReadOnly = safe.includes(sub) || isBranchList;
         const remote = ['push', 'pull', 'fetch'];
-        const isRemote = remote.includes(sub);
+        // Changing worktrees (add, remove, move, prune…) changes the folder layout agents work in:
+        // always asked, like a push — Autorun does not skip it.
+        const isRemote = remote.includes(sub) || (!!wt && wt !== 'list');
 
         let approved;
         if (isReadOnly) {
@@ -707,11 +862,11 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
               res({
                 command: `git ${fullCmd}`,
                 exitCode: typeof err.code === 'number' ? err.code : 1,
-                stdout: tagLineCount(stdout, 8000),
-                stderr: ((stderr || '') + (err.killed ? '\n[source_git] killed: exceeded 30s timeout' : '')).slice(0, 4000),
+                stdout: tagLineCount(stdout, OUTPUT_MAX_CHARS),
+                stderr: clipOutput((stderr || '') + (err.killed ? '\n[source_git] killed: exceeded 30s timeout' : ''), STDERR_MAX_CHARS),
               });
             } else {
-              res({ command: `git ${fullCmd}`, exitCode: 0, stdout: tagLineCount(stdout, 8000), stderr: (stderr || '').slice(0, 4000) });
+              res({ command: `git ${fullCmd}`, exitCode: 0, stdout: tagLineCount(stdout, OUTPUT_MAX_CHARS), stderr: clipOutput(stderr || '', STDERR_MAX_CHARS) });
             }
           });
         });
@@ -726,27 +881,23 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         command: 'string (shell command to run in the source project directory)',
       },
       execute: async ({ command }, context) => {
-        if (!config.sourceDir) return { error: 'SOURCE_DIR not configured in .env' };
+        if (!projectRoot(context)) return { error: 'SOURCE_DIR not configured in .env' };
         if (!command?.trim()) return { error: 'command is required' };
-        // A `pip install` that cannot reach run_python's interpreter (venv without pip → system pip)
-        // is answered with the right command instead of modifying the system Python (2026-11-07).
+        const sourceRoot = resolve(projectRoot(context));
+        // An agent's refusals, a `pip install` that cannot reach run_python's interpreter (venv
+        // without pip → system pip, answered with the right command, 2026-11-07), and the commands
+        // that always ask — shared with the Tester's checks (services/agentCommandGuard.js).
         const pyEnv = getPythonEnv(config.python.venvPath);
-        const redirect = pipRedirect(command, pyEnv);
-        if (redirect) return redirect;
+        const check = await agentCommandCheck(command, { folder: sourceRoot, context, pyEnv });
+        if (check.blocked) return check.suggestion ? { error: check.blocked, suggestion: check.suggestion } : { error: check.blocked };
         if (!context?.confirmFn) return { error: 'No confirmation channel available' };
 
-        const sourceRoot = resolve(config.sourceDir);
-        // Stopping llama-server ends the turn that asked for it: always the user's call, Autorun or not
-        const stop = await findLlamaStop(command, { cwd: sourceRoot });
-        const mailbox = stop ? null : await findMailboxAccess(command, { cwd: sourceRoot });
         let approved;
-        if (stop) {
-          approved = await context.confirmFn(`${llamaStopWarning(stop)}\n\nRun in ${sourceRoot}:\n${command}`);
-          if (!approved) return { denied: true, message: LLAMA_STOP_DENIED };
-        } else if (mailbox) {
-          // The mailbox is reached through the mail tool only: a command that signs in by itself always asks
-          approved = await context.confirmFn(`${mailboxWarning(mailbox)}\n\nRun in ${sourceRoot}:\n${command}`);
-          if (!approved) return { denied: true, message: MAILBOX_DENIED };
+        if (check.ask) {
+          // Stopping llama-server ends the turn that asked for it, and the mailbox is reached through
+          // the mail tool only: always the user's call, Autorun or not
+          approved = await context.confirmFn(check.ask);
+          if (!approved) return { denied: true, message: check.denied };
         } else if (context.autorun) {
           console.log(`[source_run] autorun enabled, skipping confirmation`);
           approved = true;
@@ -756,37 +907,84 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
         if (!approved) return { denied: true, message: 'User denied command.' };
 
         // PYTHON_VENV "activated" for the shell: python3 is run_python's interpreter
-        const { exitCode, stdout, stderr, timedOut } = await runShell(command, { cwd: sourceRoot, env: toolEnv(pyEnv), timeoutMs: config.toolTimeoutSec * 1000 });
-        const result = { command, exitCode, stdout: tagLineCount(stdout, 8000), stderr: (stderr || '').slice(0, 4000) };
+        const { exitCode, stdout, stderr, timedOut } = await runShell(command, { cwd: sourceRoot, env: toolEnv(pyEnv), timeoutMs: config.toolTimeoutSec * 1000, runId: context?.agent ? context.runId ?? null : null });
+        const result = { command, exitCode, stdout: tagLineCount(stdout, OUTPUT_MAX_CHARS), stderr: clipOutput(stderr || '', STDERR_MAX_CHARS) };
         if (timedOut) {
           result.timedOut = true;
           result.stderr = (result.stderr + `\n[source_run] stopped: exceeded the ${config.toolTimeoutSec}s limit; the command and everything it started were ended. `
-            + 'For a longer job, give the user the command to run and read its output in a later turn.').slice(-4000);
+            + 'For a longer job, give the user the command to run and read its output in a later turn.').slice(-STDERR_MAX_CHARS);
         }
         return result;
       },
     },
     source_test: {
-      description: 'Run the project\'s test/check command to verify code changes work. No parameters needed — runs the command configured in SOURCE_TEST env var.\n\n'
+      description: 'Run the project\'s test/check command to verify code changes work. No parameters needed — the command is worked out from the project (npm test, pytest or unittest, cargo test, go test, make test) unless one is configured.\n\n'
         + 'Call this after making code changes with source_edit or source_write to catch errors early. '
-        + 'If tests fail, review the output, fix the issue with source_edit, and run source_test again.',
-      parameters: {},
-      execute: async () => {
-        if (!config.sourceDir) return { error: 'SOURCE_DIR not configured in .env' };
-        if (!config.sourceTest) return { error: 'SOURCE_TEST not configured in .env — set it to your project\'s test command (e.g. "npm test", "pytest -x", "cargo test", "go test ./...")' };
+        + 'If tests fail, review the output, fix the issue with source_edit, and run source_test again.\n\n'
+        + 'Optional "path": one test file to run instead of the whole suite (e.g. "test/x.test.js").',
+      parameters: {
+        path: 'string (optional: one test file to run instead of the whole suite)',
+      },
+      // `again` is not declared above on purpose: the chat's prompt stays byte-identical, and only an
+      // agent that got an "unchanged" result (whose note names it) has a use for it.
+      execute: async ({ path: testFile, again } = {}, context) => {
+        if (!projectRoot(context)) return { error: 'SOURCE_DIR not configured in .env' };
+        const suite = testCommandOf(context);
+        // Not an error: the call worked, there is just nothing to run. The run record notes it
+        // (agentRuns: noTestCommand) so the turn's summary can tell the user where to set one.
+        if (!suite) return { noTestCommand: true, folder: projectRoot(context), note: noTestCommandMessage(projectRoot(context)) };
 
-        const sourceRoot = resolve(config.sourceDir);
-        const { exitCode, stdout, stderr, timedOut } = await runShell(config.sourceTest, {
+        const sourceRoot = resolve(projectRoot(context));
+        let command = suite;
+        let note;
+        if (testFile?.trim()) {
+          const one = await testFileCommand(suite, testFile.trim(), sourceRoot);
+          if (one.error) return { error: one.error };
+          command = one.command;
+          if (one.whole) note = `"${testFile.trim()}" is a folder: the whole suite was run. "path" takes one test file.`;
+        }
+        const memoKey = context?.agent ? `${context.runId ?? context.agent}\0${sourceRoot}\0${command}` : null;
+        if (memoKey && again !== true) {
+          const last = testMemo.unchanged(memoKey, await workspaceFingerprint(sourceRoot));
+          if (last) return unchangedResult(last);
+        }
+        const { exitCode, stdout, stderr, timedOut } = await runShell(command, {
           cwd: sourceRoot, env: toolEnv(getPythonEnv(config.python.venvPath)), timeoutMs: config.toolTimeoutSec * 1000,
+          runId: context?.agent ? context.runId ?? null : null,   // a server its tests leave running is stopped with the run (#19)
         });
-        return {
-          command: config.sourceTest,
+        const result = {
+          command,
           exitCode,
           passed: exitCode === 0,
-          stdout: tagLineCount(stdout, 8000),
-          stderr: ((stderr || '') + (timedOut ? `\n[source_test] killed: exceeded ${config.toolTimeoutSec}s timeout` : '')).slice(0, 4000),
+          stdout: tagLineCount(stdout, OUTPUT_MAX_CHARS),
+          stderr: clipOutput((stderr || '') + (timedOut ? `\n[source_test] killed: exceeded ${config.toolTimeoutSec}s timeout` : ''), STDERR_MAX_CHARS),
+          ...(note ? { note } : {}),
         };
+        // A run cut by the timeout proves nothing about the code: it is never answered from memory.
+        if (memoKey) testMemo.remember(memoKey, timedOut ? null : await workspaceFingerprint(sourceRoot), result);
+        return result;
+      },
+    },
+    // The run tool for agents (an agent never gets source_run: services/agents.js turns that into
+    // this one). Same runner, approvals and guards as source_run, which runs them for any call with
+    // context.agent — this front door adds only that it exists for agents alone: never in the
+    // chat's tool list (agentOnly, tools/index.js) and refused from the chat.
+    agent_source_run: {
+      agentOnly: true,
+      description: 'Run a shell command in your own folder (e.g. "npm install", "npm run build", "node bin/tool.js --help"). '
+        + 'It runs where your work is; a "cd" may go to a subfolder or to a temporary folder under /tmp, never to another project. '
+        + 'git here follows your git rules: no branches, no worktrees, no -C. Run tests with source_test, not with this.\n\n'
+        + 'Requires user approval unless autorun is enabled.',
+      parameters: {
+        command: 'string (shell command to run in your folder)',
+      },
+      execute: async (args, context) => {
+        if (!context?.agent) return { error: 'agent_source_run is for agents only; in the chat use source_run.' };
+        { const lp = agentLumispecCommandProblem(String(args?.command || ''), context); if (lp) return { error: lp }; }
+        return plugin.tools.source_run.execute(args, context);
       },
     },
   },
 };
+
+export default plugin;

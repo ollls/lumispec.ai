@@ -57,3 +57,91 @@ test('fitToolResultsToContext shrinks until the counter says the prompt fits', a
   const noop = await fitToolResultsToContext(small, { count, target: 10000 });
   assert.deepEqual([noop.passes, noop.freed], [0, 0]);
 });
+
+// --- 2026-11-30: page-only keys and the ceiling; reading a file in parts ---
+
+test('serializeToolResult caps what the model reads and keeps page-only keys outside the cap', async () => {
+  const { serializeToolResult, UI_ONLY_KEYS } = await import('../src/services/toolResultLimits.js');
+  // small results are plain JSON
+  assert.equal(serializeToolResult({ ok: true, _diff: 'x' }), '{"ok":true,"_diff":"x"}');
+  // the write that started this: small facts, a diff over the ceiling
+  const diff = '+line\n'.repeat(12000);
+  const out = JSON.parse(serializeToolResult({ path: 'Blank.md', lines: 314, size: 32733, _diff: diff }));
+  assert.equal(out._truncated, undefined);
+  assert.equal(out.path, 'Blank.md');
+  assert.equal(out._diff, diff);
+  // what the loops hand to the model after their strip
+  const { _diff, ...forModel } = out;
+  assert.ok(JSON.stringify(forModel).length < 100);
+  // a result too big even without its page-only keys: capped, the diff still on the outside
+  const big = JSON.parse(serializeToolResult({ content: 'x'.repeat(80000), _diff: 'd', _images: ['i'] }));
+  assert.equal(big._truncated, true);
+  assert.equal(big._diff, 'd');
+  assert.deepEqual(big._images, ['i']);
+  assert.ok(!big.head.includes('_diff'));
+  const { _diff: d2, _images, ...bigForModel } = big;
+  assert.ok(JSON.stringify(bigForModel).length <= MAX_TOOL_RESULT_CHARS + 400);
+  // no page-only keys, arrays, strings: the plain cap
+  assert.equal(JSON.parse(serializeToolResult({ content: 'x'.repeat(80000) }))._truncated, true);
+  assert.equal(JSON.parse(serializeToolResult(['x'.repeat(80000)]))._truncated, true);
+  assert.equal(serializeToolResult(undefined), '');
+  assert.ok(UI_ONLY_KEYS.includes('_diff'));
+});
+
+test('readSlice returns whole lines and names the call for the next part', async () => {
+  const { readSlice } = await import('../src/services/toolResultLimits.js');
+  // a small file is unchanged in shape
+  assert.deepEqual(readSlice('a\nb\nc'), { lines: 3, content: 'a\nb\nc' });
+  const text = Array.from({ length: 400 }, (_, i) => `line ${i + 1} ` + '.'.repeat(90)).join('\n');
+  const first = readSlice(text);
+  assert.equal(first.lines, 400);
+  assert.equal(first.fromLine, 1);
+  assert.ok(first.toLine > 100 && first.toLine < 400);
+  assert.equal(first.truncated, true);
+  assert.ok(first.content.endsWith('\n...[truncated]'));
+  assert.ok(first.content.length <= 15000 + 20);
+  assert.match(first.note, new RegExp(`"offset": ${first.toLine + 1}`));
+  // following the note walks the whole file, no line lost or repeated
+  const seen = [];
+  let off = 1;
+  for (let guard = 0; guard < 20; guard++) {
+    const part = readSlice(text, { offset: off });
+    seen.push(...part.content.replace(/\n\.\.\.\[truncated\]$/, '').split('\n'));
+    if (part.toLine === undefined || part.toLine >= part.lines) break;
+    off = part.toLine + 1;
+  }
+  assert.equal(seen.join('\n'), text);
+  // the last part is not marked truncated
+  const last = readSlice(text, { offset: 390 });
+  assert.equal(last.fromLine, 390);
+  assert.equal(last.toLine, 400);
+  assert.equal(last.truncated, undefined);
+  assert.equal(last.note, undefined);
+  // offset + limit, numbers as strings
+  const mid = readSlice(text, { offset: '10', limit: '5' });
+  assert.equal(mid.content.split('\n').length, 5);
+  assert.ok(mid.content.startsWith('line 10 '));
+  assert.equal(mid.truncated, undefined);
+  assert.match(mid.note, /"offset": 15/);
+  // nonsense values fall back, an offset past the end gives the last line
+  assert.deepEqual(readSlice('a\nb', { offset: 'x', limit: -3 }), { lines: 2, content: 'a\nb' });
+  assert.equal(readSlice('a\nb', { offset: 99 }).content, 'b');
+  // one line longer than the allowance
+  const long = readSlice('x'.repeat(40000) + '\nend');
+  assert.equal(long.toLine, 1);
+  assert.equal(long.truncated, true);
+  assert.match(long.note, /longer than 15000/);
+  assert.match(long.note, /"offset": 2/);
+});
+
+test('grepScope: a path limits the search to that file or directory', async () => {
+  const { grepScope } = await import('../src/tools/plugin-source.js');
+  const all = ['Blank.md', 'CLAUDE.md', 'notes.txt', 'src/a.js', 'src/tools/b.js', 'srcx/c.js'];
+  assert.deepEqual(grepScope(all, undefined), { files: all });
+  assert.deepEqual(grepScope(all, './Blank.md'), { files: ['Blank.md'], file: true, path: 'Blank.md' });
+  assert.deepEqual(grepScope(all, 'src/').files, ['src/a.js', 'src/tools/b.js']);
+  assert.equal(grepScope(all, 'notes.txt').file, true);
+  const miss = grepScope(all, 'nope.md');
+  assert.deepEqual(miss.files, []);
+  assert.match(miss.error, /nothing was searched/);
+});

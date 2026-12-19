@@ -20,14 +20,16 @@ const esc = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**
  * @param {string} text  a command line, a shell script or Python source
- * @param {{ pids?: number[], port?: number|string }} [server]  the running llama-server, when known
+ * @param {{ pids?: number[], port?: number|string, ports?: (number|string)[] }} [server]  the
+ *   running llama-servers, when known (llamaServerIdentity(); `port` for one)
  * @returns {string|null}  the offending line (trimmed, ≤ 200 chars), or null
  */
-export function stopsLlamaServer(text, { pids = [], port = null } = {}) {
+export function stopsLlamaServer(text, { pids = [], port = null, ports = [] } = {}) {
   const lines = String(text || '').split('\n');
   const show = l => l.trim().slice(0, 200);
   const pidRes = pids.filter(Boolean).map(p => new RegExp(`(?:^|[^\\w.])${esc(p)}(?![\\w.])`));
-  const portRe = port ? new RegExp(`(?:lsof|fuser|ss|netstat)\\b[^\\n]*\\b${esc(port)}\\b|\\b${esc(port)}/tcp\\b`) : null;
+  const portList = [...new Set([port, ...ports].filter(Boolean).map(String))];
+  const portRe = portList.length ? new RegExp(`(?:lsof|fuser|ss|netstat)\\b[^\\n]*\\b(?:${portList.map(esc).join('|')})\\b|\\b(?:${portList.map(esc).join('|')})/tcp\\b`) : null;
   let pidLookup = null;
   let firstKill = null;
   for (const line of lines) {
@@ -46,11 +48,52 @@ export function stopsLlamaServer(text, { pids = [], port = null } = {}) {
 
 const MAX_SCRIPT_BYTES = 256 * 1024;
 
-/** Files a command line names (`bash bench.sh`, `./run.sh`, `python3 tools/x.py`): up to 5, text only. */
+// Words that run the file after them (flags in between allowed): interpreters, and the wrappers that
+// start one (`sudo`, `time`, `env X=1`…). Package managers are left out: `npm test` runs what
+// package.json names, not package.json.
+const RUNNERS = new Set(['node', 'nodejs', 'deno', 'bun', 'tsx', 'ts-node', 'python', 'python3', 'python2', 'pypy', 'pypy3',
+  'bash', 'sh', 'zsh', 'dash', 'ksh', 'fish', 'source', '.', 'perl', 'ruby', 'php', 'Rscript', 'osascript', 'pwsh']);
+const WRAPPERS = new Set(['sudo', 'time', 'nohup', 'nice', 'env', 'exec', 'timeout', 'xargs', 'watch', 'stdbuf', 'command']);
+const isRunner = (w) => RUNNERS.has(w) || /^python\d(\.\d+)?$/.test(w) || /\/(node|python\d?(\.\d+)?|bash|sh)$/.test(w);
+
+/**
+ * The words of a command line that name a file it RUNS: after an interpreter (`node x.js`,
+ * `python3 -u tools/x.py`, `bash run.sh`, `source env.sh`), as the command itself (`./run.sh`,
+ * `bin/tool`), or — when something is piped into an interpreter (`cat x.sh | bash`) — every file
+ * it names. A file only read (`cat package.json`, `grep pkill notes.md`) is not one. Pure.
+ *
+ * 2026-12-10: two agents' first command `ls -la; git log …; cat package.json` asked for mailbox
+ * approval — package.json lists `imapflow` — and with no one at the page each waited 2 minutes.
+ */
+export function executedFiles(command) {
+  const text = String(command || '');
+  const words = (seg) => seg.split(/[\s"'`()<>]+/).filter(Boolean);
+  if (/\|\s*(?:sudo\s+)?([\w./-]+)/.test(text) && [...text.matchAll(/\|\s*(?:sudo\s+)?([\w./-]+)/g)].some(m => isRunner(m[1]))) {
+    return words(text.replace(/[;|&=]+/g, ' ')).filter(w => !w.startsWith('-'));   // piped into an interpreter: anything may run
+  }
+  const out = [];
+  for (const seg of text.split(/;|&&|\|\||\||&|\n|\$\(|`/)) {
+    const ws = words(seg);
+    let i = 0;
+    while (i < ws.length && (WRAPPERS.has(ws[i]) || /^\w+=/.test(ws[i]) || (i > 0 && /^(-\S*|\d+(\.\d+)?[smhd]?)$/.test(ws[i])))) i++;   // flags and numbers of a wrapper: timeout 60, nice -n 5
+    if (i >= ws.length) continue;
+    if (isRunner(ws[i])) {
+      // The first word after the interpreter's own flags; `-c` / `-e` code is in the command itself.
+      let j = i + 1;
+      while (j < ws.length && ws[j].startsWith('-')) { if (/^-(c|e|m)$/.test(ws[j])) { j = ws.length; break; } j++; }
+      if (j < ws.length) out.push(ws[j]);
+    } else if (ws[i].includes('/')) {
+      out.push(ws[i]);                                                                  // ./run.sh, bin/tool
+    }
+  }
+  return out;
+}
+
+/** Files a command line runs (`bash bench.sh`, `./run.sh`, `python3 tools/x.py`): up to 5, text only. */
 export async function scriptsNamedIn(command, cwd) {
   const out = [];
   const seen = new Set();
-  for (const raw of String(command || '').split(/[\s;|&()<>"'`=]+/)) {
+  for (const raw of executedFiles(command)) {
     if (!raw || raw.startsWith('-') || raw.length > 400 || out.length >= 5) continue;
     const token = raw.startsWith('~/') ? raw.replace('~', process.env.HOME || '~') : raw;
     const full = resolve(cwd || '.', token);
@@ -67,16 +110,23 @@ export async function scriptsNamedIn(command, cwd) {
   return out;
 }
 
-/** The running server's pid and port, from what the Llama Dashboard already knows. Never throws. */
+/**
+ * Every llama-server the app may be running on: the pids of all llama-server processes on this
+ * machine, and the ports of every llama-server in Models plus those the processes listen on. Not
+ * only the watched one (2026-12-13, Models): an agent may run on a second server while the chat
+ * is on the first. Never throws.
+ */
 export async function llamaServerIdentity() {
   try {
-    const [{ getDashboard }, { default: config }] = await Promise.all([import('./llamaDashboard.js'), import('../config.js')]);
-    const dash = await getDashboard();
-    let port = null;
-    try { port = new URL(config.llama.baseUrl).port || null; } catch { /* malformed URL */ }
-    return { pids: dash.process?.pid ? [dash.process.pid] : [], port };
+    const [{ llamaServerProcesses }, { llamaServers }] = await Promise.all([import('./llamaDashboard.js'), import('./models/current.js')]);
+    const procs = await llamaServerProcesses();
+    const ports = new Set(procs.map(p => p.port));
+    for (const m of llamaServers()) {
+      try { const u = new URL(m.url); ports.add(u.port || (u.protocol === 'https:' ? '443' : '80')); } catch { /* not an address */ }
+    }
+    return { pids: procs.map(p => p.pid), ports: [...ports] };
   } catch {
-    return { pids: [], port: null };
+    return { pids: [], ports: [] };
   }
 }
 

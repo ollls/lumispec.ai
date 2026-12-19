@@ -95,7 +95,7 @@ the only correct channel.
    on, confirm the "Context nearly full" status and a real final answer. Restore 0.8.
 5. **Toggle off is clean.** Turn Retain off mid-conversation and send a message; the rendered
    prompt (apply-template) must show empty think blocks on every prior turn.
-6. **Claude backend.** With `LLM_BACKEND=claude` and Retain on, a message must not return a 400.
+6. **Claude backend.** With a Claude model in use and Retain on, a message must not return a 400.
 7. **Pipeline isolation.** A two-step pipeline with Retain on: step 2's first prompt contains no
    reasoning from step 1.
 

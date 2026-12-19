@@ -7,11 +7,11 @@ const state = {
   pendingImages: [], // { dataUrl, mimeType, name }
   appletsEnabled: true, // always on
   autorunEnabled: localStorage.getItem('autorunEnabled') === 'true', // default false
+  unattendedEnabled: localStorage.getItem('unattendedEnabled') === 'true', // default false — agents may stop to ask
   thinkEnabled: localStorage.getItem('thinkEnabled') !== 'false', // default true
   sessionType: null, // current session color: 'blue'|'cyan'|'amber'|'coral'|'sgreen'|'navy'|'lavender'
   sessionColors: JSON.parse(localStorage.getItem('sessionColors') || '{}'), // convId → sessionType
   location: '', // from server config (LOCATION env var)
-  compactColors: new Set(), // colors that have compact prompts configured
   listMode: false, // bullet list editing mode
   reviewEnabled: localStorage.getItem('reviewEnabled') === 'true', // pause after each task step
   precisionEnabled: localStorage.getItem('precisionEnabled') === 'true', // strict computation mode
@@ -106,7 +106,8 @@ function showTurnStats() {
 // ── Live streams ──────────────────────────────────────
 // One entry per conversation with a turn in flight: convId → { controller, startedAt, nodes }.
 // A stream belongs to its conversation, not to the screen: switching away or starting a new chat
-// leaves it running (the server cancels a turn when its connection closes), its bubbles (`nodes`)
+// leaves it running (since #41 the server keeps a turn going when its connection closes too, and a
+// reloaded page attaches to it again: reattachTurn), its bubbles (`nodes`)
 // keep filling off-screen and showConversation() puts them back on return. Everything shared —
 // Send/Stop, the elapsed timer, the context bar, scrolling, re-renders — is touched only by the
 // stream of the conversation on screen. Before 2026-11-10 there was a single
@@ -114,8 +115,8 @@ function showTurnStats() {
 // stream's start or end reset the first one's controls and wiped its bubble.
 const liveStreams = new Map();
 
-function beginStream(convId, nodes) {
-  const stream = { controller: new AbortController(), startedAt: Date.now(), nodes };
+function beginStream(convId, nodes, startedAt = Date.now()) {
+  const stream = { controller: new AbortController(), startedAt, nodes };
   liveStreams.set(convId, stream);
   noteTurnSpeed(convId, null);   // the previous turn's speed does not describe this one
   syncStreamUi();
@@ -131,6 +132,7 @@ function syncStreamUi() {
   stopBtn.classList.toggle('hidden', !live);
   if (live) startElapsedTimer(live.startedAt);
   else { stopElapsedTimer(); showTurnStats(); }
+  syncApprovalMarker();
 }
 
 // After a turn ends, replace its live bubbles with the stored messages. A stopped turn is stored
@@ -163,6 +165,30 @@ function showConversation(convId, messages) {
   for (const node of live.nodes) responseArea.appendChild(node);
   responseArea.scrollTop = responseArea.scrollHeight;
 }
+
+// #41: a conversation whose turn — a chat turn or a task pipeline run — still runs on the server — the page was reloaded, or left the
+// conversation before this page loaded — gets its live bubbles back: the stored messages without
+// the turn's pair (user message + empty placeholder), then the turn's stream, read as if just sent.
+// → true when it reattached.
+function reattachTurn(convId, conv) {
+  if (!conv?.running || liveStreams.has(convId) || state.currentConversationId !== convId) return false;
+  const msgs = conv.messages || [];
+  const last = msgs[msgs.length - 1];
+  const hasPlaceholder = last && last.role === 'assistant' && last.content === '';
+  const user = hasPlaceholder ? msgs[msgs.length - 2] : null;
+  renderMessages(hasPlaceholder ? msgs.slice(0, user ? -2 : -1) : msgs);
+  const text = user ? (typeof user.content === 'object' ? user.content.text : user.content) : '';
+  const images = user && typeof user.content === 'object' ? user.content.images : undefined;
+  if (conv.runningKind === 'tasks') sendTasks(null, text, { reattach: true, startedAt: conv.runningSince });
+  else sendMessage(text, images, { reattach: true, showUser: !!user && !user.hidden, startedAt: conv.runningSince });
+  return true;
+}
+
+// The sidebar's "working" dot of a turn no page watches (after a reload) goes when the turn ends:
+// the list is asked again while one runs.
+setInterval(() => {
+  if ((state.conversations || []).some(c => c.running && !liveStreams.has(c.id))) refreshSidebar().catch(() => {});
+}, 5000);
 
 function flashMsg(text) {
   let el = document.getElementById('flash-msg');
@@ -228,6 +254,31 @@ function autosizeInput() {
 }
 const sendBtn = document.getElementById('send-btn');
 const stopBtn = document.getElementById('stop-btn');
+const approvalBtn = document.getElementById('approval-btn');
+
+// Approval prompts still waiting for an answer, per conversation (the prompt elements). An approval
+// can arrive at any point of a long turn — during an agent run, the chat's own call — and the user
+// may be scrolled away or on another chat: the marker next to Stop says one is waiting and takes
+// them to it. (2026-12-12: a project-switch prompt waited 80 s above 15 minutes of agent blocks.)
+const pendingApprovals = new Map();
+function notePendingApproval(convId, el, waiting) {
+  const set = pendingApprovals.get(convId) || new Set();
+  if (waiting) set.add(el); else set.delete(el);
+  if (set.size) pendingApprovals.set(convId, set); else pendingApprovals.delete(convId);
+  syncApprovalMarker();
+}
+function syncApprovalMarker() {
+  const set = pendingApprovals.get(state.currentConversationId);
+  const waiting = [...(set || [])].filter((el) => el.isConnected);
+  approvalBtn.classList.toggle('hidden', !waiting.length);
+  approvalBtn.title = waiting.length > 1 ? `${waiting.length} approvals waiting — click to show the first` : 'Waiting for your approval — click to show it';
+}
+approvalBtn.addEventListener('click', () => {
+  const el = [...(pendingApprovals.get(state.currentConversationId) || [])].find((e) => e.isConnected);
+  if (!el) return syncApprovalMarker();
+  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  el.querySelector('button')?.focus({ preventScroll: true });
+});
 const llmDot = document.getElementById('llm-dot');
 const llmLabel = document.getElementById('llm-label');
 const llmToggle = document.getElementById('llm-toggle');
@@ -272,6 +323,7 @@ const imageInput = document.getElementById('image-input');
 const attachBtn = document.getElementById('attach-btn');
 const imagePreviewStrip = document.getElementById('image-preview-strip');
 const autorunToggle = document.getElementById('autorun-toggle');
+const unattendedToggle = document.getElementById('unattended-toggle');
 const thinkToggle = document.getElementById('think-toggle');
 const reviewToggle = document.getElementById('review-toggle');
 const reviewToggleLabel = document.getElementById('review-toggle-label');
@@ -283,10 +335,6 @@ const saveSessionBtn = document.getElementById('save-session-btn');
 const sessionList = document.getElementById('session-list');
 const sessionsToggle = document.getElementById('sessions-toggle');
 const sessionsDropdown = document.getElementById('sessions-dropdown');
-const saveCompactBtn = document.getElementById('save-compact-btn');
-const compactList = document.getElementById('compact-list');
-const compactsToggle = document.getElementById('compacts-toggle');
-const compactsDropdown = document.getElementById('compacts-dropdown');
 const clearPromptBtn = document.getElementById('clear-prompt-btn');
 const listModeBtn = document.getElementById('list-mode-btn');
 const taskList = document.getElementById('task-list');
@@ -369,8 +417,17 @@ function addRefineButton(details, getPrompt, getReasoning) {
 }
 
 // ── Stop button ─────────────────────────────────────
-stopBtn.addEventListener('click', () => {
-  liveStreams.get(state.currentConversationId)?.controller.abort();
+// #41: Stop is a request of its own — closing the stream no longer stops a turn (a reload must not).
+// The server stores what the turn did and ends the stream; only when it has no turn to stop is the
+// stream dropped here.
+stopBtn.addEventListener('click', async () => {
+  const convId = state.currentConversationId;
+  const live = liveStreams.get(convId);
+  if (!live) return;
+  try {
+    const r = await fetch(`/api/conversations/${convId}/stop`, { method: 'POST' });
+    if (!(await r.json()).stopped) live.controller.abort();
+  } catch { live.controller.abort(); }
 });
 
 // ── Click-to-copy word from assistant messages ───────
@@ -482,15 +539,6 @@ const api = {
   },
   async unpinConversation(id) {
     const res = await fetch(`/api/conversations/${id}/unpin`, { method: 'POST' });
-    return res.json();
-  },
-  async compactConversation(id) {
-    const color = state.sessionColors[id] || null;
-    const res = await fetch(`/api/conversations/${id}/compact`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ color }),
-    });
     return res.json();
   },
 };
@@ -729,7 +777,7 @@ function renderSidebar() {
     const title = document.createElement('span');
     title.className = 'flex-1 text-sm truncate pl-3 ' + (isActive ? 'text-zinc-100' : 'text-zinc-400');
     title.textContent = conv.title;
-    if (liveStreams.has(conv.id)) {
+    if (liveStreams.has(conv.id) || conv.running) {
       const dot = document.createElement('span');
       dot.className = 'animate-pulse';
       dot.title = 'Working…';
@@ -791,39 +839,6 @@ function renderSidebar() {
       }
     });
 
-    // Compact button — for conversations with messages AND a compact prompt for this color
-    let compactBtn = null;
-    const convColor = state.sessionColors[conv.id];
-    if ((conv.messageCount || 0) > 0 && convColor && state.compactColors.has(convColor)) {
-      compactBtn = document.createElement('button');
-      compactBtn.className = 'text-zinc-600 hover:text-cyan-400 px-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0 cursor-pointer';
-      compactBtn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M4 12h16M4 17h10"/></svg>';
-      compactBtn.title = 'Compact — LLM summarizes conversation';
-      let compactConfirmTimeout = null;
-      compactBtn.addEventListener('click', async (e) => {
-        e.stopPropagation();
-        if (compactBtn.dataset.confirm) {
-          clearTimeout(compactConfirmTimeout);
-          compactBtn.textContent = '...';
-          compactBtn.disabled = true;
-          await api.compactConversation(conv.id);
-          if (conv.id === state.currentConversationId) {
-            const updated = await api.getConversation(conv.id);
-            showConversation(conv.id, updated.messages);
-            updateContextBar(updated.tokenCount);
-          }
-          await refreshSidebar();
-        } else {
-          compactBtn.dataset.confirm = '1';
-          compactBtn.innerHTML = '<span class="text-red-400 text-xs font-medium">Compact?</span>';
-          compactConfirmTimeout = setTimeout(() => {
-            delete compactBtn.dataset.confirm;
-            compactBtn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M4 12h16M4 17h10"/></svg>';
-          }, 3000);
-        }
-      });
-    }
-
     // Save to Obsidian — only while the Obsidian Export plugin is on. Manual only: nothing syncs by itself
     let obsBtn = null;
     if (state.obsidianEnabled && (conv.messageCount || 0) > 0) {
@@ -850,7 +865,6 @@ function renderSidebar() {
     item.appendChild(title);
     item.appendChild(renameBtn);
     if (obsBtn) item.appendChild(obsBtn);
-    if (compactBtn) item.appendChild(compactBtn);
     item.appendChild(pinBtn);
     item.appendChild(delBtn);
     sidebar.appendChild(item);
@@ -864,7 +878,7 @@ async function switchConversation(id) {
   state.currentConversationId = id;
   persistActiveConversation();
   // Restore session color for this conversation
-  const savedType = state.sessionColors[id] || null;
+  const savedType = sessionColorOf(id);
   state.sessionType = savedType;
   const color = savedType ? getComputedStyle(document.documentElement).getPropertyValue(`--btn-${savedType}`).trim() : '';
   input.style.borderColor = color || '';
@@ -873,7 +887,7 @@ async function switchConversation(id) {
 
   const conv = await api.getConversation(id);
   if (state.currentConversationId !== id) return; // switched again while loading
-  showConversation(id, conv.messages);
+  if (!reattachTurn(id, conv)) showConversation(id, conv.messages);
   updateContextBar(conv.tokenCount);
 }
 
@@ -1491,6 +1505,9 @@ function renderMessages(messages) {
     const taskRun = typeof msg.content === 'object' ? msg.content.taskRun : undefined;
     appendMessage(msg.role, text, images, { reasoning, toolUses, taskRun, msgIndex: i });
   }
+  // Agents (agent-runs.js): a summary of each turn's agent runs under its answer — the live blocks
+  // are gone once the turn is re-rendered from the server.
+  window.AgentRuns?.drawSummaries?.(state.currentConversationId, messages);
 }
 
 async function regenerateFrom(wrapper, overrideText) {
@@ -1986,14 +2003,17 @@ function buildConfirmEdit(edit) {
   };
 }
 
-async function sendMessage(content, images, { sessionInit = false } = {}) {
+// `reattach` (#41): the turn already runs on the server (the page was reloaded or came back to the
+// conversation): read GET /stream — its events so far, then live — instead of sending a message.
+// `showUser`: draw the stored user message (not for a hidden session-init one).
+async function sendMessage(content, images, { sessionInit = false, reattach = false, showUser = true, startedAt } = {}) {
   const convId = state.currentConversationId;
   if (!convId || liveStreams.has(convId)) return;
 
   const firstNode = responseArea.children.length;
-  appendMessage('user', content, images);
+  if (showUser) appendMessage('user', content, images);
   const bubble = appendMessage('assistant', '');
-  const stream = beginStream(convId, [...responseArea.children].slice(firstNode));
+  const stream = beginStream(convId, [...responseArea.children].slice(firstNode), startedAt || Date.now());
   const visible = () => state.currentConversationId === convId;
   const scrollDown = () => { if (visible()) responseArea.scrollTop = responseArea.scrollHeight; };
 
@@ -2023,7 +2043,7 @@ async function sendMessage(content, images, { sessionInit = false } = {}) {
   let accumulatedReasoning = '';
 
   try {
-    const res = await fetch(`/api/conversations/${convId}/messages`, {
+    const res = reattach ? await fetch(`/api/conversations/${convId}/stream`, { signal: stream.controller.signal }) : await fetch(`/api/conversations/${convId}/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -2031,6 +2051,7 @@ async function sendMessage(content, images, { sessionInit = false } = {}) {
         images: images ? images.map(i => ({ mimeType: i.mimeType, base64: i.base64 })) : undefined,
         applets: state.appletsEnabled,
         autorun: state.autorunEnabled,
+        unattended: state.unattendedEnabled,
         precision: state.precisionEnabled,
         cite: state.citeEnabled,
         retain: state.retainEnabled,
@@ -2039,6 +2060,14 @@ async function sendMessage(content, images, { sessionInit = false } = {}) {
       }),
       signal: stream.controller.signal,
     });
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || `HTTP ${res.status}`);
+    }
+    if (res.status === 204) return;   // reattach: the turn ended meanwhile — the finally shows it stored
+    // The agents' blocks of this turn come back into the new bubble (agent-runs.js).
+    if (reattach) window.AgentRuns?.redraw?.(convId);
 
     // sessionInit flag consumed by POST body above
     // Refresh slots shortly after backend assigns slot
@@ -2114,11 +2143,8 @@ async function sendMessage(content, images, { sessionInit = false } = {}) {
                 try {
                   const r = JSON.parse(data.tool_use.result);
                   if (r.switched || r.current) {
-                    const dir = r.current || '';
-                    const short = dir.replace(/^\/home\/[^/]+/, '~');
-                    state.sourceDir = short;
-                    const projBtn = document.getElementById('project-btn');
-                    projBtn.title = 'Project: ' + short;
+                    // The new folder's test command comes with it: ask the server for both.
+                    fetch('/api/config').then(x => x.json()).then(c => state.showProject?.(c.sourceDir, c.project)).catch(() => {});
                   }
                 } catch {}
               }
@@ -2264,7 +2290,10 @@ async function sendMessage(content, images, { sessionInit = false } = {}) {
                 confirmDiv.querySelector('.cmd-approve').textContent = '✓ ' + editForm.approveLabel;
                 confirmDiv.querySelector('.cmd-deny').textContent = '✕ ' + editForm.denyLabel;
               }
-              toolUseContainer.appendChild(confirmDiv);
+              // At the end of the bubble, below any agent blocks: the tool area sits near the top, and
+              // during an agent run everything the user is watching is far below it.
+              bubble.appendChild(confirmDiv);
+              notePendingApproval(convId, confirmDiv, true);
               scrollDown();
 
               const approveBtn = confirmDiv.querySelector('.cmd-approve');
@@ -2274,6 +2303,7 @@ async function sendMessage(content, images, { sessionInit = false } = {}) {
                 if (answered) return;
                 answered = true;
                 document.removeEventListener('keydown', onEnter);
+                notePendingApproval(convId, confirmDiv, false);
                 approveBtn.disabled = true;
                 denyBtn.disabled = true;
                 const values = editForm ? editForm.values() : undefined;
@@ -2335,6 +2365,7 @@ async function sendMessage(content, images, { sessionInit = false } = {}) {
   } finally {
     endTurnStats(convId);
     liveStreams.delete(convId);
+    pendingApprovals.delete(convId);
     syncStreamUi();
     renderSidebar(); // drop the "working" dot now; the stored turn may take a moment to settle
     if (visible()) {
@@ -2368,14 +2399,16 @@ function parseTaskList(text) {
   return tasks.map(t => t.subtasks.length > 0 ? t : t.text);
 }
 
-async function sendTasks(tasks, displayText) {
+// `reattach` (#41): the run already goes on on the server — read GET /stream (its events so far,
+// a review or approval still waiting, then live) instead of starting it. As sendMessage().
+async function sendTasks(tasks, displayText, { reattach = false, startedAt } = {}) {
   const convId = state.currentConversationId;
   if (!convId || liveStreams.has(convId)) return;
 
   const firstNode = responseArea.children.length;
   appendMessage('user', displayText);
   const bubble = appendMessage('assistant', '');
-  const stream = beginStream(convId, [...responseArea.children].slice(firstNode));
+  const stream = beginStream(convId, [...responseArea.children].slice(firstNode), startedAt || Date.now());
   const visible = () => state.currentConversationId === convId;
   const scrollDown = () => { if (visible()) responseArea.scrollTop = responseArea.scrollHeight; };
 
@@ -2386,13 +2419,14 @@ async function sendTasks(tasks, displayText) {
 
 
   try {
-    const res = await fetch(`/api/conversations/${convId}/tasks`, {
+    const res = reattach ? await fetch(`/api/conversations/${convId}/stream`, { signal: stream.controller.signal }) : await fetch(`/api/conversations/${convId}/tasks`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         tasks,
         applets: state.appletsEnabled,
         autorun: state.autorunEnabled,
+        unattended: state.unattendedEnabled,
         precision: state.precisionEnabled,
         cite: state.citeEnabled,
         retain: state.retainEnabled,
@@ -2401,6 +2435,12 @@ async function sendTasks(tasks, displayText) {
       }),
       signal: stream.controller.signal,
     });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || `HTTP ${res.status}`);
+    }
+    if (res.status === 204) return;   // reattach: the run ended meanwhile — the finally shows it stored
+    if (reattach) window.AgentRuns?.redraw?.(convId);
 
     setTimeout(refreshSlots, 500);
 
@@ -2684,7 +2724,9 @@ async function sendTasks(tasks, displayText) {
               btnRow.appendChild(denyBtn);
               confirmDiv.appendChild(btnRow);
               currentSection.section.insertBefore(confirmDiv, currentSection.contentSpan);
+              notePendingApproval(convId, confirmDiv, true);
               const respond = async (approved, revise) => {
+                notePendingApproval(convId, confirmDiv, false);
                 await fetch(`/api/conversations/${convId}/confirm`, {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
@@ -2752,6 +2794,7 @@ async function sendTasks(tasks, displayText) {
     if (lastOutputFold) lastOutputFold.open = true;
     endTurnStats(convId);
     liveStreams.delete(convId);
+    pendingApprovals.delete(convId);
     syncStreamUi();
     renderSidebar(); // drop the "working" dot now; the stored turn may take a moment to settle
     if (visible()) {
@@ -2804,8 +2847,15 @@ async function pollLLM() {
 function renderLLMDropdown() {
   llmDropdown.innerHTML = '';
   for (const b of llmBackends) {
-    if (!b.configured) continue;
     const item = document.createElement('button');
+    if (!b.configured) {
+      // In Models but not usable yet (no API key): opens the Models panel on it.
+      item.className = 'w-full text-left px-3 py-1.5 text-xs transition-colors text-zinc-500 hover:bg-zinc-700';
+      item.textContent = `${b.label} — set up…`;
+      item.addEventListener('click', () => { llmDropdown.classList.add('hidden'); window.ModelsPanel?.open(b.id); });
+      llmDropdown.appendChild(item);
+      continue;
+    }
     item.className = `w-full text-left px-3 py-1.5 text-xs transition-colors ${
       b.active
         ? 'text-indigo-400 bg-indigo-500/10'
@@ -2816,6 +2866,13 @@ function renderLLMDropdown() {
       item.addEventListener('click', () => switchLLMBackend(b.id));
     }
     llmDropdown.appendChild(item);
+  }
+  if (window.ModelsPanel) {
+    const manage = document.createElement('button');
+    manage.className = 'w-full text-left px-3 py-1.5 text-xs transition-colors text-zinc-400 hover:bg-zinc-700 border-t border-zinc-700 mt-1';
+    manage.textContent = 'Models…';
+    manage.addEventListener('click', () => { llmDropdown.classList.add('hidden'); window.ModelsPanel.open(); });
+    llmDropdown.appendChild(manage);
   }
 }
 
@@ -2913,6 +2970,7 @@ function updatePluginDot(group, state) {
     ok:     { dot: 'bg-green-500 pulse-dot', text: 'text-green-500' },
     unauth: { dot: 'bg-amber-500',           text: 'text-amber-500 hover:text-amber-400 transition-colors' },
     error:  { dot: 'bg-red-500',             text: 'text-red-400' },
+    unconfigured: { dot: 'bg-zinc-600',      text: 'text-zinc-500 hover:text-zinc-300 transition-colors' },
   };
   const c = colors[state] || colors.error;
   el.dot.className = `inline-block w-2 h-2 rounded-full ${c.dot}`;
@@ -2920,7 +2978,12 @@ function updatePluginDot(group, state) {
   el.toggle.textContent = el.label;
 }
 
-function renderPluginAuthPanel(group, panelContent, state) {
+function renderPluginAuthPanel(group, panelContent, state, help) {
+  if (state === 'unconfigured') {
+    panelContent.innerHTML = '<div class="text-xs text-zinc-400"></div>';
+    panelContent.firstChild.textContent = help || 'Not configured.';
+    return;
+  }
   if (state === 'ok') {
     panelContent.innerHTML = `
       <div class="text-xs text-green-400 mb-1">Connected</div>
@@ -3023,7 +3086,7 @@ function createPluginStatusElement(plugin) {
         panel.classList.remove('hidden');
         const statuses = await (await fetch('/api/plugins/status')).json();
         const s = statuses.find(p => p.group === plugin.group);
-        renderPluginAuthPanel(plugin.group, panelContent, s?.state);
+        renderPluginAuthPanel(plugin.group, panelContent, s?.state, s?.help);
       }
     });
   }
@@ -3126,10 +3189,16 @@ function renderSlotCards(slotsData) {
 
     let cacheHtml = '';
     if (slot.n_ctx) {
-      const used = slot.n_past || 0;
+      // Tokens the slot holds. Older llama-server builds sent n_past; current ones send
+      // n_prompt_tokens (+ n_prompt_tokens_cache) and the tokens generated so far in next_token.
+      // Reading n_past alone left the bar at 0 on every current build.
+      const generated = (Array.isArray(slot.next_token) ? slot.next_token[0] : slot.next_token)?.n_decoded || 0;
+      const used = slot.n_past ?? ((slot.n_prompt_tokens || 0) + generated);
+      const reused = slot.n_prompt_tokens_cache;
       const pct = Math.min(100, (used / slot.n_ctx) * 100);
+      const tip = reused != null ? ` title="${reused} of the last prompt's ${slot.n_prompt_tokens || 0} tokens came from the cache"` : '';
       cacheHtml = `
-        <div class="mt-2">
+        <div class="mt-2"${tip}>
           <div class="flex justify-between text-zinc-500 mb-1">
             <span>Cache</span><span>${used}/${slot.n_ctx}</span>
           </div>
@@ -3184,6 +3253,18 @@ slotsToggle.addEventListener('click', () => {
 });
 
 // ── Session color helpers ─────────────────────────────
+// A conversation's color: this browser's copy, else the one the server keeps (conv.session), which
+// is then remembered here. Without it the input stays locked, e.g. in a browser whose localStorage
+// never saw the conversation created (another browser, cleared storage).
+function sessionColorOf(id) {
+  if (state.sessionColors[id]) return state.sessionColors[id];
+  const server = state.conversations.find(c => c.id === id)?.session;
+  if (!server) return null;
+  state.sessionColors[id] = server;
+  localStorage.setItem('sessionColors', JSON.stringify(state.sessionColors));
+  return server;
+}
+
 function applySessionColor(type) {
   state.sessionType = type;
   // Persist color for current conversation
@@ -3386,9 +3467,7 @@ function toggleListMode(force) {
 function updateListModeSaveButtons() {
   const disabled = state.listMode;
   saveSessionBtn.disabled = disabled;
-  saveCompactBtn.disabled = disabled;
   saveSessionBtn.style.opacity = disabled ? '0.3' : '';
-  saveCompactBtn.style.opacity = disabled ? '0.3' : '';
 }
 
 listModeBtn.addEventListener('click', () => toggleListMode());
@@ -3446,6 +3525,14 @@ autorunToggle.checked = state.autorunEnabled;
 autorunToggle.addEventListener('change', () => {
   state.autorunEnabled = autorunToggle.checked;
   localStorage.setItem('autorunEnabled', state.autorunEnabled);
+});
+
+// Unattended toggle: nobody answers questions during the turn, so agents never stop to ask.
+// Independent of Autorun (approvals still wait for someone unless Autorun is on too).
+unattendedToggle.checked = state.unattendedEnabled;
+unattendedToggle.addEventListener('change', () => {
+  state.unattendedEnabled = unattendedToggle.checked;
+  localStorage.setItem('unattendedEnabled', state.unattendedEnabled);
 });
 
 // Think toggle
@@ -3554,7 +3641,6 @@ promptsToggle.addEventListener('click', (e) => {
   e.stopPropagation();
   templatesDropdown.classList.add('hidden');
   sessionsDropdown.classList.add('hidden');
-  compactsDropdown.classList.add('hidden');
   tasksDropdown.classList.add('hidden');
   promptsDropdown.classList.toggle('hidden');
 });
@@ -3566,7 +3652,6 @@ templatesToggle.addEventListener('click', (e) => {
   promptsDropdown.classList.add('hidden');
 
   sessionsDropdown.classList.add('hidden');
-  compactsDropdown.classList.add('hidden');
   tasksDropdown.classList.add('hidden');
   templatesDropdown.classList.toggle('hidden');
   if (!templatesDropdown.classList.contains('hidden')) refreshTemplates();
@@ -3579,25 +3664,11 @@ sessionsToggle.addEventListener('click', (e) => {
   promptsDropdown.classList.add('hidden');
 
   templatesDropdown.classList.add('hidden');
-  compactsDropdown.classList.add('hidden');
   tasksDropdown.classList.add('hidden');
   sessionsDropdown.classList.toggle('hidden');
   if (!sessionsDropdown.classList.contains('hidden')) refreshSessions();
 });
 sessionsDropdown.addEventListener('click', (e) => e.stopPropagation());
-
-// ── Compacts dropdown ──────────────────────────────────
-compactsToggle.addEventListener('click', (e) => {
-  e.stopPropagation();
-  promptsDropdown.classList.add('hidden');
-
-  sessionsDropdown.classList.add('hidden');
-  templatesDropdown.classList.add('hidden');
-  tasksDropdown.classList.add('hidden');
-  compactsDropdown.classList.toggle('hidden');
-  if (!compactsDropdown.classList.contains('hidden')) refreshCompacts();
-});
-compactsDropdown.addEventListener('click', (e) => e.stopPropagation());
 
 // ── Tasks dropdown ──────────────────────────────────
 tasksToggle.addEventListener('click', (e) => {
@@ -3605,116 +3676,11 @@ tasksToggle.addEventListener('click', (e) => {
   promptsDropdown.classList.add('hidden');
 
   sessionsDropdown.classList.add('hidden');
-  compactsDropdown.classList.add('hidden');
   templatesDropdown.classList.add('hidden');
   tasksDropdown.classList.toggle('hidden');
   if (!tasksDropdown.classList.contains('hidden')) refreshTasks();
 });
 tasksDropdown.addEventListener('click', (e) => e.stopPropagation());
-
-function renderCompacts(compacts) {
-  compactList.innerHTML = '';
-  if (!compacts.length) {
-    compactList.innerHTML = '<div class="px-3 py-2 text-xs text-zinc-500">No compact prompts saved yet</div>';
-    return;
-  }
-  let dragSrcEl = null;
-
-  for (const c of compacts) {
-    const item = document.createElement('div');
-    item.className = 'group flex items-center gap-1 px-3 py-2 cursor-pointer border-b border-zinc-800/50 hover:bg-zinc-900 transition-colors';
-    item.dataset.id = c.id;
-
-    const grip = document.createElement('span');
-    grip.className = 'cursor-grab text-zinc-600 hover:text-zinc-400 text-xs select-none shrink-0';
-    grip.textContent = '⠿';
-    grip.addEventListener('mousedown', () => { item.draggable = true; });
-    grip.addEventListener('mouseup', () => { item.draggable = false; });
-
-    item.addEventListener('dragstart', (e) => {
-      dragSrcEl = item;
-      item.style.opacity = '0.4';
-      e.dataTransfer.effectAllowed = 'move';
-    });
-    item.addEventListener('dragend', () => {
-      item.style.opacity = '1';
-      item.draggable = false;
-      dragSrcEl = null;
-      compactList.querySelectorAll('[data-id]').forEach(el => el.classList.remove('border-t-indigo-500'));
-    });
-    item.addEventListener('dragover', (e) => {
-      e.preventDefault();
-      e.dataTransfer.dropEffect = 'move';
-      item.classList.add('border-t-indigo-500');
-    });
-    item.addEventListener('dragleave', () => {
-      item.classList.remove('border-t-indigo-500');
-    });
-    item.addEventListener('drop', async (e) => {
-      e.preventDefault();
-      item.classList.remove('border-t-indigo-500');
-      if (dragSrcEl === item) return;
-      compactList.insertBefore(dragSrcEl, item);
-      const ids = [...compactList.querySelectorAll('[data-id]')].map(el => el.dataset.id);
-      await fetch('/api/compacts/reorder', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ids }),
-      });
-    });
-
-    const titleSpan = document.createElement('span');
-    titleSpan.className = 'flex-1 text-xs';
-    titleSpan.textContent = c.title || c.text.slice(0, 60);
-    const cssVar = getComputedStyle(document.documentElement).getPropertyValue(`--btn-${c.color}`).trim();
-    if (cssVar) titleSpan.style.color = textSafeColor(cssVar);
-
-    const editBtn = document.createElement('button');
-    editBtn.className = 'text-zinc-600 hover:text-zinc-300 text-xs px-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0';
-    editBtn.textContent = '✎';
-    editBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      startTitleEdit(titleSpan, async (newTitle) => {
-        await fetch(`/api/compacts/${c.id}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ title: newTitle }),
-        });
-      });
-    });
-
-    const delBtn = document.createElement('button');
-    delBtn.className = 'text-zinc-600 hover:text-red-400 text-xs px-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0';
-    delBtn.textContent = '✕';
-    delBtn.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      await fetch(`/api/compacts/${c.id}`, { method: 'DELETE' });
-      refreshCompacts();
-    });
-
-    item.addEventListener('click', () => {
-      compactsDropdown.classList.add('hidden');
-      if (!requireSession()) return;
-      input.value = c.text;
-      autosizeInput();
-      input.focus();
-    });
-
-    item.appendChild(grip);
-    item.appendChild(titleSpan);
-    item.appendChild(editBtn);
-    item.appendChild(delBtn);
-    compactList.appendChild(item);
-  }
-}
-
-async function refreshCompacts() {
-  try {
-    const compacts = await (await fetch('/api/compacts')).json();
-    state.compactColors = new Set(compacts.map(c => c.color));
-    renderCompacts(compacts);
-  } catch {}
-}
 
 function startTitleEdit(titleSpan, onSave) {
   const orig = titleSpan.textContent;
@@ -4039,7 +4005,6 @@ document.addEventListener('click', (e) => {
   if (e.target !== promptsToggle) promptsDropdown.classList.add('hidden');
   if (e.target !== templatesToggle) templatesDropdown.classList.add('hidden');
   if (e.target !== sessionsToggle) sessionsDropdown.classList.add('hidden');
-  if (e.target !== compactsToggle) compactsDropdown.classList.add('hidden');
   if (e.target !== tasksToggle) tasksDropdown.classList.add('hidden');
 });
 
@@ -4051,7 +4016,6 @@ pluginsToggle.addEventListener('click', (e) => {
 
   promptsDropdown.classList.add('hidden');
   sessionsDropdown.classList.add('hidden');
-  compactsDropdown.classList.add('hidden');
   tasksDropdown.classList.add('hidden');
   templatesDropdown.classList.add('hidden');
   if (showing) {
@@ -4212,6 +4176,14 @@ async function pollPluginCards() {
       if (was !== now && (was || now) && pl.cardStatus?.text) showPluginToast(`${pl.label}: ${pl.cardStatus.text}`, /^Could not/.test(pl.cardStatus.text));
     }
   } catch {}
+}
+
+// The Agents icon shows only while the Agents plugin is on (2026-12-15): off, it opened a panel
+// for a feature that does nothing; the switch is in Plugins, the icon before it. The whole box,
+// not just the button, so no gap is left (as the Supervisor icon did before it became a tab).
+function syncAgentsIcon(plugins) {
+  const box = document.getElementById('agents-icon');
+  if (box) box.style.display = plugins.some(pl => pl.group === 'agents' && pl.enabled) ? '' : 'none';
 }
 
 function syncObsidianFlag(plugins) {
@@ -4595,6 +4567,7 @@ function renderPluginFields(p, container) {
 function renderPluginConfig(plugins) {
   pluginLiveKey = pluginLiveSnapshot(plugins);
   syncObsidianFlag(plugins);
+  syncAgentsIcon(plugins);
   pluginConfigList.innerHTML = '';
   if (plugins.length === 0) {
     const empty = document.createElement('div');
@@ -4748,7 +4721,7 @@ function renderPluginConfig(plugins) {
           let msg = '';
           if (result.cascadedOn && result.cascadedOn.length > 0) {
             const names = result.cascadedOn.map(g => labelByGroup[g] || g).join(', ');
-            msg = `Enabled ${p.label}. Also enabled (dependency): ${names}.`;
+            msg = `Enabled ${p.label}. Also enabled with it: ${names}.`;
           } else if (result.cascadedOff && result.cascadedOff.length > 0) {
             const names = result.cascadedOff.map(g => labelByGroup[g] || g).join(', ');
             msg = `Disabled ${p.label}. Also disabled (depended on it): ${names}. Re-enable ${names} to restore both.`;
@@ -5448,38 +5421,6 @@ saveSessionBtn.addEventListener('click', async () => {
   }
 });
 
-saveCompactBtn.addEventListener('click', async () => {
-  const text = input.value.trim();
-  if (!text || !state.sessionType) return;
-  // Check if compact prompt already exists for this color
-  try {
-    const compacts = await (await fetch('/api/compacts')).json();
-    const existing = compacts.find(c => c.color === state.sessionType);
-    if (existing) {
-      const ok = await showOverwriteConfirm('compact');
-      if (!ok) return;
-    }
-  } catch {}
-  const origHTML = saveCompactBtn.innerHTML;
-  saveCompactBtn.disabled = true;
-  saveCompactBtn.style.opacity = '0.5';
-  try {
-    await fetch('/api/compacts', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, color: state.sessionType }),
-    });
-    input.value = '';
-    input.style.height = 'auto';
-    await refreshCompacts();
-    renderSidebar();
-  } finally {
-    saveCompactBtn.disabled = false;
-    saveCompactBtn.style.opacity = '';
-    saveCompactBtn.innerHTML = origHTML;
-  }
-});
-
 // ── Resize divider (chat/prompt) ──────────────────────
 {
   const divider = document.getElementById('resize-divider');
@@ -5549,34 +5490,98 @@ saveCompactBtn.addEventListener('click', async () => {
     const cfg = await (await fetch('/api/config')).json();
     state.location = cfg.location || '';
     {
+      // Project button: the folder the chat and its agents work in, and that folder's test command —
+      // both kept in data/projects.json across restarts (services/projects.js).
       const projBtn = document.getElementById('project-btn');
-      if (cfg.sourceDir) {
-        const short = cfg.sourceDir.replace(/^\/home\/[^/]+/, '~');
-        state.sourceDir = short;
-        projBtn.title = 'Project: ' + short;
-      } else {
-        projBtn.title = 'Select project directory';
-      }
+      const TEST_SOURCE = {
+        project: 'set for this folder',
+        env: 'SOURCE_TEST from .env',
+        detected: 'worked out from the folder',
+      };
+      const showProject = (dir, project) => {
+        state.sourceDir = dir ? dir.replace(/^\/home\/[^/]+/, '~') : '';
+        state.projectTest = project?.test || { command: null, source: null };
+        const t = state.projectTest;
+        projBtn.title = dir
+          ? `Project: ${state.sourceDir}\nTests: ${t.command ? `${t.command} (${TEST_SOURCE[t.source] || t.source})` : 'none found — click to set one'}`
+          : 'Select project directory';
+        projBtn.classList.toggle('text-amber-400', !!dir && !t.command);
+      };
+      showProject(cfg.sourceDir, cfg.project);
+      state.showProject = showProject;
       projBtn.classList.remove('hidden');
-      projBtn.addEventListener('click', async () => {
-        const current = state.sourceDir || '';
-        const dir = prompt('Project path:\n(Tip: LLM can also switch via source_project tool)', current);
-        if (!dir || dir === current) return;
-        try {
-          const res = await fetch('/api/config/source-dir', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ path: dir }),
-          });
-          const data = await res.json();
-          if (!res.ok) { alert(data.error); return; }
-          const short = data.current.replace(/^\/home\/[^/]+/, '~');
-          state.sourceDir = short;
-          projBtn.title = 'Project: ' + short;
-          projBtn.classList.add('text-green-400');
-          setTimeout(() => projBtn.classList.remove('text-green-400'), 1500);
-        } catch (e) { alert('Failed to switch project: ' + e.message); }
-      });
+
+      let pop = null;
+      const closePop = () => { pop?.remove(); pop = null; document.removeEventListener('mousedown', outside, true); };
+      const outside = (e) => { if (pop && !pop.contains(e.target) && e.target !== projBtn && !projBtn.contains(e.target)) closePop(); };
+      const esc = (v) => String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+      const testLine = (t) => t.command
+        ? `<span style="color:#a1a1aa">Runs <code>${esc(t.command)}</code> — ${esc(TEST_SOURCE[t.source] || t.source)}.</span>`
+        : '<span style="color:#f59e0b">None found: agents will have to guess how to run the tests. Enter the command you run them with — any shell command (crystal spec, bundle exec rspec, ./run_tests.sh…).</span>';
+      const openPop = () => {
+        closePop();
+        const t = state.projectTest || {};
+        const own = t.source === 'project' ? t.command : '';
+        pop = document.createElement('div');
+        pop.id = 'project-popover';
+        pop.style.cssText = 'position:fixed;z-index:60;width:440px;padding:12px;background:#18181b;border:1px solid #3f3f46;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.5);font-size:12px;color:#e4e4e7;';
+        pop.innerHTML = `
+          <button data-k="close" title="Close (Esc)" aria-label="Close" style="position:absolute;top:6px;right:8px;color:#71717a;font-size:16px;line-height:1;padding:2px 4px">×</button>
+          <label style="display:block;color:#a1a1aa;margin-bottom:3px">Project folder</label>
+          <div style="display:flex;gap:6px;margin-bottom:10px">
+            <input data-k="dir" type="text" value="${esc(state.sourceDir)}" style="flex:1;background:#09090b;border:1px solid #3f3f46;border-radius:4px;padding:4px 6px;color:#e4e4e7">
+            <button data-k="switch" style="padding:4px 10px;border-radius:4px;background:#27272a;border:1px solid #3f3f46">Switch</button>
+          </div>
+          <label style="display:block;color:#a1a1aa;margin-bottom:3px">Test command for this folder</label>
+          <div style="display:flex;gap:6px">
+            <input data-k="test" type="text" value="${esc(own)}" placeholder="${esc(t.command && t.source !== 'project' ? `blank = ${t.command}` : 'blank = worked out from the folder')}" style="flex:1;background:#09090b;border:1px solid #3f3f46;border-radius:4px;padding:4px 6px;color:#e4e4e7">
+            <button data-k="save" style="padding:4px 10px;border-radius:4px;background:#27272a;border:1px solid #3f3f46">Save</button>
+          </div>
+          <div data-k="info" style="margin-top:6px;line-height:1.45">${testLine(t)}</div>
+          <div data-k="err" style="margin-top:6px;color:#f87171"></div>`;
+        document.body.appendChild(pop);
+        const r = projBtn.getBoundingClientRect();
+        // The button sits low in the input area: open upward when there is no room below.
+        const h = pop.offsetHeight;
+        pop.style.top = `${r.bottom + 6 + h < window.innerHeight ? r.bottom + 6 : Math.max(8, r.top - 6 - h)}px`;
+        pop.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - 456))}px`;
+        const $ = (k) => pop.querySelector(`[data-k="${k}"]`);
+        const fail = (m) => { $('err').textContent = m; };
+        const post = async (url, body) => {
+          const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+          return data;
+        };
+        const flash = () => { projBtn.classList.add('text-green-400'); setTimeout(() => projBtn.classList.remove('text-green-400'), 1500); };
+        $('switch').addEventListener('click', async () => {
+          const dir = $('dir').value.trim();
+          if (!dir) return fail('Enter a folder.');
+          // Done: close and say so (reopening it looked as if nothing had happened). A folder with no
+          // test command found says that too, since that line is no longer on screen.
+          try {
+            const d = await post('/api/config/source-dir', { path: dir }); showProject(d.current, d.project); flash(); closePop();
+            const t = d.project?.test || {};
+            const head = `Project: ${state.sourceDir}${t.command ? ` · tests: ${t.command}` : ' · no test command found — set one with this button'}`;
+            showToast(d.agentsNote ? `${head}. No agents yet — set them up in the Agents panel.` : head, false, d.agentsNote ? 9000 : 6000);
+          }
+          catch (e) { fail(e.message); }
+        });
+        $('save').addEventListener('click', async () => {
+          try {
+            const d = await post('/api/config/project-test', { test: $('test').value }); showProject(d.sourceDir, d.project); flash(); closePop();
+            const t = d.project?.test || {};
+            showToast(t.command ? `Tests: ${t.command} (${TEST_SOURCE[t.source] || t.source})` : 'No test command for this folder', false, 5000);
+          }
+          catch (e) { fail(e.message); }
+        });
+        $('dir').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('switch').click(); });
+        $('test').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('save').click(); });
+        pop.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePop(); });
+        $('close').addEventListener('click', closePop);
+        document.addEventListener('mousedown', outside, true);
+      };
+      projBtn.addEventListener('click', () => (pop ? closePop() : openPop()));
     }
     {
       const termBtn = document.getElementById('terminal-btn');
@@ -5593,13 +5598,13 @@ saveCompactBtn.addEventListener('click', async () => {
   if (state.currentConversationId) {
     const exists = state.conversations.find(c => c.id === state.currentConversationId);
     if (exists) {
-      const savedType = state.sessionColors[state.currentConversationId] || null;
+      const savedType = sessionColorOf(state.currentConversationId);
       state.sessionType = savedType;
       const color = savedType ? getComputedStyle(document.documentElement).getPropertyValue(`--btn-${savedType}`).trim() : '';
       input.style.borderColor = color || '';
       renderSidebar();
       const conv = await api.getConversation(state.currentConversationId);
-      renderMessages(conv.messages);
+      if (!reattachTurn(state.currentConversationId, conv)) renderMessages(conv.messages);
       updateContextBar(conv.tokenCount);
     } else {
       // Conversation no longer exists on server
@@ -5611,7 +5616,6 @@ saveCompactBtn.addEventListener('click', async () => {
   updateInputLock();
   refreshPrompts();
   refreshSessions();
-  await refreshCompacts();
   renderSidebar();
   refreshTasks();
   pollLLM();
@@ -5619,7 +5623,7 @@ saveCompactBtn.addEventListener('click', async () => {
   pollInternet();
   setInterval(pollInternet, 30000);
   initPluginStatuses();
-  fetch('/api/plugins').then(r => r.json()).then(syncObsidianFlag).catch(() => {});
+  fetch('/api/plugins').then(r => r.json()).then(plugins => { syncObsidianFlag(plugins); syncAgentsIcon(plugins); }).catch(() => {});
   refreshSlots();
   setInterval(refreshSlots, 5000);
 })();

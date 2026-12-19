@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { listTemplates, createTemplate, updateTemplate, deleteTemplate, getTemplate, reorderTemplates } from '../services/templates.js';
-import { collectChatCompletion } from '../services/llm.js';
+import { clientFor } from '../services/models/index.js';
 import { sanitizeTemplate, reviewTemplateHtml } from '../services/templateReview.js';
 import config from '../config.js';
 
@@ -19,7 +19,7 @@ function reviewTemplate(id) {
     const template = getTemplate(id);
     if (!template) return null;
     const result = await reviewTemplateHtml(template.html, template.type, {
-      complete: collectChatCompletion,
+      complete: (messages, opts) => clientFor().complete(messages, opts),
       log: (line) => console.log(line),
       notes: template.notes, // context only; the reviewer's answer is markup, the notes stay on the record
     });

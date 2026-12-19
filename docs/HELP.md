@@ -18,6 +18,8 @@ Type in the text box at the bottom and press **Enter** to send. Use **Shift+Ente
 
 Click any conversation in the left sidebar to switch to it. Your previous chat is preserved — switch back anytime.
 
+An answer keeps being written while you are elsewhere — in another chat, or with the page reloaded or closed: it runs on the server. Open the conversation again and it carries on where it is, with any approval or review still waiting for you. A dot in the sidebar marks a chat that is still working. To end it, press **Stop**.
+
 Above the list you can narrow it down: the color chips show one session color, the **Filter by title…** box keeps chats whose title contains what you type, and the pin button at the end of that row steps through all chats, pinned only, and not pinned. The three work together.
 
 To rename a chat, double-click its title in the list or hover over it and click the pencil (✎). Type the new title and press Enter, or click elsewhere, to save; Escape keeps the old one. A renamed chat keeps its new title — it is never replaced by an automatic one. If the **Filter by title…** box is in use and the new title no longer matches it, the chat leaves the filtered list until you clear the box.
@@ -26,7 +28,7 @@ To rename a chat, double-click its title in the list or hover over it and click 
 
 The top bar shows the status of connected services:
 
-- **LLM** — which AI model is active (click to switch between local model and Claude)
+- **LLM** — which AI model is active. Click to switch to another of your models; one without its API key yet shows "set up…", and **Models…** opens the Models panel
 - **Internet** — whether you're online
 - **Search** — which search engine is active (click to switch)
 - **Browser** — whether the Browser Search Chrome extension is connected (green = yes). Only shown when the Browser Search plugin is on
@@ -34,6 +36,9 @@ The top bar shows the status of connected services:
 - **E*TRADE** — trading account connection status
 - **Tool icon** (🔧) — how many tools the AI has used since you loaded the page; click for the list
 - **Chip icon** — opens the Llama Dashboard (see below). An amber dot next to it means something needs a look; hover to see what
+- **Layers icon** — opens the Models panel (see below): your models and their API keys
+- **Plugin icon** — opens Plugins: switch plugin groups on and off, and set them up
+- **Agents icon** (three linked dots) — opens the Agents panel; shown only while the Agents plugin is on. A dot beside it pulses while an agent runs. See [`AGENTS.md`](AGENTS.md)
 - **Context** — how much of the AI's memory is being used (progress bar)
 - **Timer** — elapsed time while the AI is thinking, then the time the last answer took
 - **Speed** — how fast the last answer was written, in tokens per second (`0 tok/s` until the chat has an answer). Hover for details
@@ -50,6 +55,18 @@ Click the chip icon to see the local AI server the app is using:
 - **Launch command** — the exact command the server was started with, with a Copy button
 
 The GPU, Stability and Launch command cards appear on Linux with an NVIDIA graphics card, when the server runs on the same computer as the app. Otherwise the dashboard shows the Server, Model and Speed cards, and a line at the bottom says so. Press Esc or ✕ to close.
+
+### Models
+
+Click the layers icon to set up the models the app can use: a local llama-server (several, on other ports or other machines, if you like) and Claude models. The left side lists them — **in use** marks the one answering, **needs a key** one that cannot run yet. Click one to edit it on the right.
+
+- **Add**: **+ llama.cpp** or **+ Claude**. Each starts with sensible settings: for llama.cpp, the address where the server listens (`http://localhost:8080` unless you started it on another port); for Claude, the model id. **Id** is how agents name the model and cannot change later; leave it empty, or type the id an agent from another machine asks for (the Agents panel shows it as "not in Models").
+- **API key**: paste it into the key box and press **Save**. It is never shown again, only its last four characters. Get a Claude key in the Claude Console. A second Claude model (Opus next to Sonnet) can use the same key: pick it in the **API key** list. A llama-server needs a key only if it was started with `--api-key`.
+- **Test** checks what is in the form, even before you save: whether the server answers, which model it runs, and which models it or your key offers. For Claude, click one of the listed models to put it in **Model** — that is how you switch from Sonnet to Opus.
+- **Use this model** makes the app use it (the same as choosing it in the LLM menu). **Remove** deletes a model, but not the one in use. The **Keys** list at the bottom shows each key, where it is sent and which models use it; **New value** replaces a key you rotated, **Remove** deletes one no model uses.
+- A key is sent only to the address it was typed for. If you change a model's address, its key comes off and the panel tells you; type it again if the new address should have it.
+
+Everything is kept in the file `.models` in the app's folder, which only you can read. Press Esc or ✕ to close.
 
 ## Menus
 

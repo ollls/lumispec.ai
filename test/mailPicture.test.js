@@ -147,3 +147,14 @@ test('picture: too large is refused before the download; the reading switch is r
   assert.match(plugin.tools.mail.description, /picture \(id/);
   assert.ok(plugin.tools.mail.parameters.index && plugin.tools.mail.parameters.name);
 });
+
+test('picture: asks the model of the turn in the tool context (not the app\'s selected one)', async () => {
+  const store = createImageStore();
+  const base = { cfg: on, stored, putImage: (b, n) => store.put(b, n), timeZone: 'UTC' };
+  let asked = 0;
+  const turnModel = { seesImages: async () => { asked++; return false; } };
+  const r = await runMailTool({ action: 'picture', id: '7@INBOX' }, { model: turnModel }, { ...base, createClient: fakeClient([letter(7, oneShot, { 2: PNG })]).createClient });
+  assert.equal(asked, 1);
+  assert.equal(r.youSeeIt, false);
+  assert.equal(r._modelImages, undefined);
+});

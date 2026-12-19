@@ -20,7 +20,6 @@ Origin: discussion of Karpathy's "cognitive core / memory as files" gist (https:
 ## Why it fits ScrapChat
 
 - `source_read` already provides `tree`/`grep`/`read` — the retrieval tools exist, no new ones needed on the read side.
-- Compact button already proves the LLM-summarize pattern works.
 - Wiki lives under `SOURCE_DIR`, auto-served at `/files/`, greppable via `source_read`.
 
 ## What was built
@@ -32,7 +31,7 @@ Origin: discussion of Karpathy's "cognitive core / memory as files" gist (https:
 **Tools:**
 
 ### `wiki_scan` (no params)
-- Walks `SOURCE_DIR` using `git ls-files "*.md" "*.markdown"` (respects `.gitignore`), falls back to `find` with ignore dirs (`node_modules`, `.git`, `data`, `logs`, `dist`, `build`, `.next`, `venv`, `__pycache__`).
+- Walks `SOURCE_DIR` using `git ls-files --cached --others --exclude-standard "*.md" "*.markdown"` — the files on disk, committed or not, minus what `.gitignore` excludes; the wiki describes the folder as it is, not the last commit — falls back to `find` with ignore dirs (`node_modules`, `.git`, `data`, `logs`, `dist`, `build`, `.next`, `venv`, `.venv`, `__pycache__`, `.lumispec`).
 - Excludes `wiki/` itself.
 - For each file returns: `path`, `size`, `compressed` (wiki entry exists), `stale` (source mtime > wiki mtime).
 - Returns `nextBatch` of up to 20 uncompressed paths to feed the loop.
@@ -73,7 +72,7 @@ Rules baked into the prompt: no large code blocks/tables (it's an index, not a c
 
 2. **No new retrieval tools.** Read-side (grep wiki/ → read overview → follow `source:` pointer) uses existing `source_read`. No duplication.
 
-3. **Git-aware file discovery.** `git ls-files` respects `.gitignore` automatically; falls back to `find` for non-git projects.
+3. **The folder as it is on disk.** Git is used only to leave out what `.gitignore` excludes: a new document is indexed before it is committed, and an entry is stale by the file's time, not by commit. Falls back to `find` for non-git projects.
 
 4. **Stale detection via mtime.** If source `.md` is newer than its wiki entry, `stale: true` in scan — lets you rebuild only drifted entries without full rebuild.
 
@@ -128,6 +127,8 @@ Three options discussed:
 ---
 
 ## Follow-up discussion: color-based compactors (NEW — supersedes prompt-location question)
+
+> **2026-12-19:** the Compact feature and its per-colour compact prompts (`services/compacts.js`) were removed from the app. This section is kept as the design sketch for Stage 2 (`wiki_lens`); building it now needs a prompt store of its own.
 
 User's idea: reuse the existing **per-color custom compactors** (the ones the Compact button uses on conversations) for `wiki_index` too. Different colors would apply different compression styles to different kinds of docs.
 
@@ -474,7 +475,7 @@ Don't strictly validate. Future entries will add `conv_id`, `confidence`, `super
 
 - **Don't build `wiki_note`.** Prepare the ground only. Designing the feedback loop before seeing the read path work = guessing.
 - **Don't add conversation-message resolvers** (`conv:abc#msg42`). Overkill.
-- **Don't add orphan cleanup tool.** Scan detects, separate deletion tool waits.
+- **Don't add orphan cleanup tool.** Scan detects, separate deletion tool waits. *(Added 2026-12-15: `wiki_remove` removes only an entry `wiki_scan` lists as an orphan — without it, orphans could only go through `git rm`, so a folder without git kept them.)*
 - **Don't add confidence scores / decay / trust weighting.** Classic over-engineering before feedback data exists.
 - **Don't reserve color + scheme + note sharding all at once.** Pick one. Recommendation: scheme-based subdirs (`_notes/`) now, defer color sharding until after bootstrap.
 

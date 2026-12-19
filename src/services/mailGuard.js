@@ -15,7 +15,9 @@ const MAILBOX_RE = new RegExp([
   'MAIL_PASSWORD',
   '\\bimapflow\\b', '\\bimaplib\\b', '\\bIMAP4(?:_SSL)?\\b', '\\bnode-imap\\b', '\\bimap-simple\\b', '\\bimapclient\\b', '\\bimap_tools\\b',
   '\\bsmtplib\\b', '\\bnodemailer\\b', '\\bpoplib\\b',
-  '\\b(?:imap|smtp|pop|pop3)\\.[a-z0-9-]+\\.[a-z.]{2,}',          // imap.gmail.com, smtp.office365.com
+  // imap.gmail.com, smtp.office365.com — not a web address: Pop!_OS's /etc/os-release has
+  // HOME_URL="https://pop.system76.com", and a `cat /etc/os-release` asked for mailbox approval (2026-12-08)
+  '(?<!https?://)\\b(?:imap|smtp|pop|pop3)\\.[a-z0-9-]+\\.[a-z.]{2,}',
   'mailCredentials', '\\breadAccount\\s*\\(', 'services/mail(?:Tidy)?\\.js', // the app's own way in
 ].join('|'), 'i');
 

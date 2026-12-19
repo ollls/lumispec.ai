@@ -26,8 +26,7 @@
 
 import { readPluginConfig, logToolCall } from './index.js';
 import { putImage, MODEL_IMAGE_MAX_BYTES } from '../services/toolImages.js';
-import { modelSeesImages } from '../services/llm.js';
-import config from '../config.js';
+import { clientFor } from '../services/models/index.js';
 import { visibleText } from './plugin-web.js';
 import * as mail from '../services/mail.js';
 import * as credentials from '../services/mailCredentials.js';
@@ -207,7 +206,19 @@ async function runTidyAction(action, args, acct, cfg, context, deps) {
     if (job.error) return { error: job.error };
     if (job.running) return { scanning: true, progress: scanProgress(job), note: 'A scan takes one to two minutes (a large archive: three or four) and reads no letter text. Tell the user it is running; call "overview" when they ask again.' };
   }
-  if (state.scan?.running) return { scanning: true, progress: scanProgress(state.scan), note: 'The scan is still running. Tell the user; do not call again right away.' };
+  if (state.scan?.running) {
+    // A step that finds the inbox being read again waits for it instead of answering "still
+    // scanning": the re-read of an ordinary inbox takes seconds. 2026-11-29: the model called
+    // "senders" and "trash" in one round; the first started the re-read, the second was told a
+    // scan was running, and the user was asked to wait "a minute or two" for a scan that ended
+    // three seconds later — nothing was moved.
+    const job = state.scan;
+    const known = tidy.loadScan(dir, 'inbox');
+    const quick = job.where === 'inbox' && where === 'inbox' && REFRESHING.has(action) && known && known.messages.length <= AUTO_RESCAN_MAX_LETTERS;
+    if (!quick) return { scanning: true, progress: scanProgress(job), note: 'The scan is still running. Tell the user; do not call again right away.' };
+    await job.promise;
+    if (job.error) return { error: `The inbox could not be read again before this step: ${job.error}` };
+  }
 
   let scan = tidy.loadScan(dir, where);
   const zone = zoneOf(deps);
@@ -458,7 +469,8 @@ async function runReadAction(action, args, acct, deps) {
     }
     const kept = (deps.putImage || putImage)(m.buffer, m.picture.name);
     if (!kept) return { error: `"${m.picture.name}" is labelled ${m.picture.type} but its content is not a PNG, JPEG, GIF or WebP picture. It was not shown.` };
-    const sees = m.buffer.length <= MODEL_IMAGE_MAX_BYTES && await (deps.modelSeesImages || modelSeesImages)();
+    // Asked of the turn's model (the loops put it in the tool context), else the selected one.
+    const sees = m.buffer.length <= MODEL_IMAGE_MAX_BYTES && await (deps.modelSeesImages || (() => (deps.model || clientFor()).seesImages()))();
     const shown = `![${cell(m.picture.name).replace(/[\[\]]/g, '')}](${kept.url})`;
     return {
       caution: CAUTION,
@@ -538,7 +550,7 @@ export async function runMailTool(args = {}, context = {}, deps = {}) {
     if (!acct) return { error: NOT_SET_UP };
     if (!cfg.readMail) return { error: READ_OFF };
     try {
-      const result = await runReadAction(action, args, acct, deps);
+      const result = await runReadAction(action, args, acct, { model: context.model, ...deps });
       state.lastError = '';
       return result;
     } catch (err) {
@@ -752,7 +764,7 @@ export default {
       fields: [
         {
           key: 'readMail', label: 'Let the assistant read my mail', type: 'boolean',
-          note: `Off: it can only save new drafts. On: it can also check what arrived ("check my mail"), list, search and read your letters and draft replies inside a conversation — never send, delete, move or mark anything, and reading does not mark a letter as read. What a letter says goes to the model like any other text${config.llm?.backend === 'claude' ? ', and with the Claude backend that means to Anthropic' : ''}; it stays in the conversation, not in the tool log.`,
+          note: `Off: it can only save new drafts. On: it can also check what arrived ("check my mail"), list, search and read your letters and draft replies inside a conversation — never send, delete, move or mark anything, and reading does not mark a letter as read. What a letter says goes to the model like any other text${clientFor().dataRecipient ? `, and while ${clientFor().label} answers that means to ${clientFor().dataRecipient}` : ''}; it stays in the conversation, not in the tool log.`,
         },
         {
           key: 'tidyMail', label: 'Let the assistant clean up my inbox and archive', type: 'boolean',
@@ -793,7 +805,8 @@ export default {
       const moved = tidy.movedSoFar(user);
       return ` · ${parts.join(' · ')} — ${moved ? `${n(moved)} moved to Trash so far` : 'nothing moved yet'}`;
     })() : '';
-    const mode = cache.cfg.readMail ? `reads and drafts, nothing is sent${config.llm?.backend === 'claude' ? ' · letters it reads go to Anthropic' : ''}` : 'drafts only, nothing is sent';
+    const to = clientFor().dataRecipient;   // null while the model runs on this machine
+    const mode = cache.cfg.readMail ? `reads and drafts, nothing is sent${to ? ` · letters it reads go to ${to}` : ''}` : 'drafts only, nothing is sent';
     return { ok: true, text: `${provider.label} — ${user} · ${mode}${scanned}${last}` };
   },
 

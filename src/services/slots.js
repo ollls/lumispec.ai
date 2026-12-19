@@ -1,4 +1,10 @@
-import config from '../config.js';
+import { llamaServer, llamaFetch } from './models/current.js';
+
+// The slots of ONE llama-server: the watched one (models/current.js llamaServer() — the
+// llama-server in use, else the first in Models). Everything here belongs to that server, so when
+// it changes (a switch between two llama-servers, an edited address) it is all dropped: slot ids
+// pinned to conversations would otherwise go to the new server as id_slot, and its context window
+// would be read from the old server's slots.
 
 // Bidirectional maps: conversationId <-> slotId
 const conversationSlotMap = new Map();  // convId → slotId
@@ -8,38 +14,63 @@ let cachedSlots = [];
 let healthStatus = { status: 'unknown' };
 let healthTimer = null;
 let slotsTimer = null;
+let watchedUrl;            // the server everything above describes (undefined: not looked yet)
 
-async function fetchSlots() {
-  try {
-    const res = await fetch(`${config.llama.baseUrl}/slots`);
-    if (!res.ok) throw new Error(`slots ${res.status}`);
-    cachedSlots = await res.json();
-    return cachedSlots;
-  } catch {
-    return cachedSlots;
+const currentUrl = () => llamaServer()?.url ?? null;
+
+/** Drop what belongs to the previous server when the watched one has changed. → the current URL. */
+function followServer() {
+  const url = currentUrl();
+  if (url === watchedUrl) return url;
+  if (watchedUrl !== undefined) {
+    conversationSlotMap.clear();
+    slotConversationMap.clear();
+    cachedSlots = [];
+    healthStatus = { status: 'unknown' };
   }
+  watchedUrl = url;
+  return url;
+}
+
+/** Ask the watched server; an answer that arrives after it changed is not kept. */
+async function fetchSlots() {
+  const url = followServer();
+  try {
+    const res = await llamaFetch('/slots');
+    if (!res.ok) throw new Error(`slots ${res.status}`);
+    const list = await res.json();
+    if (currentUrl() === url) cachedSlots = list;
+  } catch { /* keep the last reading */ }
+  followServer();
+  return cachedSlots;
 }
 
 async function checkHealth() {
+  const url = followServer();
+  let status;
   try {
-    const res = await fetch(`${config.llama.baseUrl}/health`);
-    healthStatus = await res.json();
-    return healthStatus;
+    const res = await llamaFetch('/health');
+    status = await res.json();
   } catch {
-    healthStatus = { status: 'error' };
-    return healthStatus;
+    status = { status: 'error' };
   }
+  if (currentUrl() === url) healthStatus = status;
+  followServer();
+  return healthStatus;
 }
 
 function getCachedSlots() {
+  followServer();
   return cachedSlots;
 }
 
 function getHealth() {
+  followServer();
   return healthStatus;
 }
 
 function assignSlot(convId) {
+  followServer();
   // Already assigned?
   if (conversationSlotMap.has(convId)) {
     return conversationSlotMap.get(convId);
@@ -83,19 +114,22 @@ function unpinConversation(convId) {
 // Context window of a slot, as llama-server reports it. The tool loop needs this to know
 // how much room it has left before the prompt hits the wall.
 function getSlotContextSize(slotId) {
+  followServer();
   // No slot assigned means llama-server picks one, so fall back to the smallest window on offer
-  // rather than the .env guess — undershooting the real limit is the safe direction here.
+  // rather than the entry's maxContext guess — undershooting the real limit is the safe direction here.
   const slot = cachedSlots.find(s => s.id === slotId);
   if (slot?.n_ctx) return slot.n_ctx;
   const sizes = cachedSlots.map(s => s.n_ctx).filter(Boolean);
-  return sizes.length ? Math.min(...sizes) : config.llama.maxContextTokens;
+  return sizes.length ? Math.min(...sizes) : (llamaServer()?.maxContext ?? 131072);
 }
 
 function getSlotForConversation(convId) {
+  followServer();
   return conversationSlotMap.get(convId) ?? null;
 }
 
 function getConversationForSlot(slotId) {
+  followServer();
   return slotConversationMap.get(slotId) ?? null;
 }
 

@@ -1,6 +1,8 @@
 import { clampToolTimeout } from './services/shellRun.js';
+import { clampChatRounds } from './services/chatLimits.js';
 import { config as dotenvConfig } from 'dotenv';
 import { existsSync } from 'fs';
+import { startFolder } from './services/projects.js';
 
 if (!existsSync('.env')) {
   console.error('Error: .env file not found.');
@@ -13,14 +15,11 @@ dotenvConfig();
 
 export default {
   port: parseInt(process.env.PORT || '3000', 10),
-  llama: {
-    baseUrl: process.env.LLAMA_URL || 'http://localhost:8080',
-    maxContextTokens: parseInt(process.env.LLAMA_MAX_CONTEXT || '131072', 10),
-    // Per-answer cap on generated tokens (reasoning + content) for every streaming completion.
-    // 0 disables. A single answer used to be allowed to run to the context wall: on 2026-11-07
-    // one round generated ~30K tokens over 3.5 minutes before its first tool call.
-    maxCompletionTokens: parseInt(process.env.LLAMA_MAX_COMPLETION_TOKENS || '24576', 10),
-  },
+  // Where the server listens: loopback only unless HOST says otherwise (services/localGuard.js).
+  host: process.env.HOST?.trim() || '127.0.0.1',
+  // The models (llama-server addresses, Claude models, their keys and limits) are not here: they are
+  // in `.models`, edited in the Models menu (services/models/store.js). 2026-12-13: LLAMA_URL,
+  // LLAMA_MAX_*, CLAUDE_* and LLM_BACKEND are moved there from .env once, at the first start.
   pipeline: {
     // Chars of the previous step's output a task-pipeline step is allowed to receive.
     // Absolute, not derived from n_ctx: raising --ctx-size does NOT raise this.
@@ -49,15 +48,10 @@ export default {
   liteapi: {
     apiKey: process.env.LITEAPI_KEY || '',
   },
-  claude: {
-    apiKey: process.env.CLAUDE_API_KEY || '',
-    model: process.env.CLAUDE_MODEL || 'claude-sonnet-5-5',
-    maxTokens: parseInt(process.env.CLAUDE_MAX_TOKENS || '8192', 10),
-  },
-  llm: {
-    backend: process.env.LLM_BACKEND || 'llama', // 'llama' or 'claude'
-  },
   routeLog: process.env.ROUTE_LOG === '1',
+  // Tool-call syntax the system prompt asks for (services/toolFormat.js): 'auto' (default) reads the
+  // loaded model's chat template from llama-server's /props; 'json' or 'xml' forces one.
+  toolCallFormat: process.env.TOOL_CALL_FORMAT || 'auto',
   // LLM review of every template saved via "Save as Template" (services/templateReview.js).
   // On by default; TEMPLATE_AUTO_REVIEW=0 keeps saves raw (the ⚡ button still reviews on demand).
   templateAutoReview: process.env.TEMPLATE_AUTO_REVIEW !== '0',
@@ -67,10 +61,15 @@ export default {
     vault: process.env.OBSIDIAN_VAULT || '',
   },
   location: process.env.LOCATION || '',
-  sourceDir: process.env.SOURCE_DIR || '',
+  // The folder the chat works in: the one last chosen (data/projects.json) while it exists, else
+  // SOURCE_DIR. `envSourceDir` stays what .env says: source_project "reset" goes back to it.
+  sourceDir: startFolder(process.env.SOURCE_DIR || ''),
+  envSourceDir: process.env.SOURCE_DIR || '',
   sourceTest: process.env.SOURCE_TEST || '',
   // Seconds one source_run / source_test / run_python call may take before it is ended (10–600)
   toolTimeoutSec: clampToolTimeout(process.env.TOOL_TIMEOUT_SEC),
+  // The chat's tool rounds in one turn (1–100, default 20); agents have their own maxRounds
+  chatMaxToolRounds: clampChatRounds(process.env.CHAT_MAX_TOOL_ROUNDS),
   terminal: process.env.TERMINAL || '',
   etrade: {
     consumerKey: process.env.ETRADE_CONSUMER_KEY || '',

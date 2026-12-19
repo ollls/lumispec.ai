@@ -13,7 +13,7 @@
 // of that color, and untagged memories still show everywhere.
 
 import { readPluginConfig } from './index.js';
-import config from '../config.js';
+import { clientFor } from '../services/models/index.js';
 import * as memory from '../services/memory.js';
 
 const GROUP = 'memory';
@@ -156,7 +156,8 @@ export default {
   cardStatus: () => {
     const list = memory.listMemories();
     const tagged = list.filter(m => m.color).length;
-    const remote = config.llm?.backend === 'claude' ? ' · sent to Anthropic with each request' : '';
+    const to = clientFor().dataRecipient;   // null while the model runs on this machine
+    const remote = to ? ` · sent to ${to} with each request` : '';
     const base = `${list.length} ${list.length === 1 ? 'memory' : 'memories'}${tagged ? ` · ${tagged} with a color` : ''}${cache.cfg.colorMatch ? ' · color match on' : ''}${remote}`;
     // Counted over every memory, i.e. what a chat sees with color match off (the fullest case).
     const fit = memory.fitIndex(list, cache.cfg.indexMaxChars);

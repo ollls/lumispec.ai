@@ -1,15 +1,22 @@
-import { mkdir, writeFile, readFile, stat, access, readdir } from 'fs/promises';
+import { mkdir, writeFile, readFile, stat, access, readdir, unlink, rmdir } from 'fs/promises';
 import { resolve, relative, dirname } from 'path';
 import { execSync } from 'child_process';
 import config from '../config.js';
-import { collectChatCompletion } from '../services/llm.js';
+import { clientFor } from '../services/models/index.js';
 import { validateCitations } from './index.js';
 import { parseFrontmatter, enforceFrontmatterFields } from '../services/frontmatter.js';
 
 // ── Constants ────────────────────────────────────────────
 
 const WIKI_SUBDIR = 'wiki';
-const IGNORE_DIRS = ['node_modules', '.git', 'data', 'logs', 'dist', 'build', '.next', 'venv', '__pycache__'];
+// .lumispec (#53, 2026-12-15): the project's agents are committed there, so the git listing indexed
+// their prompts — 7 of runb02's 8 wiki entries — and every agent's wiki grep found the others' prompts.
+const IGNORE_DIRS = ['node_modules', '.git', 'data', 'logs', 'dist', 'build', '.next', 'venv', '.venv', '__pycache__', '.lumispec'];
+
+/** The paths not inside an ignored folder — the same skip list for the git listing and the find fallback. Pure. */
+export function skipIgnoredDirs(paths) {
+  return paths.filter(p => !p.split('/').slice(0, -1).some(d => IGNORE_DIRS.includes(d)));
+}
 
 // Reserved top-level subdirs under wiki/ for non-file-derived entries.
 // These are NOT matched against source files — they hold standalone wiki entries.
@@ -21,9 +28,14 @@ const RESERVED_WIKI_PREFIXES = ['_notes', '_lens', '_conv', '_web'];
 
 // ── Path helpers ─────────────────────────────────────────
 
-function getRoots() {
-  if (!config.sourceDir) return null;
-  const sourceRoot = resolve(config.sourceDir);
+// The folder of the call: an agent's own (its workspace, or the project it is set to), else the
+// chat's project. Why (2026-12-14, the Wiki agent): it always took config.sourceDir, so an agent in
+// a workspace indexed and wrote the main project while committing in its copy — nothing committed,
+// loose files left in the project. Same rule as the source tools' projectRoot().
+function getRoots(context) {
+  const dir = context?.projectDir || config.sourceDir;
+  if (!dir) return null;
+  const sourceRoot = resolve(dir);
   const wikiRoot = resolve(sourceRoot, WIKI_SUBDIR);
   return { sourceRoot, wikiRoot };
 }
@@ -38,18 +50,22 @@ async function exists(p) {
 }
 
 async function listMarkdownFiles(sourceRoot) {
-  // Use git if available (respects .gitignore), fall back to find
+  // The wiki describes the folder as it is on disk (2026-12-15): git only says what to leave out
+  // (.gitignore), so a new document is indexed before it is committed — tracked files were already
+  // read with their uncommitted edits; listing only tracked ones mixed the commit and the disk.
+  // A tracked file deleted on disk is listed but skipped by the scan (its entry becomes an orphan).
+  // Not a repository: find, with the same folders skipped.
   try {
-    const out = execSync('git ls-files "*.md" "*.markdown"', {
+    const out = execSync('git ls-files --cached --others --exclude-standard "*.md" "*.markdown"', {
       cwd: sourceRoot, encoding: 'utf-8', timeout: 5000,
     });
-    return out.split('\n').filter(Boolean);
+    return skipIgnoredDirs(out.split('\n').filter(Boolean));
   } catch {
     const excludes = IGNORE_DIRS.map(d => `-not -path "*/${d}/*"`).join(' ');
     const out = execSync(`find . -type f \\( -name "*.md" -o -name "*.markdown" \\) ${excludes}`, {
       cwd: sourceRoot, encoding: 'utf-8', timeout: 10000, maxBuffer: 4 * 1024 * 1024,
     });
-    return out.split('\n').filter(Boolean).map(s => s.replace(/^\.\//, ''));
+    return skipIgnoredDirs(out.split('\n').filter(Boolean).map(s => s.replace(/^\.\//, '')));
   }
 }
 
@@ -120,7 +136,7 @@ STRICT MODE (Cite mode is on for this indexing run):
 - If the document has no real architectural content, return a stub entry with minimal tags and an empty key topics list. Do NOT invent topics to fill space.
 - Key topics must be derivable from the document's own headings or explicit content. Do not synthesize topics that require external knowledge.`;
 
-async function indexToWiki(relPath, fullContent, { cite = false } = {}) {
+async function indexToWiki(relPath, fullContent, { cite = false, model = clientFor() } = {}) {
   const MAX_INPUT = 24000;
   const truncated = fullContent.length > MAX_INPUT;
   const body = truncated ? fullContent.slice(0, MAX_INPUT) + '\n\n[... truncated ...]' : fullContent;
@@ -163,7 +179,7 @@ Length: ${fullContent.length} chars${truncated ? ' (truncated for summarization)
 ${body}
 \`\`\``;
 
-  const { content } = await collectChatCompletion([
+  const { content } = await model.complete([
     { role: 'system', content: system },
     { role: 'user', content: user },
   ], { signal: AbortSignal.timeout(90000), maxTokens: 1200, temperature: cite ? 0.1 : 0.2 });
@@ -173,7 +189,7 @@ ${body}
 
 // ── Plugin ───────────────────────────────────────────────
 
-export default {
+const wikiPlugin = {
   group: 'wiki',
   label: 'Wiki Index',
   description: 'Two-tier documentation index for project markdown files. To trigger: tell the LLM "build the wiki" or "scan and index project markdown" — it runs wiki_scan, then loops wiki_index over each file (announcing scope upfront). To rebuild stale entries: "update the wiki". Once built, the LLM auto-greps wiki/ before answering questions about project docs — no command needed.',
@@ -203,7 +219,7 @@ Build pattern (WRITE) — the human MUST always know whether work remains:
    - Example: *"Found 22 uncompressed markdown files. Processing the first 20 now; 2 more remain after this batch."*
    - If everything fits: *"Found 8 uncompressed files. Processing all 8 now."*
 3. Iterate over \`nextBatch\` calling \`wiki_index\` with one path at a time, sequentially. Count your own \`wiki_index\` calls as you go.
-4. For stale entries (\`stale: true\`), call \`wiki_index\` with \`force: true\` to rebuild.
+4. For stale entries (\`stale: true\`), call \`wiki_index\` with \`force: true\` to rebuild. For each orphan (its source is gone), call \`wiki_remove\` with its \`wikiPath\`.
 5. **WHEN YOU STOP** (whether by completing the batch, hitting the tool round limit, or any other reason), end your message with an explicit status line so the human knows whether to continue:
    - If you indexed fewer files than the batch contained, OR \`hasMore\` was true: *"Indexed X of Y total uncompressed files. Say 'continue' to process the remaining Z."*
    - If you indexed the entire batch AND \`hasMore\` was false: *"All N files indexed. Wiki build complete."*
@@ -213,8 +229,8 @@ Build pattern (WRITE) — the human MUST always know whether work remains:
     wiki_scan: {
       description: 'Scan project markdown files AND existing wiki entries, returning a unified view: file-derived entries with compressed/stale status, reserved-subdir entries (notes/lenses), orphaned wiki entries, and a nextBatch of uncompressed paths for the build loop. No parameters.',
       parameters: {},
-      execute: async () => {
-        const roots = getRoots();
+      execute: async (_args, context) => {
+        const roots = getRoots(context);
         if (!roots) return { error: 'SOURCE_DIR not configured' };
         const { sourceRoot, wikiRoot } = roots;
 
@@ -358,7 +374,7 @@ Build pattern (WRITE) — the human MUST always know whether work remains:
       },
       execute: async ({ path: relPath, force = false }, context) => {
         if (!relPath?.trim()) return { error: 'path is required' };
-        const roots = getRoots();
+        const roots = getRoots(context);
         if (!roots) return { error: 'SOURCE_DIR not configured' };
         const { sourceRoot, wikiRoot } = roots;
         const cite = !!context?.cite;
@@ -399,7 +415,7 @@ Build pattern (WRITE) — the human MUST always know whether work remains:
 
         let summary;
         try {
-          summary = await indexToWiki(relPath, content, { cite });
+          summary = await indexToWiki(relPath, content, { cite, model: context?.model });   // the turn's model
         } catch (err) {
           return { error: `LLM summarization failed: ${err.message}` };
         }
@@ -460,5 +476,37 @@ Build pattern (WRITE) — the human MUST always know whether work remains:
         };
       },
     },
+
+    // 2026-12-15: orphans were removed with `git rm` (the Wiki agent's template), so without git they
+    // stayed. Removes only what wiki_scan reports as an orphan — an entry under wiki/ whose source is
+    // gone or no longer listed — so it cannot touch anything else. No approval: the entry is the
+    // index's own generated file, rebuilt from its source on demand, and the source is gone (as
+    // wiki_index overwrites an entry with force, unasked). With git, `git add wiki` records it.
+    wiki_remove: {
+      description: 'Remove an orphaned wiki entry: one wiki_scan lists under "orphans" (its source file is gone). Works with or without git. Refuses any other path.\n\nParameters:\n- path: the orphan\'s wikiPath, as wiki_scan gives it (e.g. "wiki/docs/old.md")',
+      parameters: {
+        path: 'string (an orphan\'s wikiPath from wiki_scan)',
+      },
+      execute: async ({ path: wikiPath }, context) => {
+        if (!wikiPath?.trim()) return { error: 'path is required' };
+        const roots = getRoots(context);
+        if (!roots) return { error: 'SOURCE_DIR not configured' };
+        const { sourceRoot, wikiRoot } = roots;
+        const scan = await wikiPlugin.tools.wiki_scan.execute({}, context);
+        if (scan.error) return { error: scan.error };
+        const want = relative(sourceRoot, resolve(sourceRoot, wikiPath.trim()));
+        const orphan = scan.orphans.find(o => o.wikiPath === want);
+        if (!orphan) return { error: `Not an orphan: ${wikiPath} — wiki_remove removes only the entries wiki_scan lists under "orphans".` };
+        const abs = resolve(sourceRoot, orphan.wikiPath);
+        await unlink(abs);
+        // Folders the entry leaves empty go too, up to wiki/ itself (kept).
+        for (let dir = dirname(abs); dir !== wikiRoot && dir.startsWith(wikiRoot + '/'); dir = dirname(dir)) {
+          try { await rmdir(dir); } catch { break; }   // not empty: stop
+        }
+        return { removed: orphan.wikiPath, source: orphan.source };
+      },
+    },
   },
 };
+
+export default wikiPlugin;

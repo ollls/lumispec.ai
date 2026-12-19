@@ -2,7 +2,9 @@ import { mkdir, appendFile, readFile, writeFile } from 'fs/promises';
 import { join, resolve } from 'path';
 import { readdir } from 'fs/promises';
 import config from '../config.js';
-import { capToolResult } from '../services/toolResultLimits.js';
+import { toolProtocolSection, toolRulesReminder, toolFinalReminder } from '../services/toolFormat.js';
+import { clientFor } from '../services/models/index.js';
+import { serializeToolResult, clipOutput, OUTPUT_MAX_CHARS } from '../services/toolResultLimits.js';
 
 import { fileURLToPath } from 'url';
 const __dirname = import.meta.dirname || (() => { const f = fileURLToPath(import.meta.url); return f.substring(0, f.lastIndexOf('/')); })();
@@ -46,10 +48,13 @@ export function detectArgFixes(calls = []) {
   return fixes;
 }
 
-export function tagLineCount(stdout, limit) {
-  const out = (stdout || '').slice(0, limit);
-  const lines = out.split('\n').filter(Boolean);
-  return lines.length > 3 ? out + `\n[${lines.length} lines total]` : out;
+export function tagLineCount(stdout, limit = OUTPUT_MAX_CHARS) {
+  const all = stdout || '';
+  // Over the limit, clipOutput() keeps start, failure-looking lines and end, and its marker
+  // names the real line count; a "lines total" here would count only the lines kept.
+  if (all.length > limit) return clipOutput(all, limit);
+  const lines = all.split('\n').filter(Boolean);
+  return lines.length > 3 ? all + `\n[${lines.length} lines total]` : all;
 }
 
 // ── Cite mode helpers ───────────────────────────────────
@@ -181,13 +186,28 @@ export async function validateCitations(text, sourceRoot) {
 }
 
 // ── Tool call logger ────────────────────────────────
-export async function logToolCall(toolName, action, { args, rawResult, formattedResult }) {
+/**
+ * Who made a tool call, for the tool log's header line: ` · conversation=<id> agent="Coder" run=<runId>`
+ * (each part only when known). Why (2026-12-14, the Supervisor window): the log said what ran but not
+ * for whom, so a reader could not tell the chat's calls from an agent's, nor one conversation's from
+ * another's. Pure.
+ */
+export function callerTag(context) {
+  if (!context) return '';
+  const parts = [];
+  if (context.conversationId) parts.push(`conversation=${context.conversationId}`);
+  if (context.agent) parts.push(`agent=${JSON.stringify(String(context.agent))}`);
+  if (context.agent && context.runId) parts.push(`run=${context.runId}`);
+  return parts.length ? ` · ${parts.join(' ')}` : '';
+}
+
+export async function logToolCall(toolName, action, { args, rawResult, formattedResult, context = null }) {
   try {
     await mkdir(LOG_DIR, { recursive: true });
     const now = new Date();
     const ts = now.toISOString();
     const logFile = join(LOG_DIR, `tools_${now.toISOString().split('T')[0]}.log`);
-    const line = `\n${'═'.repeat(80)}\n[${ts}] ${toolName}:${action}\n${'─'.repeat(80)}\nARGS: ${JSON.stringify(args)}\n─── RAW ───\n${JSON.stringify(rawResult, null, 2)}\n─── FORMATTED (to LLM) ───\n${JSON.stringify(formattedResult, null, 2)}\n`;
+    const line = `\n${'═'.repeat(80)}\n[${ts}] ${toolName}:${action}${callerTag(context)}\n${'─'.repeat(80)}\nARGS: ${JSON.stringify(args)}\n─── RAW ───\n${JSON.stringify(rawResult, null, 2)}\n─── FORMATTED (to LLM) ───\n${JSON.stringify(formattedResult, null, 2)}\n`;
     await appendFile(logFile, line, 'utf-8');
   } catch (err) {
     console.warn(`[logToolCall] failed: ${err.message}`);
@@ -273,6 +293,15 @@ function validateDependencyGraph() {
     }
   }
   return cycles;
+}
+
+/**
+ * The `alsoEnables` groups to switch on when `plugin` is switched on: only when it was off, only
+ * groups that exist, are off, are not paused by a superseder and are not already being enabled. Pure.
+ */
+export function companionsToEnable(plugin, { wasOn, isOn, known, blocked = () => false, already = [] }) {
+  if (wasOn) return [];
+  return [...new Set(plugin.alsoEnables || [])].filter(g => known(g) && !isOn(g) && !blocked(g) && !already.includes(g));
 }
 
 // Returns the transitive set of groups that must be enabled when GROUP is enabled,
@@ -595,6 +624,33 @@ export async function updatePluginConfig(groupName, updates) {
     }
   }
 
+  // One-way companions (2026-12-14): a plugin's `alsoEnables` groups are switched on with it — when
+  // it goes from off to on — and nothing more: switching a companion off later is fine and leaves
+  // this plugin on (unlike `dependencies`, which also cascade off). Agents brings Workspaces, so its
+  // agents get a workspace each run unless the user turns Workspaces off. Reported in cascadedOn.
+  const isOn = (g) => !!toolGroups[g] && cfg[g]?.enabled !== false;
+  const companions = updates.enabled === true ? companionsToEnable(cached.plugin, {
+    wasOn: isOn(groupName), isOn, known: (g) => !!pluginModules[g] && !ALWAYS_ON_GROUPS.has(g),
+    blocked: (g) => getActiveSuperseders(g).length > 0, already: cascadedOn,
+  }) : [];
+  {
+    for (const dep of companions) {
+      const depCached = pluginModules[dep];
+      const depCfg = cfg[dep] || { ...(depCached.plugin.defaults || { enabled: true }) };
+      depCfg.enabled = true;
+      cfg[dep] = depCfg;
+      if (!toolGroups[dep]) registerPlugin(depCached.plugin);
+      for (const d of getCascadeEnableSet(dep)) {
+        if (d === dep || ALWAYS_ON_GROUPS.has(d) || !pluginModules[d] || (toolGroups[d] && cfg[d]?.enabled !== false)) continue;
+        cfg[d] = { ...(cfg[d] || pluginModules[d].plugin.defaults || {}), enabled: true };
+        if (!toolGroups[d]) registerPlugin(pluginModules[d].plugin);
+        cascadedOn.push(d);
+      }
+      cascadedOn.push(dep);
+      console.log(`[plugins] also enabled "${dep}" (with "${groupName}")`);
+    }
+  }
+
   // Cascade disable: also disable all transitive enabled dependents.
   // This is the inverse of cascade-enable. Disclosed via cascadedOff in the response
   // so the UI can surface what was disabled.
@@ -794,7 +850,31 @@ export function resolveConfirmation(conversationId, approved, values, revise) {
   return true;
 }
 
+// Work a tool runs for longer than one call — an agent's whole tool loop (plugin-agents.js) —
+// watches its turn here. cancelConfirmation() runs when the turn is stopped — in the chat by Stop
+// (POST /:id/stop; since #41 leaving the page no longer stops a chat turn), in the pipeline when its
+// connection closes — so it ends that work too.
+const turnWatchers = new Map();   // conversationId → Set<AbortController>
+
+/** → { signal, done() }: `signal` aborts when this conversation's turn is cancelled. Call done() after. */
+export function watchTurnCancel(conversationId) {
+  const ctl = new AbortController();
+  if (conversationId == null) return { signal: ctl.signal, done() {} };
+  let set = turnWatchers.get(conversationId);
+  if (!set) turnWatchers.set(conversationId, (set = new Set()));
+  set.add(ctl);
+  return {
+    signal: ctl.signal,
+    done() { set.delete(ctl); if (!set.size && turnWatchers.get(conversationId) === set) turnWatchers.delete(conversationId); },
+  };
+}
+
 export function cancelConfirmation(conversationId) {
+  const watchers = turnWatchers.get(conversationId);
+  if (watchers) {
+    turnWatchers.delete(conversationId);
+    for (const ctl of watchers) ctl.abort();
+  }
   const queue = pendingConfirmations.get(conversationId);
   if (!queue || queue.length === 0) return false;
   console.warn(`[confirm] cancelled ${queue.length} pending confirmation(s) for conversation ${conversationId}`);
@@ -816,6 +896,32 @@ export function listTools() {
     parameters: Object.keys(t.parameters),
     enabled: !disabledTools.has(name),
   }));
+}
+
+/**
+ * Every tool of every plugin file, loaded or not — for the Agents editor, which lets an agent list
+ * a tool whose plugin is off now. One entry per name (a superseding plugin re-registers names such
+ * as web_search; the registered owner wins). `available` = callable right now: its group is
+ * registered and the tool is not switched off.
+ */
+export function toolCatalog() {
+  const byName = new Map();
+  for (const [group, { plugin }] of Object.entries(pluginModules)) {
+    const label = plugin.label || group.charAt(0).toUpperCase() + group.slice(1);
+    for (const [name, def] of Object.entries(plugin.tools || {})) {
+      const registeredHere = !!toolGroups[group] && toolGroups[group].tools?.includes?.(name);
+      const entry = {
+        name,
+        description: String(def.description || '').split('\n')[0],
+        group,
+        plugin: label,
+        alwaysOn: ALWAYS_ON_GROUPS.has(group),
+        available: !!tools[name] && !!toolGroups[group] && !disabledTools.has(name),
+      };
+      if (!byName.has(name) || registeredHere) byName.set(name, entry);
+    }
+  }
+  return [...byName.values()];
 }
 
 export function setToolEnabled(name, enabled) {
@@ -840,6 +946,17 @@ function exclusiveGroup() {
     try { if (g.exclusive()) return name; } catch {}
   }
   return null;
+}
+
+/**
+ * Is a call withheld by exclusive mode? Only the chat's calls: an agent's call (context.allowedTools)
+ * is bounded by its own tool list (resolveAgentTool), so exclusive mode narrows the chat, never the
+ * agents it calls. Before 2026-12-13 an agent's tools were refused under Books' "Book only" while its
+ * prompt still listed them; Agents only (docs/archive/AGENTIC_CHAT_SWITCH.md) would have left every agent with
+ * none. Pure.
+ */
+export function withheldByExclusive(name, context, exclusive, offered) {
+  return !!exclusive && !context?.allowedTools && !offered(name);
 }
 
 function groupOffered(name, exclusive) {
@@ -869,6 +986,7 @@ export async function getPluginStatuses() {
         state,
         interval: g.status.interval ?? 0,
         hasAuth: !!g.status.auth,
+        help: state === 'unconfigured' ? (g.status.auth?.unconfiguredHelp || 'Not configured.') : undefined,
         managed,
       });
     } catch {
@@ -962,14 +1080,50 @@ export function getDatetimeStamp(now = new Date()) {
 }
 
 // `session` is the conversation's session color (null when unknown); only promptTail hooks read it.
-export function getSystemPrompt({ applets = false, precision = false, cite = false, session = null } = {}) {
+// `model`: the client the prompt is for (default: the selected model). Its tool-call format and its
+// own Tool rules shape the text, so an agent's prompt is built for the agent's model.
+// One "Available tools" line. Continuation lines are indented so a description's own "- " bullets
+// nest under its tool. Flush, run_python's "Output rules" list ran straight into "- mail: …", and on
+// 2026-12-09 the model read mail as a fifth rule, declared it unavailable and spent 8 rounds on no-ops.
+const toolLine = (name, t) => `- ${name}: ${t.description.replace(/\n(?=.)/g, '\n  ')}`;
+
+/**
+ * The "Available tools" lines for some tools only — an agent's (services/agentLoop.js) — in the
+ * chat prompt's format. → { lines, missing }: `missing` = names not registered or switched off now
+ * (their plugin is off), which the agent cannot use this run.
+ */
+/**
+ * The file a tool call reads or writes, from the tool's own declaration (`reads` / `writes`: args →
+ * path or null), normalized ("./src/a.js" → "src/a.js"). → { reads, writes } (null when none). The
+ * agent loop uses it to tell a loop from a reread: a file read again after the agent changed it is
+ * new content, not a repeat (mdcheck run 22). No file is inspected — the loop knows which calls it ran.
+ */
+export function filesOfCall(name, args = {}) {
+  const def = tools[name];
+  const norm = (p) => (typeof p === 'string' && p.trim() ? p.trim().replace(/\\/g, '/').replace(/^(\.\/)+/, '').replace(/\/{2,}/g, '/') : null);
+  const one = (fn) => { try { return typeof fn === 'function' ? norm(fn(args || {})) : null; } catch { return null; } };
+  return { reads: one(def?.reads), writes: one(def?.writes) };
+}
+
+export function describeTools(names = []) {
+  const lines = [], missing = [], defs = [];
+  for (const name of names) {
+    const t = tools[name];
+    if (t && !disabledTools.has(name)) { lines.push(toolLine(name, t)); defs.push({ name, parameters: t.parameters || {} }); }
+    else missing.push(name);
+  }
+  // defs: what the agent's tool-call examples are built from (agentToolProtocolSection()).
+  return { lines: lines.join('\n'), missing, tools: defs };
+}
+
+export function getSystemPrompt({ applets = false, precision = false, cite = false, session = null, model = clientFor(), toolFormat: fmt = model.toolFormat() } = {}) {
   const exclusive = exclusiveGroup();
   const offeredGroups = Object.entries(toolGroups)
     .filter(([name, g]) => groupOffered(name, exclusive) && isGroupEnabled(g))
     .map(([, g]) => g);
   const toolList = Object.entries(tools)
-    .filter(([name]) => !disabledTools.has(name) && toolOffered(name, exclusive))
-    .map(([name, t]) => `- ${name}: ${t.description}`)
+    .filter(([name, t]) => !t.agentOnly && !disabledTools.has(name) && toolOffered(name, exclusive))
+    .map(([name, t]) => toolLine(name, t))
     .join('\n');
 
   // The timestamp itself is NOT rendered here — see getDatetimeStamp(). The system prompt is the
@@ -1015,12 +1169,9 @@ export function getSystemPrompt({ applets = false, precision = false, cite = fal
     ? `\n## Tool Routing — match user intent to the RIGHT tool\n${routingLines.join('\n')}`
     : '';
 
-  // Claude writes its trained <invoke>/<parameter> syntax when not told otherwise (the parser now
-  // reads it, but the round still streams as raw XML). Only on that backend, so the llama prompt —
-  // and its KV prefix — stays byte-identical.
-  const claudeToolRule = config.llm.backend === 'claude'
-    ? '\n- Do NOT use <invoke>, <parameter>, <function_calls> or any native function-calling syntax. Only <tool_call> JSON blocks execute here.'
-    : '';
+  // Tool rules only this model type needs (Claude: no <invoke> syntax). Empty for llama, so its
+  // prompt — and its KV prefix — stays byte-identical.
+  const modelToolRules = model.promptRules().map(rule => `\n- ${rule}`).join('');
 
   return `You are a helpful, knowledgeable assistant.
 
@@ -1049,31 +1200,7 @@ Example: \`<img src="/api/file?path=/home/ols/Pictures/screenshot.png">\`
 ## Printing
 The user has a Print button under every answer and under every applet. Asked to print something you already wrote, say that in one line — never rebuild it as an applet, a print button or a file. A markdown file saved in the project directory prints at \`/print.html?file=FILENAME&print=1\`: when you save one for the user, give that address as a markdown link.
 
-## Tool Call Format (MANDATORY — bare JSON without tags is SILENTLY DROPPED)
-
-CRITICAL: Every tool call MUST be wrapped in <tool_call></tool_call> tags. Bare JSON without these tags will NOT execute — it will be displayed as plain text and the tool will never run.
-
-WRONG (silently ignored — tool never runs):
-{"name": "run_python", "arguments": {"code": "print('hello')"}}
-
-CORRECT (this actually executes):
-<tool_call>
-{"name": "run_python", "arguments": {"code": "print('hello')"}}
-</tool_call>
-
-Multiple tool calls (executed in parallel):
-<tool_call>
-{"name": "web_search", "arguments": {"query": "latest news on AAPL"}}
-</tool_call>
-<tool_call>
-{"name": "current_datetime", "arguments": {}}
-</tool_call>
-
-CRITICAL JSON rules:
-- All arguments go FLAT in the "arguments" object. NEVER nest "arguments" inside "arguments".
-- Every opening { must have a matching closing }.
-- WRONG: {"name": "web_search", "arguments": {"query": "test", "arguments": {"maxResults": 5}}}
-- RIGHT: {"name": "web_search", "arguments": {"query": "test", "maxResults": 5}}
+${toolProtocolSection(fmt)}
 
 Available tools:
 ${toolList}
@@ -1082,7 +1209,7 @@ Tool rules:
 - Output ONLY <tool_call> blocks when using tools, no other text before or after.
 - Wait for the tool result before answering.
 - Be proactive: when the user asks for data, CALL the tool immediately with the right parameters. NEVER ask "would you like me to run this?" or "should I re-run with different parameters?" — just do it.
-- REMINDER: tool calls without <tool_call> tags DO NOT EXECUTE.${claudeToolRule}
+${toolRulesReminder(fmt)}${modelToolRules}
 ${routingSection}
 
 ${precisionSection}
@@ -1194,7 +1321,7 @@ For type="html" applets:
 - APPLET DATA LOADING: When tool results produce CSV files (_autoSaved), load them DIRECTLY in the applet via fetch('/files/FILENAME.csv') and parse in JS. Do NOT use run_python to pre-process or convert CSVs — this wastes tool rounds and introduces column name/value case errors. The CSV is already in the right format. Parse it client-side with split/map.
 
 ` : ''}${tailSections}## FINAL REMINDER
-All tool calls MUST use <tool_call></tool_call> tags. Bare JSON is silently ignored — the tool will NOT run.`;
+${toolFinalReminder(fmt)}`;
 }
 
 // ── Tool call parsing ───────────────────────────────
@@ -1364,11 +1491,14 @@ function isStrictToolCall(raw) {
  *   call (see OUTPUT_FIXES in services/routeLog.js). Observation only — passing it changes nothing
  *   about what is parsed. Both tool loops hand it to the route log.
  */
-export function parseToolCalls(text, fixes = null) {
+export function parseToolCalls(text, fixes = null, format = 'json') {
   const calls = [];
   const note = fix => { if (fixes) fixes.push(fix); };
 
   text = text.replace(/<think>[\s\S]*?<\/think>/g, '');
+  // Qwen's native <function=…> blocks are read from the text before the "key"= rewrite below,
+  // which would otherwise turn `d["k"] = 1` inside a code parameter into `d["k"]: 1`.
+  const functionCalls = parseFunctionBlocks(text);
 
   const beforeEquals = text;
   text = text.replace(/"(name|arguments)\s*=\s*([^"{}[\],]+)"/g, '"$1": "$2"');
@@ -1379,6 +1509,7 @@ export function parseToolCalls(text, fixes = null) {
   for (const match of text.matchAll(/<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/g)) {
     const raw = match[1];
     if (!raw.trim()) { note('empty-block'); continue; }   // empty block — Claude emitted one after its <invoke> blocks on 2026-11-04
+    if (/^\s*<function\s*=/i.test(raw)) continue;          // Qwen XML call — read by parseFunctionBlocks()
     // A block that is already valid JSON is taken exactly as written. Until 2026-11-28 True / False /
     // None were rewritten everywhere, string values included: a source_run command holding
     // `python3 -c "… is not None …"` ran as `is not null` and failed with its stderr discarded.
@@ -1399,13 +1530,16 @@ export function parseToolCalls(text, fixes = null) {
     }
     try {
       const parsed = JSON.parse(normalized);
-      if (parsed.name) calls.push({ name: parsed.name, arguments: parsed.arguments || {} });
-      else note('no-name');
+      if (parsed.name) {
+        calls.push({ name: parsed.name, arguments: parsed.arguments || {} });
+        if (format === 'xml') note('json-syntax');   // asked for <function=…>, wrote JSON: runs, but logged
+      } else note('no-name');
     } catch (e) {
       console.warn(`[parseToolCalls] JSON.parse failed: ${e.message}`);
       const repaired = repairToolCallJson(normalized, note);
       if (repaired) {
         calls.push(repaired);
+        if (format === 'xml') note('json-syntax');
       } else {
         note('unparseable-block');
         console.error(`[parseToolCalls] Could not repair tool call. Raw (first 300 chars):\n${raw.slice(0, 300)}`);
@@ -1418,6 +1552,12 @@ export function parseToolCalls(text, fixes = null) {
   const invoked = parseInvokeBlocks(text);
   for (let n = 0; n < invoked.length; n++) note('invoke-syntax');
   calls.push(...invoked);
+  // Qwen's native tool-call syntax (Qwen3-Coder / Qwen4 chat templates): <tool_call><function=NAME>
+  // <parameter=KEY>value</parameter></function></tool_call>. 2026-12-06, Qwen4-35B-A3B: every call
+  // of a World NEWS template run came in this form — complete and correct — was dropped as an
+  // unparseable block, and the turn ended at the repair limit with nothing fetched.
+  if (format !== 'xml') for (let n = 0; n < functionCalls.length; n++) note('function-syntax');
+  calls.push(...functionCalls);
   if (calls.length > 0) return calls;
 
   // Fallback: detect bare JSON tool calls without tags
@@ -1499,6 +1639,40 @@ function parseInvokeBlocks(text) {
   return calls;
 }
 
+// Qwen's <function=NAME> … </function> calls. A block counts when it opens a <tool_call> block (the
+// <tool_call> may be unclosed at the end of the text: a cut-off answer), or when it stands alone and
+// is closed with </function> right after its parameters. A <function=…> mentioned in a sentence is
+// neither and is not a call.
+// Inside the block a missing </parameter> ends the value at the next <parameter= and a missing
+// </function> at the end of the block. A value loses one leading and one trailing newline (the
+// template writes each on its own lines) and is coerced to the declared type like an <invoke> value.
+function parseFunctionBlocks(text) {
+  const calls = [];
+  const bodies = [];
+  const outside = text.replace(/<tool_call>\s*(<function\s*=[\s\S]*?)(?:<\/tool_call>|$)/gi, (_, body) => {
+    bodies.push(body);
+    return ' ';
+  });
+  // A standalone block must go straight on to a <parameter= or its </function>, so prose that names
+  // a <function=…> tag and a later sentence that names </function> do not join into one call.
+  for (const m of outside.matchAll(/<function\s*=[^>]*>(?=\s*(?:<parameter\s*=|<\/function>))[\s\S]*?<\/function>/gi)) bodies.push(m[0]);
+  for (const body of bodies) {
+    const head = body.match(/^<function\s*=\s*["']?([\w.-]+)["']?\s*>/i);
+    if (!head) continue;
+    const name = head[1].trim();
+    const inner = body.slice(head[0].length).replace(/<\/function>[\s\S]*$/i, '');
+    const declared = tools[name]?.parameters || {};
+    const args = {};
+    const paramRe = /<parameter\s*=\s*["']?([\w.-]+)["']?\s*>([\s\S]*?)(?:<\/parameter>|(?=<parameter\s*=)|$)/gi;
+    for (const param of inner.matchAll(paramRe)) {
+      const key = param[1].trim();
+      args[key] = coerceInvokeValue(param[2].replace(/^\r?\n/, '').replace(/\r?\n$/, ''), declared[key]);
+    }
+    calls.push({ name, arguments: args });
+  }
+  return calls;
+}
+
 function coerceInvokeValue(raw, declaredType) {
   const type = String(declaredType || '').trim().toLowerCase();
   const trimmed = raw.trim();
@@ -1541,13 +1715,44 @@ export function droppedCallsNote(dropped, max) {
 }
 
 // ── Execute a tool by name ──────────────────────────
+/**
+ * Agent isolation (docs/dev/AGENTS_DESIGN.md). An agent's loop puts the agent's tools on the context it builds
+ * (`context.allowedTools`, a Set; `context.agent`, its name) — per call, no shared state, so a
+ * tool the main chat runs in the same round is unaffected. The name is resolved against the
+ * agent's own tools only, with the same auto-correct rule executeTool() applies, so a sloppy
+ * name can never land on a tool outside the list, and errors name only the agent's tools.
+ * Pure. Returns { name } (the resolved tool) or { error }.
+ */
+export function resolveAgentTool(name, allowed, registered, agent) {
+  const own = registered.filter(t => allowed.has(t));
+  const who = agent ? `Agent "${agent}"` : 'This agent';
+  const list = own.length ? own.join(', ') : 'none';
+  if (own.includes(name)) return { name };
+  const close = name ? own.find(t => t.includes(name) || name.includes(t)) : undefined;
+  if (close) return { name: close };
+  if (allowed.has(name)) return { error: `Tool "${name}" is not available right now (its plugin is off). ${who} can use: ${list}.` };
+  return { error: `${who} cannot use the tool "${name}". Its tools: ${list}.` };
+}
+
 export async function executeTool(name, args, context) {
+  if (context?.allowedTools) {
+    const resolved = resolveAgentTool(name, context.allowedTools, Object.keys(tools), context.agent);
+    if (resolved.error) return JSON.stringify({ error: resolved.error });
+    if (resolved.name !== name) console.log(`[tools] Auto-corrected "${name}" → "${resolved.name}" (agent ${context.agent})`);
+    name = resolved.name;
+  }
   if (disabledTools.has(name)) {
     return JSON.stringify({ error: `Tool "${name}" is currently disabled.` });
   }
+  // A tool marked agentOnly (agent_source_run) exists for agents alone: not in the chat's list,
+  // and not runnable from the chat, by name or by auto-correct.
+  const forCaller = (n) => !tools[n]?.agentOnly || !!context?.allowedTools;
+  if (tools[name] && !forCaller(name)) {
+    return JSON.stringify({ error: `Tool "${name}" is for agents only.` });
+  }
   let tool = tools[name];
   if (!tool) {
-    const available = Object.keys(tools);
+    const available = Object.keys(tools).filter(forCaller);
     const close = available.find(t => t.includes(name) || name.includes(t));
     if (close) {
       console.log(`[tools] Auto-corrected "${name}" → "${close}"`);
@@ -1558,7 +1763,7 @@ export async function executeTool(name, args, context) {
     }
   }
   const exclusive = exclusiveGroup();
-  if (!toolOffered(name, exclusive)) {
+  if (withheldByExclusive(name, context, exclusive, (n) => toolOffered(n, exclusive))) {
     const label = pluginModules[exclusive]?.plugin.label || exclusive;
     return JSON.stringify({ error: `Tool "${name}" is withheld while ${label} is in exclusive mode. Available tools: ${Object.keys(tools).filter(t => toolOffered(t, exclusive)).join(', ')}` });
   }
@@ -1579,16 +1784,16 @@ export async function executeTool(name, args, context) {
     if (loggableArgs.code && loggableArgs.code.length > 2000) loggableArgs.code = loggableArgs.code.slice(0, 2000) + '...[truncated]';
     // A tool that logs its own raw-vs-formatted entry (etrade_account) skips the generic one —
     // every E*TRADE call used to land in the log twice, a millisecond apart.
-    if (!tool.logsItself) await logToolCall(name, action, { args: loggableArgs, rawResult: loggableResult, formattedResult: loggableResult });
+    if (!tool.logsItself) await logToolCall(name, action, { args: loggableArgs, rawResult: loggableResult, formattedResult: loggableResult, context });
     // Ceiling: no single result may carry more than MAX_TOOL_RESULT_CHARS into the prompt
     // (a 7,087-path tree was 428K chars / ~110K tokens on 2026-11-08 — services/toolResultLimits.js)
-    const serialized = JSON.stringify(result);
-    const capped = capToolResult(serialized);
-    if (capped !== serialized) console.warn(`[tools] "${name}" result capped: ${serialized.length} → ${capped.length} chars`);
+    // Page-only keys (_diff, _images, …) are set aside before the cap and put back after it
+    const capped = serializeToolResult(result);
+    if (capped.includes('"_truncated":true') && result?._truncated !== true) console.warn(`[tools] "${name}" result capped to ${capped.length} chars`);
     return capped;
   } catch (err) {
     console.error(`[tools] "${name}" error: ${err.message}`);
-    await logToolCall(name, args?.action || 'error', { args, rawResult: { error: err.message }, formattedResult: { error: err.message } });
+    await logToolCall(name, args?.action || 'error', { args, rawResult: { error: err.message }, formattedResult: { error: err.message }, context });
     return JSON.stringify({ error: err.message });
   }
 }

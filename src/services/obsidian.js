@@ -8,10 +8,11 @@
 // exportConversation() does the vault I/O around it.
 
 import { readFileSync, existsSync, statSync, readdirSync, mkdirSync, writeFileSync, renameSync, copyFileSync } from 'fs';
-import { join, resolve, basename, extname, sep, dirname } from 'path';
+import { join, resolve, sep, dirname } from 'path';
 import { homedir } from 'os';
 import config from '../config.js';
 import { replaceApplets } from './applets.js';
+import { clientFor } from './models/index.js';
 
 // ── Vault discovery ─────────────────────────────────
 
@@ -435,21 +436,13 @@ export function exportConversation(conv, cfg = {}, { vault = null, sourceDir = c
 
 // ── Model name (frontmatter) ────────────────────────
 
-let modelCache = { at: 0, name: '' };
-/** Best-effort model label: Claude model id, or llama-server's alias from /props (cached 60 s). */
+/**
+ * Best-effort model label for the note's frontmatter: the selected client's model name (a Claude
+ * model id, or the file name / alias llama-server reports, from its /props reading). '' when the
+ * server cannot be asked.
+ */
 export async function getModelName() {
-  if (config.llm?.backend === 'claude') return config.claude?.model || 'claude';
-  if (Date.now() - modelCache.at < 60_000) return modelCache.name;
-  let name = '';
-  try {
-    const res = await fetch(`${config.llama.baseUrl}/props`, { signal: AbortSignal.timeout(1500) });
-    if (res.ok) {
-      const j = await res.json();
-      name = j.model_alias || (j.model_path ? basename(j.model_path, extname(j.model_path)) : '') || '';
-    }
-  } catch { /* llama-server down: leave empty */ }
-  modelCache = { at: Date.now(), name };
-  return name;
+  try { return (await clientFor().modelName()) || ''; } catch { return ''; }
 }
 
 export default { registryPaths, findVaults, resolveVault, renderNote, exportConversation, attachmentDir, noteRelPath, slugify, getModelName };

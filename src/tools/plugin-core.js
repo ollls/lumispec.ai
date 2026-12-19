@@ -27,14 +27,15 @@ export default {
     llm_status: {
       description: 'What this app is running on right now: LLM backend, model name, quantization, size, context window, llama.cpp build and launch command, sampling in force, GPU and VRAM, host CPU and RAM, and the measured speed of recent answers (generation and prompt tokens per second, prompt cache share, draft acceptance). Takes no arguments. The one source for "what model are we using" and "how fast is it".',
       parameters: {},
-      execute: async () => {
-        const [{ getDashboard, runtimeSummary }, { default: config }, os] = await Promise.all([
-          import('../services/llamaDashboard.js'), import('../config.js'), import('os'),
+      execute: async (_args, context = {}) => {
+        const [{ getDashboard, runtimeSummary }, os] = await Promise.all([
+          import('../services/llamaDashboard.js'), import('os'),
         ]);
         const cpus = os.cpus();
-        return runtimeSummary(await getDashboard(), {
+        // Which model answers comes with the dashboard (`answering`): the turn's own client, which
+        // the loops put in the tool context — a backend switch during the turn does not change it.
+        return runtimeSummary(await getDashboard({ model: context.model }), {
           host: { cpu: cpus[0]?.model?.trim() || null, threads: cpus.length, ramBytes: os.totalmem() },
-          claudeModel: config.claude?.model || null,
         });
       },
     },

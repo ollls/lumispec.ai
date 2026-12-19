@@ -1,5 +1,6 @@
 import { Readability } from '@mozilla/readability';
 import { parseHTML } from 'linkedom';
+import { openCollapsed } from '../services/collapsedSections.js';
 import TurndownService from 'turndown';
 import config from '../config.js';
 import { readPluginConfig } from './index.js';
@@ -234,10 +235,50 @@ const FETCHERS = { regular: fetchRegular, stealth: fetchStealth, browser: fetchB
 const JS_WALL = /(enable js\b|enable javascript|just a moment|checking your browser|verify you are human|attention required)/i;
 const MIN_USEFUL_CHARS = 200;
 
+// ── Addresses that are files, not pages ──
+// 2026-11-29: the model fetched FRED's `fredgraph.csv?id=SP500…` four times. Through the Browser
+// Search extension each one made Chrome DOWNLOAD the file (four CSVs appeared in ~/Downloads) and
+// the hidden tab never finished loading — 20–25 s each — and the HTTP fallback then ran the CSV
+// through the HTML extractor and returned empty content. It ended up fetching with run_python.
+
+const DATA_EXT = new Set(['csv', 'tsv', 'json', 'jsonl', 'ndjson', 'geojson', 'xml', 'rss', 'atom', 'txt', 'text', 'md', 'markdown', 'yaml', 'yml', 'log', 'ini', 'toml']);
+const BINARY_EXT = new Set(['zip', 'gz', 'tgz', 'bz2', 'xz', '7z', 'rar', 'tar', 'xls', 'xlsx', 'xlsm', 'doc', 'docx', 'ppt', 'pptx', 'odt', 'ods', 'parquet', 'feather', 'sqlite', 'db', 'exe', 'msi', 'dmg', 'pkg', 'deb', 'rpm', 'apk', 'iso', 'bin', 'mp3', 'mp4', 'mkv', 'mov', 'avi', 'wav', 'flac', 'lha', 'lzh']);
+
+/** 'data' (text a tool can read as it is), 'binary' (a download nothing here can read) or null (a page), from the address alone. */
+export function fileKindOfUrl(url) {
+  let path = '';
+  try { path = new URL(url).pathname; } catch { return null; }
+  const m = /\.([a-z0-9]{1,8})$/i.exec(path);
+  if (!m) return null;
+  const ext = m[1].toLowerCase();
+  return DATA_EXT.has(ext) ? 'data' : BINARY_EXT.has(ext) ? 'binary' : null;
+}
+
+/** True when the text is markup; a CSV, JSON or plain-text body is not. */
+export function looksLikeHtml(text) {
+  return /<(?:!doctype\s+html|html|head|body|div|span|p|a|table|script|meta|title|h[1-6])[\s>]/i.test(String(text || '').slice(0, 4000));
+}
+
+/** A body that is not markup, handed over as it is (up to the fetch cap) instead of through the page extractor. */
+export function plainTextResult(url, text, { maxChars, tier, view = 'article' } = {}) {
+  const body = String(text || '').replace(/\r\n?/g, '\n');
+  if (/[\u0000-\u0008\u000e-\u001f]/.test(body.slice(0, 2000))) {
+    return { url, error: 'That address returned a binary file, not a page or text. web_fetch cannot read it.', _tier: tier };
+  }
+  const lines = body.split('\n').length;
+  return {
+    url, title: '', content: body.slice(0, maxChars), ...(view === 'text' ? { view: 'text' } : {}), _tier: tier,
+    format: 'plain text (not a web page): returned as it is',
+    chars: body.length, lines,
+    ...(body.length > maxChars ? { truncated: true, note: `Only the first ${maxChars} of ${body.length} characters are shown. For the whole file, download and parse it with run_python.` } : {}),
+  };
+}
+
 async function fetchTier(tier, url, view = 'article') {
   const fetcher = FETCHERS[tier] || fetchRegular;
   const html = await fetcher(url);
   const maxChars = await getFetchMaxChars();
+  if (!looksLikeHtml(html) && String(html || '').trim()) return plainTextResult(url, html, { maxChars, tier, view });
   if (view === 'text') {
     const { document } = parseHTML(html);
     const title = (document.querySelector('title')?.textContent || '').trim();
@@ -417,6 +458,35 @@ const INDEX_MAX_LINKS_KEPT = 0.3;
 const INDEX_MAX_TEXT_KEPT = 0.7;   // guards short articles with big related-link rails
 const norm = (s) => (s || '').replace(/\s+/g, ' ').trim();
 
+// A page that says it is one story: Open Graph `og:type` article (what the Browser Search
+// extension's pages keep: it removes every <script>), `article:published_time`, or — on the HTTP
+// tier — JSON-LD typed Article / NewsArticle / BlogPosting / …. Read before scripts are removed.
+const ARTICLE_LD_RE = /"@type"\s*:\s*(?:\[[^\]]*)?"(?:\w*Article|BlogPosting|Report)"/;
+function declaresArticle(document) {
+  const meta = (prop) => document.querySelector(`meta[property="${prop}"], meta[name="${prop}"]`);
+  if (/article/i.test(meta('og:type')?.getAttribute('content') || '')) return true;
+  if (meta('article:published_time')) return true;
+  return [...document.querySelectorAll('script[type="application/ld+json"]')].some(s => ARTICLE_LD_RE.test(s.textContent || ''));
+}
+
+/**
+ * Readability over the page's own content region only (<main>, else the one <article>). A news
+ * page whose menus and rails hold far more text than the story can make Readability pick the
+ * wrong block or nothing (AP, 2026-12-09: a 288-item menu and 344 headline links around a 7K
+ * story; whole page → nothing, <main> → the story). Null when there is no such region.
+ */
+function readContentRegion(html) {
+  const { document } = parseHTML(html);
+  document.querySelectorAll('template, script, style, noscript').forEach(el => el.remove());
+  openCollapsed(document);
+  const articles = document.querySelectorAll('article');
+  const region = document.querySelector('main') || (articles.length === 1 ? articles[0] : null);
+  if (!region || !document.body) return null;
+  document.body.innerHTML = region.outerHTML;
+  return new Readability(document).parse();
+}
+const REGION_MIN_CHARS = 500;   // what the region read must reach to replace the whole-page one
+
 /** Headline-length link texts of a document and their share of its text. Call before Readability (it mutates). */
 function longLinks(document) {
   const total = norm(document.documentElement?.textContent).length;
@@ -462,6 +532,7 @@ function renderLinkIndex(html, baseUrl) {
 
 export function htmlToMarkdown(html, baseUrl = 'http://localhost/', { maxChars = FETCH_MAX_CHARS } = {}) {
   const { document } = parseHTML(html);
+  const isArticle = declaresArticle(document);
   const turndown = new TurndownService({ headingStyle: 'atx', codeBlockStyle: 'fenced' });
   turndown.remove(['script', 'style', 'noscript']);
 
@@ -470,18 +541,30 @@ export function htmlToMarkdown(html, baseUrl = 'http://localhost/', { maxChars =
   // homepage carries a 100K-char interactive this way (2026-10-31: 0 chars from a page with
   // 130K chars of body text). Drop them before anything scores the page.
   document.querySelectorAll('template, script, style, noscript').forEach(el => el.remove());
+  // Accordion panels and closed <details> are content the page shows on a click; Readability
+  // drops anything marked hidden, so open them first (services/collapsedSections.js).
+  openCollapsed(document);
   const pageTitle = norm(document.querySelector('title')?.textContent);
   const totalText = norm(document.documentElement?.textContent).length;
   const links = longLinks(document);
 
-  const article = new Readability(document).parse();
+  let article = new Readability(document).parse();
+  // A declared article is read from its content region when that yields a story: the whole-page
+  // read can land on a rail, a menu or nothing.
+  if (isArticle) {
+    const focused = readContentRegion(html);
+    if (focused?.content && norm(focused.textContent).length >= REGION_MIN_CHARS) article = focused;
+  }
 
   let markdown = '', title = '';
   if (article && article.content) {
     const kept = norm(article.textContent);
     const linksKept = links.texts.length ? links.texts.filter(t => kept.includes(t.slice(0, 30))).length / links.texts.length : 1;
     const textKept = totalText ? kept.length / totalText : 1;
-    if (links.share >= INDEX_MIN_LINK_SHARE && linksKept < INDEX_MAX_LINKS_KEPT && textKept < INDEX_MAX_TEXT_KEPT) {
+    // Never for a page that declares itself one article: AP's story pages carry ~340 headline
+    // links (49% of the text) around a story that is 13% of it, and were rendered as
+    // "Index page: 75 linked stories" — the model then said AP had blocked the fetch (2026-12-09).
+    if (!isArticle && links.share >= INDEX_MIN_LINK_SHARE && linksKept < INDEX_MAX_LINKS_KEPT && textKept < INDEX_MAX_TEXT_KEPT) {
       const lines = renderLinkIndex(html, baseUrl);
       if (lines.length >= 5) {
         markdown = `${pageTitle ? `# ${pageTitle}\n\n` : ''}Index page: ${lines.length} linked stories.\n\n${lines.join('\n')}`;
@@ -499,6 +582,7 @@ export function htmlToMarkdown(html, baseUrl = 'http://localhost/', { maxChars =
     for (const sel of ['script', 'style', 'noscript', 'template', 'nav', 'footer', 'header', 'aside']) {
       doc2.querySelectorAll(sel).forEach(el => el.remove());
     }
+    openCollapsed(doc2);
     markdown = turndown.turndown(doc2.toString());
     title = title || doc2.querySelector('title')?.textContent || '';
   }
@@ -562,9 +646,15 @@ export async function runWebSearch(query) {
 }
 
 /** Fetch a page with the saved fetch mode (auto = stealth, then browser if blocked). */
+export const BINARY_URL_ERROR = 'That address is a file download (an archive, a spreadsheet, a program or media), not a page. web_fetch does not download files; if the data is needed, fetch and parse it with run_python.';
+
 export async function runWebFetch(url, { view = 'article' } = {}) {
   getResearchLimits().catch(() => {});
+  const kind = fileKindOfUrl(url);
+  if (kind === 'binary') return { url, error: BINARY_URL_ERROR };
   const { mode } = await getWebConfig();
+  // A data file needs no browser: one plain request, never the Chrome tier (it would download it)
+  if (kind === 'data') return fetchTier(mode === 'regular' ? 'regular' : 'stealth', url, view);
   if (mode !== 'auto') return fetchTier(mode, url, view);
 
   // Tier A — one HTTP request, no JS. Serves the large majority of pages.

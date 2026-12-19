@@ -6,6 +6,8 @@ import { exec } from 'child_process';
 import { stat, readdir } from 'fs/promises';
 import { createReadStream } from 'fs';
 import config from './config.js';
+import { projectTest, switchProject, agentsNote } from './tools/plugin-source.js';
+import { saveTest } from './services/projects.js';
 import conversationRoutes from './routes/conversations.js';
 import slotRoutes from './routes/slots.js';
 import healthRoutes from './routes/health.js';
@@ -13,25 +15,62 @@ import promptRoutes from './routes/prompts.js';
 import toolRoutes from './routes/tools.js';
 import templateRoutes from './routes/templates.js';
 import sessionRoutes from './routes/sessions.js';
-import compactRoutes from './routes/compacts.js';
 import taskRoutes from './routes/tasks.js';
+import { noteRunFlags } from './services/runFlags.js';
 import taskProcessorRoutes from './routes/taskProcessor.js';
 import pluginRoutes from './routes/plugins.js';
 import llamaRoutes from './routes/llama.js';
+import agentRoutes, { closeEventStreams } from './routes/agents.js';
+import modelRoutes from './routes/models.js';
+import supervisorRoutes from './routes/supervisor.js';
+import { retireAppWideAgents } from './services/agents.js';
 import slots from './services/slots.js';
 import browserBridge from './services/browserBridge.js';
 import { getImage } from './services/toolImages.js';
 import { loadPlugins } from './services/tools.js';
+import { clientFor, openModelStore, scrubKeys } from './services/models/index.js';
+import { installLogScrub } from './services/logScrub.js';
+import { localGuard, isLoopbackName } from './services/localGuard.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
+// No API key in the terminal or a saved log, whatever prints it (services/logScrub.js).
+installLogScrub(scrubKeys);
+
+// The models and their keys: `.models` (the Models menu), or — on the first start after the update
+// — the LLAMA_* / CLAUDE_* / LLM_BACKEND lines of .env, moved there once. Before anything answers.
+try {
+  const models = openModelStore().status();
+  if (models.migratedFrom.length) console.log(`[models] moved ${models.migratedFrom.join(', ')} from .env to .models`);
+  else if (!models.saved) console.log('[models] no .models yet: llama-server on http://localhost:8080 until one is set up in the Models menu');
+  for (const w of models.warnings) console.warn(`[models] ${w}`);
+  for (const p of models.problems) console.error(`[models] ${p} — the Models menu will not save until .models is fixed by hand`);
+} catch (err) {
+  console.error(`[models] .models could not be opened (${err.message}); running on the defaults`);
+}
+
 const app = express();
 
+// Loopback names only, and no state change from another site (services/localGuard.js): first, so it
+// covers the pages, the API and the applets alike.
+app.use(localGuard({ bindHost: config.host }));
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true }));
 app.use(express.static(join(__dirname, 'public')));
 
+// Flags of a turn that tools read but the loops do not carry (Unattended): noted before either turn route runs.
+app.post(['/api/conversations/:id/messages', '/api/conversations/:id/tasks'], noteRunFlags);
+
+// The turns in flight (their SSE responses), so a shutdown knows when the browser bridge may close:
+// it stays up for a running turn's searches, and no longer than that.
+const turnsInFlight = new Set();
+let onTurnsDone = null;
+app.post(['/api/conversations/:id/messages', '/api/conversations/:id/tasks'], (req, res, next) => {
+  turnsInFlight.add(res);
+  res.on('close', () => { turnsInFlight.delete(res); onTurnsDone?.(); });
+  next();
+});
 app.use('/api/conversations', conversationRoutes);
 app.use('/api/slots', slotRoutes);
 app.use('/api/health', healthRoutes);
@@ -39,11 +78,13 @@ app.use('/api/prompts', promptRoutes);
 app.use('/api/tools', toolRoutes);
 app.use('/api/templates', templateRoutes);
 app.use('/api/sessions', sessionRoutes);
-app.use('/api/compacts', compactRoutes);
 app.use('/api/tasks', taskRoutes);
 app.use('/api/conversations', taskProcessorRoutes);
 app.use('/api/plugins', pluginRoutes);
 app.use('/api/llama', llamaRoutes);
+app.use('/api/agents', agentRoutes);
+app.use('/api/models', modelRoutes);
+app.use('/api/supervisor', supervisorRoutes);
 
 // Serve project directory files (follows source_project switches)
 app.use('/files', (req, res, next) => {
@@ -102,8 +143,20 @@ app.get('/api/tool-image/:file', (req, res) => {
   res.end(img.buffer);
 });
 
+// The project folder's test command and where it comes from (project / env / detected / null).
+const projectInfo = () => (config.sourceDir ? { test: projectTest(config.sourceDir) } : { test: { command: null, source: null } });
+
 app.get('/api/config', (_req, res) => {
-  res.json({ location: config.location, terminal: !!config.terminal, sourceDir: config.sourceDir || '' });
+  res.json({ location: config.location, terminal: !!config.terminal, sourceDir: config.sourceDir || '', project: projectInfo() });
+});
+
+// Set (or with an empty `test` remove) the current project folder's test command: any shell command.
+app.post('/api/config/project-test', (req, res) => {
+  if (!config.sourceDir) return res.status(400).json({ error: 'No project folder is set.' });
+  try {
+    saveTest(config.sourceDir, req.body?.test ?? '');
+    res.json({ sourceDir: config.sourceDir, project: projectInfo() });
+  } catch (err) { res.status(400).json({ error: err.message }); }
 });
 
 app.post('/api/config/source-dir', async (req, res) => {
@@ -119,8 +172,8 @@ app.post('/api/config/source-dir', async (req, res) => {
     return res.status(500).json({ error: err.message });
   }
   const prev = config.sourceDir;
-  config.sourceDir = full;
-  res.json({ switched: true, previous: prev || '', current: full });
+  switchProject(full);
+  res.json({ switched: true, previous: prev || '', current: full, project: projectInfo(), ...agentsNote(full) });
 });
 
 app.post('/api/terminal', (_req, res) => {
@@ -182,9 +235,20 @@ app.get('/', (_req, res) => {
 
 // Load tool plugins before starting the server
 await loadPlugins();
+// Agents live in each project now (.lumispec/agents): the old app-wide ones go to data/agents.old, once.
+try {
+  const moved = retireAppWideAgents();
+  if (moved.length) console.log(`[agents] ${moved.length} app-wide agent(s) moved to data/agents.old (agents live in each project's .lumispec/agents now): ${moved.join(', ')}`);
+} catch (err) { console.warn(`[agents] could not move the old agents: ${err.message}`); }
+// Read the selected model's tool-call format before the first prompt is built (services/models/).
+const modelAtStart = clientFor();
+const toolFormatAtStart = await modelAtStart.refreshToolFormat({ force: true });
+const infoAtStart = modelAtStart.toolFormatInfo();
+console.log(`[tools] tool-call format: ${toolFormatAtStart}${infoAtStart.framing ? ` in ${infoAtStart.framing}` : ''} (${infoAtStart.source})`);
 
-const server = app.listen(config.port, () => {
-  console.log(`LLM Workbench running at http://localhost:${config.port}`);
+const server = app.listen(config.port, config.host, () => {
+  if (isLoopbackName(config.host)) console.log(`LLM Workbench running at http://localhost:${config.port}`);
+  else console.warn(`LLM Workbench running at http://${config.host}:${config.port} — HOST opens it to the network: anyone who reaches this port can run commands, read files and use the API keys in .models through it. There is no login.`);
   slots.startPolling();
 });
 
@@ -204,6 +268,17 @@ process.on('SIGTERM', () => {
   killActive();   // tool subprocesses run in their own process groups: end them with the app
   const forceExit = setTimeout(() => { browserBridge.close(); process.exit(0); }, 90_000);
   forceExit.unref();
+  // server.close() waits for every open connection, and `node --watch` starts the new process only
+  // once this one has exited: with a page and the extension connected, every source edit left the
+  // app unreachable for 50–90 s (2026-12-12). So: end the streams that never end by themselves (the
+  // agents' live progress; the page reconnects to the new process), close the extension's bridge
+  // as soon as no turn is running (it used to wait the whole 90 s even with none), and keep closing
+  // keep-alive connections that go idle (a page's polls, a finished turn's socket).
+  closeEventStreams();
+  const closeBridgeWhenIdle = () => { if (!turnsInFlight.size) { onTurnsDone = null; browserBridge.close(); } };
+  onTurnsDone = closeBridgeWhenIdle;
+  closeBridgeWhenIdle();
+  setInterval(() => server.closeIdleConnections(), 500).unref();
   server.close(() => {
     clearTimeout(forceExit);
     browserBridge.close();
