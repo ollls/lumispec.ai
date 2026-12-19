@@ -2147,7 +2147,19 @@ on dev4 (Phase A may land as one).
     chain spent two builder rounds on them, and the chat's last advice was to make the project
     pass `node --test tests/` — work on a test artifact. Lead also ran out of context once (43K
     slot). Open: how a Tester's correction of its own broken test can count without reopening run
-    5's hole (bending an expectation to pass).
+    5's hole (bending an expectation to pass). — Settled with the user: such rows go to the user
+    (decision 1's note).
+    **Third split run** (after the *For the user* change; project reset, the previous run on
+    `split-run-2`, stored records set aside): Planner → Lead → two Coders → Tester → Closer →
+    Project, 10 min. **DONE · 18 of 18 on the first check**; the program is right by hand (every
+    output, error and edge case, `// TODO:` a finding with empty text). R17 (no dependencies)
+    passed before too — true before the build — and the caution reached the chat's result and the
+    run line, but **the chat's reply left it out**. **Missed:** the README example again shows two
+    findings under "3 TODO, 1 FIXME in 2 files"; this time the Tester's README row did not test
+    that examples agree with the program (last run's did) — the Tester's thoroughness varies run to
+    run, even on Claude. The *For the user* path did not come up (no test changed after a fail).
+    `dropReports` after the closing also removed Lead's three report branches left by the earlier
+    run.
 
 **Known while planning:**
 - **Blindness through the shell is best effort.** `source_read` is enforced fully; `agent_source_run`
