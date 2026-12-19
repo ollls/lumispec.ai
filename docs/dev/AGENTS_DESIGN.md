@@ -2102,6 +2102,21 @@ on dev4 (Phase A may land as one).
     **Changed after it (with the user):** on DONE the caller gets `caution` naming those rows, and
     the verdict line counts them (decision 2's note); `tester_checks` takes the shapes the two
     models sent — the key `requirement`, a map `{"R1": "cmd"}`, either as a JSON string.
+    **Run A, Tester on Claude, the rest local** (the user's split, to avoid weak tests; the
+    project reset to the *Agents* commit, the local run kept on `local-run`): the chat chose
+    Planner (a spec) → Lead as its After → Coders, 19 min in all. **The first NOT DONE seen live:**
+    check 1, NOT DONE · 13 of 14 — every behaviour row passed, R13 (README) failed: its example
+    shows one TODO and one FIXME line under the summary "2 TODO, 1 FIXME in 3 files" — a real
+    mistake, which the builders' own tests missed. **The chat repeated with the hint** (Lead, then
+    Coder Solo; checks 2 and 3 NOT DONE on README points, each real), then stopped at the
+    follow-up limit (3) and told the user what still fails and what the fix is. Right.
+    **Found — the hole in decision 9:** the hint said to merge the Tester's branch; Lead did not,
+    and a Coder wrote its **own** `test/verify-requirements.test.js` — the Tester's file name, with
+    a weaker R13. Check 2 ran the earlier R13 command in the project as it was, so it ran the
+    builder's file: **R13 "passed" on the fixer's own test.** "Run again as they were" holds only
+    for the command, not the files it runs. The ledger keeps each Tester file as a blob hash, so
+    the earlier files can be put back. Three `report/tester-*` branches stay after the NOT DONEs (as
+    meant: the fix may merge them; no closer ran to drop them).
 
 **Known while planning:**
 - **Blindness through the shell is best effort.** `source_read` is enforced fully; `agent_source_run`
