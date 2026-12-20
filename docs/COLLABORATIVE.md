@@ -69,6 +69,9 @@ the same way.
 
 - Runs by itself after a DONE. **After direct coding or Q/A sessions that changed things, ask it
   yourself:** "Project: update PROJECT.md." *Why:* only the agents' chain runs it automatically.
+- **The Agents panel reminds you:** from 3 commits since PROJECT.md last changed it shows
+  *PROJECT.md: N commits since it was last updated* with **Update it** (or **Create it** when there
+  is none). It needs a Project agent in the project and the Workspaces plugin on.
 - **Check:** `git diff HEAD~1 -- PROJECT.md`. Lines should be added or corrected, never silently
   dropped. PROJECT.md accumulates what is true; a fact that stopped being true is corrected.
 

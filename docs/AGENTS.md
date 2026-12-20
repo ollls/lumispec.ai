@@ -276,6 +276,13 @@ heading with its line number — they read a section from the page when their wo
 in that outline is written by a model, so it is never out of date and never drops a rule. Project
 indexes PROJECT.md again only when the page changed.
 
+**A reminder when PROJECT.md falls behind**: Project runs by itself only after a checked agent's
+DONE. After work outside that chain (coding with the chat, a Coder without the Tester), the Agents
+panel shows *PROJECT.md: N commits since it was last updated* from 3 commits on, with **Update it**,
+which asks the chat to call Project (or *No PROJECT.md yet* with **Create it**). There is no switch:
+the line shows only when the project has a Project agent and the Workspaces plugin is on, and it goes
+away once Project commits PROJECT.md.
+
 **PROJECT.md is the agents' way in; `wiki/` is Project's working material**: agents are not told to
 search `wiki/` (until 2026-12-16 they were, and seldom did). PROJECT.md is always in their prompt,
 and its **Docs by topic** names each document with what it covers, so an agent goes from the page

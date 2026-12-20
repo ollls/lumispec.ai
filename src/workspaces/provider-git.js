@@ -157,6 +157,23 @@ export function createGitProvider({ run = sh } = {}) {
     },
 
     /**
+     * How far a file is behind the project's history (the PROJECT.md reminder, 2026-12-20): the
+     * commits since the last one that changed `path`, along the project's own line (first parents). → { tracked, since } — tracked false: no commit
+     * ever had it, since = every commit — or null (no repository, no commit). Never changes anything.
+     */
+    async fileAge({ folder, path }) {
+      if (!folder || !existsSync(folder)) return null;
+      const root = await top(folder);
+      if (!root) return null;
+      if (!(await run(root, ['rev-parse', '--verify', '--quiet', 'HEAD'])).ok) return null;
+      const last = (await run(root, ['log', '-1', '--format=%H', '--', path])).stdout.trim();
+      // --first-parent: the project's own steps, not the commits an agent's merge brought in with it
+      const count = await run(root, ['rev-list', '--count', '--first-parent', last ? `${last}..HEAD` : 'HEAD']);
+      if (!count.ok) return null;
+      return { tracked: !!last, since: Number(count.stdout.trim()) || 0 };
+    },
+
+    /**
      * Prepares the project: `git init` when it is no repository, then commits setup's own files —
      * only `paths`, never anything else (`git commit -- <paths>`), unless `includeOthers` (the user
      * ticked "commit my other files too"): then everything git does not ignore. A missing git identity

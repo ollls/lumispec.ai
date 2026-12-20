@@ -42,7 +42,7 @@ import { daysOf as daysBetween } from '../services/supervisor.js';
 import conversations from '../services/conversations.js';
 import config from '../config.js';
 
-import { registeredProviders, enabledProviderIds, projectReadiness, prepareProjectFolder } from '../workspaces/index.js';
+import { registeredProviders, enabledProviderIds, projectReadiness, prepareProjectFolder, projectFileAge } from '../workspaces/index.js';
 import { createStore as createTesterStore } from '../services/tester/store.js';
 import { openCheck, openSummary, continueMessage, projectIdSync, withBranch } from '../services/tester/open.js';
 /**
@@ -104,7 +104,7 @@ export function createAgentRouter(opts = {}) {
     track = { startRun, recordEvent, finishRun },
     repo = () => config.sourceDir,
     // Project preparation, through the workspace registry (a provider does the git part); tests inject.
-    prep = { readiness: projectReadiness, prepare: prepareProjectFolder },
+    prep = { readiness: projectReadiness, prepare: prepareProjectFolder, fileAge: projectFileAge },
     // The Tester's stored checks (data/tester/) and the project id; tests inject both.
     testerStore = createTesterStore(),
     projectId = projectIdSync,
@@ -157,7 +157,11 @@ export function createAgentRouter(opts = {}) {
   router.get('/project', async (_req, res) => {
     const st = projectAgentsStatus(env(), project(), projectRoot());
     const prepState = st.project ? await prep.readiness({ folder: st.project, paths: [...SETUP_PATHS] }).catch(() => null) : null;
-    res.json({ ...st, prep: prepState });
+    // The PROJECT.md reminder (2026-12-20): only with a Project agent in the project, and only
+    // through a provider that can tell (null otherwise: the panel shows nothing).
+    const keeper = st.project ? projectAgents().find(a => a.builtin === 'wiki') : null;
+    const age = keeper && prep.fileAge ? await prep.fileAge({ folder: st.project, path: 'PROJECT.md' }).catch(() => null) : null;
+    res.json({ ...st, prep: prepState, projectMd: age ? { agent: keeper.name, ...age } : null });
   });
 
   // "Prepare the project": git init if needed and commit setup's own files (or everything, with

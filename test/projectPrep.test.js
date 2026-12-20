@@ -116,3 +116,37 @@ test('REST: /project carries prep; /setup with prepare prepares; /prepare alone;
     assert.equal(res.status, 400);
   } finally { off.close(); }
 });
+
+// The PROJECT.md reminder (2026-12-20): commits since PROJECT.md last changed, through the provider.
+test('fileAge: commits since a file last changed; untracked → every commit; no repository → null', async () => {
+  const d = temp();
+  assert.equal(await P.fileAge({ folder: d, path: 'PROJECT.md' }), null);
+  git(d, 'init', '-q'); git(d, 'commit', '-q', '--allow-empty', '-m', 'a');
+  assert.deepEqual(await P.fileAge({ folder: d, path: 'PROJECT.md' }), { tracked: false, since: 1 });
+  writeFileSync(join(d, 'PROJECT.md'), '# p\n'); git(d, 'add', '-A'); git(d, 'commit', '-qm', 'project');
+  assert.deepEqual(await P.fileAge({ folder: d, path: 'PROJECT.md' }), { tracked: true, since: 0 });
+  for (const n of [1, 2, 3]) { writeFileSync(join(d, `f${n}`), 'x'); git(d, 'add', '-A'); git(d, 'commit', '-qm', `c${n}`); }
+  assert.deepEqual(await P.fileAge({ folder: d, path: 'PROJECT.md' }), { tracked: true, since: 3 });
+});
+
+test('REST: /project carries projectMd only with a Project agent and a provider that can tell', async () => {
+  const d = temp();
+  const WT = [...TOOLS, ...['wiki_scan', 'wiki_index', 'wiki_remove'].map(name => ({ name, group: 'wiki', available: true }))];
+  const prep = { readiness: (a) => P.readiness(a), prepare: (a) => P.prepareProject(a), fileAge: (a) => P.fileAge(a) };
+  const mk = (prepDep) => { const app = express(); app.use(express.json()); app.use('/a', createAgentRouter({ project: () => d, projectRoot: () => projectAgentsRoot(d), appRoot: temp(), tools: () => WT, models: () => [{ id: 'main', label: 'Main', configured: true }], prep: prepDep })); return app.listen(0); };
+  const server = mk(prep);
+  const url = `http://127.0.0.1:${server.address().port}/a`;
+  const json = { 'Content-Type': 'application/json' };
+  try {
+    await (await fetch(`${url}/setup`, { method: 'POST', headers: json, body: JSON.stringify({ kinds: ['coder'], prepare: true }) })).json();
+    assert.equal((await (await fetch(`${url}/project`)).json()).projectMd, null, 'no Project agent: no reminder');
+    await (await fetch(`${url}/setup`, { method: 'POST', headers: json, body: JSON.stringify({ kinds: ['wiki'], prepare: true }) })).json();
+    const pm = (await (await fetch(`${url}/project`)).json()).projectMd;
+    assert.equal(pm.tracked, false);
+    assert.ok(pm.agent && pm.since >= 1);
+  } finally { server.close(); }
+  const off = mk({ readiness: async () => null, prepare: async () => ({ error: 'none' }), fileAge: async () => null });
+  try {
+    assert.equal((await (await fetch(`http://127.0.0.1:${off.address().port}/a/project`)).json()).projectMd, null, 'Workspaces off: nothing');
+  } finally { off.close(); }
+});
