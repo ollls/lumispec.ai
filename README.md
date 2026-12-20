@@ -9,9 +9,20 @@
 
 Connect any [llama.cpp](https://github.com/ggerganov/llama.cpp)-compatible model — or Claude — and get a full chat UI with web search, Python, code editing, interactive visualizations, a task pipeline and agents. It runs on your hardware: no telemetry, no per-token bill unless you choose Claude.
 
-**Latest: [v2.0.0](releases/2.0.0.md)** · [All versions](CHANGELOG.md)
+**Latest: [v2.0.1](releases/2.0.1.md)** · [v2.0.0](releases/2.0.0.md) · [All versions](CHANGELOG.md)
 
 ---
+
+## 🆕 What's new in 2.0.1
+
+A fix release for **autonomous agents** (see [Two ways to build](#-two-ways-to-build-with-you-or-autonomous)), from end-to-end runs on fresh projects.
+
+- **An unfinished job can be picked up again.** When the Tester says NOT DONE, the check stays open for the project across a restart, a new conversation or a switch to another project and back. The Agents panel shows it (*⚠ Open: Coder Solo · NOT DONE · 3 failing*) with **Continue** and **Dismiss**, the reply where it stopped has a Continue button, and typing *continue* works too.
+- **No hollow DONE.** Every later check in the project re-runs the open failures, whichever agent is checked, until they pass.
+- **The Tester holds its ground across re-checks.** It keeps the requirements of the first check and your original request, instead of re-declaring them from the last hint. If its model refuses partway, you get *no verdict*, not a false NOT DONE.
+- **Its tests don't pile up.** On DONE, Closer decides on the Tester's tests that a fixer merged to run them, not only the newest ones. Python bytecode (`__pycache__`) is never brought into a project.
+- **Prepare the project.** Setting up agents in a new folder can also `git init` and commit the agent files, so the first run doesn't end in *no verdict*. Uncommitted agent files are flagged, with *Commit them for me*.
+- **Fewer lost tool calls** from local models. Wrapped, nested, mixed-syntax and unclosed calls are repaired: 52 of the 55 lost rounds in the logs now run, one of them a 15,000-character file write. Channel-framed models (Muse Glimmer) no longer drop a call whose header ends early.
 
 ## 🆕 What's new in 2.0
 
@@ -35,6 +46,22 @@ Upgrading from 1.x: see [Upgrade](releases/2.0.0.md#upgrade) in the release note
 - **Precision mode** for numbers: every calculation goes through Python, never the model's head.
 - **Sessions and pins.** Colored session types with their own start prompts, pinned chats that survive restarts.
 - **Llama Dashboard.** The server behind it: GPU, VRAM, speed, slots, stability.
+
+---
+
+## 🤝 Two ways to build: with you, or autonomous
+
+Lumispec builds software in two ways. They can be mixed in the same project.
+
+| | **Collaborative coding** — in the chat | **Autonomous agents** — the Agents plugin |
+|---|---|---|
+| **How it works** | You and the model work it out turn by turn, the way you would with an AI pair programmer: it reads, proposes, shows each change as a diff, runs the tests; you steer, correct and approve. | You give the request once. **Planner** writes the spec, **Lead** has **Coders** build the parts in their own git worktrees, the built-in **Tester** checks every requirement and the app decides DONE or NOT DONE, **Closer** settles the tests and docs, **Project** keeps PROJECT.md current. |
+| **You are** | in the loop on every step | at the start and at the verdict — plus any approval Autorun doesn't cover |
+| **Good for** | exploring, design questions, fixes you want to see made, anything you want to shape as it goes | well-described features and programs, longer jobs, work you can leave running |
+| **When it stops short** | you say what next | the check stays **open** for the project: **Continue** sends the fixer back with the Tester's hint; every later check re-runs the open failures |
+| **Done means** | you're satisfied | every numbered requirement's check exits 0, judged by the app, not the model |
+
+Autonomous doesn't mean unchecked. Agents ask for approval like the chat does (**Unattended** stops their questions, it never approves). Each coding agent works in a copy of the project, and the Tester can't read the code it judges. Start with [`docs/AGENTS.md`](docs/AGENTS.md).
 
 ---
 

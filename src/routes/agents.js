@@ -23,7 +23,7 @@
 import { resolveStages } from '../services/agentStages.js';
 import { Router } from 'express';
 import {
-  APP_AGENTS_ROOT, projectAgentsRoot, setupProjectAgents, projectAgentsStatus, NEW_AGENT_DEFAULTS, LIMITS, modelOptions,
+  APP_AGENTS_ROOT, projectAgentsRoot, setupProjectAgents, projectAgentsStatus, SETUP_PATHS, NEW_AGENT_DEFAULTS, LIMITS, modelOptions,
   listAgents, getAgent, createAgent, updateAgent, deleteAgent, validateAgent, runnableAgent, ensureAppAgent,
   ensureBuiltinAgents, changesFromBuiltin, builtinOutdated, updateFromTemplate, resetBuiltinAgent, duplicateAgent, AGENT_TOOL_FOR,
 } from '../services/agents.js';
@@ -42,7 +42,9 @@ import { daysOf as daysBetween } from '../services/supervisor.js';
 import conversations from '../services/conversations.js';
 import config from '../config.js';
 
-import { registeredProviders, enabledProviderIds } from '../workspaces/index.js';
+import { registeredProviders, enabledProviderIds, projectReadiness, prepareProjectFolder } from '../workspaces/index.js';
+import { createStore as createTesterStore } from '../services/tester/store.js';
+import { openCheck, openSummary, continueMessage, projectIdSync, withBranch } from '../services/tester/open.js';
 /**
  * The workspace providers for the editor's "Each run" select — every provider a workspace plugin
  * has registered, with the plugin offering it and whether it may be used now.
@@ -101,6 +103,11 @@ export function createAgentRouter(opts = {}) {
     run = runAgent,
     track = { startRun, recordEvent, finishRun },
     repo = () => config.sourceDir,
+    // Project preparation, through the workspace registry (a provider does the git part); tests inject.
+    prep = { readiness: projectReadiness, prepare: prepareProjectFolder },
+    // The Tester's stored checks (data/tester/) and the project id; tests inject both.
+    testerStore = createTesterStore(),
+    projectId = projectIdSync,
   } = opts;
   const router = Router();
   const env = () => ({ tools: tools(), models: models() });
@@ -145,16 +152,51 @@ export function createAgentRouter(opts = {}) {
   });
 
   // The current project and its agents folder: the panel's header and its empty state.
-  router.get('/project', (_req, res) => {
-    res.json(projectAgentsStatus(env(), project(), projectRoot()));
+  // `prep`: what the folder still needs before agents run (repository, first commit, setup's files
+  // committed), from the workspace provider that prepares projects — null when none is on.
+  router.get('/project', async (_req, res) => {
+    const st = projectAgentsStatus(env(), project(), projectRoot());
+    const prepState = st.project ? await prep.readiness({ folder: st.project, paths: [...SETUP_PATHS] }).catch(() => null) : null;
+    res.json({ ...st, prep: prepState });
+  });
+
+  // "Prepare the project": git init if needed and commit setup's own files (or everything, with
+  // includeOthers) — the user's click in the panel, done by the workspace provider.
+  router.post('/prepare', async (req, res) => {
+    const folder = project();
+    if (!folder) return res.status(400).json({ error: 'No project is open.' });
+    const out = await prep.prepare({ folder, paths: [...SETUP_PATHS], includeOthers: !!req.body?.includeOthers });
+    if (out.error) return res.status(400).json(out);
+    res.json(out);
+  });
+
+  // The current project's open check (services/tester/open.js): the newest Tester check stored for
+  // it, when NOT DONE and not dismissed — with the message the Continue button sends.
+  const currentOpen = () => {
+    const folder = project();
+    return folder ? withBranch(openCheck(testerStore.list(), { folder, project: projectId(folder) }), folder) : null;
+  };
+  router.get('/open', (_req, res) => {
+    const rec = currentOpen();
+    res.json({ open: rec ? { ...openSummary(rec), message: continueMessage(rec) } : null });
+  });
+  // Dismiss: the user drops the open check. The record stays, marked; the report branch is not touched.
+  router.post('/open/dismiss', (_req, res) => {
+    const rec = currentOpen();
+    if (!rec) return res.status(404).json({ error: 'No open check in this project.' });
+    if (!testerStore.update(rec.folder, rec.owner, { dismissed: true })) return res.status(500).json({ error: 'The open check could not be dismissed.' });
+    res.json({ dismissed: { owner: rec.owner, at: rec.at } });
   });
 
   // "Set up agents for this project": templates written into .lumispec/agents (nothing committed).
-  router.post('/setup', (req, res) => {
-    const { kinds, gitignore } = req.body || {};
+  // `prepare` (the box's "Prepare the project"): then the provider prepares it; its result, or its
+  // error, comes back as `prepared` — the agents are set up either way.
+  router.post('/setup', async (req, res) => {
+    const { kinds, gitignore, prepare, includeOthers } = req.body || {};
     const out = setupProjectAgents({ kinds: Array.isArray(kinds) ? kinds.map(String) : undefined, gitignore: !!gitignore, env: env(), project: project(), root: projectRoot() });
     if (out.error) return fail(res, out);
-    res.status(201).json({ ...out, agents: out.agents.map(a => summary(withBuiltin(a, out.agents))) });
+    const prepared = prepare && project() ? await prep.prepare({ folder: project(), paths: [...SETUP_PATHS], includeOthers: !!includeOthers }).catch(err => ({ error: err.message })) : null;
+    res.status(201).json({ ...out, prepared, agents: out.agents.map(a => summary(withBuiltin(a, out.agents))) });
   });
 
   router.get('/events', (req, res) => {

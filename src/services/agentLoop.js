@@ -772,11 +772,15 @@ export async function runAgent(agentDef, task, opts = {}) {
       ? `\n\n⚠ The agent's answer was cut off at its per-answer limit (${model.maxCompletionTokensSetting}).`
       : `\n\n⚠ The agent's answer was cut off at the context limit (${promptTokens} of ${limit} tokens).`;
   }
-  const result = { text, truncated, toolUses, rounds, ended, usage: lastUsage, promptTokens, contextLimit: limit, missing };
+  // finish: the last round's finish reason as the client reports it ('stop', 'length',
+  // 'content_filter' for a refusal) — the Tester gives no verdict when its model refused (2026-12-20).
+  const result = { text, truncated, toolUses, rounds, ended, finish: lastFinish, usage: lastUsage, promptTokens, contextLimit: limit, missing };
   if (!text && !(emptyAnswerOk && (ended === 'answer' || ended === 'no-tools'))) {
     result.error = lastFinish === 'length'
       ? `The agent ran out of room (${promptTokens} of ${limit} tokens) before writing an answer.`
-      : 'The agent returned no answer.';
+      : lastFinish === 'content_filter'
+        ? 'The model refused to go on (its safety filter stopped the answer).'
+        : 'The agent returned no answer.';
   }
   return result;
 }

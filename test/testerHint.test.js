@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { newLedger, addRound, verdictOf } from '../src/services/tester/ledger.js';
-import { hintText, reportMarkdown, closerTask, checkResult, resultWords, FULL_ROWS } from '../src/services/tester/hint.js';
+import { hintText, reportMarkdown, closerTask, checkResult, resultWords, FULL_ROWS, originalRequest, REQUEST_HEADING } from '../src/services/tester/hint.js';
 import { checkSummary } from '../src/services/tester/hint.js';
 
 const ROWS = [
@@ -174,4 +174,21 @@ test('hint: real failures and changed-after-fail rows — the fixer gets the fai
   const h = hintText(verdictOf(l), { owner: 'Lead', branch: BRANCH });
   assert.match(h, /## To fix\n[\s\S]*- `check R1`\n[\s\S]*Next: call Lead again with this hint as it is\.\n\n## For the user\nR3 passed only after the Tester changed its test\. Do not send an agent to fix it:/);
   assert.doesNotMatch(h, /- `node --test t\.js`/, 'the changed row is not in the must-pass list');
+});
+
+
+// 2026-12-20, nc002: the hint was the next task "as it is", and the request was lost along the chain.
+test('hint: carries the original request at the end; a hint made from a hint carries the first request only', () => {
+  const v = verdictOf(addRound(newLedger([{ id: 'R1', title: 'Shout' }]), { commit: 'c1', files: {}, outcomes: [{ row: 'R1', command: 'sh t.sh', status: 'fail', exitCode: 1, output: 'no' }] }));
+  const request = 'Add --shout to greet.\nKeep the usage line.';
+  const one = hintText(v, { owner: 'Coder Solo', request });
+  assert.ok(one.endsWith(`${REQUEST_HEADING} (what was asked — the checks are against it)\n${request}`));
+  assert.ok(one.indexOf('call Coder Solo again') < one.indexOf(REQUEST_HEADING), 'after the next-call line: passed on with the hint');
+  assert.equal(originalRequest(one), request);
+  const two = hintText(v, { owner: 'Coder Solo', request: originalRequest(one) });
+  assert.equal(two.split(REQUEST_HEADING).length, 2, 'one request section, not nested');
+  assert.equal(originalRequest(two), request);
+  assert.equal(originalRequest('Build it.'), 'Build it.', 'a plain task is the request');
+  assert.equal(hintText(v, { owner: 'X' }).includes(REQUEST_HEADING), false, 'no request, no section');
+  assert.equal(checkResult(v, { owner: 'X', request }).hint, hintText(v, { owner: 'X', request }));
 });

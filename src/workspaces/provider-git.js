@@ -14,7 +14,7 @@
  */
 import { compiledFileKind } from '../services/compiledFiles.js';
 import { execFile } from 'child_process';
-import { existsSync, symlinkSync, realpathSync, lstatSync, unlinkSync } from 'fs';
+import { existsSync, symlinkSync, realpathSync, lstatSync, unlinkSync, readdirSync } from 'fs';
 import { basename, dirname, join, resolve } from 'path';
 
 const BRANCH_PREFIX = 'agent/';
@@ -58,6 +58,20 @@ function locked(key, fn) {
 
 /** The names of a workspace's branches: agent/<agent>-<n>. */
 export const WORKSPACE_BRANCH_RE = /^agent\/.+-\d+$/;
+
+/**
+ * Setup's own paths (`paths`, e.g. ['.lumispec', '.gitignore']) split from the rest of what is
+ * uncommitted: → { pending: the paths with something to commit, in their order; others: every other
+ * file }. A path counts when a listed file is it or under it (git lists an untracked folder as
+ * "dir/"). Pure.
+ */
+export function splitSetupFiles(files, paths) {
+  const under = (f, p) => f === p || f === `${p}/` || f.startsWith(`${p}/`);
+  return {
+    pending: paths.filter(p => files.some(f => under(f, p))),
+    others: files.filter(f => !paths.some(p => under(f, p))),
+  };
+}
 
 /** `git status --porcelain` → the files it lists (a rename gives its new name). Pure. */
 export function dirtyFiles(porcelain) {
@@ -118,6 +132,61 @@ export function createGitProvider({ run = sh } = {}) {
     async status() {
       const v = await run(process.cwd(), ['--version']);
       return v.ok ? { ok: true, text: v.stdout.trim() } : { ok: false, text: 'git was not found on PATH' };
+    },
+
+    /**
+     * Project preparation (2026-12-19, the Agents setup box's "Prepare the project"): what the folder
+     * still needs before agents run — a repository, a first commit, setup's own files committed.
+     * `paths`: the files the app's setup writes. → { provider, label, repo, hasCommit, pending, others,
+     * ready } — pending: those of `paths` with something to commit; others: the user's own uncommitted
+     * files (in a folder that is no repository yet, its top-level entries). Never changes anything.
+     */
+    async readiness({ folder, paths = [] }) {
+      if (!folder || !existsSync(folder)) return null;
+      const root = await top(folder);
+      if (!root) {
+        let names = [];
+        try { names = readdirSync(folder).filter(n => n !== '.git'); } catch { /* unreadable: nothing listed */ }
+        const s = splitSetupFiles(names, paths);
+        return { provider: 'git', label: 'git', repo: false, hasCommit: false, pending: s.pending, others: s.others, ready: false };
+      }
+      const head = await run(root, ['rev-parse', '--verify', '--quiet', 'HEAD']);
+      const st = await run(root, ['status', '--porcelain', '--untracked-files=normal']);
+      const s = splitSetupFiles(st.ok ? dirtyFiles(st.stdout) : [], paths);
+      return { provider: 'git', label: 'git', repo: true, hasCommit: head.ok, pending: s.pending, others: s.others, ready: head.ok && !s.pending.length && !s.others.length };
+    },
+
+    /**
+     * Prepares the project: `git init` when it is no repository, then commits setup's own files —
+     * only `paths`, never anything else (`git commit -- <paths>`), unless `includeOthers` (the user
+     * ticked "commit my other files too"): then everything git does not ignore. A missing git identity
+     * is reported with the commands, after the init (nothing else is done). → { initialized, committed
+     * (short sha or null), files, others (still uncommitted) } | { error, initialized }
+     */
+    async prepareProject({ folder, paths = [], includeOthers = false, message = 'Agents' }) {
+      if (!folder || !existsSync(folder)) return { error: `The project folder ${folder || '(none)'} does not exist.`, initialized: false };
+      let root = await top(folder), initialized = false;
+      if (!root) {
+        const init = await run(folder, ['init']);
+        if (!init.ok) return { error: `git init failed: ${lastLine(init.stderr)}`, initialized: false };
+        initialized = true;
+        root = await top(folder) || folder;
+      }
+      const ident = await run(root, ['var', 'GIT_COMMITTER_IDENT']);
+      if (!ident.ok) {
+        return { initialized, error: `git does not know who you are, so nothing was committed${initialized ? ' (the repository was created)' : ''}. In a terminal run:\n  git config --global user.name "Your Name"\n  git config --global user.email "you@example.com"\nthen prepare again.` };
+      }
+      const st = await run(root, ['status', '--porcelain', '--untracked-files=normal']);
+      const s = splitSetupFiles(st.ok ? dirtyFiles(st.stdout) : [], paths);
+      const what = includeOthers ? [...s.pending, ...s.others] : s.pending;
+      if (!what.length) return { initialized, committed: null, files: [], others: s.others };
+      const add = await run(root, includeOthers ? ['add', '-A'] : ['add', '--', ...s.pending]);
+      if (!add.ok) return { initialized, error: `git add failed: ${lastLine(add.stderr)}` };
+      const commit = await run(root, includeOthers ? ['commit', '-q', '-m', message] : ['commit', '-q', '-m', message, '--', ...s.pending]);
+      if (!commit.ok) return { initialized, error: `git commit failed: ${lastLine(commit.stderr)}` };
+      const sha = (await run(root, ['rev-parse', '--short', 'HEAD'])).stdout.trim() || null;
+      const after = await run(root, ['status', '--porcelain', '--untracked-files=normal']);
+      return { initialized, committed: sha, files: what, others: splitSetupFiles(after.ok ? dirtyFiles(after.stdout) : [], paths).others };
     },
 
     /** Mine when the folder is inside a git repository that has a commit to start from. */

@@ -1,6 +1,6 @@
 {
   "name": "llm-workbench",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "LLM Workbench - prompt interface with memory management and RAG",
   "type": "module",
   "scripts": {

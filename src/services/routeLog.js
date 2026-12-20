@@ -92,6 +92,9 @@ export const OUTPUT_FIXES = {
   'json-syntax': '<tool_call> JSON when the <function=…> syntax was asked for',
   'bare-json': 'call written with no <tool_call> tag',
   'bare-json-unclosed': 'untagged call cut off before its closing braces',
+  'wrapped-call': 'real call wrapped in a "tool_call"/"function" call (unwrapped)',
+  'nested-arguments': 'arguments nested one level too deep, {"arguments":{…}} (unwrapped)',
+  'salvaged-call': 'unreadable wrapped call: tool name and its JSON arguments taken out of it',
   // run_python arguments, fixed at execution
   'python-booleans': 'true / false / null in Python code',
   'escaped-newlines': 'backslash + real newline inside a Python string literal',

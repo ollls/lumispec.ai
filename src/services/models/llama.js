@@ -6,6 +6,8 @@ import { kindDefaults } from './store.js';
 import { recordTimings } from '../llamaDashboard.js';
 import { ModelClient, promptText, networkFailure } from './ModelClient.js';
 import { templateUsesChannels, ChannelSplitter, splitChannels } from './channels.js';
+import { mkdir, appendFile } from 'fs/promises';
+import { fileURLToPath } from 'url';
 
 /**
  * A failed connection to llama-server in words. Node's fetch reports every network failure as
@@ -166,7 +168,7 @@ export class LlamaClient extends ModelClient {
   }
 
   async *chunks(response) {
-    if (this.channelResponses.has(response)) yield* splitChannelChunks(parseLlamaSSE(response));
+    if (this.channelResponses.has(response)) yield* splitChannelChunks(parseLlamaSSE(response), { onEnd: logChannelRound });
     else yield* parseLlamaSSE(response);
   }
 
@@ -362,9 +364,12 @@ export class LlamaClient extends ModelClient {
  * reasoning out as `reasoning_content`, the rest as `content`; what the splitter still holds is
  * flushed before the chunk that ends the answer (finish_reason) or at the end of the stream.
  */
-export async function* splitChannelChunks(chunks) {
+export async function* splitChannelChunks(chunks, { onEnd } = {}) {
   const splitter = new ChannelSplitter();
   let flushed = false;
+  // What came in and what went out, for onEnd (the raw-round log, logChannelRound).
+  const seen = { raw: '', reasoning: '', content: '', finish: null, tokens: null };
+  const note = (out) => { seen.reasoning += out.reasoning || ''; seen.content += out.content || ''; };
   const withDelta = (chunk, { reasoning, content }, passReasoning = '') => {
     const choice = chunk.choices?.[0] || {};
     const delta = { ...(choice.delta || {}) };
@@ -375,10 +380,12 @@ export async function* splitChannelChunks(chunks) {
     if (content) delta.content = content;
     return { ...chunk, choices: [{ ...choice, delta }, ...(chunk.choices || []).slice(1)] };
   };
+  try {
   for await (const chunk of chunks) {
     const choice = chunk.choices?.[0];
     if (!choice) { yield chunk; continue; }
     const delta = choice.delta || {};
+    if (typeof delta.content === 'string') seen.raw += delta.content;
     const out = typeof delta.content === 'string' ? splitter.feed(delta.content) : { reasoning: '', content: '' };
     if (choice.finish_reason && !flushed) {
       const rest = splitter.end();
@@ -386,6 +393,10 @@ export async function* splitChannelChunks(chunks) {
       out.reasoning += rest.reasoning;
       out.content += rest.content;
     }
+    if (choice.finish_reason) seen.finish = choice.finish_reason;
+    const n = chunk.timings?.predicted_n ?? chunk.usage?.completion_tokens;
+    if (n != null) seen.tokens = n;
+    note(out);
     const passed = delta.reasoning_content || '';
     if (!out.reasoning && !out.content && !passed && !choice.finish_reason && !chunk.timings && !chunk.usage
       && Object.keys(delta).every(k => k === 'content' || k === 'reasoning_content')) continue;
@@ -393,8 +404,28 @@ export async function* splitChannelChunks(chunks) {
   }
   if (!flushed) {
     const rest = splitter.end();
+    note(rest);
     if (rest.reasoning || rest.content) yield { choices: [{ index: 0, delta: { ...(rest.reasoning ? { reasoning_content: rest.reasoning } : {}), ...(rest.content ? { content: rest.content } : {}) } }] };
   }
+  } finally {
+    // Also when the reader stops early (its loop breaks at the answer's end): a log never breaks a turn.
+    if (onEnd) { try { onEnd(seen); } catch { /* ignored */ } }
+  }
+}
+
+/**
+ * Diagnostic log (runb04, 2026-12-19): a channel-framed round that ended with no tool call, raw and
+ * as split, one JSON line in logs/channels-raw_<date>.jsonl (gitignored). Why: Coder Solo and Lead
+ * answered "starting with…" after 89 tokens with ~50 tokens unaccounted for — either the model ended
+ * its turn after a commentary line, or the splitter dropped a call; only the raw text tells.
+ */
+const CHANNEL_LOG_DIR = fileURLToPath(new URL('../../../logs/', import.meta.url));
+export function channelRoundHasCall(content) { return /<tool_call>|<invoke\b|<function\s*=/i.test(String(content || '')); }
+function logChannelRound(seen) {
+  if (channelRoundHasCall(seen.content)) return;
+  const line = JSON.stringify({ at: new Date().toISOString(), finish: seen.finish, tokens: seen.tokens, raw: seen.raw, reasoning: seen.reasoning, content: seen.content }) + '\n';
+  const file = `${CHANNEL_LOG_DIR}channels-raw_${new Date().toISOString().slice(0, 10)}.jsonl`;
+  mkdir(CHANNEL_LOG_DIR, { recursive: true }).then(() => appendFile(file, line)).catch(() => {});
 }
 
 /** llama-server's stream: `data: {json}` events, `data: [DONE]` at the end. */

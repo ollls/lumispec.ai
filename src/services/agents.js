@@ -924,16 +924,24 @@ export function offPluginsOf(toolNames = [], catalog = []) {
   return [...new Set(off.map(c => c.plugin || c.group || c.name))];
 }
 
-/** What the Agents panel shows about the current project. → { project, folder, exists, count, isRepo, templates } */
+/**
+ * The files setup writes in the project (.lumispec/agents, and a line in .gitignore with Keep them
+ * out of git): what "Prepare the project" commits and the panel's reminder names — the workspace
+ * provider does the git part (src/workspaces/, projectReadiness / prepareProjectFolder).
+ */
+export const SETUP_PATHS = Object.freeze([PROJECT_AGENTS_DIR.split(/[\\/]/)[0], '.gitignore']);
+
+/** What the Agents panel shows about the current project. → { project, folder, exists, count, isRepo, templates } (readiness: the route adds `prep`) */
 export function projectAgentsStatus(env = {}, project = config.sourceDir, root = projectAgentsRoot(project)) {
   if (!root || !project) return { project: null, folder: null, exists: false, count: 0, isRepo: false, templates: [] };
   const dir = resolve(expandHome(project));
+  const isRepo = existsSync(join(dir, '.git')), exists = isDir(root);
   return {
     project: dir,
     folder: root,
-    exists: isDir(root),
+    exists,
     count: listAgents(env, root).filter(a => !a.app).length,
-    isRepo: existsSync(join(dir, '.git')),
+    isRepo,
     templates: BUILTIN_ORDER.map(kind => ({ kind, name: BUILTINS[kind].defaults.name, description: BUILTINS[kind].defaults.description, workspace: BUILTINS[kind].defaults.workspace, checked: !!BUILTINS[kind].defaults.checked, links: BUILTINS[kind].links || {}, offPlugins: offPluginsOf(BUILTINS[kind].defaults.tools, env.tools) })),
   };
 }

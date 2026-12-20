@@ -56,11 +56,11 @@ One or two lines: what you checked, and anything the requirements leave unclear 
 }
 
 /** The task the Tester gets: the checked agent's task, and the rows (or how to declare them). Pure. */
-export function testerTask({ task, owner = null, rows = null, spec = null, declareWhy = null }) {
+export function testerTask({ task, owner = null, rows = null, spec = null, kept = false, declareWhy = null }) {
   const who = owner ? `${owner} has finished the request below; its work is in your folder.` : 'The work for the request below is in your folder.';
   const parts = [`${who} Check it against what was asked.`];
   if (rows?.length) {
-    parts.push(`## The requirements (your rows${spec ? `, from ${spec} — read it in full` : ''})\n${rows.map(r => `- ${r.id} — ${r.title || r.text.split('\n')[0]}`).join('\n')}`);
+    parts.push(`## The requirements (your rows${spec ? `, from ${spec} — read it in full` : kept ? ', kept from the previous check of this request: the earlier checks are in the project — reuse them, add what a row lacks' : ''})\n${rows.map(r => `- ${r.id} — ${r.title || r.text.split('\n')[0]}`).join('\n')}`);
   } else {
     parts.push(`## The requirements\n${declareWhy ? `${declareWhy} ` : ''}First declare them with ${DECLARE_TOOL}: the numbered list of what the request asks, each testable.`);
   }

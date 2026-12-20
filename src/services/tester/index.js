@@ -24,9 +24,10 @@ import { loadRows, declaredRows } from './rows.js';
 import { newLedger, addRound, finalRows, verdictOf } from './ledger.js';
 import { runChecks as runChecksDefault, DEFAULT_TIME_LIMIT_SEC } from './runChecks.js';
 import { blindPolicy, blindExecute, readChangeSets, preexistingChanges } from './blind.js';
-import { checkResult, reportMarkdown, closerTask } from './hint.js';
+import { checkResult, reportMarkdown, closerTask, originalRequest } from './hint.js';
 import { testerPrompt, testerTask, testerToolDefs, DECLARE_TOOL, CHECKS_TOOL } from './prompt.js';
 import { createStore } from './store.js';
+import { projectIdOf, openCheck, testerWorkspaceId, withBranch } from './open.js';
 
 export const TESTER_NAME = 'Tester';
 export const TESTER_TOOLS = ['source_read', 'source_write', 'source_edit', 'agent_source_run', 'source_test'];
@@ -40,9 +41,30 @@ const gitRun = (cwd, args) => new Promise((res) => execFile('git', args, { cwd, 
  * (report/tester-lead-<time>) — a DONE for Lead deletes Lead's, never a branch Coder Solo's hint
  * still names. Pure.
  */
-export function testerWorkspaceId(owner) {
-  const slug = String(owner || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
-  return slug ? `tester-${slug}` : 'tester';
+export { testerWorkspaceId };
+
+/**
+ * The Tester's earlier branches for this agent (report/tester-<slug>-<time>, plus `extra`: the open
+ * check's branch when it was another agent's) and the files their Tester commits wrote that are in
+ * the project now. → { branches, files }. 2026-12-20, nc003: the NOT DONE hint has the fixer merge
+ * the Tester's branch to run its tests; on DONE the closer was told only of the newest branch, so
+ * test/verify/ (6 files, two of them probes) stayed in master with nothing running it, and the
+ * branch it came from was deleted unseen.
+ */
+export async function earlierTesterFiles(git, folder, { owner, extra = null } = {}) {
+  const prefix = `report/${testerWorkspaceId(owner)}-`;
+  const refs = await git(folder, ['for-each-ref', '--format=%(refname:short)', 'refs/heads/report/']);
+  const branches = (refs.ok ? refs.stdout.split('\n').map(s => s.trim()) : [])
+    .filter(b => b === extra || (b.startsWith(prefix) && /^\d{8}-\d{6}(-\d+)?$/.test(b.slice(prefix.length))));
+  if (!branches.length) return { branches: [], files: [] };
+  const wrote = new Set();
+  for (const b of branches) {
+    const log = await git(folder, ['log', '--format=', '--name-only', '--grep=^Tester: checks', b]);
+    if (log.ok) for (const f of log.stdout.split('\n').map(s => s.trim()).filter(Boolean)) wrote.add(f);
+  }
+  const tracked = await git(folder, ['ls-files']);
+  const inProject = new Set(tracked.ok ? tracked.stdout.split('\n').map(s => s.trim()).filter(Boolean) : []);
+  return { branches, files: [...wrote].filter(f => inProject.has(f)).sort() };
 }
 
 /** A workspace of the Tester's own from the project (the auto choice, as an agent's "auto"). */
@@ -59,10 +81,33 @@ const clip = (s, n) => { const t = String(s ?? ''); return t.length > n ? `…${
  * The previous check's failing rows: their ids (passes-before), their commands (run again) and the
  * Tester's files they ran with (path → git blob id, its last round). Pure.
  */
+/**
+ * The rows of the previous check of the same request, kept (2026-12-20): a re-check after NOT DONE
+ * judges the requirements the first check declared, instead of declaring them anew. Only when the
+ * stored check was of this very request (`record.request`, saved since this change) and declared
+ * rows; a spec's rows are read from the spec as before. → { source: 'previous', rows } | null. Pure.
+ * Why: in nc003 each re-check declared its own rows from the request — 11, then 14, then 13 — and
+ * wrote a new suite each time; every fix was followed by failures in rows nobody had checked before,
+ * and the chat's three rounds ran out with the work still NOT DONE.
+ */
+export function keptRows(record, request) {
+  if (!record?.ledger?.rows?.length || !request || record.request !== request) return null;
+  if (record.verdict !== 'not-done' && record.verdict !== 'done') return null;
+  return { source: 'previous', rows: record.ledger.rows.map(r => ({ ...r })) };
+}
+
 export function previousFailures(record) {
   if (!record?.ledger || record.verdict !== 'not-done') return { ids: null, checks: [], files: {} };
   const bad = finalRows(record.ledger).filter(r => !r.earlier && r.status !== 'pass' && r.command);
-  return { ids: bad.map(r => r.id), checks: bad.map(r => ({ row: r.id, command: r.command })), files: record.ledger.rounds?.at(-1)?.files || {} };
+  // Earlier failures that still failed in that check are carried on with their own files (open.js:
+  // a project's open failures are run again until they pass, through every later check).
+  // A row whose newer check failed too needs only that one.
+  const carried = (record.carried?.checks || []).filter(c => !bad.some(b => b.id === c.row));
+  return {
+    ids: bad.map(r => r.id),
+    checks: [...bad.map(r => ({ row: r.id, command: r.command })), ...carried],
+    files: { ...(record.carried?.files || {}), ...(record.ledger.rounds?.at(-1)?.files || {}) },
+  };
 }
 
 /**
@@ -146,7 +191,16 @@ export async function check({ task, folder, base, owner = null, testCommand = ''
   const dirty = st.stdout.split('\n').filter(Boolean).map(l => l.slice(3));
   if (dirty.length) return noVerdict(`The project has changes that are not committed (${dirty.slice(0, 5).join(', ')}${dirty.length > 5 ? ', …' : ''}). The Tester checks the committed work: commit them${owner ? ` (or let ${owner} commit its work)` : ''}, or add build output to .gitignore.`);
 
-  const loaded = loadRows({ task, folder });
+  // A repeat call after NOT DONE gets the hint as its task: the rows, the Tester's task and the next
+  // hint go by the request inside it (hint.js originalRequest), not by the failures.
+  const request = originalRequest(task);
+  const stored = d.store.load(folder, owner);
+  // The project's open check, whichever agent it was of (open.js): its failures run again below.
+  const project = await projectIdOf(d.git, folder);
+  const open = typeof d.store.list === 'function' ? openCheck(d.store.list(), { folder, project }) : (stored?.verdict === 'not-done' ? stored : null);
+  let loaded = loadRows({ task: request, folder });
+  if (loaded.source !== 'spec') loaded = keptRows(stored, request) || loaded;
+  const fixedRows = loaded.source === 'spec' || loaded.source === 'previous';
   const got = await d.prepare(folder, owner);
   if (!got.workspace) return noVerdict(`No workspace could be made for the Tester: ${got.reason || 'unknown reason'}.`);
   const ws = got.workspace;
@@ -159,9 +213,11 @@ export async function check({ task, folder, base, owner = null, testCommand = ''
     const sets = await readChangeSets(wsPath, base, { run: d.git });
     if (sets.error) { await discard(); return noVerdict(`The Tester could not read the change: ${sets.error}.`); }
     const policy = blindPolicy(sets);
-    const previous = previousFailures(d.store.load(folder, owner));
+    const found = previousFailures(open);
+    // passes-before is limited to the previous failures only when they are this agent's own rows
+    const previous = { ...found, ids: open && open.owner === owner ? found.ids : null };
     let ledger = newLedger(loaded.rows || [], { previousFailed: previous.ids });
-    let rowsFixed = loaded.source === 'spec';
+    let rowsFixed = fixedRows;
     let last = null;              // { checks, setup }: the latest call's
     let unclear = [];
     const approved = new Set();   // commands the user approved this run (runChecks preApproved)
@@ -207,7 +263,7 @@ export async function check({ task, folder, base, owner = null, testCommand = ''
     // The Tester's two tools, run by code.
     const virtual = async (name, args, ctx) => {
       if (name === DECLARE_TOOL) {
-        if (rowsFixed) return JSON.stringify({ error: loaded.source === 'spec' ? `The requirements come from ${loaded.spec}: ${ledger.rows.map(r => r.id).join(', ')}.` : 'The requirements are already declared and cannot change now.' });
+        if (rowsFixed) return JSON.stringify({ error: loaded.source === 'spec' ? `The requirements come from ${loaded.spec}: ${ledger.rows.map(r => r.id).join(', ')}.` : loaded.source === 'previous' ? `The requirements are kept from the previous check of this request: ${ledger.rows.map(r => r.id).join(', ')}. Write checks for them.` : 'The requirements are already declared and cannot change now.' });
         const dr = declaredRows(args.requirements);
         if (dr.error) return JSON.stringify({ error: dr.error });
         ledger = newLedger(dr.rows, { previousFailed: previous.ids });
@@ -229,7 +285,7 @@ export async function check({ task, folder, base, owner = null, testCommand = ''
       });
     };
 
-    const declare = loaded.source !== 'spec';
+    const declare = !fixedRows;
     const defs = testerToolDefs({ declare });
     const describe = (names) => {
       const r = d.describe(names);
@@ -242,9 +298,19 @@ export async function check({ task, folder, base, owner = null, testCommand = ''
       maxRounds: settings.rounds ?? DEFAULT_ROUNDS, resultChars: 4000, tellLimits: true, think: false,
       project: wsPath, testCommand, stopMode: 'unattended',
     };
-    const taskText = testerTask({ task, owner, rows: loaded.source === 'spec' ? loaded.rows : null, spec: loaded.spec || null, declareWhy: declare ? loaded.why : null });
+    const taskText = testerTask({ task: request, owner, rows: fixedRows ? loaded.rows : null, spec: loaded.spec || null, kept: loaded.source === 'previous', declareWhy: declare ? loaded.why : null });
     const out = await d.runModel(def, taskText, { context: { ...context, projectDir: wsPath, testCommand }, model, signal, onEvent, describe, execute });
     if (signal?.aborted) { await discard(); return noVerdict('The check was stopped.', { answer: out?.text || '' }); }
+    // The Tester's model refused (its safety filter) before every requirement had a check: the
+    // rows without one would read as untested, a NOT DONE the work did not earn, and its hint would
+    // send the agent to "fix" them. 2026-12-20, nc002: Claude refused while the Tester probed an
+    // F8 recursive delete in a temp folder; 0 of 12 rows had a check and the hint said "13 of 16
+    // did not pass". No verdict instead: the caller can run the check again.
+    const unchecked = ledger.rows.filter(r => !last?.checks.some(c => c.row === r.id));
+    if (out?.finish === 'content_filter' && (!last || unchecked.length)) {
+      await discard();
+      return noVerdict(`The Tester's model refused to go on (its safety filter stopped the answer) before ${last ? `${unchecked.map(r => r.id).join(', ')} had a check` : 'any check was run'}. Nothing was judged: run the check again.`, { answer: out?.text || '', run: { rounds: out.rounds, ended: out.ended, toolCalls: out.toolUses?.length || 0, finish: out.finish } });
+    }
 
     // The tests changed after the last call (or the run was cut short mid-edit): one more round.
     const toolCtx = { ...context, agent: TESTER_NAME };
@@ -280,16 +346,25 @@ export async function check({ task, folder, base, owner = null, testCommand = ''
       if (df.ok) diffs[r.id] = df.stdout;
     }
 
+    // On DONE: the files earlier checks of this work left in the project (a fixer merged their
+    // branches, as the hint says) — the closer decides on them with the new ones.
+    const earlierFiles = v.verdict === 'done' ? await earlierTesterFiles(d.git, folder, { owner, extra: open && open.owner !== owner ? withBranch(open, folder)?.branch : null }) : null;
+
     closed = true;
     const brought = await d.close({ folder, workspace: ws, ok: true, leftovers: true, agentName: TESTER_NAME, reportOnly: true }).catch(err => ({ error: err?.message || String(err) }));
     const branch = brought?.keptBranch || null;
     const files = brought?.files || [];
-    const result = checkResult(v, { owner, branch, unclear, diffs, spec: loaded.spec || null, rowsWhy: declare ? loaded.why : null });
-    d.store.save(folder, owner, { at: new Date().toISOString(), verdict: v.verdict, ledger });
+    const result = checkResult(v, { owner, branch, unclear, diffs, spec: loaded.spec || null, rowsWhy: declare ? loaded.why : null, request });
+    // Still failing earlier checks are carried on, so the project's next check runs them again too.
+    const stillFailing = (ledger.earlier || []).filter(o => o.status !== 'pass' && o.status !== 'flaky').map(o => ({ row: o.row, command: o.command }));
+    d.store.save(folder, owner, {
+      at: new Date().toISOString(), verdict: v.verdict, ledger, request, project, branch, hint: result.hint || null,
+      ...(stillFailing.length ? { carried: { checks: stillFailing, files: previous.files } } : {}),
+    });
     return {
       check: result,
       markdown: reportMarkdown(v),
-      closerTask: v.verdict === 'done' ? closerTask(v, { branch, files, spec: loaded.spec || null }) : null,
+      closerTask: v.verdict === 'done' ? closerTask(v, { branch, files, spec: loaded.spec || null, earlier: earlierFiles && { branches: earlierFiles.branches, files: earlierFiles.files.filter(f => !files.includes(f)) } }) : null,
       branch, files, answer: out?.text || '',
       run: out ? { rounds: out.rounds, ended: out.ended, toolCalls: out.toolUses?.length || 0, ...(out.error ? { error: out.error } : {}) } : null,
       ledger,

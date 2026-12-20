@@ -23,6 +23,8 @@
  *   release({ folder, workspace })   → { released, ... } | { error }
  *   commit({ workspace, message })   → { committed, files? } | { error }
  *   discard({ folder, workspace, keepBranch? }) → { discarded } | { error }
+ *   readiness({ folder, paths })  → { provider, label, repo, hasCommit, pending, others, ready } | null   (optional)
+ *   prepareProject({ folder, paths, includeOthers?, message? }) → { initialized, committed, files, others } | { error }   (optional)
  * First provider: git worktrees (provider-git.js).
  *
  * Workspaces are invisible to the model and the chat (docs/dev/AGENTS_DESIGN.md, "Decision 2026-12-11: workspaces
@@ -69,6 +71,27 @@ export async function enabledProviderIds() {
   const ids = [];
   for (const p of plugins.values()) ids.push(...await Promise.resolve(p.enabled()).catch(() => []));
   return [...new Set(ids)];
+}
+
+/**
+ * Project preparation (2026-12-19): the first enabled provider that offers it (readiness +
+ * prepareProject) — none while every workspace plugin is off, so the Agents panel then shows only
+ * the manual steps. The Agents code asks here, never a provider by name.
+ */
+export async function projectPreparer({ providers = registeredProviders().map(r => r.provider), enabled } = {}) {
+  const on = enabled || await enabledProviderIds();
+  return providers.find(p => on.includes(p.id) && typeof p.readiness === 'function' && typeof p.prepareProject === 'function') || null;
+}
+/** What the project still needs (the preparer's readiness), or null when no provider prepares. */
+export async function projectReadiness({ folder, paths, ...opts }) {
+  const p = await projectPreparer(opts);
+  return p ? await p.readiness({ folder, paths }).catch(() => null) : null;
+}
+/** Prepares the project through the preparer. → its result, or { error } when none is on. */
+export async function prepareProjectFolder({ folder, paths, includeOthers = false, ...opts }) {
+  const p = await projectPreparer(opts);
+  if (!p) return { error: 'No workspace provider can prepare the project: turn on the Workspaces plugin (Plugins), or follow the steps by hand.' };
+  return p.prepareProject({ folder, paths, includeOthers });
 }
 
 /** The agent setting: off (works in its project folder, as before), auto, or a provider id. */

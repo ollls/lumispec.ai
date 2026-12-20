@@ -3342,6 +3342,20 @@ newChatButtons.forEach(btn => {
   });
 });
 
+// The Continue buttons (agents-panel.js, agent-runs.js) send their message as if typed, through
+// this form: the chat handles it like any other (no chat-loop change). → false when it cannot.
+window.LumiChat = {
+  busy: () => !state.currentConversationId || liveStreams.has(state.currentConversationId),
+  send(text) {
+    if (window.LumiChat.busy() || !String(text || '').trim()) return false;
+    if (state.listMode) toggleListMode(false);   // the hint's "- R8" lines are not a task list
+    input.value = String(text);
+    autosizeInput();
+    form.requestSubmit();
+    return true;
+  },
+};
+
 form.addEventListener('submit', async (e) => {
   e.preventDefault();
   // Must have an active session to send

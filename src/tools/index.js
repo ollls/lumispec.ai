@@ -1485,6 +1485,122 @@ function isStrictToolCall(raw) {
   }
 }
 
+// Names a model writes as the tool when it wraps a real call in a second envelope
+// ({"name":"tool_call","arguments":{"name":"source_write","arguments":{…}}}). None is a tool here.
+const CALL_WRAPPERS = new Set(['tool_call', 'tool_use', 'function', 'function_call', 'call', 'tool', 'invoke']);
+
+function isWrapperName(name) {
+  return typeof name === 'string' && CALL_WRAPPERS.has(name) && !tools[name];
+}
+
+function plainObject(value) {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+/**
+ * Takes a call out of the envelopes models put around it, so the tool runs with the arguments the
+ * model meant. 2026-12-19/20, Muse Glimmer 1.5: a call named "tool_call" carrying the real one
+ * failed as an unknown tool; source_read {"arguments":{"path":…}} read none of its arguments and
+ * answered with the file tree. Two shapes, repeated until neither applies:
+ *  - a wrapper name (tool_call, function, …, never a real tool) whose arguments name the tool;
+ *  - arguments that are only {"arguments":{…}} — or {"name": this tool, "arguments":{…}} — for a
+ *    tool that declares no parameter called "arguments".
+ */
+export function unwrapCall(call, note = () => {}) {
+  let { name, arguments: args } = call;
+  for (let depth = 0; depth < 3; depth++) {
+    if (isWrapperName(name) && plainObject(args) && typeof args.name === 'string' && args.name) {
+      const { name: inner, arguments: innerArgs, ...rest } = args;
+      name = inner;
+      args = plainObject(innerArgs) ? innerArgs : rest;
+      note('wrapped-call');
+      continue;
+    }
+    const declared = tools[name]?.parameters || {};
+    if (plainObject(args) && plainObject(args.arguments) && !('arguments' in declared)) {
+      const keys = Object.keys(args);
+      const onlyArgs = keys.length === 1;
+      const restated = keys.length === 2 && args.name === name;
+      if (onlyArgs || restated) { args = args.arguments; note('nested-arguments'); continue; }
+    }
+    break;
+  }
+  return name === call.name && args === call.arguments ? call : { name, arguments: args };
+}
+
+/**
+ * Last try on a block no repair could read: a call whose name and arguments are both there, but
+ * written in a mix of syntaxes — the JSON this prompt asks for, the template's own
+ * <atem:parameter name="…"> tags, <name>/<arguments> elements, a "tool_call" envelope. Logs of
+ * 2026-12-19/20 (Muse Glimmer 1.5) held 42 such dropped rounds; one was a 15,000-character
+ * source_write of nc.c ({"name": "tool_call", "arguments": <atem:parameter name="name":"source_write",…>{"path":…}}).
+ * The tool is the first name given that is not a wrapper; its arguments are, in order: the JSON object
+ * in an "arguments" parameter or element, the other parameters (typed as the tool declares them), or
+ * the first JSON object after the name. Returns null when no tool is named.
+ */
+export function salvageTaggedCall(raw) {
+  const TAG = '(?:atem:)?parameter';
+  const nameAt = [];
+  // matches may overlap (name="name":"x" holds name="name" and name":"x"), so step one character on
+  const add = re => { for (let m; (m = re.exec(raw)); re.lastIndex = m.index + 1) nameAt.push({ name: m[1].trim(), at: m.index, end: m.index + m[0].length }); };
+  add(/name"?\s*[:=]\s*"([\w.-]+)"/g);                                   // "name": "x", name="x", name="name":"x"
+  add(/<name>\s*([\w.-]+)\s*<\/name>/gi);
+  add(new RegExp('<' + TAG + '\\s+name\\s*=\\s*"name"\\s*>\\s*([\\w.-]+)\\s*<', 'gi'));
+  // the overlapping form name="name":"x" also matches as name="name" — never a tool name
+  const tool = nameAt.filter(c => !isWrapperName(c.name) && c.name !== 'name' && c.name !== 'arguments')
+    .sort((x, y) => x.at - y.at)[0];
+  if (!tool) return null;
+  const declared = tools[tool.name]?.parameters || {};
+  const params = {};
+  const paramRe = new RegExp('<' + TAG + '\\s+name\\s*=\\s*"([^"]+)"\\s*>([\\s\\S]*?)(?=<\\/' + TAG + '>|<' + TAG + '\\b|<\\/(?:atem:)?invoke>|<\\/tool_call>|$)', 'gi');
+  for (const m of raw.matchAll(paramRe)) {
+    const key = m[1].trim();
+    if (key !== 'name') params[key] = m[2].replace(/^\r?\n/, '').replace(/\r?\n$/, '');
+  }
+  const element = raw.match(/<arguments>([\s\S]*?)(?:<\/arguments>|$)/i);
+  const argsText = params.arguments ?? element?.[1];
+  if (argsText !== undefined) {
+    const json = firstJsonObject(argsText, 0);
+    if (json) return { name: tool.name, arguments: json };
+  }
+  delete params.arguments;
+  if (Object.keys(params).length) {
+    const args = {};
+    for (const [key, value] of Object.entries(params)) args[key] = coerceInvokeValue(value, declared[key]);
+    return { name: tool.name, arguments: args };
+  }
+  const json = firstJsonObject(raw, tool.end);
+  return json ? { name: tool.name, arguments: json } : null;
+}
+
+// The first balanced {…} from `from` on that parses as JSON (raw control characters inside strings
+// escaped first), or null.
+function firstJsonObject(text, from) {
+  for (let start = text.indexOf('{', from); start !== -1; start = text.indexOf('{', start + 1)) {
+    let depth = 0, inString = false, out = '';
+    for (let j = start; j < text.length; j++) {
+      const ch = text[j];
+      if (inString) {
+        if (ch === '\\') { out += ch + (text[++j] ?? ''); continue; }
+        if (ch === '"') inString = false;
+        else if (ch === '\n') { out += '\\n'; continue; }
+        else if (ch === '\r') { out += '\\r'; continue; }
+        else if (ch === '\t') { out += '\\t'; continue; }
+        out += ch;
+        continue;
+      }
+      out += ch;
+      if (ch === '"') inString = true;
+      else if (ch === '{') depth++;
+      else if (ch === '}' && --depth === 0) {
+        try { const v = JSON.parse(out); if (plainObject(v)) return v; } catch { /* next */ }
+        break;
+      }
+    }
+  }
+  return null;
+}
+
 /**
  * @param {string} text   the model's round content
  * @param {string[]} [fixes]  optional collector: one entry per patch the parser needed to read a
@@ -1506,7 +1622,10 @@ export function parseToolCalls(text, fixes = null, format = 'json') {
   if (text !== beforeEquals) note('equals-syntax');
 
   // Primary: extract all <tool_call> blocks
-  for (const match of text.matchAll(/<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/g)) {
+  // A block the model never closed — the last one, running to the end of the text — is read too
+  // (2026-12-20, nc003 Coder Solo: a 6,500-character source_write opened with <tool_call> and closed
+  // with </parameter></invoke>; it matched no block and was lost).
+  for (const match of text.matchAll(/<tool_call>\s*([\s\S]*?)\s*(?:<\/tool_call>|$(?![\s\S]))/g)) {
     const raw = match[1];
     if (!raw.trim()) { note('empty-block'); continue; }   // empty block — Claude emitted one after its <invoke> blocks on 2026-11-04
     if (/^\s*<function\s*=/i.test(raw)) continue;          // Qwen XML call — read by parseFunctionBlocks()
@@ -1536,10 +1655,13 @@ export function parseToolCalls(text, fixes = null, format = 'json') {
       } else note('no-name');
     } catch (e) {
       console.warn(`[parseToolCalls] JSON.parse failed: ${e.message}`);
-      const repaired = repairToolCallJson(normalized, note);
+      let repaired = repairToolCallJson(normalized, note);
       if (repaired) {
         calls.push(repaired);
         if (format === 'xml') note('json-syntax');
+      } else if ((repaired = salvageTaggedCall(raw))) {
+        calls.push(repaired);
+        note('salvaged-call');
       } else {
         note('unparseable-block');
         console.error(`[parseToolCalls] Could not repair tool call. Raw (first 300 chars):\n${raw.slice(0, 300)}`);
@@ -1558,7 +1680,7 @@ export function parseToolCalls(text, fixes = null, format = 'json') {
   // unparseable block, and the turn ended at the repair limit with nothing fetched.
   if (format !== 'xml') for (let n = 0; n < functionCalls.length; n++) note('function-syntax');
   calls.push(...functionCalls);
-  if (calls.length > 0) return calls;
+  if (calls.length > 0) return calls.map(c => unwrapCall(c, note));
 
   // Fallback: detect bare JSON tool calls without tags
   let i = 0;
@@ -1610,13 +1732,12 @@ export function parseToolCalls(text, fixes = null, format = 'json') {
       }
     }
     if (parsed && parsed.name && typeof parsed.arguments === 'object') {
-      const args = parsed.arguments.arguments ? parsed.arguments.arguments : parsed.arguments;
-      calls.push({ name: parsed.name, arguments: args });
+      calls.push({ name: parsed.name, arguments: parsed.arguments });
     }
     if (calls.length > before) note('bare-json');
     i = end > start ? end : start + 1;
   }
-  return calls;
+  return calls.map(c => unwrapCall(c, note));
 }
 
 // Anthropic-style blocks: <invoke name="tool"><parameter name="p">value</parameter>…</invoke>.

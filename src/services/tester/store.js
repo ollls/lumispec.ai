@@ -4,7 +4,7 @@
  * app data, never in the project. One file each, overwritten; a missing or unreadable one is no
  * previous check.
  */
-import { readFileSync, writeFileSync, mkdirSync, renameSync } from 'fs';
+import { readFileSync, writeFileSync, mkdirSync, renameSync, readdirSync } from 'fs';
 import { join, dirname, resolve } from 'path';
 import { fileURLToPath } from 'url';
 import { createHash } from 'crypto';
@@ -21,6 +21,21 @@ export function createStore(dir = TESTER_DIR) {
   return {
     load(folder, owner) {
       try { return JSON.parse(readFileSync(file(folder, owner), 'utf-8')); } catch { return null; }
+    },
+    /** Every stored check (any project, any agent); unreadable files are skipped. */
+    list() {
+      let names = [];
+      try { names = readdirSync(dir).filter(n => n.endsWith('.json')); } catch { return []; }
+      const out = [];
+      for (const n of names) { try { out.push(JSON.parse(readFileSync(join(dir, n), 'utf-8'))); } catch { /* skip */ } }
+      return out;
+    },
+    /** Merge `patch` into a stored check (Dismiss). → true | false (none stored, or not written). */
+    update(folder, owner, patch) {
+      const cur = this.load(folder, owner);
+      if (!cur) return false;
+      const { folder: _f, owner: _o, ...rest } = cur;
+      return this.save(folder, owner, { ...rest, ...patch });
     },
     save(folder, owner, record) {
       try {

@@ -150,3 +150,12 @@ test('the turn summary: the check and the closing under the agent, after its mem
   const nd = summaryRows([R({ id: 'L', agent: 'Lead', startedAt: 'a' }), R({ id: 'T', agent: 'Tester', parentRunId: 'L', stage: 'check', startedAt: 'b', check: { verdict: 'not-done', text: 'NOT DONE · 1 of 2 requirements pass' } })]);
   assert.equal(nd[1].tone, 'warn', 'a NOT DONE stands out');
 });
+
+test('continueTurn: the last turn with a NOT DONE check of the open check\'s agent', () => {
+  const A = load();
+  const nd = (owner) => ({ stage: 'check', stageOf: owner, check: { verdict: 'not-done' } });
+  const turns = [[nd('Coder Solo')], [{ agent: 'Lead' }], [nd('Coder Solo'), { stage: 'closing' }], [{ stage: 'check', stageOf: 'Coder Solo', check: { verdict: 'done' } }]];
+  assert.equal(A.continueTurn(turns, { owner: 'Coder Solo' }), 2);
+  assert.equal(A.continueTurn(turns, { owner: 'Lead' }), -1);
+  assert.equal(A.continueTurn(turns, null), -1);
+});
