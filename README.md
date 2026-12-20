@@ -53,15 +53,15 @@ Upgrading from 1.x: see [Upgrade](releases/2.0.0.md#upgrade) in the release note
 
 Lumispec builds software in two ways. They can be mixed in the same project.
 
-| | **Collaborative coding** — in the chat | **Autonomous agents** — the Agents plugin |
+| | **Collaborative coding** — you drive, step by step | **Autonomous agents** — the Agents plugin |
 |---|---|---|
-| **How it works** | You and the model work it out turn by turn, the way you would with an AI pair programmer: it reads, proposes, shows each change as a diff, runs the tests; you steer, correct and approve. | You give the request once. **Planner** writes the spec, **Lead** has **Coders** build the parts in their own git worktrees, the built-in **Tester** checks every requirement and the app decides DONE or NOT DONE, **Closer** settles the tests and docs, **Project** keeps PROJECT.md current. |
+| **How it works** | You take one step at a time and look at the result before the next: ask one agent for one job (Planner for a spec, Project for PROJECT.md), code directly with the chat (it reads, proposes, shows each change as a diff, runs the tests), or ask questions. You steer, correct and approve. | You give the request once. **Planner** writes the spec, **Lead** has **Coders** build the parts in their own git worktrees, the built-in **Tester** checks every requirement and the app decides DONE or NOT DONE, **Closer** settles the tests and docs, **Project** keeps PROJECT.md current. |
 | **You are** | in the loop on every step | at the start and at the verdict — plus any approval Autorun doesn't cover |
 | **Good for** | exploring, design questions, fixes you want to see made, anything you want to shape as it goes | well-described features and programs, longer jobs, work you can leave running |
 | **When it stops short** | you say what next | the check stays **open** for the project: **Continue** sends the fixer back with the Tester's hint; every later check re-runs the open failures |
 | **Done means** | you're satisfied | every numbered requirement's check exits 0, judged by the app, not the model |
 
-Autonomous doesn't mean unchecked. Agents ask for approval like the chat does (**Unattended** stops their questions, it never approves). Each coding agent works in a copy of the project, and the Tester can't read the code it judges. Start with [`docs/AGENTS.md`](docs/AGENTS.md).
+Autonomous doesn't mean unchecked. Agents ask for approval like the chat does (**Unattended** stops their questions, it never approves). Each coding agent works in a copy of the project, and the Tester can't read the code it judges. Guides: [`docs/COLLABORATIVE.md`](docs/COLLABORATIVE.md) (step by step, with guidelines gathered from real runs) · [`docs/AGENTS.md`](docs/AGENTS.md).
 
 ---
 
@@ -146,6 +146,7 @@ Models and their keys are set in the **Models** menu. Everything else is optiona
 | [`docs/HELP.md`](docs/HELP.md) | Using the app: sessions, toggles, prompts and macros, the top bar |
 | [`docs/MODELS.md`](docs/MODELS.md) | Choosing and running a model; slots, launch scripts, flags |
 | [`docs/AGENTS_ARCHITECTURE.md`](docs/AGENTS_ARCHITECTURE.md) | **The agents' architecture**, and writing agents for any kind of work |
+| [`docs/COLLABORATIVE.md`](docs/COLLABORATIVE.md) | **Collaborative coding**: driving agents, direct coding and Q/A step by step — manual guidelines |
 | [`docs/AGENTS.md`](docs/AGENTS.md) | Agents: templates, teams, workspaces, PROJECT.md, runs, safeguards |
 | [`docs/TASKMASTER.md`](docs/TASKMASTER.md) | TaskMaster and the task pipeline |
 | [`docs/APPLET.md`](docs/APPLET.md) · [`docs/TEMPLATES.md`](docs/TEMPLATES.md) | Applets and applet templates |

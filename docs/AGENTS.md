@@ -22,10 +22,12 @@ Typical uses:
 
 There are two ways to build software with Lumispec, and you can mix them in one project:
 
-- **Collaborative coding**, in the chat without agents. You and the model work it out turn by
-  turn, the way you would with an AI pair programmer: it reads, proposes, shows each change as a
-  diff and runs the tests, and you steer, correct and approve. You're in the loop on every step,
-  and the work is done when you say so.
+- **Collaborative coding**: you drive, one step at a time, and look at each result before the next.
+  A step can be **one agent for one job** (ask Planner for a spec and read it, then ask Coder Solo
+  to build it; ask Project to update PROJECT.md), **direct coding** with the chat (it reads,
+  proposes, shows each change as a diff and runs the tests), or **questions** (to the chat or to
+  Explainer). You're in the loop on every step, and the work is done when you say so. Guidelines:
+  [`COLLABORATIVE.md`](COLLABORATIVE.md).
 - **Autonomous agents**, with this plugin. You give the request once, and the agents carry it to a
   verdict: *Planner* writes the spec, *Lead* has *Coders* build the parts, the built-in *Tester*
   checks every numbered requirement, and the app, not a model, decides **DONE** or **NOT DONE**.
@@ -37,7 +39,7 @@ Autonomous doesn't mean unchecked. Agents ask for approval the same way the chat
 (**Unattended** only stops their questions, it never approves). Each coding agent works in its own
 copy of the project, and the Tester can't read the code it judges.
 
-Collaborative coding suits exploring, design questions and changes you want to shape as they go.
+Collaborative coding suits exploring, design questions, Q/A, and changes you want to shape as they go.
 Autonomous agents suit well-described features and programs, longer jobs, and work you can leave
 running.
 
