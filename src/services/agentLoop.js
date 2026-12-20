@@ -27,6 +27,7 @@
  * - Several agents asked in one round run side by side; with fewer slots the server queues them.
  */
 import { readFileSync } from 'fs';
+import { PROJECT_PAGE, PROJECT_PAGE_CHARS, KEPT_SECTIONS, pageOutline, cutAt, projectPageAt } from './projectPage.js';
 import { join } from 'path';
 import { stagesSection, stopModeSection, asksToStop, stopQuestions } from './agentStages.js';
 import { checkedSection, closerContract } from './tester/texts.js';
@@ -181,34 +182,7 @@ Your source tools and run_python work in ${agent.project}${agent.testCommand ? `
  * the outline is made from the page itself, so it cannot be stale or drop a rule. Whatever is shown
  * stays within PROJECT_PAGE_CHARS (cut at a line break, the cut said). Pure apart from projectPageAt.
  */
-export const PROJECT_PAGE = 'PROJECT.md';
-export const PROJECT_PAGE_CHARS = 6000;
-export const KEPT_SECTIONS = ['Commands', 'Rules'];
-const cutAt = (text, max) => {
-  if (text.length <= max) return text;
-  const cut = text.lastIndexOf('\n', max);
-  return `${text.slice(0, cut > max / 2 ? cut : max)}\n\n[… cut at ${max.toLocaleString('en-US')} characters: read ${PROJECT_PAGE} for the rest]`;
-};
-/**
- * The page in outline: the opening and the kept sections as written, every other "##" section as
- * its heading with its line in the file ("## Conventions (line 95)"), its "###" headings likewise.
- * Headings inside code fences are text. Pure.
- */
-export function pageOutline(page, kept = KEPT_SECTIONS) {
-  const keep = new Set(kept.map(k => k.toLowerCase()));
-  const out = [];
-  let fence = false;
-  let showing = true;   // the opening is shown
-  String(page || '').replace(/\s+$/, '').split('\n').forEach((line, i) => {
-    const isFence = /^\s*(```|~~~)/.test(line);
-    const h = !fence && !isFence && line.match(/^(#{2,3})\s+(.+?)\s*#*\s*$/);
-    if (isFence) fence = !fence;
-    if (h && h[1] === '##') showing = keep.has(h[2].toLowerCase());
-    if (showing) out.push(line);
-    else if (h) out.push(`${h[1]} ${h[2]} (line ${i + 1})`);
-  });
-  return out.join('\n').trim();
-}
+export { PROJECT_PAGE, PROJECT_PAGE_CHARS, KEPT_SECTIONS, pageOutline, projectPageAt } from './projectPage.js';
 export function projectPageSection(agent, page) {
   const text = String(page || '').trim();
   if (!text || !agent.tools?.includes('source_read')) return '';
@@ -219,12 +193,6 @@ export function projectPageSection(agent, page) {
   const kept = KEPT_SECTIONS.map(k => `"${k}"`).join(' and ');
   return `${head}The project's own briefing, as it is in your folder. It is ${text.length.toLocaleString('en-US')} characters, too long to give here whole: its opening and its ${kept} sections are below as written; every other section is listed by its heading and its line in the file — read it with source_read (${PROJECT_PAGE}, "offset": that line) when your work needs it. Where it and the code disagree, the code is right.\n\n${cutAt(pageOutline(page), PROJECT_PAGE_CHARS)}`;
 }
-/** PROJECT.md at the root of `folder`, or ''. */
-export function projectPageAt(folder) {
-  if (!folder) return '';
-  try { return readFileSync(join(folder, PROJECT_PAGE), 'utf-8'); } catch { return ''; }
-}
-
 /** The tool line a coordinator sees for its team, and the parameters its examples are built from. */
 const TEAM_TOOL_LINE = '- agent: Hand one task to a member of your team (listed under "## Your team") and get its answer back. The member sees only "task" — write everything it needs into it.';
 const TEAM_TOOL_DEF = { name: AGENT_TOOL, parameters: { name: 'string', task: 'string' } };

@@ -30,6 +30,10 @@ the same way.
   work with the commit it started from. *Why:* uncommitted changes give *no verdict*.
 - **One step per message.** Read what came back before the next one. *Why:* that's what makes it
   collaborative; several agents in one message is the autonomous mode with less checking.
+- **For a coding session with the chat, turn on PROJECT.md** (the slider under the prompt box,
+  shown when the project has one): the chat then gets the project's briefing, the same one every
+  agent gets. *Why (2026-12-20):* only agents got it; the chat saw it only if it chose to read it.
+  It costs up to ~6,000 characters per turn, so leave it off for chats that aren't about the project.
 - **Write the agent's task in full.** An agent sees only its task, not the conversation: name the
   spec file, the paths, the decision you made. *Why:* the chat passes a short task when the context
   is "obvious" to it; the agent then guesses.
