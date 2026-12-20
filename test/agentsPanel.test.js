@@ -391,3 +391,10 @@ test('openLineText: the project\'s open check in one line', () => {
   assert.equal(t, 'Open: Coder Solo · NOT DONE · 2 failing (R8, R11d)');
   assert.equal(H.openLineText(null), '');
 });
+
+test('projectMdNote: the PROJECT.md reminder from 3 commits, or when there is none', () => {
+  assert.equal(H.projectMdNote(null), null);
+  assert.equal(H.projectMdNote({ agent: 'Project', tracked: true, since: H.PROJECT_MD_STALE - 1 }), null);
+  assert.deepEqual(JSON.parse(JSON.stringify(H.projectMdNote({ agent: 'Project', tracked: true, since: 4 }))), { text: 'PROJECT.md: 4 commits since it was last updated.', button: 'Update it' });
+  assert.equal(H.projectMdNote({ agent: 'Project', tracked: false, since: 2 }).button, 'Create it');
+});

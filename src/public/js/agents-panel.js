@@ -585,7 +585,20 @@
     return `Open: ${o.owner} · NOT DONE · ${ids.length} failing${ids.length ? ` (${ids.join(', ')})` : ''}${when ? ` · ${when}` : ''}`;
   }
 
-  const helpers = { openLineText, bulbOf, skipsOf, offPluginsIn, builtinFormChanges, revertBuiltinField, resolveBuiltinLinks, toolsIcon, BUILTIN_FIELDS, teamChoices, stageChoices, closingChoices, CHECKED_AFTER_NOTE, testerOverview, TESTER_ID, nestRuns, fieldRoutes, DESTS, NEEDS_TOOLS_RE, noToolsWarning, composePrompt, parsePrompt, PRESETS, formFromPreset, switchMode, promptOf, splitGroups, firstSentence, thinkState, formFromAgent, payloadFromForm, sameForm, toolGroups, errorsByField, offerState, runRows, runIcon, checkRowWords, secs, FIELDS, OPEN_ACCESS };
+  /**
+   * The PROJECT.md reminder (2026-12-20): after direct coding PROJECT.md falls behind, since only the
+   * agents' chain runs Project by itself. → { text, button } | null — null below the threshold or
+   * with no Project agent (GET /api/agents/project → projectMd). Pure.
+   */
+  const PROJECT_MD_STALE = 3;
+  function projectMdNote(pm) {
+    if (!pm) return null;
+    if (!pm.tracked) return { text: 'No PROJECT.md yet: the briefing every agent reads before it starts.', button: 'Create it' };
+    if (pm.since < PROJECT_MD_STALE) return null;
+    return { text: `PROJECT.md: ${pm.since} commits since it was last updated.`, button: 'Update it' };
+  }
+
+  const helpers = { projectMdNote, PROJECT_MD_STALE, openLineText, bulbOf, skipsOf, offPluginsIn, builtinFormChanges, revertBuiltinField, resolveBuiltinLinks, toolsIcon, BUILTIN_FIELDS, teamChoices, stageChoices, closingChoices, CHECKED_AFTER_NOTE, testerOverview, TESTER_ID, nestRuns, fieldRoutes, DESTS, NEEDS_TOOLS_RE, noToolsWarning, composePrompt, parsePrompt, PRESETS, formFromPreset, switchMode, promptOf, splitGroups, firstSentence, thinkState, formFromAgent, payloadFromForm, sameForm, toolGroups, errorsByField, offerState, runRows, runIcon, checkRowWords, secs, FIELDS, OPEN_ACCESS };
   if (typeof window !== 'undefined') window.AgentsPanel = helpers;
   if (typeof document === 'undefined' || (typeof window !== 'undefined' && window.__agentsPanelNoUI)) return;
 
@@ -990,6 +1003,7 @@
         <div class="ap-sec" title="Saved in ${esc(P.folder || '')}: they are part of the project and go with it.">Agents in this project<small>the chat, or their coordinator, can hand them tasks</small></div>
         ${projectAgents.length ? reminderLine(P.prep) : ''}
         ${openLine()}
+        ${projectMdLine()}
         ${projectAgents.map(row).join('') || `<div class="ap-dim" style="padding:8px 2px">This project has no agents yet.</div>
           <button class="ap-btn primary" data-act="setup-open" style="width:100%;margin-top:4px">Set up agents for this project</button>
           <div class="ap-hint" style="margin-top:6px">Copies the templates you choose${(P.templates || []).length ? ` — ${esc(P.templates.map(t => t.name).join(', '))} —` : ''} into ${esc(P.folder || '.lumispec/agents')}. They are the project's from then on: change them as you like.</div>`}
@@ -1029,6 +1043,18 @@
     const busy = !!window.LumiChat?.busy?.();
     return `<div class="ap-fieldwarn" style="margin-bottom:8px" title="${esc(o.branch ? `The Tester's tests are on branch ${o.branch}` : 'The Tester\'s last check in this project')}">⚠ ${esc(openLineText(o))}
       <div style="margin-top:6px;display:flex;gap:6px"><button class="ap-btn primary" data-act="open-continue" ${busy ? 'disabled title="The chat is answering: wait for it to finish"' : 'title="Sends the chat a message: call ' + esc(o.owner) + ' again with the Tester\'s hint"'}>Continue</button><button class="ap-btn" data-act="open-dismiss" title="Drop this open check. The Tester's branch stays.">Dismiss</button></div></div>`;
+  }
+  function projectMdLine() {
+    const n = projectMdNote(st.project?.projectMd);
+    if (!n) return '';
+    const busy = !!window.LumiChat?.busy?.();
+    return `<div class="ap-hint" style="margin-bottom:8px">${esc(n.text)} <button class="ap-btn" data-act="projectmd-update" style="margin-left:6px" ${busy ? 'disabled title="The chat is answering: wait for it to finish"' : `title="Sends the chat a message: call ${esc(st.project.projectMd.agent)} to update PROJECT.md"`}>${esc(n.button)}</button></div>`;
+  }
+  function projectMdUpdate() {
+    const pm = st.project?.projectMd;
+    if (!pm) return;
+    if (!window.LumiChat?.send?.(`Call ${pm.agent} to ${pm.tracked ? 'update' : 'create'} PROJECT.md.`)) { st.notice = { tone: 'warn', text: 'The chat could not take the message now (is it answering, or is no conversation open?).' }; render(); return; }
+    close();
   }
   async function openContinue() {
     if (!st.open?.message) return;
@@ -1551,6 +1577,7 @@
     if (act === 'setup-others' && st.setup) { st.setup.includeOthers = t.checked; return; }
     if (act === 'prepare-now') return prepareNow();
     if (act === 'open-continue') return openContinue();
+    if (act === 'projectmd-update') return projectMdUpdate();
     if (act === 'open-dismiss') return openDismiss();
     if (act === 'setup-go' && st.setup) return setupProject();
     if (act === 'duplicate' && st.selected && st.selected !== 'new') {

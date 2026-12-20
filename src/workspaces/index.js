@@ -87,6 +87,11 @@ export async function projectReadiness({ folder, paths, ...opts }) {
   const p = await projectPreparer(opts);
   return p ? await p.readiness({ folder, paths }).catch(() => null) : null;
 }
+/** How many commits a project file is behind (PROJECT.md reminder), through the preparer. → { tracked, since } | null. */
+export async function projectFileAge({ folder, path, ...opts }) {
+  const p = await projectPreparer(opts);
+  return p?.fileAge ? await p.fileAge({ folder, path }).catch(() => null) : null;
+}
 /** Prepares the project through the preparer. → its result, or { error } when none is on. */
 export async function prepareProjectFolder({ folder, paths, includeOthers = false, ...opts }) {
   const p = await projectPreparer(opts);
