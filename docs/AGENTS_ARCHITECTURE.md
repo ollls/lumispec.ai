@@ -87,6 +87,8 @@ to do its own job well; it is never trusted to keep the structure together.
 
 ## Composing a workflow
 
+How one request travels through these, hop by hop: [`AGENT_WORKFLOWS.md`](AGENT_WORKFLOWS.md).
+
 Four ways to combine agents, all set in the agent's settings.
 
 ### 1. One agent, called by the chat
@@ -116,7 +118,8 @@ default), each agent is told who runs around it, in words built from the neighbo
 descriptions and tools. It then writes for its After agent instead of for the chat.
 
 The shipped coding team is this mechanism plus the built-in check: Planner's After is Lead (Replace
-on), so the spec becomes Lead's task. Lead is *Checked by Tester*: after it, the Tester checks the
+on), so Lead gets the request with Planner's answer, which names the spec, and the chat gets Lead's
+answer instead of Planner's. Lead is *Checked by Tester*: after it, the Tester checks the
 work against the numbered requirements; on **DONE** Lead's *Closing* (Closer, an agent marked
 ☐ Closer) settles the Tester's tests and documents the build, then Lead's After (Project) runs; on
 **NOT DONE** the chain stops and the caller gets the verdict and a hint for the fix.

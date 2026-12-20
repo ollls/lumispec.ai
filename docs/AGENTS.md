@@ -43,7 +43,7 @@ Collaborative coding suits exploring, design questions, Q/A, and changes you wan
 Autonomous agents suit well-described features and programs, longer jobs, and work you can leave
 running.
 
-How agents work underneath, and how to write agents for any kind of work: [`AGENTS_ARCHITECTURE.md`](AGENTS_ARCHITECTURE.md). Design notes, decisions and measurements: [`dev/AGENTS_DESIGN.md`](dev/AGENTS_DESIGN.md).
+How agents work underneath, and how to write agents for any kind of work: [`AGENTS_ARCHITECTURE.md`](AGENTS_ARCHITECTURE.md). How a request travels between agents, step by step: [`AGENT_WORKFLOWS.md`](AGENT_WORKFLOWS.md). Design notes, decisions and measurements: [`dev/AGENTS_DESIGN.md`](dev/AGENTS_DESIGN.md).
 
 ---
 

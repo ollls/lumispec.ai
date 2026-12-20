@@ -145,6 +145,7 @@ Models and their keys are set in the **Models** menu. Everything else is optiona
 |---|---|
 | [`docs/HELP.md`](docs/HELP.md) | Using the app: sessions, toggles, prompts and macros, the top bar |
 | [`docs/MODELS.md`](docs/MODELS.md) | Choosing and running a model; slots, launch scripts, flags |
+| [`docs/AGENT_WORKFLOWS.md`](docs/AGENT_WORKFLOWS.md) | **How work travels between agents**: Before, After, the Tester's check, Closing, Continue — what each agent is handed, what stops the chain, what is kept between messages |
 | [`docs/AGENTS_ARCHITECTURE.md`](docs/AGENTS_ARCHITECTURE.md) | **The agents' architecture**, and writing agents for any kind of work |
 | [`docs/COLLABORATIVE.md`](docs/COLLABORATIVE.md) | **Collaborative coding**: driving agents, direct coding and Q/A step by step — manual guidelines |
 | [`docs/AGENTS.md`](docs/AGENTS.md) | Agents: templates, teams, workspaces, PROJECT.md, runs, safeguards |
