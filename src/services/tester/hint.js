@@ -94,13 +94,34 @@ function rowBlock(r, { full, diffs }) {
   return out.join('\n');
 }
 
+// The request the checked agent was first given, carried at the end of every hint. The chat passes
+// a hint on "as it is" as the next task, so without it the fixer, the next Tester and the stages after
+// see only the failures (2026-12-20, nc002: the third Coder Solo, the third Tester and Project were
+// all given the previous hint as their whole task, and the request was lost along the chain).
+export const REQUEST_HEADING = '## The original request';
+
+/**
+ * The request inside a task: the text under REQUEST_HEADING when the task is a hint (so a hint made
+ * from a hint carries the first request, not the whole earlier hint), else the task. Pure.
+ */
+export function originalRequest(task) {
+  const text = String(task ?? '');
+  const at = text.startsWith(REQUEST_HEADING) ? 0 : text.lastIndexOf('\n' + REQUEST_HEADING);
+  if (at === -1) return text.trim();
+  const lineEnd = text.indexOf('\n', at === 0 ? 0 : at + 1);
+  return lineEnd === -1 ? '' : text.slice(lineEnd + 1).trim();
+}
+
+const requestPart = (request) => (request && String(request).trim() ? `${REQUEST_HEADING} (what was asked — the checks are against it)\n${String(request).trim()}` : null);
+
 /**
  * The hint, on NOT DONE (null otherwise). `owner`: the checked agent (the next call); `branch`: the
  * report branch with the Tester's tests; `diffs`: row id → the diff of a changed test (the
  * orchestrator reads it from git). Pure.
  */
-export function hintText(v, { owner = null, branch = null, unclear = [], diffs = {} } = {}) {
+export function hintText(v, { owner = null, branch = null, unclear = [], diffs = {}, request = null } = {}) {
   if (v.verdict !== 'not-done') return null;
+  const req = requestPart(request);
   const problems = v.rows.filter(r => r.status !== 'pass');
   const flagged = v.rows.filter(r => r.status === 'pass' && r.flags?.length);
   const parts = [`NOT DONE — ${problems.length} of ${v.rows.length} check${v.rows.length === 1 ? '' : 's'} did not pass.`];
@@ -117,6 +138,7 @@ export function hintText(v, { owner = null, branch = null, unclear = [], diffs =
   const forUser = changed.length ? `${changed.map(r => r.id).join(', ')} passed only after the Tester changed ${changed.length === 1 ? 'its test' : 'their tests'}. Do not send an agent to fix ${changed.length === 1 ? 'it' : 'them'}: show the user each change above and ask which is right — the original test (then the program must change) or the changed one (then that requirement is met).` : null;
   if (changed.length === problems.length) {
     parts.push(`## For the user\nEvery other check passed. ${forUser}`);
+    if (req) parts.push(req);
     return parts.join('\n\n');
   }
   // The fix instructions: self-contained, for whichever agent gets this hint.
@@ -129,16 +151,21 @@ export function hintText(v, { owner = null, branch = null, unclear = [], diffs =
   if (owner) fix.push(`Next: call ${owner} again with this hint as it is${unclear.length ? ', unless the questions above must be answered first — then ask the user' : ''}.`);
   parts.push(fix.join('\n'));
   if (forUser) parts.push(`## For the user\n${forUser}`);
+  if (req) parts.push(req);
   return parts.join('\n\n');
 }
 
 /** The closer's task, on DONE. `files`: the Tester's test files on the branch. Pure. */
-export function closerTask(v, { branch = null, files = [], spec = null } = {}) {
+export function closerTask(v, { branch = null, files = [], spec = null, earlier = null } = {}) {
   const own = v.rows.filter(r => !r.earlier).map(r => r.id);
   const range = own.length > 3 ? `${own[0]}–${own.at(-1)}` : own.join(', ');
   const lines = [`The Tester's verdict: DONE — every requirement passed (${range}).`];
   if (spec) lines.push(`Spec: ${spec}`);
   lines.push(branch ? `Its tests are on branch ${branch}${files.length ? ` (${files.join(', ')})` : ''}, not in the project.` : 'It left no tests to bring in.');
+  // 2026-12-20: tests of earlier checks a fixer merged to run them — decided on like the new ones.
+  if (earlier?.files?.length) {
+    lines.push(`Earlier checks of this work left tests that are already in the project (merged by the fixer to run them): ${earlier.files.join(', ')}${earlier.branches?.length ? ` — from ${earlier.branches.join(', ')}` : ''}. Decide on them like the new ones: keep what adds to the project's own tests and wire it into the test command; remove the rest (probes, duplicates of tests the project has) with source_git "rm <file>", and commit.`);
+  }
   return lines.join('\n');
 }
 
@@ -146,7 +173,7 @@ export function closerTask(v, { branch = null, files = [], spec = null } = {}) {
  * The `check` object on the caller's result. `v`: verdictOf(); the rest as hintText(), plus `spec`
  * and `rowsWhy` (why the rows were declared, not read from a spec). Pure.
  */
-export function checkResult(v, { owner = null, branch = null, unclear = [], diffs = {}, spec = null, rowsWhy = null } = {}) {
+export function checkResult(v, { owner = null, branch = null, unclear = [], diffs = {}, spec = null, rowsWhy = null, request = null } = {}) {
   return {
     verdict: v.verdict,
     ...(v.why ? { why: v.why } : {}),
@@ -162,6 +189,6 @@ export function checkResult(v, { owner = null, branch = null, unclear = [], diff
     // On DONE the flag is otherwise only a word in the rows: the caller is told in a sentence
     // (live check 2026-12-18: three loose rows passed with no program, and the chat's reply said nothing).
     ...(v.verdict === 'done' && passedBeforeIds(v.rows).length ? { caution: `Passed, but also on the project as it was before the change (they may check nothing new): ${passedBeforeIds(v.rows).join(', ')}. Say so to the user.` } : {}),
-    hint: hintText(v, { owner, branch, unclear, diffs }),
+    hint: hintText(v, { owner, branch, unclear, diffs, request }),
   };
 }

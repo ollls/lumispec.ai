@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { templateUsesChannels, recipientOf, toolMessageToCall, ChannelSplitter, splitChannels } from '../src/services/models/channels.js';
-import { LlamaClient, splitChannelChunks, channelRequestFields, forcedChannels, forcedFormat, formatFromTemplate } from '../src/services/models/llama.js';
+import { LlamaClient, splitChannelChunks, channelRoundHasCall, channelRequestFields, forcedChannels, forcedFormat, formatFromTemplate } from '../src/services/models/llama.js';
 import { parseToolCalls } from '../src/tools/index.js';
 import config from '../src/config.js';
 
@@ -104,6 +104,21 @@ test('splitChannelChunks: normalized deltas, flushed before finish_reason, timin
   assert.equal(withCall.length, 1, 'the tool message is held and passed on whole, when it ends');
 });
 
+test('splitChannelChunks onEnd: raw text, split text, finish and token count, once — also when the reader stops early (runb04 log)', async () => {
+  const pieces = BARE_ARGS.match(/<\|\w+\|>|[^<]+|</g);
+  const ends = [];
+  for await (const _ of splitChannelChunks(sse(pieces), { onEnd: (s) => ends.push(s) })) { /* read all */ }
+  assert.equal(ends.length, 1);
+  assert.equal(ends[0].raw, BARE_ARGS);
+  assert.deepEqual({ content: ends[0].content, reasoning: ends[0].reasoning }, splitChannels(BARE_ARGS));
+  assert.deepEqual([ends[0].finish, ends[0].tokens], ['stop', 9]);
+  assert.equal(channelRoundHasCall(ends[0].content), true);
+  assert.equal(channelRoundHasCall('Building it now — starting with the UI.'), false);
+  const early = [];
+  for await (const c of splitChannelChunks(sse(pieces), { onEnd: (s) => early.push(s) })) { if (c.choices[0].finish_reason) break; }
+  assert.equal(early.length, 1, 'logged when the reader breaks at the end');
+});
+
 test('request fields: reasoning_format none, no date line, Think off = lowest effort', () => {
   assert.deepEqual(channelRequestFields(undefined), { reasoning_format: 'none', chat_template_kwargs: { current_date: '' } });
   assert.deepEqual(channelRequestFields(true), { reasoning_format: 'none', chat_template_kwargs: { current_date: '' } });
@@ -167,4 +182,32 @@ test('TOOL_CALL_FORMAT=channels: the framing with the json prompt, only while no
   assert.equal(forcedFormat('channels'), 'json');
   assert.equal(forcedFormat('xml'), 'xml');
   assert.equal(forcedFormat('auto'), null);
+});
+
+
+// 2026-12-20, nc002 Coder Solo (logs/channels-raw): the header closed with ">" and a newline instead
+// of <|message|>. The whole call was held as a header and dropped at <|eot|>; the run ended on its
+// one-line announcement.
+test('a header closed by a newline instead of <|message|> still delivers its call', () => {
+  const raw = ' to=self<|message|>Field is one short.<|eom|><|start|>assistant to=commentary<|message|>Widening the field.<|eom|>'
+    + '<|start|>assistant to=tool_call>\n<tool_call>\n{"name": "source_edit", "arguments": {"path": "nc.c", "old_string": "a", "new_string": "b"}}\n</tool_call><|eot|>';
+  const whole = splitChannels(raw);
+  assert.equal(whole.reasoning, 'Field is one short.');
+  assert.match(whole.content, /^Widening the field\.\n\n<tool_call>\n\{"name": "source_edit"/);
+  assert.match(whole.content, /<\/tool_call>$/);
+  const s = new ChannelSplitter();
+  let streamed = '';
+  for (let i = 0; i < raw.length; i += 5) streamed += s.feed(raw.slice(i, i + 5)).content;
+  streamed += s.end().content;
+  assert.equal(streamed, whole.content);
+});
+
+test('recipientOf stops at ">"', () => {
+  assert.equal(recipientOf('assistant to=tool_call>'), 'tool_call');
+});
+
+test('a header ended by a newline alone, the call body closed by a stray </tool_call>', () => {
+  const raw = ' to=commentary<|message|>Checking git.<|eom|><|start|>assistant to=tool_call\n{"name":"source_git","arguments":{"command":"status --short"}}\n</tool_call><|eot|>';
+  const { content } = splitChannels(raw);
+  assert.equal(content, 'Checking git.\n\n<tool_call>\n{"name":"source_git","arguments":{"command":"status --short"}}\n</tool_call>');
 });

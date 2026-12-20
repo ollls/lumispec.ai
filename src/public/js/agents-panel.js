@@ -577,7 +577,15 @@
     }
   }
 
-  const helpers = { bulbOf, skipsOf, offPluginsIn, builtinFormChanges, revertBuiltinField, resolveBuiltinLinks, toolsIcon, BUILTIN_FIELDS, teamChoices, stageChoices, closingChoices, CHECKED_AFTER_NOTE, testerOverview, TESTER_ID, nestRuns, fieldRoutes, DESTS, NEEDS_TOOLS_RE, noToolsWarning, composePrompt, parsePrompt, PRESETS, formFromPreset, switchMode, promptOf, splitGroups, firstSentence, thinkState, formFromAgent, payloadFromForm, sameForm, toolGroups, errorsByField, offerState, runRows, runIcon, checkRowWords, secs, FIELDS, OPEN_ACCESS };
+  /** The project's open check as one line (GET /api/agents/open; services/tester/open.js). Pure. */
+  function openLineText(o) {
+    if (!o) return '';
+    const ids = [...new Set((o.failing || []).map(f => f.req))];
+    const when = o.at ? new Date(o.at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+    return `Open: ${o.owner} · NOT DONE · ${ids.length} failing${ids.length ? ` (${ids.join(', ')})` : ''}${when ? ` · ${when}` : ''}`;
+  }
+
+  const helpers = { openLineText, bulbOf, skipsOf, offPluginsIn, builtinFormChanges, revertBuiltinField, resolveBuiltinLinks, toolsIcon, BUILTIN_FIELDS, teamChoices, stageChoices, closingChoices, CHECKED_AFTER_NOTE, testerOverview, TESTER_ID, nestRuns, fieldRoutes, DESTS, NEEDS_TOOLS_RE, noToolsWarning, composePrompt, parsePrompt, PRESETS, formFromPreset, switchMode, promptOf, splitGroups, firstSentence, thinkState, formFromAgent, payloadFromForm, sameForm, toolGroups, errorsByField, offerState, runRows, runIcon, checkRowWords, secs, FIELDS, OPEN_ACCESS };
   if (typeof window !== 'undefined') window.AgentsPanel = helpers;
   if (typeof document === 'undefined' || (typeof window !== 'undefined' && window.__agentsPanelNoUI)) return;
 
@@ -730,13 +738,15 @@
     project: null,         // GET /api/agents/project: the current project, its agents folder, the templates
     setup: null,           // the "Set up agents" box while open: { kinds: Set, gitignore }
     resetArmed: false,
+    open: null,            // GET /api/agents/open: the project's open check (NOT DONE, not dismissed)
   };
   const dirty = () => st.form && !sameForm(st.form, st.saved);
   const isOpen = () => !panel.classList.contains('ap-hidden');
 
   // ── data ────────────────────────────────────────────
   async function loadAll() {
-    const [opts, list, plugins, project] = await Promise.all([api('/api/agents/options'), api('/api/agents'), api('/api/plugins'), api('/api/agents/project')]);
+    const [opts, list, plugins, project, open] = await Promise.all([api('/api/agents/options'), api('/api/agents'), api('/api/plugins'), api('/api/agents/project'), api('/api/agents/open')]);
+    st.open = open.ok ? open.body.open : null;
     if (opts.ok) st.options = opts.body;
     const before = st.project?.project;
     if (project.ok) st.project = project.body;
@@ -752,6 +762,8 @@
       if (switched && name) st.notice = { tone: 'warn', text: `The project changed: "${name}" belonged to ${before || 'no project'}, so it was closed.` };
     }
     if (plugins.ok) st.pluginOn = !!plugins.body.find(g => g.group === 'agents')?.enabled;
+    // The setup notice says "Nothing was committed": gone once the agent files are (nc001, 2026-12-19).
+    if (st.notice?.untilCommitted && project.ok && st.project.prep && !st.project.prep.pending?.length) st.notice = null;
   }
   // #20: the conversation open in the chat (app.js state), as one timeline.
   async function loadTimeline() {
@@ -842,15 +854,17 @@
 
   /** "Set up agents for this project": the chosen templates written into its .lumispec/agents. */
   async function setupProject() {
-    const body = { kinds: [...st.setup.kinds], gitignore: st.setup.gitignore };
+    const body = { kinds: [...st.setup.kinds], gitignore: st.setup.gitignore, prepare: !!(st.project?.prep && st.setup.prepare), includeOthers: !!st.setup.includeOthers };
     const r = await api('/api/agents/setup', { method: 'POST', body: JSON.stringify(body) });
     if (!r.ok) { st.notice = { tone: 'warn', text: r.body?.error || `Setup failed (${r.status}).` }; render(); return; }
     st.setup = null;
     await loadAll();
     const names = r.body.written.map(w => w.name);
-    st.notice = { tone: 'ok', text: names.length
-      ? `Set up: ${names.join(', ')} — in ${r.body.root}${r.body.gitignored ? ', kept out of git' : ''}. Nothing was committed: before the first run, in the project folder run ${r.body.gitignored ? 'git add .gitignore && git commit -m "Agents"' : 'git add .lumispec && git commit -m "Agents"'}${st.project?.isRepo ? '' : ' (after git init)'}.`
-      : 'Those agents are already in this project.' };
+    const p = r.body.prepared ? prepNote(r.body.prepared) : null;
+    const setUp = `Set up: ${names.join(', ')} — in ${r.body.root}${r.body.gitignored ? ', kept out of git' : ''}.`;
+    st.notice = !names.length ? { tone: 'ok', text: 'Those agents are already in this project.' }
+      : p ? { tone: p.tone, text: `${setUp} ${p.text}` }
+      : { tone: 'ok', untilCommitted: true, text: `${setUp} Nothing was committed: before the first run, in the project folder run ${r.body.gitignored ? 'git add .gitignore && git commit -m "Agents"' : 'git add .lumispec && git commit -m "Agents"'}${st.project?.isRepo ? '' : ' (after git init)'}.` };
     render();
   }
 
@@ -974,6 +988,8 @@
       const missing = (P.templates || []).filter(t => !projectAgents.some(a => a.builtin === t.kind));
       projectPart = `<button class="ap-btn primary" data-act="select" data-id="new" style="width:100%;margin-bottom:10px">+ New agent</button>
         <div class="ap-sec" title="Saved in ${esc(P.folder || '')}: they are part of the project and go with it.">Agents in this project<small>the chat, or their coordinator, can hand them tasks</small></div>
+        ${projectAgents.length ? reminderLine(P.prep) : ''}
+        ${openLine()}
         ${projectAgents.map(row).join('') || `<div class="ap-dim" style="padding:8px 2px">This project has no agents yet.</div>
           <button class="ap-btn primary" data-act="setup-open" style="width:100%;margin-top:4px">Set up agents for this project</button>
           <div class="ap-hint" style="margin-top:6px">Copies the templates you choose${(P.templates || []).length ? ` — ${esc(P.templates.map(t => t.name).join(', '))} —` : ''} into ${esc(P.folder || '.lumispec/agents')}. They are the project's from then on: change them as you like.</div>`}
@@ -981,6 +997,76 @@
     }
     const left = `<div class="ap-card">${projectPart}${appSection}</div>`;
     return `<div class="ap-cols">${left}<div class="ap-card">${editor()}</div></div>`;
+  }
+
+  /**
+   * The setup box's git part. With a provider that prepares projects (P.prep, from the workspace
+   * registry): "Prepare the project" (on by default) and, when the folder holds other uncommitted
+   * files, an unticked "Commit my other files too". Without one: the manual steps, as before.
+   */
+  function prepBox(P, copies, checked) {
+    const pr = P.prep;
+    if (!pr) {
+      return `<div class="${P.isRepo ? 'ap-hint' : 'ap-fieldwarn'}" style="margin-top:6px">Agents that work in a copy of the project per run${copies.length ? ` (${esc(copies.join(', '))})` : ''} need a git repository with at least one commit — without one they work in this folder, one after another${checked.length ? ', and the Tester gives no verdict' : ''}. In a terminal, in the project folder:<br>1. <code>git init</code>${P.isRepo ? ' (done: this folder is a git repository)' : ''}<br>2. Set up the agents here<br>3. <code>git add .lumispec &amp;&amp; git commit -m "Agents"</code><br>Or turn on the Workspaces plugin (Plugins): then the app can do these steps for you.</div>`;
+    }
+    const others = pr.others || [];
+    const otherBox = st.setup.prepare && others.length ? `<label style="margin-left:22px"><input type="checkbox" data-act="setup-others" ${st.setup.includeOthers ? 'checked' : ''}><span>Commit my other files too<small>${others.length} file${others.length === 1 ? '' : 's'} not committed: ${esc(others.slice(0, 5).join(', '))}${others.length > 5 ? ', …' : ''}. The Tester checks committed work only, so they must be committed before the first run. Look first: none should hold a password, key or token, and build output (node_modules, binaries) belongs in .gitignore.</small></span></label>` : '';
+    return `<label style="margin-top:6px"><input type="checkbox" data-act="setup-prepare" ${st.setup.prepare ? 'checked' : ''}><span>Prepare the project<small>${pr.repo ? '' : 'Makes this folder a git repository, then '}${pr.repo ? 'Commits' : 'commits'} only the agent files${st.setup.gitignore ? ' (with Keep them out of git: the .gitignore line)' : ''}, so agents can work in copies of the project and the Tester can give a verdict. Nothing else is touched.</small></span></label>${otherBox}`;
+  }
+
+  /**
+   * The reminder above the project's agents: setup's files the provider says are not committed, with
+   * a button that commits them (prepareNow) and the commands. '' when there is nothing, or no provider.
+   */
+  /**
+   * The project's open check (2026-12-20): the continuation point after a restart, a new
+   * conversation or a project switch. Continue sends the chat a message that calls the checked agent
+   * with the hint as it is; Dismiss drops it (the Tester's branch is kept).
+   */
+  function openLine() {
+    const o = st.open;
+    if (!o) return '';
+    const busy = !!window.LumiChat?.busy?.();
+    return `<div class="ap-fieldwarn" style="margin-bottom:8px" title="${esc(o.branch ? `The Tester's tests are on branch ${o.branch}` : 'The Tester\'s last check in this project')}">⚠ ${esc(openLineText(o))}
+      <div style="margin-top:6px;display:flex;gap:6px"><button class="ap-btn primary" data-act="open-continue" ${busy ? 'disabled title="The chat is answering: wait for it to finish"' : 'title="Sends the chat a message: call ' + esc(o.owner) + ' again with the Tester\'s hint"'}>Continue</button><button class="ap-btn" data-act="open-dismiss" title="Drop this open check. The Tester's branch stays.">Dismiss</button></div></div>`;
+  }
+  async function openContinue() {
+    if (!st.open?.message) return;
+    if (!window.LumiChat?.send?.(st.open.message)) { st.notice = { tone: 'warn', text: 'The chat could not take the message now (is it answering, or is no conversation open?).' }; render(); return; }
+    close();
+  }
+  async function openDismiss() {
+    const r = await api('/api/agents/open/dismiss', { method: 'POST', body: JSON.stringify({}) });
+    await loadAll();
+    if (!r.ok) st.notice = { tone: 'warn', text: r.body?.error || `Dismiss failed (${r.status})` };
+    render();
+  }
+
+  function reminderLine(pr) {
+    const f = pr?.pending || [];
+    if (!f.length) return '';
+    const names = f.map(x => `<code>${esc(x === '.lumispec' ? '.lumispec/' : x)}</code>`).join(' and ');
+    const it = f.length === 1 ? 'it' : 'them';
+    return `<div class="ap-fieldwarn" style="margin-bottom:8px">${names} ${f.length === 1 ? 'is' : 'are'} not committed${pr.repo ? '' : ' — this folder is not a git repository yet'}. Commit ${it} before the run, or every Tester check will give NO VERDICT.
+      <div style="margin-top:6px"><button class="ap-btn" data-act="prepare-now">Commit ${it} for me</button></div>
+      <div style="margin-top:4px">Or in the project folder: <code>${pr.repo ? '' : 'git init &amp;&amp; '}git add ${esc(f.join(' '))} &amp;&amp; git commit -m "Agents"</code></div></div>`;
+  }
+
+  /** What a prepare did, in words for the notice; tone warn when something is left to do. */
+  function prepNote(p) {
+    if (!p) return { tone: 'ok', text: '' };
+    if (p.error) return { tone: 'warn', text: `Preparing the project did not finish: ${p.error}` };
+    const done = [p.initialized ? 'Created a git repository.' : '', p.committed ? `Committed ${p.files.join(', ')} (${p.committed}).` : 'Nothing needed committing.'].filter(Boolean).join(' ');
+    const left = p.others?.length ? ` Still not committed: ${p.others.slice(0, 5).join(', ')}${p.others.length > 5 ? ', …' : ''} — the Tester checks committed work only: commit them before the first run.` : '';
+    return { tone: left ? 'warn' : 'ok', text: done + left };
+  }
+
+  /** "Commit them for me" on the reminder: prepares the project as it is (setup's own files only). */
+  async function prepareNow() {
+    const r = await api('/api/agents/prepare', { method: 'POST', body: JSON.stringify({}) });
+    await loadAll();
+    st.notice = prepNote(r.ok ? r.body : { error: r.body?.error || `failed (${r.status})` });
+    render();
   }
 
   /** "Set up agents for this project": the templates with checkboxes, .gitignore, Set up / Cancel. */
@@ -1005,9 +1091,9 @@
       ${rows}
       ${checked.length ? `<div class="ap-hint" style="margin-top:6px">The Tester is not a template: it is built into the app, the same for every project. ${esc(checked.join(' and '))} ${checked.length === 1 ? 'is' : 'are'} checked by it; on DONE, ${checked.length === 1 ? 'its' : 'their'} Closing runs, then ${checked.length === 1 ? 'its' : 'their'} After.</div>` : ''}
       <label style="margin-top:6px"><input type="checkbox" data-act="setup-gitignore" ${st.setup.gitignore ? 'checked' : ''}><span>Keep them out of git<small>adds <code>.lumispec/agents/</code> to the project's .gitignore. Otherwise they are committed with the project like any other file, once you commit them.</small></span></label>
-      <div class="${P.isRepo ? 'ap-hint' : 'ap-fieldwarn'}" style="margin-top:6px">Agents that work in a copy of the project per run${copies.length ? ` (${esc(copies.join(', '))})` : ''} need a git repository with at least one commit — without one they work in this folder, one after another${checked.length ? ', and the Tester gives no verdict' : ''}. In a terminal, in the project folder:<br>1. <code>git init</code>${P.isRepo ? ' (done: this folder is a git repository)' : ''}<br>2. Set up the agents here<br>3. <code>git add .lumispec &amp;&amp; git commit -m "Agents"</code></div>
+      ${prepBox(P, copies, checked)}
       <div style="display:flex;gap:8px;margin-top:10px"><button class="ap-btn primary" data-act="setup-go" ${st.setup.kinds.size ? '' : 'disabled'}>Set up</button><button class="ap-btn" data-act="setup-cancel">Cancel</button></div>
-      <div class="ap-hint" style="margin-top:6px">Nothing is committed for you: do step 3 before the first run.</div></div>`;
+      ${P.prep && st.setup.prepare ? '' : `<div class="ap-hint" style="margin-top:6px">Nothing is committed for you: ${P.prep ? 'commit the agent files' : 'do step 3'} before the first run.</div>`}</div>`;
   }
 
   function fieldNotes(field) {
@@ -1455,12 +1541,17 @@
     if (act === 'updateTemplate') return updateFromTemplate();
     if (act === 'setup-open') {
       const have = new Set(st.agents.filter(a => a.builtin && !a.app).map(a => a.builtin));
-      st.setup = { kinds: new Set((st.project?.templates || []).map(x => x.kind).filter(k => !have.has(k))), gitignore: false };
+      st.setup = { kinds: new Set((st.project?.templates || []).map(x => x.kind).filter(k => !have.has(k))), gitignore: false, prepare: true, includeOthers: false };
       st.notice = null; return render();
     }
     if (act === 'setup-cancel') { st.setup = null; return render(); }
     if (act === 'setup-kind' && st.setup) { t.checked ? st.setup.kinds.add(t.dataset.kind) : st.setup.kinds.delete(t.dataset.kind); return render(); }
-    if (act === 'setup-gitignore' && st.setup) { st.setup.gitignore = t.checked; return; }
+    if (act === 'setup-gitignore' && st.setup) { st.setup.gitignore = t.checked; return render(); }
+    if (act === 'setup-prepare' && st.setup) { st.setup.prepare = t.checked; return render(); }
+    if (act === 'setup-others' && st.setup) { st.setup.includeOthers = t.checked; return; }
+    if (act === 'prepare-now') return prepareNow();
+    if (act === 'open-continue') return openContinue();
+    if (act === 'open-dismiss') return openDismiss();
     if (act === 'setup-go' && st.setup) return setupProject();
     if (act === 'duplicate' && st.selected && st.selected !== 'new') {
       const from = st.saved?.name || st.selected;

@@ -385,3 +385,9 @@ test('a check row\'s result in words (the Runs tab)', () => {
   assert.equal(H.checkRowWords({ result: 'changed-after-fail' }), 'passed only after its test changed');
   assert.equal(H.checkRowWords({ result: 'pass', flags: ['passes-before'] }), 'passed (passes-before)');
 });
+
+test('openLineText: the project\'s open check in one line', () => {
+  const t = H.openLineText({ owner: 'Coder Solo', failing: [{ req: 'R8' }, { req: 'R11d' }, { req: 'R8', earlier: true }], at: null });
+  assert.equal(t, 'Open: Coder Solo · NOT DONE · 2 failing (R8, R11d)');
+  assert.equal(H.openLineText(null), '');
+});

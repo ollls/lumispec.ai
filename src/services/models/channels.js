@@ -23,7 +23,7 @@ export function templateUsesChannels(chatTemplate) {
 
 /** The recipient a header names ("assistant to=commentary" → "commentary"); 'user' when it names none. */
 export function recipientOf(header) {
-  const m = String(header).match(/to\s*=\s*([^\s<]+)/);
+  const m = String(header).match(/to\s*=\s*([^\s<>]+)/);
   return m ? m[1].replace(/^functions\./, '') : 'user';
 }
 
@@ -34,7 +34,10 @@ export function recipientOf(header) {
  * parser coerces each value to the type the tool declares. Pure.
  */
 export function toolMessageToCall(recipient, body) {
-  const b = String(body).trim();
+  let b = String(body).trim();
+  // A closing </tool_call> with no opening tag (the model wrote the body of a block it never opened,
+  // 2026-12-20 nc002 Project): the tag is not part of the arguments.
+  if (/<\/tool_call>\s*$/.test(b) && !/<tool_call>/.test(b)) b = b.replace(/\s*<\/tool_call>\s*$/, '');
   if (/<atem:invoke\b/i.test(b)) {
     return b.replace(/<\/?atem:function_calls>/gi, '')
       .replace(/<(\/?)atem:(invoke|parameter)\b/gi, '<$1$2').trim();
@@ -105,6 +108,19 @@ export class ChannelSplitter {
     if (!t) return;
     if (this.mode === 'header') {
       this.header += t;
+      // A header is one line. A newline before <|message|> means the model closed the header some
+      // other way ("assistant to=tool_call>" + newline + the call) and the message has begun: the first
+      // line is the header, the rest is its body. 2026-12-20: Muse Glimmer 1.5 wrote its source_edit
+      // so; the call was held as a header, dropped at <|eot|>, and the run ended on its announcement
+      // (seen in logs/channels-raw — the cause of the "announce and stop" answers).
+      const nl = this.header.indexOf('\n');
+      if (nl !== -1 && /\bto\s*=/.test(this.header.slice(0, nl))) {
+        const head = this.header.slice(0, nl), rest = this.header.slice(nl + 1);
+        this.header = '';
+        this.#open(recipientOf(head));
+        this.#text(rest, out);
+        return;
+      }
       // Never got a header: plain text after all (a template change, a model that ignores it).
       if (this.header.length > HEADER_LIMIT) { this.#open('user'); this.#text(this.header, out); this.header = ''; }
       return;

@@ -292,3 +292,133 @@ test('check: uncommitted changes in the project → no verdict, nothing prepared
   assert.equal(testerWorkspaceId('Coder Solo'), 'tester-coder-solo');
   assert.equal(testerWorkspaceId(''), 'tester');
 });
+
+
+/** scripted(), but the last round ends on a refusal (finish 'content_filter') with no answer. */
+function refusing(steps, seen) {
+  const run = scripted(steps, seen);
+  return async (...a) => ({ ...(await run(...a)), text: '', finish: 'content_filter', error: 'The model refused to go on (its safety filter stopped the answer).' });
+}
+
+// 2026-12-20, nc002: Claude refused while the Tester probed an F8 recursive delete; no row had a
+// check, and the run came out NOT DONE 0 of 12 with a hint that sent the builder to "fix" them.
+test('check: a refusal before every row has a check gives no verdict, not NOT DONE', async () => {
+  const { root, base } = project();
+  const ws = workspaces();
+  const store = createStore(mkdtempSync(join(tmpdir(), 'tester-store-')));
+  const r = await check({ task: 'Spec: plans/shout.md', folder: root, base, owner: 'Coder Solo', context: { autorun: true },
+    deps: { runModel: refusing([['source_write', { path: 'test/r1.sh', content: R1 }]], {}), execTool, prepare: ws.prepare, close: ws.close, store } });
+  assert.equal(r.check.verdict, 'no-verdict');
+  assert.match(r.check.why, /refused to go on.*before any check was run/);
+  assert.equal(r.check.hint, null, 'nothing for the builder to fix');
+  assert.deepEqual(ws.log, [{ ok: false, reportOnly: true }], 'the workspace is discarded');
+  assert.equal(store.load(root, 'Coder Solo'), null, 'nothing stored: the next check has no earlier failures from it');
+
+  const part = await check({ task: 'Spec: plans/shout.md', folder: root, base, owner: 'Coder Solo', context: { autorun: true },
+    deps: { runModel: refusing([['source_write', { path: 'test/r1.sh', content: R1 }], ['tester_checks', { checks: [{ req: 'R1', command: 'sh test/r1.sh' }] }]], {}), execTool, prepare: ws.prepare, close: ws.close, store } });
+  assert.equal(part.check.verdict, 'no-verdict');
+  assert.match(part.check.why, /before R2 had a check/);
+});
+
+test('check: a refusal after every row has its check still gets its verdict', async () => {
+  const { root, base } = project();
+  const ws = workspaces();
+  const store = createStore(mkdtempSync(join(tmpdir(), 'tester-store-')));
+  const honest = [['source_write', { path: 'test/r1.sh', content: R1 }], ['source_write', { path: 'test/r2.sh', content: R2 }], ['tester_checks', CHECKS]];
+  const r = await check({ task: 'Spec: plans/shout.md', folder: root, base, owner: 'Coder Solo', context: { autorun: true },
+    deps: { runModel: refusing(honest, {}), execTool, prepare: ws.prepare, close: ws.close, store } });
+  assert.equal(r.check.verdict, 'not-done', 'R2 really fails on the buggy program');
+});
+
+
+test('check: a repeat call with the hint as its task is checked against the request inside it', async () => {
+  const { root, base } = project();
+  const ws = workspaces();
+  const store = createStore(mkdtempSync(join(tmpdir(), 'tester-store-')));
+  const honest = [['source_write', { path: 'test/r1.sh', content: R1 }], ['source_write', { path: 'test/r2.sh', content: R2 }], ['tester_checks', CHECKS]];
+  const one = await check({ task: 'Add --shout. Spec: plans/shout.md', folder: root, base, owner: 'Coder Solo', context: { autorun: true },
+    deps: { runModel: scripted(honest, {}), execTool, prepare: ws.prepare, close: ws.close, store } });
+  assert.match(one.check.hint, /## The original request \(what was asked — the checks are against it\)\nAdd --shout\. Spec: plans\/shout\.md$/);
+  const seen = {};
+  const two = await check({ task: one.check.hint, folder: root, base, owner: 'Coder Solo', context: { autorun: true },
+    deps: { runModel: scripted([['tester_checks', CHECKS]], seen), execTool, prepare: ws.prepare, close: ws.close, store } });
+  assert.match(seen.task, /## The request Coder Solo was given\nAdd --shout\. Spec: plans\/shout\.md$/, 'the Tester is given the request, not the failures');
+  assert.doesNotMatch(seen.task, /NOT DONE/);
+  assert.match(seen.task, /R1 — Usage/, 'rows still come from the spec the request names');
+  assert.equal(two.check.hint.split('## The original request').length, 2, 'the next hint carries the request once');
+});
+
+
+// 2026-12-20, nc003: each re-check declared its own rows (11, 14, 13) and wrote a new suite; fixes
+// were followed by failures in rows never checked before, and the three rounds ran out.
+test('check: a re-check of the same request keeps the rows the first check declared', async () => {
+  const { root, base } = project();
+  const ws = workspaces();
+  const store = createStore(mkdtempSync(join(tmpdir(), 'tester-store-')));
+  const request = 'Add --shout to greet. With no name it prints the usage line; greet --shout bob prints HELLO BOB.';
+  const declare = ['tester_requirements', { requirements: ['Usage line with no name', 'Shout prints HELLO BOB'] }];
+  const first = await check({ task: request, folder: root, base, owner: 'Coder Solo', context: { autorun: true },
+    deps: { runModel: scripted([declare, ['source_write', { path: 'test/r1.sh', content: R1 }], ['source_write', { path: 'test/r2.sh', content: R2 }], ['tester_checks', CHECKS]], {}), execTool, prepare: ws.prepare, close: ws.close, store } });
+  assert.equal(first.check.verdict, 'not-done');
+  assert.equal(store.load(root, 'Coder Solo').request, request, 'the request is stored with the check');
+
+  const seen = {};
+  const again = await check({ task: first.check.hint, folder: root, base, owner: 'Coder Solo', context: { autorun: true },
+    deps: { runModel: scripted([['tester_requirements', { requirements: ['Something else entirely'] }], ['tester_checks', CHECKS]], seen), execTool, prepare: ws.prepare, close: ws.close, store } });
+  assert.doesNotMatch(seen.describe.lines, /tester_requirements/, 'no declaring: the rows are kept');
+  assert.match(seen.task, /kept from the previous check of this request/);
+  assert.match(seen.task, /- R1 — Usage line with no name\n- R2 — Shout prints HELLO BOB/);
+  assert.match(seen.results[0].error, /kept from the previous check of this request: R1, R2/);
+  assert.deepEqual(again.check.rows.filter(r => !r.earlier).map(r => r.req), ['R1', 'R2']);
+
+  const other = {};
+  await check({ task: 'Add --whisper to greet.', folder: root, base, owner: 'Coder Solo', context: { autorun: true },
+    deps: { runModel: scripted([declare, ['tester_checks', CHECKS]], other), execTool, prepare: ws.prepare, close: ws.close, store } });
+  assert.match(other.describe.lines, /tester_requirements/, 'another request declares its own rows');
+  assert.doesNotMatch(other.task, /kept from the previous check/);
+});
+
+test('keptRows: only for the same request, with rows, after a verdict', async () => {
+  const { keptRows } = await import('../src/services/tester/index.js');
+  const rec = { request: 'A', verdict: 'not-done', ledger: { rows: [{ id: 'R1', title: 'x' }] } };
+  assert.deepEqual(keptRows(rec, 'A'), { source: 'previous', rows: [{ id: 'R1', title: 'x' }] });
+  assert.equal(keptRows(rec, 'B'), null);
+  assert.equal(keptRows({ ...rec, request: undefined }, 'A'), null, 'a check stored before this change keeps nothing');
+  assert.equal(keptRows({ ...rec, ledger: { rows: [] } }, 'A'), null);
+  assert.equal(keptRows(null, 'A'), null);
+});
+
+// 2026-12-20 (nc003): a check stopped NOT DONE for Coder Solo; in a new conversation Lead was called,
+// and its check never ran Coder Solo's failures. The project's open check is now run again by every
+// later check in the project, whichever agent is checked; still failing, it is carried on.
+test('check: the project\'s open failures run again when another agent is checked, and are carried on', async () => {
+  const { root, base } = project();
+  const store = createStore(mkdtempSync(join(tmpdir(), 'tester-store-')));
+  const honest = [['source_write', { path: 'test/r1.sh', content: R1 }], ['source_write', { path: 'test/r2.sh', content: R2 }], ['tester_checks', CHECKS]];
+  const ws = workspaces();
+  const one = await check({ task: 'Spec: plans/shout.md', folder: root, base, owner: 'Coder Solo', context: { autorun: true },
+    deps: { runModel: scripted(honest, {}), execTool, prepare: ws.prepare, close: ws.close, store } });
+  assert.equal(one.check.verdict, 'not-done');
+  const saved = store.load(root, 'Coder Solo');
+  assert.ok(saved.project && saved.hint && saved.branch, 'the open check keeps its project id, hint and branch');
+
+  // Lead's check: its own R2 test is weak and passes on the buggy program (a hollow DONE, as in
+  // nc003) — but Coder Solo's R2 runs again and fails.
+  const weak = [['source_write', { path: 'test/l1.sh', content: R1 }], ['source_write', { path: 'test/l2.sh', content: R2_BENT }], ['tester_checks', { checks: [{ req: 'R1', command: 'sh test/l1.sh' }, { req: 'R2', command: 'sh test/l2.sh' }] }]];
+  const { finalRows } = await import('../src/services/tester/ledger.js');
+  const lead = await check({ task: 'Spec: plans/shout.md', folder: root, base, owner: 'Lead', context: { autorun: true },
+    deps: { runModel: scripted(weak, {}), execTool, prepare: ws.prepare, close: ws.close, store } });
+  assert.deepEqual(finalRows(lead.ledger).filter(r => !r.earlier).map(r => r.status), ['pass', 'pass']);
+  assert.deepEqual(finalRows(lead.ledger).filter(r => r.earlier).map(r => [r.id, r.status, r.command]), [['R2', 'fail', 'sh test/r2.sh']]);
+  assert.equal(lead.check.verdict, 'not-done', 'no hollow DONE');
+  assert.deepEqual(store.load(root, 'Lead').carried.checks, [{ row: 'R2', command: 'sh test/r2.sh' }]);
+
+  // Lead again, with the bug fixed and honest checks: the carried R2 runs with Coder Solo's file and passes.
+  put(root, 'src/greet.sh', GREET_FIXED); git(root, 'commit', '-qam', 'fix');
+  const fair = [['source_write', { path: 'test/l1.sh', content: R1 }], ['source_write', { path: 'test/l2.sh', content: R2 }], ['tester_checks', { checks: [{ req: 'R1', command: 'sh test/l1.sh' }, { req: 'R2', command: 'sh test/l2.sh' }] }]];
+  const lead2 = await check({ task: 'Spec: plans/shout.md', folder: root, base, owner: 'Lead', context: { autorun: true },
+    deps: { runModel: scripted(fair, {}), execTool, prepare: ws.prepare, close: ws.close, store } });
+  assert.deepEqual(finalRows(lead2.ledger).filter(r => r.earlier).map(r => [r.id, r.status]), [['R2', 'pass']]);
+  assert.equal(lead2.check.verdict, 'done');
+  assert.equal(store.load(root, 'Lead').carried, undefined);
+});

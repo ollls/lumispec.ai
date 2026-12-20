@@ -49,6 +49,11 @@ import { execFile } from 'child_process';
 import { stopRunGroups, stopWorktreeProcesses, describeStopped } from '../services/leftovers.js';
 import conversations from '../services/conversations.js';
 import { createFollowUpCounter, turnKeyOf, followUpsOf, DEFAULT_FOLLOW_UPS, FOLLOW_UPS_RANGE } from '../services/followUpLimit.js';
+import { createStore as createTesterStore } from '../services/tester/store.js';
+import { openCheck, openNote, projectIdSync, withBranch } from '../services/tester/open.js';
+
+let testerStoreInstance = null;   // the Tester's stored checks: the open check's note (promptTail)
+const testerStore = () => (testerStoreInstance ||= createTesterStore());
 
 /**
  * A workspace of its own for one run of `agent`, made from `folder` by the provider its setting
@@ -292,7 +297,10 @@ export default {
     const folder = config.sourceDir || '';
     // A project with no agents: say so, so "ask Lead" gets a plain answer instead of a guess.
     if (!all.length) return folder ? `## Agents\n${agentsNoteFor(folder) || ''} If the user asks for an agent, tell them that — do not do the agent's work in its name.` : '';
-    return agentsSection(all, e.models, { folder, isRepo: inGitRepo(folder), agentsOnly: agentsOnlyActive(cache.cfg, all.filter(a => !unavailableReason(a)).length) });
+    const section = agentsSection(all, e.models, { folder, isRepo: inGitRepo(folder), agentsOnly: agentsOnlyActive(cache.cfg, all.filter(a => !unavailableReason(a)).length) });
+    // The project's open check (services/tester/open.js), so a typed "continue" finds it.
+    const note = folder ? openNote(withBranch(openCheck(testerStore().list(), { folder, project: projectIdSync(folder) }), folder)) : '';
+    return note ? `${section}\n\n${note}` : section;
   },
 
   tools: {

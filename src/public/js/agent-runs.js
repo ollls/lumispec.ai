@@ -248,6 +248,18 @@
     return `⚠ No test command for ${folder}: the agents had to guess how to run the tests. Set one on the Project button.`;
   }
 
+  /**
+   * Which turn gets the Continue button (2026-12-20): the last one whose runs hold a NOT DONE check
+   * of the project's open check's agent — only while that check is open. → index into `turns` | -1. Pure.
+   */
+  function continueTurn(turnRuns, open) {
+    if (!open?.owner) return -1;
+    for (let i = turnRuns.length - 1; i >= 0; i--) {
+      if ((turnRuns[i] || []).some(r => r.stage === 'check' && r.stageOf === open.owner && r.check?.verdict === 'not-done')) return i;
+    }
+    return -1;
+  }
+
   let summaryToken = 0;
   /** Draws the summary under each stored answer that called an agent (app.js renderMessages). */
   async function drawSummaries(convId, messages) {
@@ -261,14 +273,20 @@
     const token = ++summaryToken;
     const days = new Set();
     for (const t of turns) for (const iso of [t.from, t.to]) if (iso) { days.add(iso.slice(0, 10)); days.add(new Date(Date.parse(iso) + 864e5).toISOString().slice(0, 10)); }
-    let list;
+    let list, open = null;
     try {
-      const res = await fetch(`/api/agents/runs?conversation=${encodeURIComponent(convId)}&days=${[...days].join(',')}`);
+      const [res, o] = await Promise.all([
+        fetch(`/api/agents/runs?conversation=${encodeURIComponent(convId)}&days=${[...days].join(',')}`),
+        fetch('/api/agents/open').catch(() => null),
+      ]);
       list = res.ok ? await res.json() : [];
+      open = o?.ok ? (await o.json()).open : null;
     } catch { return; }
     if (token !== summaryToken) return;          // a newer render took over
-    for (const t of turns) {
-      const mine = runsOfTurn(list, t.from, t.to);
+    const turnRuns = turns.map(t => runsOfTurn(list, t.from, t.to));
+    const cont = continueTurn(turnRuns, open);
+    for (const [ti, t] of turns.entries()) {
+      const mine = turnRuns[ti];
       if (!mine.length) continue;
       const wrapper = document.querySelector(`#response-area [data-msg-index="${t.i}"]`);
       const bubble = wrapper?.querySelector(':scope > div');
@@ -296,6 +314,21 @@
         line.style.cssText = `color:${TONE.warn};margin-top:4px;white-space:pre-wrap;`;
         box.appendChild(line);
       }
+      if (ti === cont) {
+        // The project's open check: Continue sends the message the Agents panel's Continue sends.
+        const line = document.createElement('div');
+        line.style.cssText = 'margin-top:6px;display:flex;gap:8px;align-items:center;';
+        const btn = document.createElement('button');
+        btn.textContent = `Continue — call ${open.owner} again`;
+        btn.title = "Sends a message that calls it with the Tester's hint as it is (a new message: the agent rounds start over)";
+        btn.style.cssText = 'padding:2px 10px;border:1px solid #6366f1;border-radius:4px;background:rgba(99,102,241,0.15);color:#e4e4e7;cursor:pointer;font:inherit;';
+        btn.addEventListener('click', () => { if (!window.LumiChat?.send?.(open.message)) btn.title = 'The chat is answering: wait for it to finish'; });
+        const hint = document.createElement('span');
+        hint.textContent = 'still open in this project';
+        hint.style.cssText = `color:${TONE.warn};`;
+        line.append(btn, hint);
+        box.appendChild(line);
+      }
       // Under the answer, above its Print / Troubleshoot row (app.js appendMessage).
       const row = bubble.lastElementChild;
       if (row && row.querySelector('button') && !row.querySelector('span, p, pre')) bubble.insertBefore(box, row);
@@ -312,7 +345,7 @@
     }
   }
 
-  const api = { reduce, lines, fmt, running, summaryText, summaryRows, runsOfTurn, summaryHead, noTestNote, drawSummaries, redraw };
+  const api = { continueTurn, reduce, lines, fmt, running, summaryText, summaryRows, runsOfTurn, summaryHead, noTestNote, drawSummaries, redraw };
   if (typeof window !== 'undefined') {
     window.AgentRuns = api;
     if (typeof document !== 'undefined' && !window.__agentRunsNoConnect) connect();

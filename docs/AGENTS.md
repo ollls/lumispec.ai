@@ -45,16 +45,26 @@ brings the ones it works with: Lead brings Coder, Closer and Project; Planner br
 rest; Coder Solo brings Closer and Project) — and, if you like,
 **Keep them out of git** (adds `.lumispec/agents/` to the project's `.gitignore`).
 
-Nothing is committed for you. Agents that work side by side need a git repository with at least
-one commit; without one they work in the project folder, one after another. The setup box lists the
-steps; in a terminal, in the project folder:
+With the Workspaces plugin on, the setup box also has **Prepare the project** (ticked): the app makes
+the folder a git repository if it is not one, and commits the agent files (with **Keep them out of
+git**, the `.gitignore` line) — nothing else. If the folder already holds files of yours that are not
+committed, they are listed under it with **Commit my other files too** (unticked): the Tester checks
+committed work only, so commit them one way or the other before the first run — but look first that
+none holds a password or key, and that build output is in `.gitignore`. If git does not know your
+name yet, the panel shows the two `git config` commands to run once.
+
+Without the plugin, nothing is committed for you. Agents that work side by side need a git
+repository with at least one commit; without one they work in the project folder, one after another.
+In a terminal, in the project folder:
 
 1. `git init` (if the folder is not a repository yet)
 2. Set up the agents in the panel
 3. `git add .lumispec && git commit -m "Agents"` (with **Keep them out of git**:
    `git add .gitignore && git commit -m "Agents"`)
 
-Do step 3 before the first run. From then on the agents are the project's: change
+Do step 3 before the first run: while `.lumispec/` (or `.gitignore`) has changes git has not
+committed, the Tester gives every check NO VERDICT. With the plugin on, the panel names them in
+yellow above the project's agents, with **Commit them for me**. From then on the agents are the project's: change
 them as you like; **Reset to template** puts one back, the ↺ chips put back one field, **Delete**
 removes it. Templates change with the app; your project's copies do not change by themselves.
 
@@ -303,11 +313,25 @@ What follows:
 - **DONE** — the agent's **Closing** runs (an agent marked **☐ Closer**: the Closer template, or
   your own), then its **After**. The Tester's tests are on a branch `report/tester-…`; the closer
   brings in what adds to the project's tests, and the app deletes the Tester's branches after it.
+  Tests from earlier checks that a fixer merged to run them are decided on the same way.
   *Closing: None* leaves the branch for you to merge.
 - **NOT DONE** — the chain stops: no closing, no After. The caller (the chat, or Lead for a team
   member) gets the verdict and a **hint**: each failing requirement with its command and output, and
   what to do — merge the Tester's branch, make those commands exit 0, never change the tests. Pass
   it on as it is: the next call fixes, and the Tester checks again, re-running the earlier failures — with its own tests from that check, so a test of the same name written by the fixer does not count.
+
+**An open check stays open** until a check passes it or you drop it — across a restart, a new
+conversation, or a switch to another project and back. While the current project has one:
+
+- the **Agents panel** shows it above the project's agents: *⚠ Open: Coder Solo · NOT DONE · 3
+  failing (R8, R11, R12)* with **Continue** and **Dismiss**;
+- the reply where it stopped has **Continue — call Coder Solo again** under its summary;
+- **Continue** sends the chat a message that calls that agent again with the Tester's hint as it is
+  (a new message, so the agents get their full rounds again); typing *continue* works too — the
+  chat is told of the open check;
+- **every later check in the project re-runs its failures**, whichever agent is checked, so a check
+  of another agent cannot end DONE while they still fail;
+- **Dismiss** drops it (the Tester's branch stays).
 
 In the editor, ticking *Checked by Tester* shows **Closing** (the project's closers, plus *None*)
 and changes what **After** means: it runs only on DONE, after the closing — the editor says so next

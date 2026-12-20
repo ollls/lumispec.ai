@@ -22,3 +22,11 @@ test('compiledKind: ELF, Mach-O, Java class, WebAssembly, static libraries and P
   assert.equal(compiledKind(b(0x7f, 0x45)), null, 'too short');
   assert.equal(compiledKind(null), null);
 });
+
+
+test('Python bytecode: a .pyc header (3.12 magic + \\r\\n) is compiled; text starting with digits is not', () => {
+  const pyc = Buffer.alloc(16); pyc.writeUInt16LE(3531, 0); pyc[2] = 0x0d; pyc[3] = 0x0a;
+  assert.equal(compiledKind(pyc), 'Python bytecode');
+  assert.equal(compiledKind(Buffer.from('ab\r\nsome text here, a CRLF file')), null);
+  assert.equal(compiledKind(Buffer.from('#!/usr/bin/env python3\nprint(1)\n')), null);
+});

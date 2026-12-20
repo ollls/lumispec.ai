@@ -4,6 +4,7 @@ One line per version, newest first. The full notes for each are in [`releases/`]
 
 | Version | Date | What changed |
 |---|---|---|
+| [2.0.1](releases/2.0.1.md) | 2026-12-20 | Autonomous agents: an unfinished job stays open per project with Continue / Dismiss, every check re-runs the open failures, the Tester keeps its requirements and the request across re-checks, a refusal is no verdict, Closer decides on all the Tester's tests, Prepare the project, fewer lost tool calls |
 | [2.0.0](releases/2.0.0.md) | 2026-12-19 | Agents (agents per project, templates, teams, workspaces, PROJECT.md), the Models menu with keys in `.models`, local-only server, a turn and a task run survive a page reload, channel-framed models (Muse Glimmer), Compact removed; includes the unreleased 1.7.2 |
 | [1.7.2](releases/1.7.2.md) | 2026-12-06 | Qwen4 tool calls, AMD / ROCm on the Llama Dashboard, seven fixes — never released on its own; part of 2.0.0 |
 | [1.7.1](releases/1.7.1.md) | 2026-11-29 | Mail: pictures of a letter shown in the chat; commands that reach the mailbox outside the Mail plugin always ask |
