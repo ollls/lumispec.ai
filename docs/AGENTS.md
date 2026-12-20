@@ -14,9 +14,32 @@ Typical uses:
   Claude chat with a free local agent for bulk work.
 - **Work in parallel.** On a llama-server with several slots, two agents asked in one round run at
   the same time.
-- **Get software built.** *Planner* writes the spec, then a *Lead* agent splits the work, has
+- **Get software built: autonomous agents.** *Planner* writes the spec, then a *Lead* agent splits the work, has
   copies of *Coder* build the parts side by side and runs the tests, and the built-in *Tester*
   checks the result against the request (see **Templates** and **The Tester** below).
+
+### Autonomous agents, or collaborative coding
+
+There are two ways to build software with Lumispec, and you can mix them in one project:
+
+- **Collaborative coding**, in the chat without agents. You and the model work it out turn by
+  turn, the way you would with an AI pair programmer: it reads, proposes, shows each change as a
+  diff and runs the tests, and you steer, correct and approve. You're in the loop on every step,
+  and the work is done when you say so.
+- **Autonomous agents**, with this plugin. You give the request once, and the agents carry it to a
+  verdict: *Planner* writes the spec, *Lead* has *Coders* build the parts, the built-in *Tester*
+  checks every numbered requirement, and the app, not a model, decides **DONE** or **NOT DONE**.
+  On DONE *Closer* settles the tests and docs and *Project* updates PROJECT.md. You come in at the
+  start, at the verdict, and for any approval Autorun doesn't cover. When a job stops NOT DONE it
+  stays **open** for the project, and **Continue** picks it up (see **The Tester** below).
+
+Autonomous doesn't mean unchecked. Agents ask for approval the same way the chat does
+(**Unattended** only stops their questions, it never approves). Each coding agent works in its own
+copy of the project, and the Tester can't read the code it judges.
+
+Collaborative coding suits exploring, design questions and changes you want to shape as they go.
+Autonomous agents suit well-described features and programs, longer jobs, and work you can leave
+running.
 
 How agents work underneath, and how to write agents for any kind of work: [`AGENTS_ARCHITECTURE.md`](AGENTS_ARCHITECTURE.md). Design notes, decisions and measurements: [`dev/AGENTS_DESIGN.md`](dev/AGENTS_DESIGN.md).
 
