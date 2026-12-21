@@ -1,4 +1,5 @@
 import { mkdir, appendFile, readFile, writeFile } from 'fs/promises';
+import { chatProjectPageSection, projectPageAt } from '../services/projectPage.js';
 import { join, resolve } from 'path';
 import { readdir } from 'fs/promises';
 import config from '../config.js';
@@ -1116,7 +1117,7 @@ export function describeTools(names = []) {
   return { lines: lines.join('\n'), missing, tools: defs };
 }
 
-export function getSystemPrompt({ applets = false, precision = false, cite = false, session = null, model = clientFor(), toolFormat: fmt = model.toolFormat() } = {}) {
+export function getSystemPrompt({ applets = false, precision = false, cite = false, projectMd = false, session = null, model = clientFor(), toolFormat: fmt = model.toolFormat() } = {}) {
   const exclusive = exclusiveGroup();
   const offeredGroups = Object.entries(toolGroups)
     .filter(([name, g]) => groupOffered(name, exclusive) && isGroupEnabled(g))
@@ -1146,6 +1147,11 @@ export function getSystemPrompt({ applets = false, precision = false, cite = fal
     .map(g => resolveDyn(g.prompt))
     .filter(Boolean)
     .join('\n\n');
+
+  // The chat's PROJECT.md toggle (2026-12-20): the current project's briefing, as agents get it.
+  // Off (the default), or no PROJECT.md: '' and the prompt is byte-identical to before.
+  const projectPage = projectMd ? chatProjectPageSection(projectPageAt(config.sourceDir)) : '';
+  const projectPageBlock = projectPage ? `${projectPage}\n\n` : '';
 
   // With no promptTail plugin enabled this is '' and the prompt is byte-identical to before.
   const tailSections = offeredGroups
@@ -1320,7 +1326,7 @@ For type="html" applets:
 - Data files saved to project directory are available via /files/FILENAME (e.g. fetch('/files/optionchains_123.csv'))
 - APPLET DATA LOADING: When tool results produce CSV files (_autoSaved), load them DIRECTLY in the applet via fetch('/files/FILENAME.csv') and parse in JS. Do NOT use run_python to pre-process or convert CSVs — this wastes tool rounds and introduces column name/value case errors. The CSV is already in the right format. Parse it client-side with split/map.
 
-` : ''}${tailSections}## FINAL REMINDER
+` : ''}${projectPageBlock}${tailSections}## FINAL REMINDER
 ${toolFinalReminder(fmt)}`;
 }
 

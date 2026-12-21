@@ -4,7 +4,7 @@ import { fileURLToPath } from 'url';
 import { dirname, join, resolve, extname } from 'path';
 import { exec } from 'child_process';
 import { stat, readdir } from 'fs/promises';
-import { createReadStream } from 'fs';
+import { createReadStream, existsSync } from 'fs';
 import config from './config.js';
 import { projectTest, switchProject, agentsNote } from './tools/plugin-source.js';
 import { saveTest } from './services/projects.js';
@@ -144,7 +144,8 @@ app.get('/api/tool-image/:file', (req, res) => {
 });
 
 // The project folder's test command and where it comes from (project / env / detected / null).
-const projectInfo = () => (config.sourceDir ? { test: projectTest(config.sourceDir) } : { test: { command: null, source: null } });
+// projectMd: the folder has a PROJECT.md (the chat's PROJECT.md toggle is shown only then).
+const projectInfo = () => (config.sourceDir ? { test: projectTest(config.sourceDir), projectMd: existsSync(join(config.sourceDir, 'PROJECT.md')) } : { test: { command: null, source: null }, projectMd: false });
 
 app.get('/api/config', (_req, res) => {
   res.json({ location: config.location, terminal: !!config.terminal, sourceDir: config.sourceDir || '', project: projectInfo() });

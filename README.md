@@ -9,9 +9,17 @@
 
 Connect any [llama.cpp](https://github.com/ggerganov/llama.cpp)-compatible model — or Claude — and get a full chat UI with web search, Python, code editing, interactive visualizations, a task pipeline and agents. It runs on your hardware: no telemetry, no per-token bill unless you choose Claude.
 
-**Latest: [v2.0.1](releases/2.0.1.md)** · [v2.0.0](releases/2.0.0.md) · [All versions](CHANGELOG.md)
+**Latest: [v2.0.2](releases/2.0.2.md)** · [v2.0.1](releases/2.0.1.md) · [v2.0.0](releases/2.0.0.md) · [All versions](CHANGELOG.md)
 
 ---
+
+## 🆕 What's new in 2.0.2
+
+First tools for **collaborative coding**, where you and the chat work step by step (see [Two ways to build](#-two-ways-to-build-with-you-or-autonomous)).
+
+- **PROJECT.md in the chat.** A slider under the prompt box, shown when the project has a PROJECT.md, gives the chat the project's briefing. It counts as read: asked how to build or run the project, the chat answers from it without reading files. Off, nothing changes.
+- **PROJECT.md reminder.** The Agents panel tells you when the briefing has fallen behind the code (*4 commits since it was last updated* · **Update it**).
+- **Guides:** [`docs/COLLABORATIVE.md`](docs/COLLABORATIVE.md) for coding with the chat, [`docs/AGENT_WORKFLOWS.md`](docs/AGENT_WORKFLOWS.md) for how work travels between agents.
 
 ## 🆕 What's new in 2.0.1
 
@@ -145,6 +153,7 @@ Models and their keys are set in the **Models** menu. Everything else is optiona
 |---|---|
 | [`docs/HELP.md`](docs/HELP.md) | Using the app: sessions, toggles, prompts and macros, the top bar |
 | [`docs/MODELS.md`](docs/MODELS.md) | Choosing and running a model; slots, launch scripts, flags |
+| [`docs/AGENT_WORKFLOWS.md`](docs/AGENT_WORKFLOWS.md) | **How work travels between agents**: Before, After, the Tester's check, Closing, Continue — what each agent is handed, what stops the chain, what is kept between messages |
 | [`docs/AGENTS_ARCHITECTURE.md`](docs/AGENTS_ARCHITECTURE.md) | **The agents' architecture**, and writing agents for any kind of work |
 | [`docs/COLLABORATIVE.md`](docs/COLLABORATIVE.md) | **Collaborative coding**: driving agents, direct coding and Q/A step by step — manual guidelines |
 | [`docs/AGENTS.md`](docs/AGENTS.md) | Agents: templates, teams, workspaces, PROJECT.md, runs, safeguards |

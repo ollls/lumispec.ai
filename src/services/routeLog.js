@@ -139,7 +139,7 @@ function hasUnactedPredicate(loop, pred) {
  */
 export async function logRouteDecision({
   run, loop, step = null, round, edge, reason = null, pred, state = {}, content = '',
-  fixes = [], ctx = null, format = null, model = clientFor(),
+  fixes = [], ctx = null, format = null, model = clientFor(), flags = null,
 }) {
   if (!config.routeLog) return;
   try {
@@ -160,6 +160,9 @@ export async function logRouteDecision({
     if (model.model) rec.model = model.model;
     if (format) rec.format = format;
     if (ctx) rec.ctx = ctx;
+    // The chat's prompt toggles for the turn (Cite, PROJECT.md): what the model was told is not
+    // logged, so a test of a toggle can be read from here (2026-12-21).
+    if (flags) rec.flags = flags;
     if (fixes.length) rec.fixes = fixes;
     if (fixes.length || (edge !== 'tools' && edge !== 'end') || firedCount(pred) >= 2 || hasUnactedPredicate(loop, pred)) {
       rec.content = content;

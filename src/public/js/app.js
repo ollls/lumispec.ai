@@ -15,6 +15,8 @@ const state = {
   listMode: false, // bullet list editing mode
   reviewEnabled: localStorage.getItem('reviewEnabled') === 'true', // pause after each task step
   precisionEnabled: localStorage.getItem('precisionEnabled') === 'true', // strict computation mode
+  projectMdEnabled: localStorage.getItem('projectMdEnabled') === 'true', // PROJECT.md in the chat's prompt
+  projectMdAvailable: false,   // the current project has a PROJECT.md (GET /api/config → project.projectMd)
   retainEnabled: localStorage.getItem('retainEnabled') === 'true', // send the model's reasoning back as context (default off)
   citeEnabled: localStorage.getItem('citeEnabled') !== 'false', // default true — code-citation discipline for doc writes and wiki indexing
   sidebarFilter: localStorage.getItem('sidebarFilter') || 'all', // sidebar color filter: 'all' | session color
@@ -328,6 +330,8 @@ const thinkToggle = document.getElementById('think-toggle');
 const reviewToggle = document.getElementById('review-toggle');
 const reviewToggleLabel = document.getElementById('review-toggle-label');
 const precisionToggle = document.getElementById('precision-toggle');
+const projectMdToggle = document.getElementById('projectmd-toggle');
+const projectMdLabel = document.getElementById('projectmd-toggle-label');
 const citeToggle = document.getElementById('cite-toggle');
 const taskmasterBtn = document.getElementById('taskmaster-btn');
 const savePromptBtn = document.getElementById('save-prompt-btn');
@@ -2054,6 +2058,7 @@ async function sendMessage(content, images, { sessionInit = false, reattach = fa
         unattended: state.unattendedEnabled,
         precision: state.precisionEnabled,
         cite: state.citeEnabled,
+        projectMd: state.projectMdEnabled && state.projectMdAvailable,
         retain: state.retainEnabled,
         session: state.sessionColors[convId] || null,
         sessionInit: sessionInit || false,
@@ -3572,6 +3577,13 @@ retainToggle.addEventListener('change', () => {
 });
 
 // Precision toggle
+// The PROJECT.md toggle (2026-12-20): the project's briefing in the chat's prompt. Shown only while
+// the current project has a PROJECT.md (showProject); the choice is kept across projects.
+projectMdToggle.checked = state.projectMdEnabled;
+projectMdToggle.addEventListener('change', () => {
+  state.projectMdEnabled = projectMdToggle.checked;
+  localStorage.setItem('projectMdEnabled', state.projectMdEnabled);
+});
 precisionToggle.checked = state.precisionEnabled;
 precisionToggle.addEventListener('change', () => {
   state.precisionEnabled = precisionToggle.checked;
@@ -5520,6 +5532,9 @@ saveSessionBtn.addEventListener('click', async () => {
           ? `Project: ${state.sourceDir}\nTests: ${t.command ? `${t.command} (${TEST_SOURCE[t.source] || t.source})` : 'none found — click to set one'}`
           : 'Select project directory';
         projBtn.classList.toggle('text-amber-400', !!dir && !t.command);
+        // The PROJECT.md toggle shows only while the current project has one.
+        state.projectMdAvailable = !!(dir && project?.projectMd);
+        projectMdLabel?.classList.toggle('hidden', !state.projectMdAvailable);
       };
       showProject(cfg.sourceDir, cfg.project);
       state.showProject = showProject;

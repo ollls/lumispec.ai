@@ -157,6 +157,7 @@ router.post('/:id/messages', async (req, res) => {
   const autorun = !!req.body.autorun;
   const precision = !!req.body.precision;
   const cite = !!req.body.cite;
+  const projectMd = !!req.body.projectMd;   // the PROJECT.md toggle: the project's briefing in the prompt
   const retain = !!req.body.retain; // send the model's own reasoning back as reasoning_content
   const sessionInit = !!req.body.sessionInit;
   // Session color of this chat (browser state); kept on the conversation for Memories' color match.
@@ -221,7 +222,7 @@ router.post('/:id/messages', async (req, res) => {
     // model swapped mid-turn cannot mix the prompt's format with the repair messages'.
     const model = clientFor();
     const fmt = await model.refreshToolFormat();
-    const systemPrompt = getSystemPrompt({ applets, precision, cite, session: conv.session || null, model, toolFormat: fmt });
+    const systemPrompt = getSystemPrompt({ applets, precision, cite, projectMd, session: conv.session || null, model, toolFormat: fmt });
 
     // Convert stored messages to OpenAI format (handle vision + structured assistant content)
     // Earlier user messages are re-stamped from their sentAt, byte-identical to when they were
@@ -465,6 +466,7 @@ router.post('/:id/messages', async (req, res) => {
         loop: 'chat',
         model,
         format: fmt,
+        flags: { cite, projectMd },
         step: null,
         round,
         edge,
