@@ -54,8 +54,8 @@ export function chatProjectPageSection(page) {
   if (!text) return '';
   const head = `## The project (${PROJECT_PAGE})\n`;
   if (text.length <= PROJECT_PAGE_CHARS) {
-    return `${head}The current project's own briefing, given because the user turned PROJECT.md on. Where it and the code disagree, the code is right.\n\n${text}`;
+    return `${head}The current project's own briefing, given because the user turned PROJECT.md on. It counts as read: answer questions about the project (what it is, how to build, run and test it, its layout and its rules) from it directly. Read the code for what it does not cover, and before any claim about how the code behaves; with Cite on, such claims still need line citations. Where it and the code disagree, the code is right.\n\n${text}`;
   }
   const kept = KEPT_SECTIONS.map(k => `"${k}"`).join(' and ');
-  return `${head}The current project's own briefing, given because the user turned PROJECT.md on. It is ${text.length.toLocaleString('en-US')} characters, too long to give here whole: its opening and its ${kept} sections are below as written; every other section is listed by its heading and its line in the file — read it with source_read (${PROJECT_PAGE}, "offset": that line) when the work needs it. Where it and the code disagree, the code is right.\n\n${cutAt(pageOutline(page), PROJECT_PAGE_CHARS)}`;
+  return `${head}The current project's own briefing, given because the user turned PROJECT.md on. It is ${text.length.toLocaleString('en-US')} characters, too long to give here whole: its opening and its ${kept} sections are below as written; every other section is listed by its heading and its line in the file — read it with source_read (${PROJECT_PAGE}, "offset": that line) when the work needs it. It counts as read: answer questions about the project (what it is, how to build, run and test it, its layout and its rules) from it directly. Read the code for what it does not cover, and before any claim about how the code behaves; with Cite on, such claims still need line citations. Where it and the code disagree, the code is right.\n\n${cutAt(pageOutline(page), PROJECT_PAGE_CHARS)}`;
 }

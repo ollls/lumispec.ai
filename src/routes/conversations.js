@@ -466,6 +466,7 @@ router.post('/:id/messages', async (req, res) => {
         loop: 'chat',
         model,
         format: fmt,
+        flags: { cite, projectMd },
         step: null,
         round,
         edge,

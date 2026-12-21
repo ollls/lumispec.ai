@@ -18,12 +18,18 @@ test('chatProjectPageSection: whole when short, outlined when long, empty withou
   const short = chatProjectPageSection('# nc\n\n## Commands\nmake\n');
   assert.match(short, /^## The project \(PROJECT\.md\)\nThe current project's own briefing, given because the user turned PROJECT\.md on\./);
   assert.match(short, /## Commands\nmake/);
+  // It counts as read (2026-12-21: with Cite on, the model reread README.md to "confirm" the page).
+  assert.match(short, /It counts as read: answer questions about the project .* from it directly\./);
+  assert.match(short, /with Cite on, such claims still need line citations/);
+  assert.match(chatProjectPageSection(long0()), /It counts as read/);
   const long = '# p\n\n## Commands\nmake\n\n## Conventions\n' + 'x '.repeat(PROJECT_PAGE_CHARS) + '\n';
   const out = chatProjectPageSection(long);
   assert.match(out, /too long to give here whole/);
   assert.match(out, /## Conventions \(line 6\)/);
   assert.ok(out.length < PROJECT_PAGE_CHARS + 800);
 });
+
+function long0() { return '# p\n\n## Commands\nmake\n\n## Conventions\n' + 'x '.repeat(PROJECT_PAGE_CHARS) + '\n'; }
 
 test('agents still get their own section, unchanged by the move', () => {
   const s = projectPageSection({ tools: ['source_read'] }, '# nc\n');
