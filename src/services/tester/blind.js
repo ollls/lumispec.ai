@@ -148,6 +148,20 @@ export function blindExecute(inner, policy, folder, names = null) {
   };
 }
 
+/**
+ * The Tester's own folder written into its test files or check commands. → what to tell it, or null.
+ * `files`: its files that contain the path; `commands`: the check commands. Its folder is gone
+ * after the check and the fixer runs the same tests in another one, where that path does not exist
+ * (2026-12-24, tmp1: test_tester_final.py started /home/ols/tmp1-tester-coder-solo-1/nc; the fixer
+ * made that folder and copied its binary there to get the test to pass). Pure.
+ */
+export function ownFolderProblem(folder, { files = [], commands = [] } = {}) {
+  const inCommands = folder ? commands.filter(c => String(c || '').includes(folder)) : [];
+  if (!folder || (!files.length && !inCommands.length)) return null;
+  const where = [files.length ? files.slice(0, 5).join(', ') + (files.length > 5 ? ', …' : '') : '', inCommands.length ? `${inCommands.length} check command${inCommands.length === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and ');
+  return `The path of your folder (${folder}) is written into ${where}. Your folder is removed after the check, and whoever fixes a failure runs these tests in another folder, where that path does not exist. Name the program and your files relative to the test file or to the folder the command runs in (./prog, the test file's own directory), then call the checks again. Nothing was run.`;
+}
+
 /** The pre-existing files a `git status --porcelain` shows changed or deleted (to undo). Pure. */
 export function preexistingChanges(porcelain, existing) {
   const out = [];

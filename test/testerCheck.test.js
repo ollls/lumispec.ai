@@ -5,6 +5,7 @@ import { join, dirname } from 'path';
 import { tmpdir } from 'os';
 import { execFileSync, execSync } from 'child_process';
 import { check, parseChecks, previousFailures, testerWorkspaceId } from '../src/services/tester/index.js';
+import { ownFolderProblem } from '../src/services/tester/blind.js';
 import { createStore } from '../src/services/tester/store.js';
 
 const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf-8' }).trim();
@@ -207,6 +208,33 @@ test('check: no spec → the Tester declares its rows first; tester_checks befor
   assert.match(r.markdown, /untested/i);
   assert.match(seen.results[5].error, /already declared and cannot change/);
   assert.equal(r.check.verdict, 'not-done');
+});
+
+// 2026-12-24, tmp1: test_tester_final.py started /home/ols/tmp1-tester-coder-solo-1/nc — the path of
+// the Tester's own folder, gone after the check; the fixer made that folder to get the test to pass.
+test('check: a test or a command that names the Tester\'s own folder is refused before it runs; relative, it runs', async () => {
+  const { root, base } = project();
+  const ws = workspaces();
+  const seen = {};
+  const store = createStore(mkdtempSync(join(tmpdir(), 'tester-store-')));
+  const r = await check({ task: 'Spec: plans/shout.md', folder: root, base, owner: 'Lead', context: { autorun: true }, deps: { runModel: scripted([
+    (dir) => ['source_write', { path: 'test/r1.sh', content: `out=$(sh ${dir}/src/greet.sh --shout bob)\n[ "$out" = "HELLO, BOB!" ]\n` }],
+    ['source_write', { path: 'test/r2.sh', content: R2 }],
+    ['tester_checks', CHECKS],
+    ['source_write', { path: 'test/r1.sh', content: R1 }],
+    (dir) => ['tester_checks', { checks: [{ req: 'R1', command: `sh ${dir}/test/r1.sh` }, { req: 'R2', command: 'sh test/r2.sh' }] }],
+    ['tester_checks', CHECKS],
+  ], seen), execTool, prepare: ws.prepare, close: ws.close, store } });
+  assert.match(seen.results[2].error, /^The path of your folder \(\/.+\) is written into test\/r1\.sh\. Your folder is removed after the check.*Nothing was run\.$/);
+  assert.match(seen.results[4].error, /is written into 1 check command\./);
+  assert.ok(seen.results[5].results, 'relative paths: the checks ran');
+  assert.equal(r.ledger.rounds.length, 1, 'the refused calls were not rounds: nothing counts as changed after a failure');
+});
+
+test('ownFolderProblem', () => {
+  assert.equal(ownFolderProblem('/w/t', { files: [], commands: ['sh test/r1.sh', undefined] }), null);
+  assert.equal(ownFolderProblem('', { files: ['a'], commands: [] }), null);
+  assert.match(ownFolderProblem('/w/t', { files: ['a.py', 'b.py'], commands: ['python3 /w/t/a.py', 'make'] }), /\(\/w\/t\) is written into a\.py, b\.py and 1 check command\./);
 });
 
 test('check: no base → no verdict, nothing prepared', async () => {

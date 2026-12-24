@@ -972,7 +972,7 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
     agent_source_run: {
       agentOnly: true,
       description: 'Run a shell command in your own folder (e.g. "npm install", "npm run build", "node bin/tool.js --help"). '
-        + 'It runs where your work is; a "cd" may go to a subfolder or to a temporary folder under /tmp, never to another project. '
+        + 'It runs where your work is; a "cd" may go to a subfolder or to a temporary folder under /tmp, never to another project, and it writes only there. No sudo. '
         + 'git here follows your git rules: no branches, no worktrees, no -C. Run tests with source_test, not with this.\n\n'
         + 'Requires user approval unless autorun is enabled.',
       parameters: {

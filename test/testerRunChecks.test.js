@@ -5,7 +5,7 @@ import { join } from 'path';
 import { tmpdir } from 'os';
 import { runChecks, exitReason, checkOutput, batchQuestion, noTestRan } from '../src/services/tester/runChecks.js';
 import { writeFileSync } from 'fs';
-import { agentCommandCheck } from '../src/services/agentCommandGuard.js';
+import { agentCommandCheck, agentOutsideWriteProblem, agentSudoProblem } from '../src/services/agentCommandGuard.js';
 
 const dir = () => mkdtempSync(join(tmpdir(), 'tester-checks-'));
 const AUTO = { agent: 'Tester', autorun: true };
@@ -116,8 +116,34 @@ test('agentCommandCheck: an agent\'s refusals, in source_run\'s order', async ()
   assert.match((await agentCommandCheck('git checkout -b x', { ...o, context: { agent: 'Coder' } })).blocked, /^Blocked: agent "Coder" cannot create or switch branches/);
   assert.match((await agentCommandCheck('cd /etc && ls', { ...o, context: { agent: 'Coder' } })).blocked, /leaves it/);
   assert.match((await agentCommandCheck('killall node', { ...o, context: { agent: 'Coder' } })).blocked, /by name/);
+  assert.match((await agentCommandCheck('sudo make install', { ...o, context: { agent: 'Coder' } })).blocked, /^Blocked: agent "Coder" cannot use sudo/);
+  assert.match((await agentCommandCheck('mkdir -p /home/u/other', { ...o, context: { agent: 'Coder' } })).blocked, /^Blocked: agent "Coder" writes only in its own folder \(\/home\/u\/proj\)/);
+  assert.deepEqual(await agentCommandCheck('sudo mkdir -p /home/u/other', { ...o, context: {} }), { ok: true }, 'the chat\'s own command');
   assert.deepEqual(await agentCommandCheck('git checkout -b x', { ...o, context: {} }), { ok: true }, 'the chat\'s own command: no agent refusals');
   assert.deepEqual(await agentCommandCheck('make test', { ...o, context: { agent: 'Coder' } }), { ok: true });
+});
+
+// 2026-12-24, tmp1: a Tester test named its own workspace; the fixer made that folder next to the
+// project and copied its binary there — after trying both with sudo.
+test('an agent\'s command: no write outside its folder, no sudo', () => {
+  const root = '/home/ols/tmp1-coder-solo-1';
+  const out = (c) => agentOutsideWriteProblem(c, root);
+  // the run's own commands
+  assert.match(out('whoami; id; ls -ld /home/ols; sudo -n mkdir -p /home/ols/tmp1-tester-coder-solo-1 2>&1; mkdir -p /home/ols/tmp1-tester-coder-solo-1 2>&1; ls -ld /home/ols/tmp1-tester-coder-solo-1 2>&1'),
+    /^writes only in its own folder \(\/home\/ols\/tmp1-coder-solo-1\) and in temporary folders under \/tmp; "mkdir … \/home\/ols\/tmp1-tester-coder-solo-1" is outside them\. A path outside your folder that a test or a task names is not yours to create: leave it, and say so in your answer\.$/);
+  assert.match(out('cp nc /home/ols/tmp1-tester-coder-solo-1/nc && python3 test_tester_final.py R2; echo R2:$?'), /"cp … \/home\/ols\/tmp1-tester-coder-solo-1\/nc" is outside/);
+  for (const c of ['echo x > /home/ols/tmp1/notes.txt', 'make 2>>/etc/log', 'rm -rf ~/tmp1', 'touch "$HOME/.marker"', 'mv build/nc /usr/local/bin/', 'ls && tee /home/ols/x < a', 'ln -s nc /home/ols/bin/nc', '(cd src && install -m 755 nc /opt/nc)', 'chmod +x /home/ols/tmp1/nc', 'FOO=1 mkdir /srv/x', 'echo done > "/home/ols/out.txt"'])
+    assert.ok(out(c), c);
+  for (const c of ['make clean && make', 'mkdir -p build && cp nc build/', 'cp /usr/share/dict/words sample.txt', 'cat /etc/hostname > host.txt', 'mkdir -p /tmp/nc_left_test && cp nc /tmp/nc_left_test/', 'make >/tmp/out.txt 2>/dev/null', 'ls -ld /home/ols/tmp1-tester-coder-solo-1 2>&1 | head',
+    `rm -rf ${root}/build`, 'rm -f nc test_nc', 'cp "$SRC" "$DEST"', 'echo "a > /b" | wc -c', 'python3 test.py R2; echo R2:$?', 'grep -n "mkdir /opt" Makefile', 'node -e "const f = (a) => a / 2"', 'cp nc', 'git commit -m "mv files"', `git commit -m 'send output > /var/log, later'`])
+    assert.equal(out(c), null, c);
+  assert.equal(out("cat > setup.sh <<'EOF'\nmkdir -p /opt/app\nrm -rf /var/lib/app\nEOF\nchmod +x setup.sh"), null, 'a here-document is text, not commands');
+  assert.ok(out("cat > setup.sh <<'EOF'\necho hi\nEOF\nmkdir /opt/app"), 'what follows it is judged');
+  assert.equal(agentOutsideWriteProblem('mkdir /opt/x', ''), null, 'no folder known: nothing to compare');
+
+  assert.match(agentSudoProblem('cp nc /x 2>/dev/null || sudo cp nc /x'), /^cannot use sudo: it works with the user's own rights/);
+  for (const c of ['sudo -n true', 'ls; su -c "make install"', 'X=1 doas make install', '/usr/bin/sudo ls']) assert.ok(agentSudoProblem(c), c);
+  for (const c of ['grep -n sudo README.md', 'echo "run with sudo"', 'make install', './sudoku --help', "cat > i.sh <<'EOF'\nsudo make install\nEOF"]) assert.equal(agentSudoProblem(c), null, c);
 });
 
 test('agentCommandCheck: stopping llama-server and the mailbox always ask', async () => {

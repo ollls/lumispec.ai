@@ -96,14 +96,15 @@ test('source_test { path }: one test file; outside the folder, missing, or a run
   const one = await plugin.tools.source_test.execute({ path: 'test/two.test.js' }, ctx);
   assert.equal(one.passed, true);
   assert.match(one.command, /node --test 'test\/two\.test\.js'/);
-  assert.match(one.stdout, /# tests 2/);
+  // the totals line: "# tests 2" (TAP) or "ℹ tests 2" (spec, Node's default from v23 when not a terminal)
+  assert.match(one.stdout, /^(# |ℹ )tests 2$/m);
   const all = await plugin.tools.source_test.execute({}, ctx);
-  assert.match(all.stdout, /# tests 3/, 'no path: the whole suite');
+  assert.match(all.stdout, /^(# |ℹ )tests 3$/m, 'no path: the whole suite');
   assert.match((await plugin.tools.source_test.execute({ path: '../x.test.js' }, ctx)).error, /outside the project folder/);
   // a folder ("test", ".") means the tests in general: the whole suite, with a note (mdcheck run 28)
   for (const dir of ['test', '.']) {
     const r = await plugin.tools.source_test.execute({ path: dir }, ctx);
-    assert.match(r.stdout, /# tests 3/, dir);
+    assert.match(r.stdout, /^(# |ℹ )tests 3$/m, dir);
     assert.match(r.note, /is a folder: the whole suite was run/, dir);
   }
   assert.equal(one.note, undefined);

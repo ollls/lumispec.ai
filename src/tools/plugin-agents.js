@@ -135,6 +135,25 @@ export function resolveTeam(agent, all = [], models = [], maxCalls = agent.teamC
 }
 
 /**
+ * A cut-short agent's note, once its work was checked. → { unfinished, caution? }. DONE: every
+ * requirement passes on what is in the project, so nothing is known to be left — but the agent gave
+ * no answer of its own and what it had not committed is gone: the caller is told to say so. NOT
+ * DONE: what is left is in the hint. No verdict: the note stays as it was. 2026-12-24, tmp1: Coder
+ * Solo ran out of its 83 rounds; the Tester gave DONE 12 of 12, Closer and Project ran, and the
+ * chat held both "Send what is left as a new call" and DONE. Pure.
+ */
+export function unfinishedAfterCheck(unfinished, verdict, name) {
+  const text = String(unfinished || '');
+  if (verdict !== 'done' && verdict !== 'not-done') return { unfinished: text };
+  const base = text.replace(/\s*Send what is left as a new call[^.]*\.\s*$/, '');
+  if (verdict === 'not-done') return { unfinished: `${base} What is left is in the Tester's hint.` };
+  return {
+    unfinished: `${base} The Tester's checks pass on what is in the project, so nothing is known to be left.`,
+    caution: `${name} was cut short before it answered: the checks pass, but it reported nothing itself, and anything it had not committed is not in the project. Say so to the user.`,
+  };
+}
+
+/**
  * Why a checked agent does not run in a project with no commit to start from. The first commit is
  * the user's (it may take in their own files), so the chat is told to tell them. Pure.
  */
@@ -552,6 +571,14 @@ async function checkAndClose(agent, task, x, result, base, context, d, { path, l
   d.track.recordEvent?.(record, { type: 'verdict', ...checkSummary(r.check) });
   await d.track.finishRun(record, { text: r.markdown, toolUses: [], rounds: r.run?.rounds ?? 0, ended: r.run?.ended === 'aborted' ? 'aborted' : 'answer', ...(r.run?.error && r.check.verdict === 'no-verdict' ? { error: r.run.error } : {}) });
   result.check = { ...r.check, ...(record?.id ? { runId: record.id } : {}) };
+  // The agent was cut short (out of rounds, out of room…) and checked all the same: its note ended
+  // on "Send what is left as a new call", next to a DONE that says nothing is left, or a NOT DONE
+  // whose hint already is the next call.
+  if (result.unfinished) {
+    const u = unfinishedAfterCheck(result.unfinished, r.check.verdict, agent.name);
+    result.unfinished = u.unfinished;
+    if (u.caution) result.check.caution = [result.check.caution, u.caution].filter(Boolean).join(' ');
+  }
   result._markdown = `${result._markdown}\n\n${r.markdown}`;
   if (r.check.verdict !== 'done') return false;
 

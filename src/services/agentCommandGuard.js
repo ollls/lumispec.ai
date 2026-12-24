@@ -138,6 +138,72 @@ export function agentCdProblem(command, folder) {
   return null;
 }
 
+// A shell command without its here-document bodies: what is in them is text for a program or a file
+// being written, not commands to judge.
+const withoutHeredocs = (cmd) => String(cmd || '').replace(/<<-?\s*(["']?)(\w+)\1([^\n]*)\n[\s\S]*?\n[ \t]*\2(?=\n|$)/g, '<<$2$3');
+
+// The command words of each simple command: split at ; && || | newline ( ` $( — then past leading
+// VAR=value words and the words that only start another command.
+const PREFIX_WORDS = new Set(['exec', 'time', 'nohup', 'env', 'command', 'then', 'do', 'else', '!', '{']);
+function simpleCommands(cmd) {
+  const out = [];
+  for (const seg of withoutHeredocs(cmd).split(/;|&&|\|\||\||\n|\$\(|\(|\x60/)) {
+    const words = seg.trim().split(/\s+/).filter(Boolean);
+    while (words.length && (/^\w+=/.test(words[0]) || PREFIX_WORDS.has(words[0]))) words.shift();
+    if (words.length) out.push(words);
+  }
+  return out;
+}
+
+/**
+ * sudo (su, doas) in an agent's shell command. → the reason, or null. Why (2026-12-24, tmp1): to
+ * make a test pass that named a folder outside its own, Coder Solo ran "sudo cp nc /home/…" and
+ * "sudo -n mkdir -p /home/…". It failed only because sudo asked for a password. Text recognition.
+ */
+export function agentSudoProblem(command) {
+  const hit = simpleCommands(command).find(w => ['sudo', 'su', 'doas'].includes(w[0].replace(/^.*\//, '')));
+  return hit ? `cannot use ${hit[0]}: it works with the user's own rights, in its own folder. What needs more than that is the user's to do — say so in your answer.` : null;
+}
+
+const WRITES_EVERY_PATH = new Set(['mkdir', 'rmdir', 'rm', 'touch', 'tee', 'truncate', 'chmod', 'chown']);
+const WRITES_LAST_PATH = new Set(['cp', 'mv', 'ln', 'install', 'rsync']);
+
+/**
+ * A write in an agent's shell command to a path outside its folder: mkdir, rm, touch, tee, chmod… on
+ * an absolute (or ~, $HOME) path, cp / mv / ln / install with such a destination, or output sent
+ * there with > or >>. Temporary folders (/tmp) and /dev are allowed, as for cd; reading from outside
+ * is not judged. → the reason, or null. Text recognition, like agentCdProblem — not a sandbox: a
+ * program the agent runs can still write anywhere. Why (2026-12-24, tmp1): a Tester test named its
+ * own workspace's path (/home/ols/tmp1-tester-coder-solo-1/nc); to make it pass, Coder Solo ran
+ * "mkdir -p" on that path and copied its binary there — a folder next to the project, left behind.
+ */
+export function agentOutsideWriteProblem(command, folder) {
+  if (!folder) return null;
+  const root = resolve(folder);
+  const temps = [resolve(tmpdir()), '/tmp', '/var/tmp', '/dev'];
+  const inside = (p, d) => p === d || p.startsWith(d.endsWith('/') ? d : d + '/');
+  const outside = (raw) => {
+    let t = String(raw || '').replace(/^["']|["']$/g, '').replace(/^\$(HOME\b|\{HOME\})/, '~');
+    if (t.startsWith('~/') || t === '~') t = homedir() + t.slice(1);
+    if (!t.startsWith('/')) return false;           // relative (inside), an option, a variable: cannot tell
+    const abs = resolve(t);
+    return !inside(abs, root) && !temps.some(d => inside(abs, d));
+  };
+  const why = (what) => `writes only in its own folder (${root}) and in temporary folders under /tmp; "${what}" is outside them. A path outside your folder that a test or a task names is not yours to create: leave it, and say so in your answer.`;
+  // A ">" inside a quoted string is text (echo "a > /b", a commit message): quoted strings are
+  // emptied first, except one that is itself a redirect's target (> "/path").
+  const unquoted = withoutHeredocs(command).replace(/(>\s*)?(["'])(?:\\.|(?!\2)[^\\])*\2/g, (s, redirect, q) => (redirect ? s : q + q));
+  for (const m of unquoted.matchAll(/(?:^|[^<>&\d-])\d?>>?\s*(["']?)([^\s;&|)\x60"'<>]+)\1/g)) if (outside(m[2])) return why(`> ${m[2]}`);
+  for (const words of simpleCommands(command)) {
+    const name = words[0].replace(/^.*\//, '');
+    const args = words.slice(1).filter(w => !w.startsWith('-'));
+    const targets = WRITES_EVERY_PATH.has(name) ? args : WRITES_LAST_PATH.has(name) && args.length > 1 ? [args.at(-1)] : [];
+    const bad = targets.find(outside);
+    if (bad) return why(`${name} … ${bad.replace(/^["']|["']$/g, '')}`);
+  }
+  return null;
+}
+
 /**
  * An agent run may not change its project's .lumispec folder: its own agents live there, and a
  * Coder's workspace holds a copy that would merge back (2026-12-12). The chat may, when asked. → message | null.
@@ -161,7 +227,8 @@ export function agentLumispecCommandProblem(command, context) {
 
 /**
  * Everything decided about a shell command before it runs, in `source_run`'s order: an agent's
- * refusals (.lumispec writes, git outside its branch, a cd out of its folder, kills by name), a
+ * refusals (.lumispec writes, git outside its branch, a cd or a write out of its folder, sudo, kills
+ * by name), a
  * `pip install` that would reach the system Python, then the two cases that always ask the user —
  * stopping llama-server and reaching the mailbox — whatever Autorun says.
  * → { blocked: message, suggestion? } | { ask: question, denied: message } | { ok: true }.
@@ -172,7 +239,7 @@ export async function agentCommandCheck(command, { folder, context = {}, pyEnv, 
   if (context?.agent) {
     const lp = agentLumispecCommandProblem(cmd, context);
     if (lp) return { blocked: lp };
-    const why = agentGitProblem(cmd) || agentCdProblem(cmd, folder) || agentKillProblem(cmd, folder);
+    const why = agentGitProblem(cmd) || agentCdProblem(cmd, folder) || agentSudoProblem(cmd) || agentOutsideWriteProblem(cmd, folder) || agentKillProblem(cmd, folder);
     if (why) return { blocked: `Blocked: agent "${context.agent}" ${why}` };
   }
   const redirect = pyEnv ? pipRedirect(cmd, pyEnv) : null;

@@ -23,7 +23,7 @@ import { resolveProvider, enabledProviderIds, closeWorkspace } from '../../works
 import { loadRows, declaredRows } from './rows.js';
 import { newLedger, addRound, finalRows, verdictOf } from './ledger.js';
 import { runChecks as runChecksDefault, DEFAULT_TIME_LIMIT_SEC } from './runChecks.js';
-import { blindPolicy, blindExecute, readChangeSets, preexistingChanges } from './blind.js';
+import { blindPolicy, blindExecute, readChangeSets, preexistingChanges, ownFolderProblem } from './blind.js';
 import { checkResult, reportMarkdown, closerTask, originalRequest } from './hint.js';
 import { testerPrompt, testerTask, testerToolDefs, DECLARE_TOOL, CHECKS_TOOL } from './prompt.js';
 import { createStore } from './store.js';
@@ -277,6 +277,10 @@ export async function check({ task, folder, base, owner = null, testCommand = ''
       if (!ledger.rows.length) return JSON.stringify({ error: `Declare the requirements first with ${DECLARE_TOOL}.` });
       const p = parseChecks(args, ledger.rows);
       if (p.error) return JSON.stringify({ error: p.error });
+      // Its own folder's path in its files or commands: refused before anything runs or counts.
+      const named = (await git('grep', '-l', '--untracked', '-F', '-e', wsPath)).stdout.split('\n').map(s => s.trim()).filter(f => f && !policy.existing.has(f));
+      const own = ownFolderProblem(wsPath, { files: named, commands: [p.setup, ...p.checks.map(c => c.command)] });
+      if (own) return JSON.stringify({ error: own });
       rowsFixed = true;
       if (p.unclear) unclear = p.unclear;
       last = { checks: p.checks, setup: p.setup };
