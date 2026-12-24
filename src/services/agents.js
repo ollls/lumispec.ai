@@ -266,7 +266,7 @@ export function needsToolsHint(text) {
  * @param env.others  the other agents (unique names, team and Before / After rules): [{ id, name, team?, before?, after?, app? }]
  * → { agent, errors: [{ field, message }], warnings: [{ field, message }] }
  */
-export function validateAgent(input = {}, { tools = [], models = [], others = [], dirExists = isDir, workspaceIds = registeredProviders().map(r => r.provider.id), gitRepo } = {}) {
+export function validateAgent(input = {}, { tools = [], models = [], others = [], dirExists = isDir, workspaceIds = registeredProviders().map(r => r.provider.id), gitRepo, gitCommit } = {}) {
   const errors = [], warnings = [];
   const err = (field, message) => errors.push({ field, message });
   const warn = (field, message, blocks = false) => warnings.push(blocks ? { field, message, blocks } : { field, message });
@@ -393,7 +393,9 @@ export function validateAgent(input = {}, { tools = [], models = [], others = []
       if (!o) warn('closing', `There is no agent "${closing}": after a DONE nothing closes, and the Tester's branch is left for you.`);
       else if (!isCloser(o)) warn('closing', `"${o.name}" is not marked Closer: after a DONE nothing closes, and the Tester's branch is left for you. Tick Closer on it, or pick another.`);
     }
-    if (gitRepo === false) warn('checked', 'The project is not a git repository, so the Tester cannot tell the change apart: its check gives no verdict.');
+    // The runner refuses such a run before it starts (plugin-agents.js noBaseReason, 2026-12-24).
+    if (gitRepo === false) warn('checked', 'The project is not a git repository, so the Tester cannot tell the change apart: this agent does not run until the project is one, with a first commit.');
+    else if (gitCommit === false) warn('checked', 'The project\'s git repository has no commit yet, so the Tester cannot tell the change apart: this agent does not run until the first commit.');
     const leaders = others.filter(o => inTeam(o.team, self));
     if (leaders.length) warn('checked', `It is in the team of ${leaders.map(l => `"${l.name}"`).join(', ')}: inside a team it is checked on every part it is given, and each NOT DONE goes back to the coordinator.`);
   }
@@ -707,16 +709,42 @@ function writeAtomic(path, text) {
 }
 
 /**
- * `env` with `gitRepo` for a project's agents folder (<project>/.lumispec/agents): is the project a
- * git repository? A checked agent there gets no verdict otherwise. Left as given when set, or when
- * the folder is not a project's (the app's own agents).
+ * Has the repository in `project` a commit? true, false, or undefined when its files do not say
+ * (reftable refs, a .git that cannot be read). Read from .git, no git process: listAgents() runs
+ * for every prompt.
+ */
+export function hasCommitSync(project) {
+  try {
+    let gitDir = join(project, '.git');
+    if (!statSync(gitDir).isDirectory()) {          // a worktree's or a submodule's .git is a file
+      const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(gitDir, 'utf-8'));
+      if (!m) return undefined;
+      gitDir = resolve(project, m[1].trim());
+    }
+    if (existsSync(join(gitDir, 'reftable'))) return undefined;
+    const head = readFileSync(join(gitDir, 'HEAD'), 'utf-8').trim();
+    if (!head.startsWith('ref:')) return /^[0-9a-f]{40,64}$/.test(head) ? true : undefined;
+    const ref = head.slice(4).trim();
+    let common = gitDir;
+    try { common = resolve(gitDir, readFileSync(join(gitDir, 'commondir'), 'utf-8').trim()); } catch { /* not a worktree */ }
+    if (existsSync(join(common, ref))) return true;
+    try { if (readFileSync(join(common, 'packed-refs'), 'utf-8').split('\n').some(l => l.endsWith(` ${ref}`))) return true; } catch { /* no packed refs */ }
+    return false;
+  } catch { return undefined; }
+}
+
+/**
+ * `env` with `gitRepo` and `gitCommit` for a project's agents folder (<project>/.lumispec/agents):
+ * is the project a git repository, and has it a commit? A checked agent there does not run
+ * otherwise. Left as given when set, or when the folder is not a project's (the app's own agents).
  */
 export function envAt(env = {}, root) {
   if (env.gitRepo !== undefined || !root) return env;
   const r = resolve(root);
   if (!r.endsWith(join(PROJECT_AGENTS_DIR))) return env;
   const project = r.slice(0, -join(PROJECT_AGENTS_DIR).length).replace(/[\\/]+$/, '');
-  return { ...env, gitRepo: existsSync(join(project, '.git')) };
+  const gitRepo = existsSync(join(project, '.git'));
+  return { ...env, gitRepo, ...(gitRepo ? { gitCommit: hasCommitSync(project) } : {}) };
 }
 
 /** Every agent file, parsed and checked against `env`: [{ id, …fields, errors, warnings }]. */

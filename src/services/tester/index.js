@@ -178,9 +178,11 @@ export async function check({ task, folder, base, owner = null, testCommand = ''
   const d = { runModel: runAgent, describe: describeTools, execTool: executeTool, prepare: prepareWorkspace, close: closeWorkspace, git: gitRun, store: createStore(), runChecks: runChecksDefault, ...deps };
   const timeLimitSec = settings.timeLimitSec ?? DEFAULT_TIME_LIMIT_SEC;
   const runId = context.runId ?? null;
-  const noVerdict = (why, extra = {}) => {
+  // With a hint (hint.js noVerdictHint): the reason, the next call and the request — but none for
+  // a check the user stopped.
+  const noVerdict = (why, extra = {}, { hint = true } = {}) => {
     const v = { verdict: 'no-verdict', why, rows: [] };
-    return { check: checkResult(v), markdown: reportMarkdown(v), closerTask: null, branch: null, files: [], answer: '', run: null, ledger: null, ...extra };
+    return { check: checkResult(v, hint ? { owner, request: originalRequest(task) } : {}), markdown: reportMarkdown(v), closerTask: null, branch: null, files: [], answer: '', run: null, ledger: null, ...extra };
   };
   if (!base) return noVerdict('The commit the work started from is not known, so the change cannot be told apart (is the project a git repository?).');
 
@@ -189,7 +191,10 @@ export async function check({ task, folder, base, owner = null, testCommand = ''
   const st = await d.git(folder, ['status', '--porcelain']);
   if (!st.ok) return noVerdict(`The project is not a git repository (${st.stderr.trim().split('\n').pop()}), so the change cannot be told apart.`);
   const dirty = st.stdout.split('\n').filter(Boolean).map(l => l.slice(3));
-  if (dirty.length) return noVerdict(`The project has changes that are not committed (${dirty.slice(0, 5).join(', ')}${dirty.length > 5 ? ', …' : ''}). The Tester checks the committed work: commit them${owner ? ` (or let ${owner} commit its work)` : ''}, or add build output to .gitignore.`);
+  // The folder is named, and that it is the project's own: an agent in its own copy of the project
+  // sees a clean tree there (2026-12-24, tmp1: Coder Solo, in its worktree, called this report
+  // "stale" — the two binaries were in the project folder, left by an earlier run without a workspace).
+  if (dirty.length) return noVerdict(`The project folder ${folder} has changes that are not committed (${dirty.slice(0, 5).join(', ')}${dirty.length > 5 ? ', …' : ''}). They are in that folder itself: an agent that works in its own copy of the project does not see them and cannot commit them. The Tester checks the committed work: commit them in that folder${owner ? ` (${owner} can only when it works there)` : ''}, or add build output to the project's .gitignore.`);
 
   // A repeat call after NOT DONE gets the hint as its task: the rows, the Tester's task and the next
   // hint go by the request inside it (hint.js originalRequest), not by the failures.
@@ -300,7 +305,7 @@ export async function check({ task, folder, base, owner = null, testCommand = ''
     };
     const taskText = testerTask({ task: request, owner, rows: fixedRows ? loaded.rows : null, spec: loaded.spec || null, kept: loaded.source === 'previous', declareWhy: declare ? loaded.why : null });
     const out = await d.runModel(def, taskText, { context: { ...context, projectDir: wsPath, testCommand }, model, signal, onEvent, describe, execute });
-    if (signal?.aborted) { await discard(); return noVerdict('The check was stopped.', { answer: out?.text || '' }); }
+    if (signal?.aborted) { await discard(); return noVerdict('The check was stopped.', { answer: out?.text || '' }, { hint: false }); }
     // The Tester's model refused (its safety filter) before every requirement had a check: the
     // rows without one would read as untested, a NOT DONE the work did not earn, and its hint would
     // send the agent to "fix" them. 2026-12-20, nc002: Claude refused while the Tester probed an

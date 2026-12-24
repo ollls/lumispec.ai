@@ -2,7 +2,7 @@
 // sealed role", build step 8): plugin-agents.js runStaged → checkAndClose, with a fake Tester service.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { runAgentTool } from '../src/tools/plugin-agents.js';
+import { runAgentTool, noBaseReason } from '../src/tools/plugin-agents.js';
 import config from '../src/config.js';
 
 const MODELS = [{ id: 'main', label: 'Main', configured: true }];
@@ -92,6 +92,26 @@ test('checked, no verdict: the chain stops too', async () => {
   const r = await runAgentTool({ name: 'Lead', task: 'x' }, h.context, h.deps);
   assert.deepEqual(h.calls.map(c => c.name), ['Lead', 'Tester (check)']);
   assert.equal(r.check.why, 'The project is not a git repository.');
+});
+
+// 2026-12-24, tmp1: in a repository with no commit Coder Solo built the whole program, and the check
+// could give no verdict: there was no commit to tell its work from.
+test('checked, no commit to start from: nothing runs — not its Before, not the agent, not the check', async () => {
+  const agents = agentsOf([['Planner', { offeredTo: 'team' }], ['Wiki', { offeredTo: 'team' }], ['Lead', { checked: true, before: 'planner', after: 'wiki' }], ['Plain', {}]]);
+  const h = harness(agents);
+  h.deps.tester.head = async () => null;
+  const r = await runAgentTool({ name: 'Lead', task: 'Build nc.' }, h.context, h.deps);
+  assert.deepEqual(h.calls, [], 'no run at all');
+  assert.match(r.error, /^Agent "Lead" did not run: it is checked by the Tester.*Then call Lead again with the same task\.$/);
+  assert.equal(r.check, undefined);
+  assert.deepEqual(h.started.map(s => s.agent), ['Lead'], 'a run record says why');
+  const plain = await runAgentTool({ name: 'Plain', task: 'x' }, h.context, h.deps);
+  assert.equal(plain.answer, 'Plain done', 'an agent that is not checked runs as before');
+});
+
+test('noBaseReason: a repository with no commit, and a folder that is none', () => {
+  assert.match(noBaseReason('Coder Solo', '/p', true), /the git repository in \/p has no commit yet\. The first commit is the user's to make: tell them — the Agents panel does it \("Commit it for me"\), or in a terminal in that folder: git add and git commit\. Then call Coder Solo again with the same task\.$/);
+  assert.match(noBaseReason('Coder Solo', '/p', false), /\/p is not a git repository\. .*\("Prepare the project"\), or in a terminal in that folder: git init, then git add and git commit\./);
 });
 
 test('checked, DONE, Closing none (or no closer at all): After runs; the branch is left for the user', async () => {

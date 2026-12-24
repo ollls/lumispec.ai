@@ -214,6 +214,7 @@ test('check: no base → no verdict, nothing prepared', async () => {
   const r = await check({ task: 'x', folder: tmpdir(), base: null, deps: { prepare: ws.prepare, close: ws.close, runModel: async () => assert.fail('no run') } });
   assert.equal(r.check.verdict, 'no-verdict');
   assert.match(r.markdown, /commit the work started from is not known/);
+  assert.equal(r.check.hint, null, 'no owner: no next call to name');
 });
 
 test('parseChecks', () => {
@@ -289,6 +290,14 @@ test('check: uncommitted changes in the project → no verdict, nothing prepared
   const r = await check({ task: 'x', folder: root, base, owner: 'Lead', deps: { prepare: async () => assert.fail('no workspace'), runModel: async () => assert.fail('no run') } });
   assert.equal(r.check.verdict, 'no-verdict');
   assert.match(r.markdown, /changes that are not committed \(src\/greet\.sh\)/);
+  // 2026-12-24, tmp1: the folder is named (an agent in its own copy saw a clean tree and called the
+  // report stale), and the hint carries the request to the next call.
+  assert.ok(r.check.why.startsWith(`The project folder ${root} has changes`), r.check.why);
+  assert.match(r.check.why, /in that folder itself: an agent that works in its own copy of the project does not see them/);
+  assert.match(r.check.hint, /^NO VERDICT[\s\S]*call Lead again with this hint as it is[\s\S]*## The original request \(what was asked — the checks are against it\)\nx$/);
+  const again = await check({ task: r.check.hint, folder: root, base, owner: 'Lead', deps: { prepare: async () => assert.fail('no workspace'), runModel: async () => assert.fail('no run') } });
+  assert.match(again.check.hint, /## The original request \(what was asked — the checks are against it\)\nx$/, 'passed on: the request once, not the hint inside a hint');
+  assert.equal(again.check.hint.match(/## The original request/g).length, 1);
   assert.equal(testerWorkspaceId('Coder Solo'), 'tester-coder-solo');
   assert.equal(testerWorkspaceId(''), 'tester');
 });
@@ -310,7 +319,8 @@ test('check: a refusal before every row has a check gives no verdict, not NOT DO
     deps: { runModel: refusing([['source_write', { path: 'test/r1.sh', content: R1 }]], {}), execTool, prepare: ws.prepare, close: ws.close, store } });
   assert.equal(r.check.verdict, 'no-verdict');
   assert.match(r.check.why, /refused to go on.*before any check was run/);
-  assert.equal(r.check.hint, null, 'nothing for the builder to fix');
+  assert.match(r.check.hint, /^NO VERDICT[\s\S]*run the check again[\s\S]*call Coder Solo again with this hint as it is[\s\S]*## The original request/, 'no fix list: the reason, the next call, the request');
+  assert.doesNotMatch(r.check.hint, /## To fix/, 'nothing for the builder to fix');
   assert.deepEqual(ws.log, [{ ok: false, reportOnly: true }], 'the workspace is discarded');
   assert.equal(store.load(root, 'Coder Solo'), null, 'nothing stored: the next check has no earlier failures from it');
 

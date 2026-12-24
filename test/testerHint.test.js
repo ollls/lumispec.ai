@@ -80,10 +80,34 @@ test('hint: earlier-check rows', () => {
   assert.match(hintText(verdictOf(l)), /### R3, from the earlier check\nCheck: `old check R3` → exit 1\n```\nstill 3\n```/);
 });
 
-test('hint: none on DONE or no verdict', () => {
+test('hint: none on DONE, nor on no verdict with no agent to call or no request to carry', () => {
   const done = verdictOf(addRound(newLedger(ROWS), { commit: 'c1', files: T1, outcomes: ROWS.map(r => ok(r.id)) }));
   assert.equal(hintText(done), null);
   assert.equal(hintText(verdictOf(newLedger([]))), null);
+  assert.equal(hintText(verdictOf(newLedger([])), { owner: 'Coder Solo' }), null);
+  assert.equal(hintText(verdictOf(newLedger([])), { request: 'Build nc.' }), null);
+});
+
+// 2026-12-24, tmp1: after a no verdict the chat wrote its own tasks ("commit the work"), the Tester
+// checked those, and the request was never checked.
+test('hint on no verdict: the reason, the next call, the request — and it survives being passed on', () => {
+  const nv = { verdict: 'no-verdict', why: 'The project folder /p has changes that are not committed (nc).', rows: [] };
+  const h = hintText(nv, { owner: 'Coder Solo', request: 'Build nc.\nWith F3 and F5.' });
+  assert.equal(h, [
+    'NO VERDICT — nothing was checked: Coder Solo\'s work is neither accepted nor rejected.',
+    '',
+    'Why: The project folder /p has changes that are not committed (nc).',
+    '',
+    '## Next',
+    'Tell the user the reason. Clearing it is the user\'s, unless an agent can do what it says: then say so in one line at the top of the next call, never as a task of its own — the Tester checks whatever the task asks, and a task about the reason is checked instead of the request.',
+    'Next: when the reason is cleared, call Coder Solo again with this hint as it is. Its work so far is in the project: it goes on from there, and the Tester then checks it against the request below.',
+    '',
+    '## The original request (what was asked — the checks are against it)',
+    'Build nc.\nWith F3 and F5.',
+  ].join('\n'));
+  assert.equal(originalRequest(h), 'Build nc.\nWith F3 and F5.', 'the next check takes its rows from the request');
+  assert.equal(originalRequest(`Add nc to .gitignore first.\n\n${h}`), 'Build nc.\nWith F3 and F5.', 'a line put before it changes nothing');
+  assert.equal(checkResult(nv, { owner: 'Coder Solo', request: 'Build nc.' }).hint, hintText(nv, { owner: 'Coder Solo', request: 'Build nc.' }));
 });
 
 test('report: totals, then one row per requirement', () => {

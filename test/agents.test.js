@@ -9,7 +9,7 @@ import express from 'express';
 import {
   validateAgent, renderAgentFile, parseAgentFile, runnableAgent, parseToolList, slugify,
   listAgents, createAgent, updateAgent, deleteAgent, findAgent, NEW_AGENT_DEFAULTS, unavailableReason, needsToolsHint, cannotRunReason,
-  closingOf, envAt, duplicateAgent,
+  closingOf, envAt, duplicateAgent, hasCommitSync,
 } from '../src/services/agents.js';
 import { createAgentRouter, modelOptions } from '../src/routes/agents.js';
 
@@ -323,8 +323,13 @@ test('checked: Report only is refused with it; a team member and a project witho
   assert.match(msgs(validateAgent({ ...NEW_AGENT_DEFAULTS, ...BUILDER, checked: true, reportOnly: true, workspace: 'auto' }, ENV).errors, 'checked'), /Report only keeps its work out of the project/);
   const coder = validateAgent({ ...NEW_AGENT_DEFAULTS, ...BUILDER, name: 'Coder', id: 'coder', checked: true }, { ...ENV, others: [{ id: 'lead', name: 'Lead', team: ['coder'] }] });
   assert.match(msgs(coder.warnings, 'checked'), /in the team of "Lead": inside a team it is checked on every part/);
-  assert.match(msgs(validateAgent({ ...NEW_AGENT_DEFAULTS, ...BUILDER, checked: true }, { ...ENV, gitRepo: false }).warnings, 'checked'), /not a git repository.*no verdict/);
+  assert.match(msgs(validateAgent({ ...NEW_AGENT_DEFAULTS, ...BUILDER, checked: true }, { ...ENV, gitRepo: false }).warnings, 'checked'), /not a git repository.*does not run until the project is one, with a first commit/);
   assert.equal(msgs(validateAgent({ ...NEW_AGENT_DEFAULTS, ...BUILDER, checked: true }, { ...ENV, gitRepo: true }).warnings, 'checked'), '');
+  // 2026-12-24, tmp1: a repository with no commit gave no verdict after the whole run.
+  assert.match(msgs(validateAgent({ ...NEW_AGENT_DEFAULTS, ...BUILDER, checked: true }, { ...ENV, gitRepo: true, gitCommit: false }).warnings, 'checked'), /has no commit yet.*does not run until the first commit/);
+  assert.equal(msgs(validateAgent({ ...NEW_AGENT_DEFAULTS, ...BUILDER, checked: true }, { ...ENV, gitRepo: true, gitCommit: true }).warnings, 'checked'), '');
+  assert.equal(msgs(validateAgent({ ...NEW_AGENT_DEFAULTS, ...BUILDER, checked: true }, { ...ENV, gitRepo: true, gitCommit: undefined }).warnings, 'checked'), '', 'not known: no warning');
+  assert.equal(msgs(validateAgent({ ...NEW_AGENT_DEFAULTS, ...BUILDER, checked: false }, { ...ENV, gitRepo: true, gitCommit: false }).warnings, 'checked'), '', 'unchecked: no warning');
   assert.equal(msgs(validateAgent({ ...NEW_AGENT_DEFAULTS, ...BUILDER, checked: false }, { ...ENV, gitRepo: false }).warnings, 'checked'), '', 'unchecked: no warning');
 });
 
@@ -382,4 +387,30 @@ test('listAgents: a Closer is reachable through Closing, and the project\'s git 
   const copy = duplicateAgent('closer', env, root);
   assert.equal(copy.agent.closer, true, 'a duplicate keeps the box');
   assert.equal(updateAgent('lead', { closing: 'none' }, env, root).agent.closing, 'none');
+});
+
+// 2026-12-24, tmp1: `git init` and nothing more — a checked agent's whole run ended in no verdict.
+test('hasCommitSync / envAt: a repository with no commit is told from one with a commit, from its files', async () => {
+  const { execFileSync } = await import('child_process');
+  const project = tempRoot();
+  const root = join(project, '.lumispec', 'agents');
+  const git = (...a) => execFileSync('git', a, { cwd: project, stdio: 'pipe', env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' } }).toString();
+  assert.equal(hasCommitSync(project), undefined, 'no repository: not known');
+  assert.deepEqual(envAt({}, root), { gitRepo: false });
+  git('init', '-q');
+  assert.equal(hasCommitSync(project), false);
+  assert.deepEqual(envAt({}, root), { gitRepo: true, gitCommit: false });
+  const env = { ...ENV, gitRepo: undefined };
+  assert.ok(createAgent({ ...BUILDER, checked: true }, env, root).agent);
+  assert.match(msgs(listAgents(env, root).find(a => a.id === 'lead').warnings, 'checked'), /has no commit yet/);
+  git('add', '-A'); git('commit', '-q', '-m', 'Start');
+  assert.equal(hasCommitSync(project), true);
+  assert.equal(msgs(listAgents(env, root).find(a => a.id === 'lead').warnings, 'checked'), '');
+  git('pack-refs', '--all');
+  assert.equal(hasCommitSync(project), true, 'packed refs');
+  git('checkout', '-q', '--detach');
+  assert.equal(hasCommitSync(project), true, 'a detached HEAD');
+  git('checkout', '-q', '--orphan', 'empty');
+  assert.equal(hasCommitSync(project), false, 'an unborn branch');
+  assert.deepEqual(envAt({ gitRepo: true }, root), { gitRepo: true }, 'left as given when set');
 });

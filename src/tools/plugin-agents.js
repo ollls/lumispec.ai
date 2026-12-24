@@ -134,6 +134,15 @@ export function resolveTeam(agent, all = [], models = [], maxCalls = agent.teamC
   };
 }
 
+/**
+ * Why a checked agent does not run in a project with no commit to start from. The first commit is
+ * the user's (it may take in their own files), so the chat is told to tell them. Pure.
+ */
+export function noBaseReason(name, folder, isRepo) {
+  const where = folder || 'the project folder';
+  return `it is checked by the Tester, and the Tester tells its work apart by the commit the project was on when it started — ${isRepo ? `the git repository in ${where} has no commit yet` : `${where} is not a git repository`}. The first commit is the user's to make: tell them — the Agents panel does it ("${isRepo ? 'Commit it for me' : 'Prepare the project'}"), or in a terminal in that folder: ${isRepo ? '' : 'git init, then '}git add and git commit. Then call ${name} again with the same task.`;
+}
+
 /** True when `dir` is inside a git repository (a `.git` folder or file in it or a folder above). */
 export function inGitRepo(dir) {
   let d = dir ? resolvePath(dir) : '';
@@ -440,6 +449,17 @@ async function runStaged(agent, task, context, d, opts) {
   const stageCtx = (folder, testCommand) => ({ ...context, projectDir: folder || context.projectDir, testCommand: testCommand || context.testCommand, stageDepth: depth + 1 });
   const parts = [];
 
+  // Checked by Tester, and the project has no commit to start from: the check could only end in no
+  // verdict, after the whole run. Refused before anything runs (2026-12-24, tmp1: Coder Solo built
+  // the whole program in a repository with no commit, and the Tester could check none of it).
+  const checkFrom = def.project || context.projectDir || config.sourceDir || '';
+  if (agent.checked && !(await d.tester.head(checkFrom))) {
+    const why = noBaseReason(agent.name, checkFrom, inGitRepo(checkFrom));
+    const record = d.track.startRun({ id: runId, conversationId: context.conversationId ?? null, agent: agent.name, model: d.resolveModel(def, context), task, parentRunId: opts.parentRunId ?? null, stage: opts.stage ?? null, stageOf: opts.stageOf ?? null });
+    await d.track.finishRun(record, { text: '', toolUses: [], rounds: 0, ended: 'error', error: `Did not run: ${why}` });
+    return { error: `${tag} did not run: ${why}`, agent: agent.name, runId: record?.id ?? null, _markdown: `**${tag}** · did not run: ${why}` };
+  }
+
   let xTask = task;
   if (B) {
     const rB = await runStagePart(B, task, stageCtx(def.project || context.projectDir, def.testCommand), d, { stage: 'before', stageOf: agent.name, parentRunId: runId, path, label });
@@ -458,7 +478,6 @@ async function runStaged(agent, task, context, d, opts) {
   }
 
   // Checked by Tester: the commit it starts from, so the Tester can tell the change apart.
-  const checkFrom = def.project || context.projectDir || config.sourceDir || '';
   const base = agent.checked ? await d.tester.head(checkFrom) : null;
 
   const x = await runSingle(agent, xTask, context, d, { ...opts, def, runId });

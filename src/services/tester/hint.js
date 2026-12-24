@@ -7,6 +7,7 @@
  * - the hint, on NOT DONE: each failing, flaky, flagged or untested row with its evidence, the
  *   questions for the user, then the fix instructions — self-contained, so any agent can be the
  *   fixer and none needs a prompt line about report branches;
+ * - the hint, on no verdict: the reason, the next call, and the request (noVerdictHint());
  * - the report: a markdown table for the run record and the caller;
  * - the closer's task, on DONE.
  *
@@ -115,11 +116,32 @@ export function originalRequest(task) {
 const requestPart = (request) => (request && String(request).trim() ? `${REQUEST_HEADING} (what was asked — the checks are against it)\n${String(request).trim()}` : null);
 
 /**
- * The hint, on NOT DONE (null otherwise). `owner`: the checked agent (the next call); `branch`: the
- * report branch with the Tester's tests; `diffs`: row id → the diff of a changed test (the
- * orchestrator reads it from git). Pure.
+ * The hint, on no verdict: why nothing was checked, the next call, and the request — so the request
+ * outlives the detour. Null without an owner and a request (nothing to call again, or nothing to
+ * carry). 2026-12-24, tmp1: a no verdict had no hint, so the chat wrote its own next tasks ("commit
+ * the work", "resolve a contradiction"); the Tester then checked those chores, gave DONE on five
+ * git rows, and the program first asked for was never checked. Pure.
+ */
+export function noVerdictHint(v, { owner = null, request = null } = {}) {
+  const req = requestPart(request);
+  if (v.verdict !== 'no-verdict' || !owner || !req) return null;
+  return [
+    `NO VERDICT — nothing was checked: ${owner}'s work is neither accepted nor rejected.`,
+    `Why: ${v.why || 'no reason was given.'}`,
+    ['## Next',
+      'Tell the user the reason. Clearing it is the user\'s, unless an agent can do what it says: then say so in one line at the top of the next call, never as a task of its own — the Tester checks whatever the task asks, and a task about the reason is checked instead of the request.',
+      `Next: when the reason is cleared, call ${owner} again with this hint as it is. Its work so far is in the project: it goes on from there, and the Tester then checks it against the request below.`].join('\n'),
+    req,
+  ].join('\n\n');
+}
+
+/**
+ * The hint, on NOT DONE (on no verdict: noVerdictHint(); null on DONE). `owner`: the checked agent
+ * (the next call); `branch`: the report branch with the Tester's tests; `diffs`: row id → the diff
+ * of a changed test (the orchestrator reads it from git). Pure.
  */
 export function hintText(v, { owner = null, branch = null, unclear = [], diffs = {}, request = null } = {}) {
+  if (v.verdict === 'no-verdict') return noVerdictHint(v, { owner, request });
   if (v.verdict !== 'not-done') return null;
   const req = requestPart(request);
   const problems = v.rows.filter(r => r.status !== 'pass');
