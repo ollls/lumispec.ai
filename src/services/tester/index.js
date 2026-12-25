@@ -21,7 +21,7 @@ import { runAgent } from '../agentLoop.js';
 import { describeTools, executeTool } from '../../tools/index.js';
 import { resolveProvider, enabledProviderIds, closeWorkspace } from '../../workspaces/index.js';
 import { loadRows, declaredRows } from './rows.js';
-import { newLedger, addRound, finalRows, verdictOf } from './ledger.js';
+import { newLedger, addRound, finalRows, verdictOf, optionChangeOnly } from './ledger.js';
 import { runChecks as runChecksDefault, DEFAULT_TIME_LIMIT_SEC, shProblem, checkFault } from './runChecks.js';
 import { blindPolicy, blindExecute, readChangeSets, preexistingChanges, ownFolderProblem } from './blind.js';
 import { checkResult, reportMarkdown, closerTask, originalRequest, hintWithoutRequest, userWords } from './hint.js';
@@ -393,12 +393,20 @@ export async function check({ task, folder, base, owner = null, testCommand = ''
     // The previous check's failures, run again as they were (decision 9): their commands with the Tester's files.
     if (previous.checks.length) ledger = { ...ledger, earlier: await runEarlier(previous, git, d.runChecks, { from: wsPath, context: toolCtx, timeLimitSec, runId, preApproved: approved }) };
 
-    const v = verdictOf(ledger);
+    let v = verdictOf(ledger);
     const diffs = {};
     for (const r of v.rows) {
       if (r.status !== 'changed-after-fail' || !r.changed?.fromCommit || !r.changed.files?.length) continue;
       const df = await git('diff', r.changed.fromCommit, r.changed.toCommit, '--', ...r.changed.files);
       if (df.ok) diffs[r.id] = df.stdout;
+    }
+    // A change to shell option lines only (`set -e`) is not a changed expectation: the rows are
+    // judged again with that known (ledger.js finalRow: the pass stands when the test can still fail).
+    const optionsOnly = Object.keys(diffs).filter(id => optionChangeOnly(diffs[id]));
+    if (optionsOnly.length) {
+      ledger = { ...ledger, optionsOnly };
+      v = verdictOf(ledger);
+      for (const id of optionsOnly) if (v.rows.find(r => r.id === id)?.status === 'pass') delete diffs[id];
     }
 
     // On DONE: the files earlier checks of this work left in the project (a fixer merged their

@@ -314,3 +314,11 @@ test('userWords: the user\'s message when it says more than the task — not a C
   const long = userWords('y'.repeat(7000), '');
   assert.match(long, /^y{6000}\n\[… cut here: 1000 more characters\]$/);
 });
+
+test('after-options: a caution on DONE and a line in the hint on NOT DONE', () => {
+  const rows = [{ id: 'R1', title: 'a', text: 'a', status: 'pass', flags: ['after-options'], command: 'sh t.sh', exitCode: 0, output: '' }];
+  const c = checkResult({ verdict: 'done', rows }, { owner: 'Lead', request: 'x' });
+  assert.match(c.caution, /Passed after the Tester changed only a shell option line of its test \(such as `set -e`[^)]*\): R1\. No expectation was changed, and the changed test still fails on the project as it was before the work\. Say so to the user\./);
+  const nd = checkResult({ verdict: 'not-done', rows: [...rows, { id: 'R2', title: 'b', text: 'b', status: 'fail', flags: [], command: 'sh u.sh', exitCode: 1, output: 'no' }] }, { owner: 'Lead', request: 'x' });
+  assert.match(nd.hint, /Passed after the Tester changed only a shell option line of its test[^\n]*: R1\./);
+});

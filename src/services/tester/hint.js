@@ -73,14 +73,20 @@ function passedBeforeIds(rows) {
 function afterTimeoutIds(rows) {
   return rows.filter(r => !r.earlier && (r.result ?? r.status) === 'pass' && r.flags?.includes('after-timeout')).map(r => r.req ?? r.id);
 }
+/** The own rows that passed after only shell option lines of their test changed (ledger.js: `after-options`). Pure. */
+function afterOptionsIds(rows) {
+  return rows.filter(r => !r.earlier && (r.result ?? r.status) === 'pass' && r.flags?.includes('after-options')).map(r => r.req ?? r.id);
+}
+const afterOptionsText = (ids) => `Passed after the Tester changed only a shell option line of its test (such as \`set -e\`, which stops a script at the first non-zero exit — also one the requirement asks for): ${ids.join(', ')}. No expectation was changed, and the changed test still fails on the project as it was before the work.`;
 const afterTimeoutText = (ids) => `Passed after a check that ran out of time was changed (the time limit stopped it, no expectation failed): ${ids.join(', ')}. If the program can hang or be slow there, the changed check may no longer show it.`;
 
 /** On DONE: what the caller must pass on about rows that passed with a flag, or ''. Pure. */
 function doneCautions(rows) {
-  const before = passedBeforeIds(rows), slow = afterTimeoutIds(rows);
+  const before = passedBeforeIds(rows), slow = afterTimeoutIds(rows), opts = afterOptionsIds(rows);
   return [
     before.length ? `Passed, but also on the project as it was before the change (they may check nothing new): ${before.join(', ')}. Say so to the user.` : '',
     slow.length ? `${afterTimeoutText(slow)} Say so to the user.` : '',
+    opts.length ? `${afterOptionsText(opts)} Say so to the user.` : '',
   ].filter(Boolean).join(' ');
 }
 
@@ -203,6 +209,7 @@ export function hintText(v, { owner = null, branch = null, unclear = [], diffs =
     parts.push(`Passed, but also on the project as it was before the change (they may check nothing new): ${ids.join(', ')}.`);
   }
   if (afterTimeoutIds(v.rows).length) parts.push(afterTimeoutText(afterTimeoutIds(v.rows)));
+  if (afterOptionsIds(v.rows).length) parts.push(afterOptionsText(afterOptionsIds(v.rows)));
   if (unclear.length) parts.push(`## Questions for the user\n${unclear.map(q => `- ${q}`).join('\n')}`);
   // A row that passed only after the Tester changed its test is the user's question, not a fixer's
   // task (live check 2026-12-18: both such rows were the Tester's own broken tests, rightly repaired —
