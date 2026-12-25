@@ -9,9 +9,17 @@
 
 Connect any [llama.cpp](https://github.com/ggerganov/llama.cpp)-compatible model — or Claude — and get a full chat UI with web search, Python, code editing, interactive visualizations, a task pipeline and agents. It runs on your hardware: no telemetry, no per-token bill unless you choose Claude.
 
-**Latest: [v2.0.2](releases/2.0.2.md)** · [v2.0.1](releases/2.0.1.md) · [v2.0.0](releases/2.0.0.md) · [All versions](CHANGELOG.md)
+**Latest: [v2.0.3](releases/2.0.3.md)** · [v2.0.2](releases/2.0.2.md) · [v2.0.1](releases/2.0.1.md) · [v2.0.0](releases/2.0.0.md) · [All versions](CHANGELOG.md)
 
 ---
+
+## 🆕 What's new in 2.0.3
+
+A fix release for **autonomous agents** (see [Two ways to build](#-two-ways-to-build-with-you-or-autonomous)), from end-to-end runs of the coding team.
+
+- **NOT DONE means the program, not the check.** A check only bash understands, a test runner that is not installed or a time-out no longer sends an agent to "fix the program": a broken check goes to you with its reason.
+- **The chat cannot report agent work nobody did.** An answer that says an agent did the work in a turn that called none is sent back to the model before you see it, and the page marks a commit id that does not exist.
+- **Agents waste fewer rounds.** `source_test` finds `make test`, a failed run is run again after a shell command, and a small edit no longer forces a re-read of the file.
 
 ## 🆕 What's new in 2.0.2
 

@@ -4,6 +4,7 @@ One line per version, newest first. The full notes for each are in [`releases/`]
 
 | Version | Date | What changed |
 |---|---|---|
+| [2.0.3](releases/2.0.3.md) | 2026-12-25 | Autonomous agents, fixes from end-to-end runs: a check broken by itself (bash-only command, missing test runner, time-out) is no longer a NOT DONE for the program; an answer that reports agent work nobody did is sent back and marked on the page; `source_test` finds `make test`, re-runs a failure after a shell command; a small edit no longer costs a re-read; plugins can object to a final answer |
 | [2.0.2](releases/2.0.2.md) | 2026-12-21 | Collaborative coding: a PROJECT.md slider gives the chat the project's briefing (counts as read), a PROJECT.md reminder in the Agents panel, guides COLLABORATIVE.md and AGENT_WORKFLOWS.md |
 | [2.0.1](releases/2.0.1.md) | 2026-12-20 | Autonomous agents: an unfinished job stays open per project with Continue / Dismiss, every check re-runs the open failures, the Tester keeps its requirements and the request across re-checks, a refusal is no verdict, Closer decides on all the Tester's tests, Prepare the project, fewer lost tool calls |
 | [2.0.0](releases/2.0.0.md) | 2026-12-19 | Agents (agents per project, templates, teams, workspaces, PROJECT.md), the Models menu with keys in `.models`, local-only server, a turn and a task run survive a page reload, channel-framed models (Muse Glimmer), Compact removed; includes the unreleased 1.7.2 |
