@@ -24,7 +24,7 @@ import { loadRows, declaredRows } from './rows.js';
 import { newLedger, addRound, finalRows, verdictOf } from './ledger.js';
 import { runChecks as runChecksDefault, DEFAULT_TIME_LIMIT_SEC, shProblem, shellFault } from './runChecks.js';
 import { blindPolicy, blindExecute, readChangeSets, preexistingChanges, ownFolderProblem } from './blind.js';
-import { checkResult, reportMarkdown, closerTask, originalRequest } from './hint.js';
+import { checkResult, reportMarkdown, closerTask, originalRequest, hintWithoutRequest } from './hint.js';
 import { testerPrompt, testerTask, testerToolDefs, DECLARE_TOOL, CHECKS_TOOL } from './prompt.js';
 import { createStore } from './store.js';
 import { projectIdOf, openCheck, testerWorkspaceId, withBranch } from './open.js';
@@ -181,11 +181,21 @@ export async function check({ task, folder, base, owner = null, testCommand = ''
   const d = { runModel: runAgent, describe: describeTools, execTool: executeTool, prepare: prepareWorkspace, close: closeWorkspace, git: gitRun, store: createStore(), runChecks: runChecksDefault, ...deps };
   const timeLimitSec = settings.timeLimitSec ?? DEFAULT_TIME_LIMIT_SEC;
   const runId = context.runId ?? null;
+  // A repeat call after NOT DONE gets the hint as its task: the rows, the Tester's task and the next
+  // hint go by the request inside it (hint.js originalRequest), not by the failures. A hint passed
+  // on without its request section (hintWithoutRequest()): the request is the one stored with the
+  // check the hint came from — this agent's last check, else the project's open one (below) — never
+  // the failures themselves. What the caller wrote around the hint is the fixer's, not the
+  // Tester's: it checks what was first asked.
+  const stored = d.store.load(folder, owner);
+  const lost = hintWithoutRequest(task);
+  const requestOf = (r) => (r?.request && !hintWithoutRequest(r.request) ? originalRequest(r.request) : null);
+  let request = (lost && requestOf(stored)) || originalRequest(task);
   // With a hint (hint.js noVerdictHint): the reason, the next call and the request — but none for
   // a check the user stopped.
   const noVerdict = (why, extra = {}, { hint = true } = {}) => {
     const v = { verdict: 'no-verdict', why, rows: [] };
-    return { check: checkResult(v, hint ? { owner, request: originalRequest(task) } : {}), markdown: reportMarkdown(v), closerTask: null, branch: null, files: [], answer: '', run: null, ledger: null, ...extra };
+    return { check: checkResult(v, hint ? { owner, request } : {}), markdown: reportMarkdown(v), closerTask: null, branch: null, files: [], answer: '', run: null, ledger: null, ...extra };
   };
   if (!base) return noVerdict('The commit the work started from is not known, so the change cannot be told apart (is the project a git repository?).');
 
@@ -199,13 +209,10 @@ export async function check({ task, folder, base, owner = null, testCommand = ''
   // "stale" — the two binaries were in the project folder, left by an earlier run without a workspace).
   if (dirty.length) return noVerdict(`The project folder ${folder} has changes that are not committed (${dirty.slice(0, 5).join(', ')}${dirty.length > 5 ? ', …' : ''}). They are in that folder itself: an agent that works in its own copy of the project does not see them and cannot commit them. The Tester checks the committed work: commit them in that folder${owner ? ` (${owner} can only when it works there)` : ''}, or add build output to the project's .gitignore.`);
 
-  // A repeat call after NOT DONE gets the hint as its task: the rows, the Tester's task and the next
-  // hint go by the request inside it (hint.js originalRequest), not by the failures.
-  const request = originalRequest(task);
-  const stored = d.store.load(folder, owner);
   // The project's open check, whichever agent it was of (open.js): its failures run again below.
   const project = await projectIdOf(d.git, folder);
   const open = typeof d.store.list === 'function' ? openCheck(d.store.list(), { folder, project }) : (stored?.verdict === 'not-done' ? stored : null);
+  if (lost && !requestOf(stored) && requestOf(open)) request = requestOf(open);
   let loaded = loadRows({ task: request, folder });
   if (loaded.source !== 'spec') loaded = keptRows(stored, request) || loaded;
   const fixedRows = loaded.source === 'spec' || loaded.source === 'previous';

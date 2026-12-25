@@ -114,6 +114,20 @@ export function originalRequest(task) {
   return lineEnd === -1 ? '' : text.slice(lineEnd + 1).trim();
 }
 
+/**
+ * Is this task a Tester's hint whose request section is gone? The hint's first line is in it (as
+ * hintText(), noVerdictHint() or open.js hintOf() write it) and REQUEST_HEADING is not. The check
+ * then takes the request from the stored check instead (index.js). 2026-12-25, tmp1: the chat passed
+ * the hint on with "## The original request" cut and two sections of its own in its place; the whole
+ * hint became the request, the 8 kept rows were dropped for 2 declared from the failure text, both
+ * passed on the project as it was, and that DONE closed the open check. Pure.
+ */
+export function hintWithoutRequest(task) {
+  const text = String(task ?? '');
+  if (text.startsWith(REQUEST_HEADING) || text.includes('\n' + REQUEST_HEADING)) return false;
+  return /NOT DONE — \d+ (?:of \d+ )?checks? did not pass\.|NO VERDICT — nothing was checked: /.test(text);
+}
+
 const requestPart = (request) => (request && String(request).trim() ? `${REQUEST_HEADING} (what was asked — the checks are against it)\n${String(request).trim()}` : null);
 
 /**
