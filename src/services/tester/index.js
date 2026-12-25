@@ -25,6 +25,7 @@ import { newLedger, addRound, finalRows, verdictOf, optionChangeOnly } from './l
 import { runChecks as runChecksDefault, DEFAULT_TIME_LIMIT_SEC, shProblem, checkFault } from './runChecks.js';
 import { blindPolicy, blindExecute, readChangeSets, preexistingChanges, ownFolderProblem } from './blind.js';
 import { checkResult, reportMarkdown, closerTask, originalRequest, hintWithoutRequest, userWords } from './hint.js';
+import { hasUserMessage } from '../userMessage.js';
 import { testerPrompt, testerTask, testerToolDefs, DECLARE_TOOL, CHECKS_TOOL } from './prompt.js';
 import { createStore } from './store.js';
 import { projectIdOf, openCheck, testerWorkspaceId, withBranch } from './open.js';
@@ -323,7 +324,7 @@ export async function check({ task, folder, base, owner = null, testCommand = ''
       }
       if (!ledger.rows.length) return JSON.stringify({ error: `Declare the requirements first with ${DECLARE_TOOL}.` });
       // Asked once: a model that still leaves "unclear" out is not held up for it.
-      const needUnclear = !!said && !askedUnclear && !Array.isArray(args?.unclear);
+      const needUnclear = (!!said || hasUserMessage(request)) && !askedUnclear && !Array.isArray(args?.unclear);
       if (needUnclear) askedUnclear = true;
       const p = parseChecks(args, ledger.rows, { needUnclear });
       if (p.error) return JSON.stringify({ error: p.error });
@@ -360,7 +361,7 @@ export async function check({ task, folder, base, owner = null, testCommand = ''
       maxRounds: settings.rounds ?? DEFAULT_ROUNDS, resultChars: 4000, tellLimits: true, think: false,
       project: wsPath, testCommand, stopMode: 'unattended',
     };
-    const taskText = testerTask({ task: request, owner, said, rows: fixedRows ? loaded.rows : null, spec: loaded.spec || null, kept: loaded.source === 'previous', declareWhy: declare ? loaded.why : null });
+    const taskText = testerTask({ task: request, owner, said, inRequest: hasUserMessage(request), rows: fixedRows ? loaded.rows : null, spec: loaded.spec || null, kept: loaded.source === 'previous', declareWhy: declare ? loaded.why : null });
     const out = await d.runModel(def, taskText, { context: { ...context, projectDir: wsPath, testCommand }, model, signal, onEvent, describe, execute });
     if (signal?.aborted) { await discard(); return noVerdict('The check was stopped.', { answer: out?.text || '' }, { hint: false }); }
     // The Tester's model refused (its safety filter) before every requirement had a check: the

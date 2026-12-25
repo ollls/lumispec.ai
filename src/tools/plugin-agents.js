@@ -49,6 +49,7 @@ import { checkSummary } from '../services/tester/hint.js';
 import { execFile } from 'child_process';
 import { stopRunGroups, stopWorktreeProcesses, describeStopped } from '../services/leftovers.js';
 import conversations from '../services/conversations.js';
+import { withUserMessage } from '../services/userMessage.js';
 import { createFollowUpCounter, turnKeyOf, followUpsOf, DEFAULT_FOLLOW_UPS, FOLLOW_UPS_RANGE } from '../services/followUpLimit.js';
 import { createStore as createTesterStore } from '../services/tester/store.js';
 import { openCheck, openNote, projectIdSync, withBranch } from '../services/tester/open.js';
@@ -205,6 +206,7 @@ export function agentsSection(agents, models = [], { folder = '', isRepo = true,
 Agents are assistants you can hand one task to with the "agent" tool: {"name": "<agent>", "task": "<the task>"}.
 ${agentsOnly ? AGENTS_ONLY_LINE : '- Call one only when the task fits its description; answer simple questions yourself.'}
 - The agent sees ONLY the task you write — not this conversation, not the user's files or earlier results. Put everything it needs into "task": the question, names, figures, constraints, and what to return.
+- The app adds the user's message of this turn to the task, word for word. Never restate its requirements in your own words — a reworded requirement is a changed one, and a phrase you read one way the user may have meant the other. Write what the message does not say: which part is this agent's, what earlier results it needs, what to return.
 - Its answer comes back as the tool result. Check it like any tool result before you rely on it, and say that the agent did the work.
 - An agent has worked only when its result is above, in this turn. When the user asks for work an agent should do, call it; never answer as if it had run — no "done", no commit id, no test result, no verdict that is not in a tool result of this turn.
 - Several agents may run in one round when their tasks are independent.
@@ -371,7 +373,7 @@ export async function runAgentTool(args, context = {}, deps = {}) {
   // above it, and small models drop the inner one (seen 2026-12-10, Qwen4-35B-A3B IQ2_XXS as a
   // coordinator: three calls with "task" only). Keys that can only mean the agent are accepted.
   const name = String(args.name ?? args.agent ?? args.member ?? args.to ?? '').trim();
-  const task = String(args.task ?? '').trim();
+  let task = String(args.task ?? '').trim();
   const offeredNames = () => (team ? team.names : d.list().filter(a => !unavailableReason(a)).map(a => a.name));
   const who = team ? 'Your team' : 'Available';
   if (!name) {
@@ -399,6 +401,8 @@ export async function runAgentTool(args, context = {}, deps = {}) {
     const turn = turnKeyOf(d.conversation(context.conversationId));
     const admitted = d.followUps.admit(turn, context, d.followUpLimit());
     if (!admitted.ok) return { error: admitted.error };
+    // The chat's wording of the request, and the user's own beside it (services/userMessage.js).
+    task = withUserMessage(task, lastUserText(d.conversation(context.conversationId)));
   }
 
   // The turn's Unattended switch (services/runFlags.js), read once at the chat's call and passed
