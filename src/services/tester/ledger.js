@@ -14,7 +14,9 @@
  *
  * The program does not change during the Tester's run, so a row that failed and later passes
  * passed because its test or its command changed — "changed-after-fail" (decision 1: NOT DONE). If
- * neither changed, the program's own behaviour varied: "flaky".
+ * neither changed, the program's own behaviour varied: "flaky". Not counted as such a failure: a
+ * check that ran no test, one sh rejected, and one that ran out of time (the pass then carries the
+ * flag `after-timeout`).
  */
 
 /** An empty ledger for these rows. */
@@ -43,12 +45,21 @@ function finalRow(row, ledger) {
   const { i: lastI, o: last } = seen.at(-1);
   const detail = { command: last.command, exitCode: last.exitCode, output: last.output, round: lastI + 1, ...(last.timedOut ? { timedOut: true } : {}) };
   if (NOT_RUN.has(last.status)) return { ...base, ...detail, status: 'untested', why: last.why || 'Its check was not run.' };
-  if (last.status === 'fail') return { ...base, ...detail, status: 'fail', ...(last.why ? { why: last.why } : {}) };
+  if (last.status === 'fail') return { ...base, ...detail, status: 'fail', ...(last.why ? { why: last.why } : {}), ...(last.broken ? { broken: true } : {}) };
   if (last.status === 'flaky') return { ...base, ...detail, status: 'flaky', why: 'It failed, then passed when run again at once.' };
   // A pass: did it fail before, in an earlier round? A check that ran no test (`noTest`) never
   // failed against the program: fixing it is fixing a broken check, not changing a failing test.
-  const fails = seen.filter(s => s.i < lastI && s.o.status === 'fail' && !s.o.noTest);
-  if (!fails.length) return { ...base, ...detail, status: 'pass' };
+  // The same for a check whose command sh rejected (`broken`, runChecks.js shellFault()).
+  // And for one that ran out of time: the limit stopped it, no expectation failed, and what the
+  // Tester changed after it is usually the test's own length. 2026-12-25, tmp1: R4's test ran
+  // `make test` twice, passed the 60 s limit, was changed to run it once and passed — reported as
+  // "passed only after its test changed", NOT DONE, the user asked which test is right. But a
+  // time-out can also be the program hanging, and a changed test can step around that: the pass
+  // stands with the flag `after-timeout`, which the caller is told of (hint.js) — a caution, not a
+  // blocker. A real failure in any earlier round still makes the row changed-after-fail.
+  const fails = seen.filter(s => s.i < lastI && s.o.status === 'fail' && !s.o.noTest && !s.o.broken && !s.o.timedOut);
+  const slow = seen.some(s => s.i < lastI && s.o.status === 'fail' && s.o.timedOut);
+  if (!fails.length) return { ...base, ...detail, status: 'pass', flags: slow ? ['after-timeout'] : [] };
   const { i: failI, o: failed } = fails.at(-1);
   const files = changedFiles(ledger.rounds[failI].files, ledger.rounds[lastI].files);
   const commandChanged = failed.command !== last.command;
@@ -86,7 +97,7 @@ export function finalRows(ledger) {
     id: o.row, earlier: true, title: `${o.row}, earlier check`, text: '', flags: [],
     command: o.command, exitCode: o.exitCode, output: o.output,
     status: NOT_RUN.has(o.status) ? 'untested' : o.status === 'pass' ? 'pass' : o.status === 'flaky' ? 'flaky' : 'fail',
-    ...(o.why ? { why: o.why } : {}),
+    ...(o.why ? { why: o.why } : {}), ...(o.broken ? { broken: true } : {}),
   }));
   return [...rows, ...earlier];
 }

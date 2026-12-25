@@ -16,8 +16,21 @@
  *   is read, and it can only turn a pass into a fail (noTestRan()). Found in the live check
  *   (2026-12-18): `node --test --test-name-pattern "R99" file.js` matches nothing and still exits 0,
  *   the file itself reported as one passing test — a requirement whose test was misnamed passed.
+ * - Commands run with sh (runShell: `/bin/sh -c`, dash on Debian/Ubuntu), not bash. A command with
+ *   bash-only syntax (bashOnly()) is refused by tester_checks before it runs (index.js); one that
+ *   ran anyway — an earlier check stored before this, run again — and failed with the shell's own
+ *   error is a failure marked `broken: true` (shellFault()): it says nothing about the program, and
+ *   the hint keeps agents away from it (hint.js). 2026-12-24, tmp1: R6's check was
+ *   `make test 2>&1 | tail -5; exit ${PIPESTATUS[0]}`; every test passed, sh printed "Bad
+ *   substitution" (exit 2), the verdict was NOT DONE and Continue sent Coder Solo to "fix the program".
  *
- * → one outcome per check, in order: { row, command, status, exitCode?, timedOut?, output, why?, ms }
+ * - The same for a check whose own runner is not on this machine (runnerFault()): `python3 -m pytest …`
+ *   with no pytest ("No module named pytest"), or a bare command sh did not find (exit 127). The
+ *   program was never asked. 2026-12-25, tmp1: all four first checks were `python3 -m pytest …`;
+ *   the Tester moved to `python3 test_requirements.py …`, R1 and R3 passed, and both were reported
+ *   as "passed only after the Tester changed its test" — NOT DONE 0 of 4, two false questions to the user.
+ *
+ * → one outcome per check, in order: { row, command, status, exitCode?, timedOut?, output, why?, noTest?, broken?, ms }
  *   status: pass | fail | flaky | blocked (the guard refused it) | denied (the user said no).
  */
 import { runShell } from '../shellRun.js';
@@ -59,6 +72,76 @@ export function noTestRan(output) {
   if (/no tests to run/.test(text)) return 'no test ran: go test found no test matching -run';
   if (/^running 0 tests$/m.test(text) && !/^running [1-9]\d* tests?$/m.test(text)) return 'no test ran: cargo test ran 0 tests';
   return null;
+}
+
+// Bash-only syntax, as sh sees it: [pattern, name, where] — 'expanded': also inside double quotes.
+const BASH_ONLY = [
+  [/(?<!\\)\$\{?PIPESTATUS\b/, '${PIPESTATUS[…]}', 'expanded'],
+  [/(?:^|[;&|(]\s*|\b(?:if|while|until|then|do|else|elif)\s+|!\s+)\[\[\s/, '[[ … ]]'],
+  [/(?:^|\s)[<>]\(/, 'process substitution <( … )'],
+  [/<<</, 'a here-string <<<'],
+  [/\bset\s+-[a-z]*o\s+pipefail\b/, 'set -o pipefail'],
+];
+
+/**
+ * The bash-only constructs in a command that sh is to run → their names ([] when none). Text
+ * recognition, kept narrow: what is inside single quotes is not read (so `bash -c '…'` passes), and
+ * only ${PIPESTATUS} is looked for inside double quotes. Pure.
+ */
+export function bashOnly(command) {
+  const bare = String(command || '').replace(/'[^']*'/g, "''");
+  const syntax = bare.replace(/"(?:[^"\\]|\\.)*"/g, '""');
+  return BASH_ONLY.filter(([re, , where]) => re.test(where === 'expanded' ? bare : syntax)).map(([, name]) => name);
+}
+
+/** tester_checks' refusal of bash-only commands: `checks` [{ row, command }] → message | null. Pure. */
+export function shProblem(checks) {
+  const bad = (checks || []).map(c => ({ row: c.row, names: bashOnly(c.command) })).filter(c => c.names.length);
+  if (!bad.length) return null;
+  return `Check commands run with sh, not bash. ${bad.map(c => `${c.row} uses ${c.names.join(' and ')}`).join('; ')}: bash only — in sh the command fails by itself, whatever the program does. Nothing was run. Rewrite ${bad.length === 1 ? 'it' : 'them'}: for a command's exit code, do not pipe it (run it alone — the app keeps the end of its output); or wrap the whole command as bash -c '…'. Then call tester_checks again.`;
+}
+
+const SH_ERROR_RE = /^(?:\/bin\/)?(?:sh|dash): \d+: .*(?:Bad substitution|Syntax error|\[\[: not found|Illegal option -o pipefail)/m;
+
+/**
+ * Why a failed run is the check's own fault, not the program's — else null: the command has
+ * bash-only syntax *and* sh said so. Both, because the same sh error from inside the project (a
+ * Makefile recipe with a bashism) is a finding. Pure.
+ */
+export function shellFault({ command, output } = {}) {
+  const names = bashOnly(command);
+  if (!names.length || !SH_ERROR_RE.test(String(output || ''))) return null;
+  return `the check's own command failed in sh: it uses bash-only syntax (${names.join(', ')}) — this says nothing about the program`;
+}
+
+// Test runners `python -m` starts that are not part of Python: a missing one is the machine's lack.
+// Any other module (`python3 -m mypkg`) may be what the work was to build — its absence is a finding.
+const PY_RUNNERS = ['pytest', 'nose', 'nose2', 'coverage', 'tox', 'behave', 'green', 'xdist', 'pytest_cov'];
+const reEsc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Why a failed run is the fault of the check's own runner, missing on this machine — else null:
+ * `python -m <runner>` answered "No module named <runner>", or sh did not find a bare command the
+ * check itself names (exit 127; a name with a slash — ./nc, bin/tool — is the project's, and its
+ * absence a finding). Pure.
+ */
+export function runnerFault({ command, output, exitCode } = {}) {
+  const cmd = String(command || ''), out = String(output || '');
+  const py = out.match(/^\S*python[\d.]*: No module named ([\w.]+)\s*$/m);
+  if (py) {
+    const mod = py[1].split('.')[0];
+    if (PY_RUNNERS.includes(mod) && new RegExp(`\\s-m\\s+${reEsc(mod)}\\b`).test(cmd)) return `the check's own runner is not installed here: python has no module "${mod}" — this says nothing about the program`;
+  }
+  if (exitCode == null || exitCode === 127) {
+    const sh = out.match(/^(?:\/bin\/)?(?:sh|dash|bash): (?:line )?\d+: ([^\s:/]+): (?:command )?not found\s*$/m);
+    if (sh && new RegExp(`(?:^|[\\s;&|(])${reEsc(sh[1])}(?:[\\s;&|)]|$)`).test(cmd)) return `the check's own command needs "${sh[1]}", which is not installed here — this says nothing about the program`;
+  }
+  return null;
+}
+
+/** Why a failed run is the check's own fault (shellFault() or runnerFault()) — else null. Pure. */
+export function checkFault(run = {}) {
+  return shellFault(run) || runnerFault(run);
 }
 
 /** The output kept for a check: stdout then stderr, the end kept when long. Pure. */
@@ -113,7 +196,9 @@ export async function runChecks(checks, { folder, context = {}, timeLimitSec = D
     let r = await exec(c.command, { cwd: folder, env, timeoutMs, runId });
     let status = r.exitCode === 0 && !r.timedOut ? 'pass' : 'fail';
     const none = status === 'pass' ? noTestRan(`${r.stdout || ''}\n${r.stderr || ''}`) : null;
+    const fault = status === 'fail' && !r.timedOut ? checkFault({ command: c.command, output: `${r.stdout || ''}\n${r.stderr || ''}`, exitCode: r.exitCode }) : null;
     if (none) status = 'fail';   // not run again: running nothing twice says nothing new
+    else if (fault) { /* not run again either: sh rejects the same text, and a missing runner is missing, the same way */ }
     else if (status === 'fail' && !r.timedOut) {
       const again = await exec(c.command, { cwd: folder, env, timeoutMs, runId });
       if (again.exitCode === 0 && !again.timedOut) status = 'flaky';
@@ -121,9 +206,10 @@ export async function runChecks(checks, { folder, context = {}, timeLimitSec = D
     }
     const out = { row: c.row, command: c.command, status, exitCode: r.exitCode, output: checkOutput(r.stdout, r.stderr), ms: now() - t0 };
     if (r.timedOut) out.timedOut = true;
-    const why = none || (status === 'fail' ? exitReason(r, timeLimitSec) : null);
+    const why = none || fault || (status === 'fail' ? exitReason(r, timeLimitSec) : null);
     if (why) out.why = why;
     if (none) out.noTest = true;
+    if (fault) out.broken = true;
     outcomes[i] = out;
   }
   return outcomes;

@@ -50,6 +50,7 @@ src/
     agentDesigner.js       # App agent "designer": Draft from description — default agent, task, answer parsing and checks (pure, tested)
     builtinAgents.js       # Built-in agents = templates (Coder, Planner, Tester, Coder Solo, Lead): defaults, hints, links, builtinChanges() — pure
     agents.js              # Agents (docs/dev/AGENTS_DESIGN.md), the store — the current project's .lumispec/agents/<id>.md (app agents: data/agents/), validateAgent(), setupProjectAgents(), retireAppWideAgents(), runnableAgent() → runAgent()
+    answerClaims.js        # what a chat answer claims that no record backs: a commit id that is no commit, "<Agent> did the work" with no agent call (POST /api/agents/claims; drawn under the answer)
     agentRuns.js           # Agents step 5b: a record per agent run (rounds, waits, tokens, tool calls with outcomes and timing), live event bus, logs/agent-runs_YYYY-MM-DD.jsonl
     browserBridge.js       # WebSocket endpoint /ws/browser for the Chrome extension (search/fetch requests, heartbeat, token)
     pdfToMarkdown.js       # Books: runs scripts/pdf_to_md.py (PyMuPDF) with page progress
@@ -60,10 +61,10 @@ src/
     memory.js              # Memories storage (data/memory/<slug>.md), color visibility, the "## Memories" prompt block (sync, pure parts tested)
     llamaGuard.js          # recognises commands / scripts / Python that would stop llama-server (pure parts tested)
     projects.js            # Project button state: data/projects.json — the current folder (restored at startup) and a test command per folder; testFor() picks set → SOURCE_TEST (.env folder) → detected
-    testCommand.js         # detectTestCommand(dir): npm / pytest or unittest / cargo / go / make, worked out from the folder (pure parts tested)
+    testCommand.js         # detectTestCommand(dir): npm / make test / pytest or unittest / cargo / go, worked out from the folder (pure parts tested)
     runFlags.js            # Flags of a turn the loops do not carry (Unattended): noteRunFlags middleware on the two turn routes, isUnattended(conversationId)
     shellRun.js            # runShell(): tool commands in their own process group, timeout ends the whole tree
-    agentCommandGuard.js   # what an agent's shell command may not do (git branches, cd out, kills by name, .lumispec writes) and what always asks (llama-server stop, mailbox): agentCommandCheck(), shared by source_run and the Tester's checks (tested)
+    agentCommandGuard.js   # what an agent's shell command may not do (git branches, cd out, writes outside its folder, sudo, kills by name, .lumispec writes) and what always asks (llama-server stop, mailbox): agentCommandCheck(), shared by source_run and the Tester's checks (tested)
     tester/                # the sealed Tester, the one role in code (docs/dev/AGENTS_DESIGN.md, "Design 2026-12-18")
       runChecks.js         # runs the per-requirement check commands: guard, one approval per batch, time limit, flaky re-run; exit 0 = pass (tested)
       ledger.js            # every check round per row (test files as committed, outcomes), each row's final state — pass, fail, flaky, untested, changed-after-fail, passes-before / regression flags, earlier-check rows — and the verdict (pure, plain JSON, tested)

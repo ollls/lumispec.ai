@@ -5,6 +5,7 @@ import { join, dirname } from 'path';
 import { tmpdir } from 'os';
 import { execFileSync, execSync } from 'child_process';
 import { check, parseChecks, previousFailures, testerWorkspaceId } from '../src/services/tester/index.js';
+import { ownFolderProblem } from '../src/services/tester/blind.js';
 import { createStore } from '../src/services/tester/store.js';
 
 const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf-8' }).trim();
@@ -147,6 +148,51 @@ test('check: a re-check runs the previous failures again; DONE then hands the cl
   assert.deepEqual(ws.log.map(x => x.ok), [true, true]);
 });
 
+// 2026-12-25, tmp1: the earlier R2 check ran ./nc, which git ignores and the Tester had built by
+// hand; the fresh checkout the earlier checks run in had none, and a finished fix was NOT DONE.
+test('check: the earlier failures run with what was built in the Tester\'s folder (files git ignores)', async () => {
+  const { root } = project();
+  put(root, '.gitignore', 'bin/\ngreet.built\n'); git(root, 'add', '-A'); git(root, 'commit', '-qm', 'ignore build output');
+  const base = git(root, 'rev-parse', 'HEAD~1');
+  const store = createStore(mkdtempSync(join(tmpdir(), 'tester-store-')));
+  const ws = workspaces();
+  // Built by hand, no setup command. (Not from src/greet.sh: a command that reads the change is refused.)
+  const build = ['agent_source_run', { command: 'mkdir -p bin && echo built > bin/greet.o && echo built > greet.built' }];
+  const R2_BUILT = '[ -f bin/greet.o ] && [ -f greet.built ] || { echo "not built"; exit 2; }; out=$(sh src/greet.sh --shout bob); [ "$out" = "HELLO BOB" ]\n';
+  const steps = [build, ['source_write', { path: 'test/r1.sh', content: R1 }], ['source_write', { path: 'test/r2.sh', content: R2_BUILT }], ['tester_checks', CHECKS]];
+  const one = await check({ task: 'Spec: plans/shout.md', folder: root, base, owner: 'Coder Solo', context: { autorun: true },
+    deps: { runModel: scripted(steps, {}), execTool, prepare: ws.prepare, close: ws.close, store } });
+  assert.equal(one.check.verdict, 'not-done', 'R2: the program is wrong');
+  assert.equal(one.check.rows[1].exit, 1, 'built, and the program answered wrong — not "not built" (exit 2)');
+  assert.equal(git(root, 'status', '--porcelain'), '', 'nothing built reached the project');
+
+  const base2 = git(root, 'rev-parse', 'HEAD');
+  put(root, 'src/greet.sh', GREET_FIXED); git(root, 'commit', '-qam', 'fix shout');
+  const two = await check({ task: 'Spec: plans/shout.md', folder: root, base: base2, owner: 'Coder Solo', context: { autorun: true },
+    deps: { runModel: scripted(steps, {}), execTool, prepare: ws.prepare, close: ws.close, store } });
+  const { finalRows } = await import('../src/services/tester/ledger.js');
+  const earlier = finalRows(two.ledger).filter(x => x.earlier);
+  assert.deepEqual(earlier.map(x => [x.id, x.status]), [['R2', 'pass']], earlier[0]?.output);
+  assert.equal(two.check.verdict, 'done', two.check.hint || two.markdown);
+});
+
+test('bringBuilt: ignored files are copied, ignored folders linked, nothing the checkout has is replaced', async () => {
+  const { bringBuilt } = await import('../src/services/tester/index.js');
+  const { root } = project();
+  put(root, '.gitignore', 'nc\nbuild/\n*.o\n'); git(root, 'add', '-A'); git(root, 'commit', '-qm', 'ignore');
+  put(root, 'nc', 'binary'); put(root, 'build/a.o', 'obj'); put(root, 'src/x.o', 'obj'); put(root, 'notes.txt', 'untracked, not ignored');
+  const to = join(mkdtempSync(join(tmpdir(), 'tester-bring-')), 'w');
+  git(root, 'worktree', 'add', '-q', '--detach', to, 'HEAD');
+  put(to, 'src/x.o', 'the checkout\'s own');
+  const g = async (...a) => { try { return { ok: true, stdout: git(root, ...a) }; } catch (e) { return { ok: false, stdout: '', stderr: String(e) }; } };
+  assert.deepEqual((await bringBuilt(g, root, to)).sort(), ['build', 'nc']);
+  assert.equal(readFileSync(join(to, 'nc'), 'utf-8'), 'binary');
+  assert.equal(readFileSync(join(to, 'build/a.o'), 'utf-8'), 'obj');
+  assert.equal(readFileSync(join(to, 'src/x.o'), 'utf-8'), 'the checkout\'s own', 'never over what the checkout has');
+  assert.equal(existsSync(join(to, 'notes.txt')), false, 'only what git ignores');
+  git(root, 'worktree', 'remove', '--force', to);
+});
+
 // Live check 2026-12-18: the fixer did not merge the Tester's branch; a Coder wrote its own test
 // under the Tester's file name, and the re-check ran the earlier failure with the fixer's file — it
 // passed. The earlier checks now run with the Tester's own files put back.
@@ -209,11 +255,39 @@ test('check: no spec → the Tester declares its rows first; tester_checks befor
   assert.equal(r.check.verdict, 'not-done');
 });
 
+// 2026-12-24, tmp1: test_tester_final.py started /home/ols/tmp1-tester-coder-solo-1/nc — the path of
+// the Tester's own folder, gone after the check; the fixer made that folder to get the test to pass.
+test('check: a test or a command that names the Tester\'s own folder is refused before it runs; relative, it runs', async () => {
+  const { root, base } = project();
+  const ws = workspaces();
+  const seen = {};
+  const store = createStore(mkdtempSync(join(tmpdir(), 'tester-store-')));
+  const r = await check({ task: 'Spec: plans/shout.md', folder: root, base, owner: 'Lead', context: { autorun: true }, deps: { runModel: scripted([
+    (dir) => ['source_write', { path: 'test/r1.sh', content: `out=$(sh ${dir}/src/greet.sh --shout bob)\n[ "$out" = "HELLO, BOB!" ]\n` }],
+    ['source_write', { path: 'test/r2.sh', content: R2 }],
+    ['tester_checks', CHECKS],
+    ['source_write', { path: 'test/r1.sh', content: R1 }],
+    (dir) => ['tester_checks', { checks: [{ req: 'R1', command: `sh ${dir}/test/r1.sh` }, { req: 'R2', command: 'sh test/r2.sh' }] }],
+    ['tester_checks', CHECKS],
+  ], seen), execTool, prepare: ws.prepare, close: ws.close, store } });
+  assert.match(seen.results[2].error, /^The path of your folder \(\/.+\) is written into test\/r1\.sh\. Your folder is removed after the check.*Nothing was run\.$/);
+  assert.match(seen.results[4].error, /is written into 1 check command\./);
+  assert.ok(seen.results[5].results, 'relative paths: the checks ran');
+  assert.equal(r.ledger.rounds.length, 1, 'the refused calls were not rounds: nothing counts as changed after a failure');
+});
+
+test('ownFolderProblem', () => {
+  assert.equal(ownFolderProblem('/w/t', { files: [], commands: ['sh test/r1.sh', undefined] }), null);
+  assert.equal(ownFolderProblem('', { files: ['a'], commands: [] }), null);
+  assert.match(ownFolderProblem('/w/t', { files: ['a.py', 'b.py'], commands: ['python3 /w/t/a.py', 'make'] }), /\(\/w\/t\) is written into a\.py, b\.py and 1 check command\./);
+});
+
 test('check: no base → no verdict, nothing prepared', async () => {
   const ws = workspaces();
   const r = await check({ task: 'x', folder: tmpdir(), base: null, deps: { prepare: ws.prepare, close: ws.close, runModel: async () => assert.fail('no run') } });
   assert.equal(r.check.verdict, 'no-verdict');
   assert.match(r.markdown, /commit the work started from is not known/);
+  assert.equal(r.check.hint, null, 'no owner: no next call to name');
 });
 
 test('parseChecks', () => {
@@ -289,6 +363,14 @@ test('check: uncommitted changes in the project → no verdict, nothing prepared
   const r = await check({ task: 'x', folder: root, base, owner: 'Lead', deps: { prepare: async () => assert.fail('no workspace'), runModel: async () => assert.fail('no run') } });
   assert.equal(r.check.verdict, 'no-verdict');
   assert.match(r.markdown, /changes that are not committed \(src\/greet\.sh\)/);
+  // 2026-12-24, tmp1: the folder is named (an agent in its own copy saw a clean tree and called the
+  // report stale), and the hint carries the request to the next call.
+  assert.ok(r.check.why.startsWith(`The project folder ${root} has changes`), r.check.why);
+  assert.match(r.check.why, /in that folder itself: an agent that works in its own copy of the project does not see them/);
+  assert.match(r.check.hint, /^NO VERDICT[\s\S]*call Lead again with this hint as it is[\s\S]*## The original request \(what was asked — the checks are against it\)\nx$/);
+  const again = await check({ task: r.check.hint, folder: root, base, owner: 'Lead', deps: { prepare: async () => assert.fail('no workspace'), runModel: async () => assert.fail('no run') } });
+  assert.match(again.check.hint, /## The original request \(what was asked — the checks are against it\)\nx$/, 'passed on: the request once, not the hint inside a hint');
+  assert.equal(again.check.hint.match(/## The original request/g).length, 1);
   assert.equal(testerWorkspaceId('Coder Solo'), 'tester-coder-solo');
   assert.equal(testerWorkspaceId(''), 'tester');
 });
@@ -310,7 +392,8 @@ test('check: a refusal before every row has a check gives no verdict, not NOT DO
     deps: { runModel: refusing([['source_write', { path: 'test/r1.sh', content: R1 }]], {}), execTool, prepare: ws.prepare, close: ws.close, store } });
   assert.equal(r.check.verdict, 'no-verdict');
   assert.match(r.check.why, /refused to go on.*before any check was run/);
-  assert.equal(r.check.hint, null, 'nothing for the builder to fix');
+  assert.match(r.check.hint, /^NO VERDICT[\s\S]*run the check again[\s\S]*call Coder Solo again with this hint as it is[\s\S]*## The original request/, 'no fix list: the reason, the next call, the request');
+  assert.doesNotMatch(r.check.hint, /## To fix/, 'nothing for the builder to fix');
   assert.deepEqual(ws.log, [{ ok: false, reportOnly: true }], 'the workspace is discarded');
   assert.equal(store.load(root, 'Coder Solo'), null, 'nothing stored: the next check has no earlier failures from it');
 
@@ -370,6 +453,21 @@ test('check: a re-check of the same request keeps the rows the first check decla
   assert.match(seen.task, /- R1 — Usage line with no name\n- R2 — Shout prints HELLO BOB/);
   assert.match(seen.results[0].error, /kept from the previous check of this request: R1, R2/);
   assert.deepEqual(again.check.rows.filter(r => !r.earlier).map(r => r.req), ['R1', 'R2']);
+
+  // 2026-12-25, tmp1: the chat passed the hint on with its request section cut and its own sections
+  // added. The request, and with it the kept rows, come from the stored check — not from the failures.
+  const cut = `${first.check.hint.slice(0, first.check.hint.indexOf('## The original request'))}## IMPORTANT CONTEXT FROM THE PROJECT OWNER\nThe tree is clean.\n\n## WHAT YOU MUST DO\nMake the command exit 0.`;
+  assert.doesNotMatch(cut, /Add --shout to greet/);
+  const lost = {};
+  const third = await check({ task: cut, folder: root, base, owner: 'Coder Solo', context: { autorun: true },
+    deps: { runModel: scripted([['tester_checks', CHECKS]], lost), execTool, prepare: ws.prepare, close: ws.close, store } });
+  assert.doesNotMatch(lost.describe.lines, /tester_requirements/, 'still no declaring');
+  assert.match(lost.task, /kept from the previous check of this request/);
+  assert.ok(lost.task.endsWith(`## The request Coder Solo was given\n${request}`), 'the Tester is given the first request, not the edited hint');
+  assert.doesNotMatch(lost.task, /NOT DONE|WHAT YOU MUST DO/);
+  assert.deepEqual(third.check.rows.filter(r => !r.earlier).map(r => r.req), ['R1', 'R2']);
+  assert.equal(store.load(root, 'Coder Solo').request, request, 'and it is stored again as the request');
+  assert.ok(third.check.hint.endsWith(`## The original request (what was asked — the checks are against it)\n${request}`), 'the next hint carries it again');
 
   const other = {};
   await check({ task: 'Add --whisper to greet.', folder: root, base, owner: 'Coder Solo', context: { autorun: true },

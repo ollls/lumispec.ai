@@ -30,6 +30,15 @@ test('the test command comes from the folder: npm, pytest or unittest, cargo, go
   assert.equal(detectTestCommand(temp({ 'Cargo.toml': '' })), 'cargo test');
   assert.equal(detectTestCommand(temp({ 'go.mod': 'module x' })), 'go test ./...');
   assert.equal(detectTestCommand(temp({ Makefile: 'build:\n\tcc x.c\ntest: build\n\t./x\n' })), 'make test');
+  // 2026-12-25, tmp1: a C program tested by `make test`, with a Python script driving its PTY tests —
+  // the test_*.py name won, and unittest found no test in it. What the project declares comes first.
+  const nc = temp({ Makefile: 'all: nc\ntest: nc test_nc\n\t./test_nc\n\tpython3 test_tester_frames.py t_R1\n', 'nc.c': '', 'test_tester_frames.py': 'def t_R1(): pass\n' });
+  assert.equal(detectTestCommand(nc, no), 'make test');
+  assert.equal(detectTestCommand(nc, yes), 'make test', 'pytest installed changes nothing');
+  assert.equal(detectTestCommand(temp({ Makefile: 'test:\n\tcargo test --all\n', 'Cargo.toml': '' })), 'make test');
+  assert.equal(detectTestCommand(temp({ Makefile: 'test:\n\tx\n', 'package.json': '{"scripts":{"test":"node --test"}}' })), 'npm test', 'two declarations: npm first, as before');
+  assert.equal(detectTestCommand(temp({ makefile: 'test::\n\t./x\n' })), 'make test');
+  assert.equal(detectTestCommand(temp({ Makefile: 'test := 1\ntests:\n\t./x\nbuild: test.o\n', 'test_x.py': '' }), no), 'python3 -m unittest discover -v', 'a variable, another target, a prerequisite: no test target');
   const empty = temp();
   assert.equal(detectTestCommand(empty), null);
   assert.match(noTestCommandMessage(empty), /No test command for .*source_run.*python3 -m unittest/);
@@ -42,6 +51,26 @@ test('source_test: the agent\'s own command first, else the folder\'s', async ()
   assert.equal(testCommandOf({ projectDir: py, testCommand: 'make check' }), 'make check');
   assert.match(testCommandOf({ projectDir: py }), /^python3 -m (pytest|unittest)/);
   assert.equal(testCommandOf({ projectDir: temp({ 'package.json': '{"scripts":{"test":"node --test"}}' }) }), 'npm test');
+});
+
+// 2026-12-25, tmp1: "unittest discover → exit 5" read as a failing suite; the Closer moved files about to please it.
+test('source_test: a command that ran no test says so, and is never a pass', async () => {
+  const { noTestNote } = await import('../src/services/testCommand.js');
+  assert.match(noTestNote('python3 -m unittest discover -v', { exitCode: 5, stderr: '\n----------------------------------------------------------------------\nRan 0 tests in 0.000s\n\nNO TESTS RAN\n' }), /^No test ran: this command found no test here.*not a failing test.*Do not move or rename files.*Project button\.$/);
+  assert.ok(noTestNote('python3 -m unittest discover -v', { exitCode: 0, stderr: 'Ran 0 tests in 0.000s\n\nOK\n' }), 'before Python 3.12: exit 0');
+  assert.ok(noTestNote('python3 -m pytest -q', { exitCode: 5, stdout: 'no tests ran in 0.01s\n' }));
+  assert.equal(noTestNote('python3 -m unittest discover -v', { exitCode: 1, stderr: 'Ran 3 tests in 0.1s\n\nFAILED (failures=1)\n' }), null);
+  assert.equal(noTestNote('python3 -m unittest discover -v', { exitCode: 0, stderr: 'Ran 3 tests in 0.1s\n\nOK\n' }), null);
+  assert.equal(noTestNote('make test', { exitCode: 5, stdout: 'make: *** [Makefile:3: test] Error 5\n' }), null, 'exit 5 means this only for the Python runners');
+  assert.equal(noTestNote('npm test', { exitCode: 0, stdout: 'Ran 0 tests\n' }), null);
+
+  const { default: plugin } = await import('../src/tools/plugin-source.js');
+  const dir = temp({ 'test_frames.py': 'def t_R1(): pass\n' });   // a script named like a test, with no test case in it
+  const r = await plugin.tools.source_test.execute({}, { projectDir: dir, testCommand: 'python3 -m unittest discover -v' });
+  assert.deepEqual([r.passed, r.noTestRan], [false, true]);
+  assert.match(r.note, /^No test ran: /);
+  const ok = await plugin.tools.source_test.execute({}, { projectDir: dir, testCommand: 'true' });
+  assert.deepEqual([ok.passed, ok.noTestRan, ok.note], [true, undefined, undefined]);
 });
 
 test('the chat is told its folder, and when it is no git repository', () => {

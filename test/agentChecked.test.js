@@ -2,7 +2,7 @@
 // sealed role", build step 8): plugin-agents.js runStaged → checkAndClose, with a fake Tester service.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { runAgentTool } from '../src/tools/plugin-agents.js';
+import { runAgentTool, noBaseReason, unfinishedAfterCheck } from '../src/tools/plugin-agents.js';
 import config from '../src/config.js';
 
 const MODELS = [{ id: 'main', label: 'Main', configured: true }];
@@ -92,6 +92,49 @@ test('checked, no verdict: the chain stops too', async () => {
   const r = await runAgentTool({ name: 'Lead', task: 'x' }, h.context, h.deps);
   assert.deepEqual(h.calls.map(c => c.name), ['Lead', 'Tester (check)']);
   assert.equal(r.check.why, 'The project is not a git repository.');
+});
+
+// 2026-12-24, tmp1: in a repository with no commit Coder Solo built the whole program, and the check
+// could give no verdict: there was no commit to tell its work from.
+test('checked, no commit to start from: nothing runs — not its Before, not the agent, not the check', async () => {
+  const agents = agentsOf([['Planner', { offeredTo: 'team' }], ['Wiki', { offeredTo: 'team' }], ['Lead', { checked: true, before: 'planner', after: 'wiki' }], ['Plain', {}]]);
+  const h = harness(agents);
+  h.deps.tester.head = async () => null;
+  const r = await runAgentTool({ name: 'Lead', task: 'Build nc.' }, h.context, h.deps);
+  assert.deepEqual(h.calls, [], 'no run at all');
+  assert.match(r.error, /^Agent "Lead" did not run: it is checked by the Tester.*Then call Lead again with the same task\.$/);
+  assert.equal(r.check, undefined);
+  assert.deepEqual(h.started.map(s => s.agent), ['Lead'], 'a run record says why');
+  const plain = await runAgentTool({ name: 'Plain', task: 'x' }, h.context, h.deps);
+  assert.equal(plain.answer, 'Plain done', 'an agent that is not checked runs as before');
+});
+
+// 2026-12-24, tmp1: Coder Solo ran out of its 83 rounds; the Tester gave DONE 12 of 12 and the
+// chain went on, while the caller still held "Send what is left as a new call".
+test('checked, cut short: the check runs; the note follows the verdict and DONE carries a caution', async () => {
+  const agents = agentsOf([['Wiki', { offeredTo: 'team' }], ['Lead', { checked: true, after: 'wiki' }]]);
+  const cut = { Lead: { text: '', ended: 'rounds', toolUses: [{ name: 'source_write', args: {}, result: '{}' }] } };
+  const done = await runAgentTool({ name: 'Lead', task: 'x' }, harness(agents, { answers: cut }).context, harness(agents, { answers: cut }).deps);
+  assert.equal(done.check.verdict, 'done');
+  assert.equal(done.unfinished, 'Lead ran out of rounds before finishing: its answer may be incomplete, and anything it changed is as it left it. The Tester\'s checks pass on what is in the project, so nothing is known to be left.');
+  assert.equal(done.check.caution, 'Lead was cut short before it answered: the checks pass, but it reported nothing itself, and anything it had not committed is not in the project. Say so to the user.');
+  assert.equal(done.after.agent, 'Wiki', 'DONE: the chain goes on');
+  const h = harness(agents, { answers: cut, verdict: NOT_DONE });
+  const nd = await runAgentTool({ name: 'Lead', task: 'x' }, h.context, h.deps);
+  assert.match(nd.unfinished, /as it left it\. What is left is in the Tester's hint\.$/);
+  assert.equal(nd.check.caution, undefined);
+});
+
+test('unfinishedAfterCheck', () => {
+  const note = 'Coder ran out of rounds before finishing: only what it had committed was brought into the project (3 files); 1 file it had not committed was dropped. Send what is left as a new call, briefed on the project as it now is.';
+  assert.equal(unfinishedAfterCheck(note, 'done', 'Coder').unfinished, 'Coder ran out of rounds before finishing: only what it had committed was brought into the project (3 files); 1 file it had not committed was dropped. The Tester\'s checks pass on what is in the project, so nothing is known to be left.');
+  assert.equal(unfinishedAfterCheck(note, 'not-done', 'Coder').unfinished, 'Coder ran out of rounds before finishing: only what it had committed was brought into the project (3 files); 1 file it had not committed was dropped. What is left is in the Tester\'s hint.');
+  assert.deepEqual(unfinishedAfterCheck(note, 'no-verdict', 'Coder'), { unfinished: note }, 'nothing was judged: the note stays');
+});
+
+test('noBaseReason: a repository with no commit, and a folder that is none', () => {
+  assert.match(noBaseReason('Coder Solo', '/p', true), /the git repository in \/p has no commit yet\. The first commit is the user's to make: tell them — the Agents panel does it \("Commit it for me"\), or in a terminal in that folder: git add and git commit\. Then call Coder Solo again with the same task\.$/);
+  assert.match(noBaseReason('Coder Solo', '/p', false), /\/p is not a git repository\. .*\("Prepare the project"\), or in a terminal in that folder: git init, then git add and git commit\./);
 });
 
 test('checked, DONE, Closing none (or no closer at all): After runs; the branch is left for the user', async () => {

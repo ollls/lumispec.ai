@@ -1021,7 +1021,7 @@
   function prepBox(P, copies, checked) {
     const pr = P.prep;
     if (!pr) {
-      return `<div class="${P.isRepo ? 'ap-hint' : 'ap-fieldwarn'}" style="margin-top:6px">Agents that work in a copy of the project per run${copies.length ? ` (${esc(copies.join(', '))})` : ''} need a git repository with at least one commit — without one they work in this folder, one after another${checked.length ? ', and the Tester gives no verdict' : ''}. In a terminal, in the project folder:<br>1. <code>git init</code>${P.isRepo ? ' (done: this folder is a git repository)' : ''}<br>2. Set up the agents here<br>3. <code>git add .lumispec &amp;&amp; git commit -m "Agents"</code><br>Or turn on the Workspaces plugin (Plugins): then the app can do these steps for you.</div>`;
+      return `<div class="${P.isRepo ? 'ap-hint' : 'ap-fieldwarn'}" style="margin-top:6px">Agents that work in a copy of the project per run${copies.length ? ` (${esc(copies.join(', '))})` : ''} need a git repository with at least one commit — without one they work in this folder, one after another${checked.length ? `, and agents checked by the Tester (${esc(checked.join(', '))}) do not run` : ''}. In a terminal, in the project folder:<br>1. <code>git init</code>${P.isRepo ? ' (done: this folder is a git repository)' : ''}<br>2. Set up the agents here<br>3. <code>git add .lumispec &amp;&amp; git commit -m "Agents"</code><br>Or turn on the Workspaces plugin (Plugins): then the app can do these steps for you.</div>`;
     }
     const others = pr.others || [];
     const otherBox = st.setup.prepare && others.length ? `<label style="margin-left:22px"><input type="checkbox" data-act="setup-others" ${st.setup.includeOthers ? 'checked' : ''}><span>Commit my other files too<small>${others.length} file${others.length === 1 ? '' : 's'} not committed: ${esc(others.slice(0, 5).join(', '))}${others.length > 5 ? ', …' : ''}. The Tester checks committed work only, so they must be committed before the first run. Look first: none should hold a password, key or token, and build output (node_modules, binaries) belongs in .gitignore.</small></span></label>` : '';
@@ -1443,12 +1443,17 @@
     if (T.error) return `<div class="ap-card"><div class="ap-fielderr">${esc(T.error)}</div></div>`;
     const tone = { start: 'ok', end: 'ok', refused: 'warn', timeout: 'warn', running: 'dim' };
     const mark = { start: '▶', end: '■', refused: '!', timeout: '!', running: '…', test: '·', commit: '·', brought: '·' };
+    // Local time, with a row where the day changes: a conversation's runs can span days (2026-12-24).
+    let day = null;
     const rows = (T.entries || []).map(e => {
+      const d = new Date(e.at).toLocaleDateString([], { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' });
+      const dayRow = d !== day ? `<tr><td colspan="2" class="ap-dim" style="padding-top:${day ? 10 : 0}px">${esc(d)}</td></tr>` : '';
+      day = d;
       const failed = e.kind === 'test' && !/→ passed/.test(e.text);
       const cls = failed ? 'warn' : tone[e.kind] || '';
       const text = `${e.kind === 'start' || e.kind === 'end' || e.kind === 'running' ? '' : `${e.agent} · `}${e.text}`;
       const body = e.detail ? `<details><summary>${esc(text)}</summary><pre>${esc(e.detail)}</pre></details>` : esc(text);
-      return `<tr><td>${esc(new Date(e.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }))}</td><td class="ap-${cls}" style="padding-left:${8 + 22 * e.depth}px">${mark[e.kind] || '·'} ${body}</td></tr>`;
+      return `${dayRow}<tr><td>${esc(new Date(e.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }))}</td><td class="ap-${cls}" style="padding-left:${8 + 22 * e.depth}px">${mark[e.kind] || '·'} ${body}</td></tr>`;
     }).join('');
     return `<div class="ap-card"><div style="display:flex;gap:12px;align-items:baseline;margin-bottom:8px"><strong style="color:#e4e4e7">${esc(T.conversation?.title || 'This conversation')}</strong><span class="ap-dim">${plural(T.runs || 0, 'agent run')} · briefs, tests, commits, refused commands, what came into the project, endings — click a ▶ or ■ line for the brief or the answer</span></div>
       ${rows ? `<table class="ap-tl">${rows}</table>` : '<div class="ap-dim">No agent ran in this conversation (in the run logs since it began).</div>'}</div>`;

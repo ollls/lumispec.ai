@@ -28,6 +28,9 @@ the same way.
   check gave *no verdict*.
 - **Start a checked agent on a clean project**: no uncommitted changes. The Tester compares the
   work with the commit it started from. *Why:* uncommitted changes give *no verdict*.
+- **Make the first commit before the first checked run.** *Why (2026-12-24):* in a repository with
+  no commit the Tester has nothing to compare with; the app now refuses to start a checked agent
+  there, and says so.
 - **One step per message.** Read what came back before the next one. *Why:* that's what makes it
   collaborative; several agents in one message is the autonomous mode with less checking.
 - **For a coding session with the chat, turn on PROJECT.md** (the slider under the prompt box,

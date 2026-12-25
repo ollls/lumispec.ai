@@ -178,14 +178,17 @@ test('an older copy of a file is replaced by one line once the file is written o
     call('wr', { path: 'a.js', content: big }),            // round 0: a whole write of a.js
     call('rd', { path: 'a.js' }) + call('rd', { path: 'b.js' }),   // round 1: reads a.js and b.js
     call('ed', { path: 'a.js', fail: true }),               // round 2: a failed edit changes nothing
-    call('ed', { path: 'a.js', old: 'one', new: 'two' }),   // round 3: an edit that worked
+    call('ed', { path: 'a.js', old: 'one', new: 'two' }),   // round 3: a small edit that worked
+    call('ed', { path: 'a.js', old: 'x'.repeat(600), new: 'z'.repeat(600) }),   // round 4: a large one
     'Done.',
   ]);
   const r = await runAgent({ name: 'a', tools: ['rd', 'wr', 'ed'] }, 'go', { model, ...base, filesOf, execute: exec, onEvent: (e) => events.push(e) });
   assert.equal(r.ended, 'answer');
   const before = model.sent[3].map(m => m.content).join('\n');   // sent before the good edit
   assert.ok(before.includes('x'.repeat(3000)), 'the failed edit left every copy');
-  const after = model.sent[4];
+  // 2026-12-25 (tmp1, the Closer): a few changed characters leave the copies — they are still nearly all right.
+  assert.ok(model.sent[4].map(m => m.content).join('\n').includes('x'.repeat(3000)), 'a small edit left every copy');
+  const after = model.sent[5];
   const all = after.map(m => m.content).join('\n');
   assert.ok(!all.includes('x'.repeat(3000)), 'both copies of a.js are gone');
   assert.ok(all.includes('y'.repeat(3000)), 'b.js was not changed: its copy stays');

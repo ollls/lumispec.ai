@@ -7,6 +7,7 @@
  * - the hint, on NOT DONE: each failing, flaky, flagged or untested row with its evidence, the
  *   questions for the user, then the fix instructions — self-contained, so any agent can be the
  *   fixer and none needs a prompt line about report branches;
+ * - the hint, on no verdict: the reason, the next call, and the request (noVerdictHint());
  * - the report: a markdown table for the run record and the caller;
  * - the closer's task, on DONE.
  *
@@ -55,7 +56,8 @@ export function checkSummary(check = {}) {
   const earlierFailed = (check.rows || []).filter(r => r.earlier && r.result !== 'pass').length;
   const passed = own.filter(r => r.result === 'pass').length;
   const word = check.verdict === 'done' ? 'DONE' : check.verdict === 'not-done' ? 'NOT DONE' : 'no verdict';
-  const text = `${word}${own.length ? ` · ${passed} of ${own.length} requirement${own.length === 1 ? '' : 's'} pass` : ''}${earlierFailed ? ` · ${earlierFailed} earlier failure${earlierFailed === 1 ? '' : 's'} still failing` : ''}${before.length ? ` · ${before.length} also passed before the change (${before.join(', ')})` : ''}${check.why ? ` · ${check.why}` : ''}`;
+  const slow = check.verdict === 'done' ? afterTimeoutIds(own) : [];
+  const text = `${word}${own.length ? ` · ${passed} of ${own.length} requirement${own.length === 1 ? '' : 's'} pass` : ''}${earlierFailed ? ` · ${earlierFailed} earlier failure${earlierFailed === 1 ? '' : 's'} still failing` : ''}${before.length ? ` · ${before.length} also passed before the change (${before.join(', ')})` : ''}${slow.length ? ` · ${slow.length} passed after a timed-out check was changed (${slow.join(', ')})` : ''}${check.why ? ` · ${check.why}` : ''}`;
   return { verdict: check.verdict || 'no-verdict', passed, total: own.length, text };
 }
 
@@ -65,6 +67,21 @@ export function checkSummary(check = {}) {
  */
 function passedBeforeIds(rows) {
   return rows.filter(r => !r.earlier && (r.result ?? r.status) === 'pass' && r.flags?.includes('passes-before')).map(r => r.req ?? r.id);
+}
+
+/** The own rows that passed after an earlier round's check ran out of time (ledger.js: `after-timeout`). Pure. */
+function afterTimeoutIds(rows) {
+  return rows.filter(r => !r.earlier && (r.result ?? r.status) === 'pass' && r.flags?.includes('after-timeout')).map(r => r.req ?? r.id);
+}
+const afterTimeoutText = (ids) => `Passed after a check that ran out of time was changed (the time limit stopped it, no expectation failed): ${ids.join(', ')}. If the program can hang or be slow there, the changed check may no longer show it.`;
+
+/** On DONE: what the caller must pass on about rows that passed with a flag, or ''. Pure. */
+function doneCautions(rows) {
+  const before = passedBeforeIds(rows), slow = afterTimeoutIds(rows);
+  return [
+    before.length ? `Passed, but also on the project as it was before the change (they may check nothing new): ${before.join(', ')}. Say so to the user.` : '',
+    slow.length ? `${afterTimeoutText(slow)} Say so to the user.` : '',
+  ].filter(Boolean).join(' ');
 }
 
 /** The evidence block for one row in the hint. Pure. */
@@ -89,6 +106,7 @@ function rowBlock(r, { full, diffs }) {
   }
   out.push(`Check: \`${r.command}\` → exit ${r.exitCode ?? '?'}${r.why ? ` (${r.why})` : ''}`);
   if (full && r.output) out.push(`\`\`\`\n${r.output}\n\`\`\``);
+  if (r.broken) out.push('The check is broken by itself: the requirement was not checked, and nothing here shows the program wrong.');
   if (r.status === 'flaky') out.push(r.why ? `Flaky: ${r.why} A result that varies by itself usually means a race, shared state or an unset value.` : 'Flaky: a result that varies by itself usually means a race, shared state or an unset value.');
   if (r.flags?.includes('regression')) out.push('Regression: this check passed on the project as it was before the change.');
   return out.join('\n');
@@ -112,14 +130,49 @@ export function originalRequest(task) {
   return lineEnd === -1 ? '' : text.slice(lineEnd + 1).trim();
 }
 
+/**
+ * Is this task a Tester's hint whose request section is gone? The hint's first line is in it (as
+ * hintText(), noVerdictHint() or open.js hintOf() write it) and REQUEST_HEADING is not. The check
+ * then takes the request from the stored check instead (index.js). 2026-12-25, tmp1: the chat passed
+ * the hint on with "## The original request" cut and two sections of its own in its place; the whole
+ * hint became the request, the 8 kept rows were dropped for 2 declared from the failure text, both
+ * passed on the project as it was, and that DONE closed the open check. Pure.
+ */
+export function hintWithoutRequest(task) {
+  const text = String(task ?? '');
+  if (text.startsWith(REQUEST_HEADING) || text.includes('\n' + REQUEST_HEADING)) return false;
+  return /NOT DONE — \d+ (?:of \d+ )?checks? did not pass\.|NO VERDICT — nothing was checked: /.test(text);
+}
+
 const requestPart = (request) => (request && String(request).trim() ? `${REQUEST_HEADING} (what was asked — the checks are against it)\n${String(request).trim()}` : null);
 
 /**
- * The hint, on NOT DONE (null otherwise). `owner`: the checked agent (the next call); `branch`: the
- * report branch with the Tester's tests; `diffs`: row id → the diff of a changed test (the
- * orchestrator reads it from git). Pure.
+ * The hint, on no verdict: why nothing was checked, the next call, and the request — so the request
+ * outlives the detour. Null without an owner and a request (nothing to call again, or nothing to
+ * carry). 2026-12-24, tmp1: a no verdict had no hint, so the chat wrote its own next tasks ("commit
+ * the work", "resolve a contradiction"); the Tester then checked those chores, gave DONE on five
+ * git rows, and the program first asked for was never checked. Pure.
+ */
+export function noVerdictHint(v, { owner = null, request = null } = {}) {
+  const req = requestPart(request);
+  if (v.verdict !== 'no-verdict' || !owner || !req) return null;
+  return [
+    `NO VERDICT — nothing was checked: ${owner}'s work is neither accepted nor rejected.`,
+    `Why: ${v.why || 'no reason was given.'}`,
+    ['## Next',
+      'Tell the user the reason. Clearing it is the user\'s, unless an agent can do what it says: then say so in one line at the top of the next call, never as a task of its own — the Tester checks whatever the task asks, and a task about the reason is checked instead of the request.',
+      `Next: when the reason is cleared, call ${owner} again with this hint as it is. Its work so far is in the project: it goes on from there, and the Tester then checks it against the request below.`].join('\n'),
+    req,
+  ].join('\n\n');
+}
+
+/**
+ * The hint, on NOT DONE (on no verdict: noVerdictHint(); null on DONE). `owner`: the checked agent
+ * (the next call); `branch`: the report branch with the Tester's tests; `diffs`: row id → the diff
+ * of a changed test (the orchestrator reads it from git). Pure.
  */
 export function hintText(v, { owner = null, branch = null, unclear = [], diffs = {}, request = null } = {}) {
+  if (v.verdict === 'no-verdict') return noVerdictHint(v, { owner, request });
   if (v.verdict !== 'not-done') return null;
   const req = requestPart(request);
   const problems = v.rows.filter(r => r.status !== 'pass');
@@ -130,19 +183,27 @@ export function hintText(v, { owner = null, branch = null, unclear = [], diffs =
     const ids = flagged.filter(r => r.flags.includes('passes-before')).map(r => r.id);
     parts.push(`Passed, but also on the project as it was before the change (they may check nothing new): ${ids.join(', ')}.`);
   }
+  if (afterTimeoutIds(v.rows).length) parts.push(afterTimeoutText(afterTimeoutIds(v.rows)));
   if (unclear.length) parts.push(`## Questions for the user\n${unclear.map(q => `- ${q}`).join('\n')}`);
   // A row that passed only after the Tester changed its test is the user's question, not a fixer's
   // task (live check 2026-12-18: both such rows were the Tester's own broken tests, rightly repaired —
   // the chat sent builders after them twice). Decision 1 stands: the row does not count as passed.
   const changed = problems.filter(r => r.status === 'changed-after-fail');
-  const forUser = changed.length ? `${changed.map(r => r.id).join(', ')} passed only after the Tester changed ${changed.length === 1 ? 'its test' : 'their tests'}. Do not send an agent to fix ${changed.length === 1 ? 'it' : 'them'}: show the user each change above and ask which is right — the original test (then the program must change) or the changed one (then that requirement is met).` : null;
-  if (changed.length === problems.length) {
+  const forChanged = changed.length ? `${changed.map(r => r.id).join(', ')} passed only after the Tester changed ${changed.length === 1 ? 'its test' : 'their tests'}. Do not send an agent to fix ${changed.length === 1 ? 'it' : 'them'}: show the user each change above and ask which is right — the original test (then the program must change) or the changed one (then that requirement is met).` : null;
+  // A row whose check command sh rejected (runChecks.js shellFault()) is no fixer's task either:
+  // there is nothing in the program to fix, and "must exit 0" can only be met by bending the
+  // project to the command (2026-12-24, tmp1: R6, `…; exit ${PIPESTATUS[0]}` under sh — the only
+  // failing row, and Continue sent Coder Solo after it). It stays not passed: it was not checked.
+  const broken = problems.filter(r => r.broken);
+  const forBroken = broken.length ? `${broken.map(r => r.id).join(', ')} ${broken.length === 1 ? 'was' : 'were'} not checked: ${broken.length === 1 ? 'its check command is' : 'their check commands are'} broken by ${broken.length === 1 ? 'itself' : 'themselves'} (${broken.every(r => !r.why || /bash-only/.test(r.why)) ? 'bash-only syntax, run with sh' : 'the reason is with each above'}). Do not send an agent to fix ${broken.length === 1 ? 'it' : 'them'}, and change nothing in the project for ${broken.length === 1 ? 'it' : 'them'}: tell the user. The user can dismiss this check, or have the work checked again — the next check does not repeat a broken command.` : null;
+  const forUser = [forChanged, forBroken].filter(Boolean).join('\n') || null;
+  if (changed.length + broken.length === problems.length) {
     parts.push(`## For the user\nEvery other check passed. ${forUser}`);
     if (req) parts.push(req);
     return parts.join('\n\n');
   }
   // The fix instructions: self-contained, for whichever agent gets this hint.
-  const mustPass = problems.filter(r => r.command && r.status !== 'untested' && r.status !== 'changed-after-fail').map(r => `- \`${r.command}\``);
+  const mustPass = problems.filter(r => r.command && r.status !== 'untested' && r.status !== 'changed-after-fail' && !r.broken).map(r => `- \`${r.command}\``);
   const fix = ['## To fix'];
   if (branch) fix.push(`Merge branch ${branch} first (source_git merge ${branch}): it holds the Tester's tests.`);
   if (mustPass.length) fix.push(`Then each of these commands must exit 0:\n${mustPass.join('\n')}`);
@@ -182,13 +243,13 @@ export function checkResult(v, { owner = null, branch = null, unclear = [], diff
     rows: v.rows.map(r => ({
       req: r.id, ...(r.earlier ? { earlier: true } : {}), text: oneLine(r.title || r.text, 200),
       result: r.status, ...(r.command ? { command: r.command } : {}), ...(r.exitCode != null ? { exit: r.exitCode } : {}),
-      ...(r.why ? { why: r.why } : {}), ...(r.flags?.length ? { flags: r.flags } : {}),
+      ...(r.why ? { why: r.why } : {}), ...(r.broken ? { broken: true } : {}), ...(r.flags?.length ? { flags: r.flags } : {}),
     })),
     unclear,
     ...(branch ? { branch } : {}),
     // On DONE the flag is otherwise only a word in the rows: the caller is told in a sentence
     // (live check 2026-12-18: three loose rows passed with no program, and the chat's reply said nothing).
-    ...(v.verdict === 'done' && passedBeforeIds(v.rows).length ? { caution: `Passed, but also on the project as it was before the change (they may check nothing new): ${passedBeforeIds(v.rows).join(', ')}. Say so to the user.` } : {}),
+    ...(v.verdict === 'done' && doneCautions(v.rows) ? { caution: doneCautions(v.rows) } : {}),
     hint: hintText(v, { owner, branch, unclear, diffs, request }),
   };
 }

@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, existsSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
-import { runChecks, exitReason, checkOutput, batchQuestion, noTestRan } from '../src/services/tester/runChecks.js';
+import { runChecks, exitReason, checkOutput, batchQuestion, noTestRan, bashOnly, shProblem, shellFault, runnerFault, checkFault } from '../src/services/tester/runChecks.js';
 import { writeFileSync } from 'fs';
-import { agentCommandCheck } from '../src/services/agentCommandGuard.js';
+import { agentCommandCheck, agentOutsideWriteProblem, agentSudoProblem } from '../src/services/agentCommandGuard.js';
 
 const dir = () => mkdtempSync(join(tmpdir(), 'tester-checks-'));
 const AUTO = { agent: 'Tester', autorun: true };
@@ -18,15 +18,19 @@ test('runChecks: exit 0 passes, anything else fails; 127 says why', async () => 
   const out = await runChecks([
     { row: 'R1', command: 'echo ok' },
     { row: 'R2', command: 'echo wrong >&2; exit 3' },
-    { row: 'R3', command: 'no_such_command_xyz' },
+    { row: 'R3', command: './no_such_program_xyz' },
+    { row: 'R4', command: 'no_such_command_xyz' },
   ], { folder, context: AUTO, guard });
-  assert.deepEqual(out.map(o => o.status), ['pass', 'fail', 'fail']);
+  assert.deepEqual(out.map(o => o.status), ['pass', 'fail', 'fail', 'fail']);
   assert.equal(out[0].output, 'ok');
   assert.equal(out[1].exitCode, 3);
   assert.equal(out[1].output, 'wrong', 'stderr is kept for the hint');
   assert.equal(out[1].why, undefined, 'a plain failure needs no reason: its output says it');
   assert.equal(out[2].exitCode, 127);
   assert.equal(out[2].why, 'command not found (exit 127)');
+  assert.equal(out[2].broken, undefined, 'a program of the project that is not there: a finding');
+  assert.match(out[3].why, /needs "no_such_command_xyz", which is not installed here/);
+  assert.equal(out[3].broken, true, 'a bare command the machine lacks: the check is broken by itself (2026-12-25)');
 });
 
 test('runChecks: a failure that passes when run again is flaky, not a pass', async () => {
@@ -116,8 +120,34 @@ test('agentCommandCheck: an agent\'s refusals, in source_run\'s order', async ()
   assert.match((await agentCommandCheck('git checkout -b x', { ...o, context: { agent: 'Coder' } })).blocked, /^Blocked: agent "Coder" cannot create or switch branches/);
   assert.match((await agentCommandCheck('cd /etc && ls', { ...o, context: { agent: 'Coder' } })).blocked, /leaves it/);
   assert.match((await agentCommandCheck('killall node', { ...o, context: { agent: 'Coder' } })).blocked, /by name/);
+  assert.match((await agentCommandCheck('sudo make install', { ...o, context: { agent: 'Coder' } })).blocked, /^Blocked: agent "Coder" cannot use sudo/);
+  assert.match((await agentCommandCheck('mkdir -p /home/u/other', { ...o, context: { agent: 'Coder' } })).blocked, /^Blocked: agent "Coder" writes only in its own folder \(\/home\/u\/proj\)/);
+  assert.deepEqual(await agentCommandCheck('sudo mkdir -p /home/u/other', { ...o, context: {} }), { ok: true }, 'the chat\'s own command');
   assert.deepEqual(await agentCommandCheck('git checkout -b x', { ...o, context: {} }), { ok: true }, 'the chat\'s own command: no agent refusals');
   assert.deepEqual(await agentCommandCheck('make test', { ...o, context: { agent: 'Coder' } }), { ok: true });
+});
+
+// 2026-12-24, tmp1: a Tester test named its own workspace; the fixer made that folder next to the
+// project and copied its binary there — after trying both with sudo.
+test('an agent\'s command: no write outside its folder, no sudo', () => {
+  const root = '/home/ols/tmp1-coder-solo-1';
+  const out = (c) => agentOutsideWriteProblem(c, root);
+  // the run's own commands
+  assert.match(out('whoami; id; ls -ld /home/ols; sudo -n mkdir -p /home/ols/tmp1-tester-coder-solo-1 2>&1; mkdir -p /home/ols/tmp1-tester-coder-solo-1 2>&1; ls -ld /home/ols/tmp1-tester-coder-solo-1 2>&1'),
+    /^writes only in its own folder \(\/home\/ols\/tmp1-coder-solo-1\) and in temporary folders under \/tmp; "mkdir … \/home\/ols\/tmp1-tester-coder-solo-1" is outside them\. A path outside your folder that a test or a task names is not yours to create: leave it, and say so in your answer\.$/);
+  assert.match(out('cp nc /home/ols/tmp1-tester-coder-solo-1/nc && python3 test_tester_final.py R2; echo R2:$?'), /"cp … \/home\/ols\/tmp1-tester-coder-solo-1\/nc" is outside/);
+  for (const c of ['echo x > /home/ols/tmp1/notes.txt', 'make 2>>/etc/log', 'rm -rf ~/tmp1', 'touch "$HOME/.marker"', 'mv build/nc /usr/local/bin/', 'ls && tee /home/ols/x < a', 'ln -s nc /home/ols/bin/nc', '(cd src && install -m 755 nc /opt/nc)', 'chmod +x /home/ols/tmp1/nc', 'FOO=1 mkdir /srv/x', 'echo done > "/home/ols/out.txt"'])
+    assert.ok(out(c), c);
+  for (const c of ['make clean && make', 'mkdir -p build && cp nc build/', 'cp /usr/share/dict/words sample.txt', 'cat /etc/hostname > host.txt', 'mkdir -p /tmp/nc_left_test && cp nc /tmp/nc_left_test/', 'make >/tmp/out.txt 2>/dev/null', 'ls -ld /home/ols/tmp1-tester-coder-solo-1 2>&1 | head',
+    `rm -rf ${root}/build`, 'rm -f nc test_nc', 'cp "$SRC" "$DEST"', 'echo "a > /b" | wc -c', 'python3 test.py R2; echo R2:$?', 'grep -n "mkdir /opt" Makefile', 'node -e "const f = (a) => a / 2"', 'cp nc', 'git commit -m "mv files"', `git commit -m 'send output > /var/log, later'`])
+    assert.equal(out(c), null, c);
+  assert.equal(out("cat > setup.sh <<'EOF'\nmkdir -p /opt/app\nrm -rf /var/lib/app\nEOF\nchmod +x setup.sh"), null, 'a here-document is text, not commands');
+  assert.ok(out("cat > setup.sh <<'EOF'\necho hi\nEOF\nmkdir /opt/app"), 'what follows it is judged');
+  assert.equal(agentOutsideWriteProblem('mkdir /opt/x', ''), null, 'no folder known: nothing to compare');
+
+  assert.match(agentSudoProblem('cp nc /x 2>/dev/null || sudo cp nc /x'), /^cannot use sudo: it works with the user's own rights/);
+  for (const c of ['sudo -n true', 'ls; su -c "make install"', 'X=1 doas make install', '/usr/bin/sudo ls']) assert.ok(agentSudoProblem(c), c);
+  for (const c of ['grep -n sudo README.md', 'echo "run with sudo"', 'make install', './sudoku --help', "cat > i.sh <<'EOF'\nsudo make install\nEOF"]) assert.equal(agentSudoProblem(c), null, c);
 });
 
 test('agentCommandCheck: stopping llama-server and the mailbox always ask', async () => {
@@ -186,4 +216,70 @@ test('noTestRan: go, cargo, a zero count; other output leaves the pass alone; py
   assert.equal(noTestRan(''), null);
   assert.equal(noTestRan('ok 1 - R1 parses a.js files\n1..1\n# tests 1'), null, 'a test whose name mentions a file is a test');
   assert.equal(exitReason({ exitCode: 5 }, 60), 'exit 5 (pytest: no tests collected)');
+});
+
+// 2026-12-24, tmp1: R6's check was bash-only, ran under sh (dash), and the only failure of the check was the check.
+const PIPE = 'make test 2>&1 | tail -5; exit ${PIPESTATUS[0]}';
+const DASH = 't_R21 PASS\n/bin/sh: 1: Bad substitution';
+
+test('bashOnly: the constructs sh does not have, read outside single quotes only', () => {
+  assert.deepEqual(bashOnly(PIPE), ['${PIPESTATUS[…]}']);
+  assert.deepEqual(bashOnly('make test | tee log; test "${PIPESTATUS[0]}" -eq 0'), ['${PIPESTATUS[…]}'], 'expanded inside double quotes too');
+  assert.deepEqual(bashOnly('[[ -f out.txt ]] && grep -q ok out.txt'), ['[[ … ]]']);
+  assert.deepEqual(bashOnly('./nc --help; if [[ $? -eq 0 ]]; then exit 1; fi'), ['[[ … ]]']);
+  assert.deepEqual(bashOnly('diff <(./prog a) <(./prog b)'), ['process substitution <( … )']);
+  assert.deepEqual(bashOnly('grep -q x <<< "$(./prog)"'), ['a here-string <<<']);
+  assert.deepEqual(bashOnly('set -eo pipefail; make test | tail -5'), ['set -o pipefail']);
+  for (const fine of [
+    'make test', 'python3 -m unittest t.T.test_r1 -v 2>&1', '[ -f a ] && test -s a', 'node --test --test-name-pattern "R3" t.js',
+    "bash -c 'make test | tail -5; exit ${PIPESTATUS[0]}'", 'bash -c "set -o pipefail; [[ -f a ]]"' /* inside quotes: bash reads it */,
+    `python3 -c 'm = [[ 1 ]]; print(m)'`, 'python3 -c "print(1 <(2))"', `awk 'BEGIN { if (1 <(2)) exit 0 }'`, 'echo "\\${PIPESTATUS[0]}"',
+  ]) assert.deepEqual(bashOnly(fine), [], fine);
+});
+
+test('shProblem: names each row and what to do; null when every command is plain sh', () => {
+  assert.equal(shProblem([{ row: 'R1', command: 'make test' }]), null);
+  const m = shProblem([{ row: 'R1', command: 'make test' }, { row: 'R6', command: PIPE }, { row: 'setup', command: '[[ -x nc ]] || make' }]);
+  assert.match(m, /^Check commands run with sh, not bash\. R6 uses \$\{PIPESTATUS\[…\]\}; setup uses \[\[ … \]\]: bash only/);
+  assert.match(m, /Nothing was run\. Rewrite them: .*bash -c '…'\. Then call tester_checks again\.$/);
+});
+
+test('shellFault: only a bash-only command that sh rejected — the same error from inside the project is a finding', () => {
+  assert.match(shellFault({ command: PIPE, output: DASH }), /^the check's own command failed in sh: it uses bash-only syntax \(\$\{PIPESTATUS\[…\]\}\)/);
+  assert.match(shellFault({ command: '[[ -f a ]]', output: 'sh: 1: [[: not found' }), /\[\[ … \]\]/);
+  assert.equal(shellFault({ command: 'make test', output: DASH }), null, 'a Makefile recipe with a bashism: the project\'s fault');
+  assert.equal(shellFault({ command: PIPE, output: 't_R3 FAIL\nmake: *** [Makefile:12: test] Error 1' }), null, 'where sh is bash the command works: a real failure');
+});
+
+test('runChecks: a check sh rejected is a fail marked broken, with its reason, and is not run again', async () => {
+  const ran = [];
+  const exec = async (cmd) => { ran.push(cmd); return cmd === PIPE ? { exitCode: 2, stdout: 't_R21 PASS\n', stderr: '/bin/sh: 1: Bad substitution\n', timedOut: false } : { exitCode: 1, stdout: '', stderr: '/bin/sh: 1: Bad substitution\n', timedOut: false }; };
+  const out = await runChecks([{ row: 'R6', command: PIPE }, { row: 'R7', command: 'make test' }], { folder: dir(), context: AUTO, guard: async () => ({ ok: true }), exec });
+  assert.deepEqual(out.map(o => [o.status, o.broken]), [['fail', true], ['fail', undefined]]);
+  assert.match(out[0].why, /bash-only syntax/);
+  assert.equal(out[0].output, DASH);
+  assert.deepEqual(ran, [PIPE, 'make test', 'make test'], 'the broken one once; a plain failure twice (flaky?)');
+});
+
+// 2026-12-25, tmp1: four first checks were `python3 -m pytest …` on a machine with no pytest.
+const NOPYTEST = '/usr/bin/python3: No module named pytest';
+test('runnerFault: the check\'s own runner is missing — not the program, and not a module the work was to build', () => {
+  assert.match(runnerFault({ command: 'python3 -m pytest test_requirements.py::test_R1 -xvs', output: NOPYTEST, exitCode: 1 }), /^the check's own runner is not installed here: python has no module "pytest"/);
+  assert.equal(runnerFault({ command: 'python3 -m mypkg --selftest', output: '/usr/bin/python3: No module named mypkg', exitCode: 1 }), null, 'the project\'s own module: a finding');
+  assert.equal(runnerFault({ command: 'make test', output: NOPYTEST, exitCode: 2 }), null, 'from inside the project (a Makefile that calls pytest): a finding');
+  assert.equal(runnerFault({ command: 'python3 -m pytest t.py', output: 'ModuleNotFoundError: No module named \'nc\'\n1 failed', exitCode: 1 }), null, 'a test that imports a missing module ran');
+  assert.match(runnerFault({ command: 'pytest -q t.py', output: 'sh: 1: pytest: not found', exitCode: 127 }), /needs "pytest", which is not installed here/);
+  assert.match(runnerFault({ command: 'cd t && expect run.exp', output: '/bin/sh: 1: expect: not found', exitCode: 127 }), /needs "expect"/);
+  assert.equal(runnerFault({ command: './nc -V', output: 'sh: 1: ./nc: not found', exitCode: 127 }), null, 'the program itself is missing: a finding');
+  assert.equal(runnerFault({ command: 'make test', output: 'sh: 1: pytest: not found\nmake: *** [Makefile:3: test] Error 127', exitCode: 2 }), null, 'not this command\'s own word, not exit 127');
+  assert.match(checkFault({ command: PIPE, output: DASH }), /bash-only/);
+  assert.match(checkFault({ command: 'python3 -m pytest t.py', output: NOPYTEST }), /pytest/);
+});
+
+test('runChecks: a check whose runner is missing is a fail marked broken, and is not run again', async () => {
+  const ran = [];
+  const exec = async (cmd) => { ran.push(cmd); return { exitCode: 1, stdout: '', stderr: NOPYTEST + '\n', timedOut: false }; };
+  const out = await runChecks([{ row: 'R1', command: 'python3 -m pytest t.py::test_R1 -xvs' }], { folder: dir(), context: AUTO, guard: async () => ({ ok: true }), exec });
+  assert.deepEqual([out[0].status, out[0].broken, ran.length], ['fail', true, 1]);
+  assert.match(out[0].why, /not installed here/);
 });

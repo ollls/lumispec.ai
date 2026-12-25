@@ -769,7 +769,12 @@ test('a scan that is not read again says when it was made and that newer letters
   assert.equal(box.log.locks.length, scans);               // the archive was not read again
   assert.match(pre.scanned, /\(3 hours ago\)/);
   assert.match(pre.notInThisScan, /NOT in "keep"/);
+  // the clean-up lines are in the prompt only while its switch is on: set here, not taken from
+  // whatever this machine's data/plugins.json holds
+  await plugin.configChanged({ ...on }, { tidyMail: true });
   assert.match(plugin.prompt(), /Never explain from memory/);
+  await plugin.configChanged({ ...on, tidyMail: false }, { tidyMail: false });
+  assert.doesNotMatch(plugin.prompt(), /Never explain from memory/);
 });
 
 // ── "Trash that one": a letter the user names ──

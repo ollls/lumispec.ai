@@ -7,7 +7,7 @@ import { renderTemplateFile } from '../services/templateExpansion.js';
 import { getPythonEnv, toolEnv } from '../services/pythonEnv.js';
 import { summarizeTree, readSlice, clipOutput, OUTPUT_MAX_CHARS, STDERR_MAX_CHARS } from '../services/toolResultLimits.js';
 import { runShell } from '../services/shellRun.js';
-import { detectTestCommand, pytestAvailable, noTestCommandMessage } from '../services/testCommand.js';
+import { detectTestCommand, pytestAvailable, noTestCommandMessage, noTestNote } from '../services/testCommand.js';
 import { saveCurrent, testFor } from '../services/projects.js';
 import { isSecretFile, isModelsFile, redactSecretFile, redactionNote, grepRedacted } from '../services/secretFiles.js';
 import { fixPythonBooleans, tagLineCount, extractAddedLines, detectUncitedClaims, validateCitations, isToolGroupEnabled } from './index.js';
@@ -166,6 +166,7 @@ const fileEditLocks = new Map();
 // An agent's last source_test per run + folder + command, to answer an identical call on an
 // unchanged folder without running it (services/testRerun.js). Agents only: the chat is unchanged.
 const testMemo = createTestMemo();
+const testMemoPrefix = (context, root) => `${context.runId ?? context.agent}\0${root}\0`;
 
 /**
  * `.models` holds the API keys and where each may be sent (`sentTo`): an edit through the tools —
@@ -943,7 +944,7 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
           command = one.command;
           if (one.whole) note = `"${testFile.trim()}" is a folder: the whole suite was run. "path" takes one test file.`;
         }
-        const memoKey = context?.agent ? `${context.runId ?? context.agent}\0${sourceRoot}\0${command}` : null;
+        const memoKey = context?.agent ? `${testMemoPrefix(context, sourceRoot)}${command}` : null;
         if (memoKey && again !== true) {
           const last = testMemo.unchanged(memoKey, await workspaceFingerprint(sourceRoot));
           if (last) return unchangedResult(last);
@@ -960,6 +961,9 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
           stderr: clipOutput((stderr || '') + (timedOut ? `\n[source_test] killed: exceeded ${config.toolTimeoutSec}s timeout` : ''), STDERR_MAX_CHARS),
           ...(note ? { note } : {}),
         };
+        // A command that ran no test (testCommand.js noTestNote()): said in words, and never a pass.
+        const none = timedOut ? null : noTestNote(command, { exitCode, stdout, stderr });
+        if (none) { result.passed = false; result.noTestRan = true; result.note = [result.note, none].filter(Boolean).join(' '); }
         // A run cut by the timeout proves nothing about the code: it is never answered from memory.
         if (memoKey) testMemo.remember(memoKey, timedOut ? null : await workspaceFingerprint(sourceRoot), result);
         return result;
@@ -972,7 +976,7 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
     agent_source_run: {
       agentOnly: true,
       description: 'Run a shell command in your own folder (e.g. "npm install", "npm run build", "node bin/tool.js --help"). '
-        + 'It runs where your work is; a "cd" may go to a subfolder or to a temporary folder under /tmp, never to another project. '
+        + 'It runs where your work is; a "cd" may go to a subfolder or to a temporary folder under /tmp, never to another project, and it writes only there. No sudo. '
         + 'git here follows your git rules: no branches, no worktrees, no -C. Run tests with source_test, not with this.\n\n'
         + 'Requires user approval unless autorun is enabled.',
       parameters: {
@@ -981,7 +985,10 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
       execute: async (args, context) => {
         if (!context?.agent) return { error: 'agent_source_run is for agents only; in the chat use source_run.' };
         { const lp = agentLumispecCommandProblem(String(args?.command || ''), context); if (lp) return { error: lp }; }
-        return plugin.tools.source_run.execute(args, context);
+        // What a command changes outside the folder (a /tmp file removed, a process stopped) the
+        // fingerprint cannot see: a failed source_test is run again after one (testRerun.js).
+        try { return await plugin.tools.source_run.execute(args, context); }
+        finally { const root = projectRoot(context); if (root) testMemo.forgetFailures(testMemoPrefix(context, resolve(root))); }
       },
     },
   },

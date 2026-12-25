@@ -5,7 +5,7 @@ import { join } from 'path';
 import { tmpdir } from 'os';
 import { execFileSync } from 'child_process';
 import express from 'express';
-import { branchOf, rootOf, openCheck, ofProject, failingOf, hintOf, openNote, continueMessage, openSummary, projectIdSync } from '../src/services/tester/open.js';
+import { branchOf, rootOf, openCheck, ofProject, failingOf, hintOf, openNote, continueMessage, openSummary, projectIdSync, forUserOnly } from '../src/services/tester/open.js';
 import { createStore } from '../src/services/tester/store.js';
 import { createAgentRouter } from '../src/routes/agents.js';
 
@@ -89,4 +89,21 @@ test('branchOf: the agent\'s newest report branch made no later than a check sto
   assert.equal(branchOf({ owner: 'Coder Solo', at: '2026-12-20T05:14:49.137Z' }, bs), 'report/tester-coder-solo-20261220-051449');
   assert.equal(branchOf({ owner: 'Coder Solo', at: '2026-12-20T04:00:00.000Z' }, bs), null);
   assert.equal(branchOf({ owner: 'Coder Solo', branch: 'kept', at: 'x' }, bs), 'kept');
+});
+
+test('an open check with nothing for an agent to fix: Continue and the note do not call the agent', () => {
+  // 2026-12-24, tmp1: the one failing row was the Tester's bash-only command; Continue still said "call Coder Solo again".
+  const l = ledger([['R1', 'pass', 'sh t1'], ['R6', 'fail', 'make test | tail; exit ${PIPESTATUS[0]}']]);
+  l.rounds[0].outcomes[1].broken = true;
+  const r = rec({ ledger: l, hint: 'NOT DONE — …\n\n## For the user\nEvery other check passed. R6 was not checked: …' });
+  assert.equal(forUserOnly(r), true);
+  assert.equal(forUserOnly(rec()), false);
+  assert.equal(openSummary(r).forUser, true);
+  assert.equal(openSummary(rec()).forUser, undefined);
+  assert.match(continueMessage(r), /^The open check in this project has nothing for an agent to fix: do not call Coder Solo\. Tell me what it needs from me, from the hint below\.\n\nNOT DONE — /);
+  assert.match(openNote(r), /NOT DONE \(R6\), with nothing for an agent to fix\. When the user asks to continue, or to finish or fix the open work, do not call Coder Solo: tell the user what the hint asks of them\./);
+  assert.doesNotMatch(continueMessage(r) + openNote(r), /call Coder Solo (again )?with this hint/);
+  // a real failure beside it: the agent is called as before
+  const mixed = ledger([['R1', 'fail', 'sh t1'], ['R6', 'fail', 'x']]); mixed.rounds[0].outcomes[1].broken = true;
+  assert.equal(forUserOnly(rec({ ledger: mixed })), false);
 });

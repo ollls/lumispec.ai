@@ -35,6 +35,7 @@ import config from '../config.js';
 import { agentsNoteFor } from '../services/projectAgents.js';
 import { projectTest } from './plugin-source.js';
 import { existsSync } from 'fs';
+import { answerObjection } from '../services/answerClaims.js';
 import { join, dirname, resolve as resolvePath } from 'path';
 // Workspaces come from whichever workspace plugins registered providers (src/workspaces/index.js):
 // the agent's "Each run" setting names one (or auto), the registry finds it.
@@ -134,6 +135,34 @@ export function resolveTeam(agent, all = [], models = [], maxCalls = agent.teamC
   };
 }
 
+/**
+ * A cut-short agent's note, once its work was checked. → { unfinished, caution? }. DONE: every
+ * requirement passes on what is in the project, so nothing is known to be left — but the agent gave
+ * no answer of its own and what it had not committed is gone: the caller is told to say so. NOT
+ * DONE: what is left is in the hint. No verdict: the note stays as it was. 2026-12-24, tmp1: Coder
+ * Solo ran out of its 83 rounds; the Tester gave DONE 12 of 12, Closer and Project ran, and the
+ * chat held both "Send what is left as a new call" and DONE. Pure.
+ */
+export function unfinishedAfterCheck(unfinished, verdict, name) {
+  const text = String(unfinished || '');
+  if (verdict !== 'done' && verdict !== 'not-done') return { unfinished: text };
+  const base = text.replace(/\s*Send what is left as a new call[^.]*\.\s*$/, '');
+  if (verdict === 'not-done') return { unfinished: `${base} What is left is in the Tester's hint.` };
+  return {
+    unfinished: `${base} The Tester's checks pass on what is in the project, so nothing is known to be left.`,
+    caution: `${name} was cut short before it answered: the checks pass, but it reported nothing itself, and anything it had not committed is not in the project. Say so to the user.`,
+  };
+}
+
+/**
+ * Why a checked agent does not run in a project with no commit to start from. The first commit is
+ * the user's (it may take in their own files), so the chat is told to tell them. Pure.
+ */
+export function noBaseReason(name, folder, isRepo) {
+  const where = folder || 'the project folder';
+  return `it is checked by the Tester, and the Tester tells its work apart by the commit the project was on when it started — ${isRepo ? `the git repository in ${where} has no commit yet` : `${where} is not a git repository`}. The first commit is the user's to make: tell them — the Agents panel does it ("${isRepo ? 'Commit it for me' : 'Prepare the project'}"), or in a terminal in that folder: ${isRepo ? '' : 'git init, then '}git add and git commit. Then call ${name} again with the same task.`;
+}
+
 /** True when `dir` is inside a git repository (a `.git` folder or file in it or a folder above). */
 export function inGitRepo(dir) {
   let d = dir ? resolvePath(dir) : '';
@@ -177,6 +206,7 @@ Agents are assistants you can hand one task to with the "agent" tool: {"name": "
 ${agentsOnly ? AGENTS_ONLY_LINE : '- Call one only when the task fits its description; answer simple questions yourself.'}
 - The agent sees ONLY the task you write — not this conversation, not the user's files or earlier results. Put everything it needs into "task": the question, names, figures, constraints, and what to return.
 - Its answer comes back as the tool result. Check it like any tool result before you rely on it, and say that the agent did the work.
+- An agent has worked only when its result is above, in this turn. When the user asks for work an agent should do, call it; never answer as if it had run — no "done", no commit id, no test result, no verdict that is not in a tool result of this turn.
 - Several agents may run in one round when their tasks are independent.
 ${folder ? folderLine(folder, isRepo) + '\n' : ''}${lines.join('\n')}`;
 }
@@ -288,6 +318,16 @@ export default {
       + (only ? (n ? ' · Agents only' : ' · Agents only is on, but with no agent offered the chat keeps its tools') : '')
       + exclusiveConflictNote(only && n > 0, isToolGroupEnabled('books') && booksOnlyOn());
     return { ok: off.every(a => !a.enabled), text };
+  },
+
+  // The chat's final answer, before it is shown (tools/index.js checkAnswer()): an answer that
+  // reports agent work in a turn that called no agent goes back to the model once, with what is
+  // wrong (services/answerClaims.js answerObjection()). 2026-12-25, tmp1: "do Tier 1" was answered
+  // with a made-up report — Coder Solo, a Tester verdict, commit a1b2c3d — and no tool call.
+  answerCheck: (content, { toolUses = [] } = {}) => {
+    const offered = offeredAgents();
+    if (!offered.length) return null;   // nothing to call: the prompt already says so
+    return answerObjection(content, { names: offered.map(a => a.name).concat(TESTER_NAME), agentCalled: toolUses.some(t => t.name === 'agent'), folder: config.sourceDir || '' });
   },
 
   promptTail: () => {
@@ -440,6 +480,17 @@ async function runStaged(agent, task, context, d, opts) {
   const stageCtx = (folder, testCommand) => ({ ...context, projectDir: folder || context.projectDir, testCommand: testCommand || context.testCommand, stageDepth: depth + 1 });
   const parts = [];
 
+  // Checked by Tester, and the project has no commit to start from: the check could only end in no
+  // verdict, after the whole run. Refused before anything runs (2026-12-24, tmp1: Coder Solo built
+  // the whole program in a repository with no commit, and the Tester could check none of it).
+  const checkFrom = def.project || context.projectDir || config.sourceDir || '';
+  if (agent.checked && !(await d.tester.head(checkFrom))) {
+    const why = noBaseReason(agent.name, checkFrom, inGitRepo(checkFrom));
+    const record = d.track.startRun({ id: runId, conversationId: context.conversationId ?? null, agent: agent.name, model: d.resolveModel(def, context), task, parentRunId: opts.parentRunId ?? null, stage: opts.stage ?? null, stageOf: opts.stageOf ?? null });
+    await d.track.finishRun(record, { text: '', toolUses: [], rounds: 0, ended: 'error', error: `Did not run: ${why}` });
+    return { error: `${tag} did not run: ${why}`, agent: agent.name, runId: record?.id ?? null, _markdown: `**${tag}** · did not run: ${why}` };
+  }
+
   let xTask = task;
   if (B) {
     const rB = await runStagePart(B, task, stageCtx(def.project || context.projectDir, def.testCommand), d, { stage: 'before', stageOf: agent.name, parentRunId: runId, path, label });
@@ -458,7 +509,6 @@ async function runStaged(agent, task, context, d, opts) {
   }
 
   // Checked by Tester: the commit it starts from, so the Tester can tell the change apart.
-  const checkFrom = def.project || context.projectDir || config.sourceDir || '';
   const base = agent.checked ? await d.tester.head(checkFrom) : null;
 
   const x = await runSingle(agent, xTask, context, d, { ...opts, def, runId });
@@ -533,6 +583,14 @@ async function checkAndClose(agent, task, x, result, base, context, d, { path, l
   d.track.recordEvent?.(record, { type: 'verdict', ...checkSummary(r.check) });
   await d.track.finishRun(record, { text: r.markdown, toolUses: [], rounds: r.run?.rounds ?? 0, ended: r.run?.ended === 'aborted' ? 'aborted' : 'answer', ...(r.run?.error && r.check.verdict === 'no-verdict' ? { error: r.run.error } : {}) });
   result.check = { ...r.check, ...(record?.id ? { runId: record.id } : {}) };
+  // The agent was cut short (out of rounds, out of room…) and checked all the same: its note ended
+  // on "Send what is left as a new call", next to a DONE that says nothing is left, or a NOT DONE
+  // whose hint already is the next call.
+  if (result.unfinished) {
+    const u = unfinishedAfterCheck(result.unfinished, r.check.verdict, agent.name);
+    result.unfinished = u.unfinished;
+    if (u.caution) result.check.caution = [result.check.caution, u.caution].filter(Boolean).join(' ');
+  }
   result._markdown = `${result._markdown}\n\n${r.markdown}`;
   if (r.check.verdict !== 'done') return false;
 

@@ -143,3 +143,25 @@ test('a check that ran no test, then its command fixed and passing → pass, not
   assert.equal(v.rows[0].status, 'pass');
   assert.equal(v.verdict, 'done');
 });
+
+// 2026-12-25, tmp1: R4's test ran `make test` twice, hit the 60 s limit, was changed to run it once
+// and passed — "passed only after its test changed", NOT DONE. The limit is not a failed expectation.
+test('a check that ran out of time, then its test changed and passing → pass with the flag after-timeout', () => {
+  const slow = (row) => ({ ...bad(row), exitCode: 124, timedOut: true, why: 'timed out after 60 s' });
+  let l = newLedger(ROWS.slice(0, 1));
+  l = addRound(l, { commit: 'c1', files: T1, outcomes: [slow('R1')] });
+  l = addRound(l, { commit: 'c2', files: T2, outcomes: [ok('R1')] });
+  const v = verdictOf(l);
+  assert.deepEqual([v.rows[0].status, v.rows[0].flags], ['pass', ['after-timeout']]);
+  assert.equal(v.verdict, 'done', 'a caution, not a blocker');
+  // still timing out at the end: a failure, as before
+  assert.equal(verdictOf(addRound(l, { commit: 'c3', files: T2, outcomes: [slow('R1')] })).rows[0].status, 'fail');
+  // a real failure in any earlier round: changed-after-fail, whatever timed out besides
+  let m = newLedger(ROWS.slice(0, 1));
+  m = addRound(m, { commit: 'c1', files: T1, outcomes: [bad('R1')] });
+  m = addRound(m, { commit: 'c2', files: T2, outcomes: [slow('R1')] });
+  m = addRound(m, { commit: 'c3', files: { 't.js': 'h3' }, outcomes: [ok('R1')] });
+  assert.equal(verdictOf(m).rows[0].status, 'changed-after-fail');
+  // a plain pass carries no flag
+  assert.deepEqual(verdictOf(addRound(newLedger(ROWS.slice(0, 1)), { commit: 'c1', files: T1, outcomes: [ok('R1')] })).rows[0].flags, []);
+});

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { newLedger, addRound, verdictOf } from '../src/services/tester/ledger.js';
 import { hintText, reportMarkdown, closerTask, checkResult, resultWords, FULL_ROWS, originalRequest, REQUEST_HEADING } from '../src/services/tester/hint.js';
-import { checkSummary } from '../src/services/tester/hint.js';
+import { checkSummary, hintWithoutRequest } from '../src/services/tester/hint.js';
 
 const ROWS = [
   { id: 'R1', title: 'Text report: printed cap', text: 'Text report: printed cap\nAt most n lines, then "… and K more".' },
@@ -80,10 +80,34 @@ test('hint: earlier-check rows', () => {
   assert.match(hintText(verdictOf(l)), /### R3, from the earlier check\nCheck: `old check R3` → exit 1\n```\nstill 3\n```/);
 });
 
-test('hint: none on DONE or no verdict', () => {
+test('hint: none on DONE, nor on no verdict with no agent to call or no request to carry', () => {
   const done = verdictOf(addRound(newLedger(ROWS), { commit: 'c1', files: T1, outcomes: ROWS.map(r => ok(r.id)) }));
   assert.equal(hintText(done), null);
   assert.equal(hintText(verdictOf(newLedger([]))), null);
+  assert.equal(hintText(verdictOf(newLedger([])), { owner: 'Coder Solo' }), null);
+  assert.equal(hintText(verdictOf(newLedger([])), { request: 'Build nc.' }), null);
+});
+
+// 2026-12-24, tmp1: after a no verdict the chat wrote its own tasks ("commit the work"), the Tester
+// checked those, and the request was never checked.
+test('hint on no verdict: the reason, the next call, the request — and it survives being passed on', () => {
+  const nv = { verdict: 'no-verdict', why: 'The project folder /p has changes that are not committed (nc).', rows: [] };
+  const h = hintText(nv, { owner: 'Coder Solo', request: 'Build nc.\nWith F3 and F5.' });
+  assert.equal(h, [
+    'NO VERDICT — nothing was checked: Coder Solo\'s work is neither accepted nor rejected.',
+    '',
+    'Why: The project folder /p has changes that are not committed (nc).',
+    '',
+    '## Next',
+    'Tell the user the reason. Clearing it is the user\'s, unless an agent can do what it says: then say so in one line at the top of the next call, never as a task of its own — the Tester checks whatever the task asks, and a task about the reason is checked instead of the request.',
+    'Next: when the reason is cleared, call Coder Solo again with this hint as it is. Its work so far is in the project: it goes on from there, and the Tester then checks it against the request below.',
+    '',
+    '## The original request (what was asked — the checks are against it)',
+    'Build nc.\nWith F3 and F5.',
+  ].join('\n'));
+  assert.equal(originalRequest(h), 'Build nc.\nWith F3 and F5.', 'the next check takes its rows from the request');
+  assert.equal(originalRequest(`Add nc to .gitignore first.\n\n${h}`), 'Build nc.\nWith F3 and F5.', 'a line put before it changes nothing');
+  assert.equal(checkResult(nv, { owner: 'Coder Solo', request: 'Build nc.' }).hint, hintText(nv, { owner: 'Coder Solo', request: 'Build nc.' }));
 });
 
 test('report: totals, then one row per requirement', () => {
@@ -191,4 +215,87 @@ test('hint: carries the original request at the end; a hint made from a hint car
   assert.equal(originalRequest('Build it.'), 'Build it.', 'a plain task is the request');
   assert.equal(hintText(v, { owner: 'X' }).includes(REQUEST_HEADING), false, 'no request, no section');
   assert.equal(checkResult(v, { owner: 'X', request }).hint, hintText(v, { owner: 'X', request }));
+});
+
+// 2026-12-24, tmp1: the one failing row was the Tester's bash-only command under sh; the hint sent a fixer after it.
+const brokenOut = (row) => ({ row, command: 'make test 2>&1 | tail -5; exit ${PIPESTATUS[0]}', status: 'fail', exitCode: 2, output: 't_R21 PASS\n/bin/sh: 1: Bad substitution', why: "the check's own command failed in sh: it uses bash-only syntax (${PIPESTATUS[…]}) — this says nothing about the program", broken: true });
+
+test('hint: a row whose check is broken by itself is the user\'s, not a fixer\'s — no "To fix", no next call', () => {
+  const v = verdictOf(addRound(newLedger(ROWS), { commit: 'c1', files: T1, outcomes: [ok('R1'), ok('R2'), brokenOut('R3')] }));
+  assert.equal(v.verdict, 'not-done', 'not checked is not passed');
+  const h = hintText(v, { owner: 'Coder Solo', branch: BRANCH, request: 'Close two gaps.' });
+  assert.match(h, /### R3 — JSON problems capped\nCheck: `make test 2>&1 \| tail -5; exit \$\{PIPESTATUS\[0\]\}` → exit 2 \(the check's own command failed in sh[^\n]*\)\n```\nt_R21 PASS\n\/bin\/sh: 1: Bad substitution\n```\nThe check is broken by itself: the requirement was not checked, and nothing here shows the program wrong\./);
+  assert.match(h, /## For the user\nEvery other check passed\. R3 was not checked: its check command is broken by itself \(bash-only syntax, run with sh\)\. Do not send an agent to fix it, and change nothing in the project for it: tell the user\./);
+  assert.doesNotMatch(h, /## To fix|must exit 0|Next: call|Merge branch/);
+  assert.match(h, /## The original request[^\n]*\nClose two gaps\.$/);
+  assert.equal(checkResult(v, { owner: 'Coder Solo' }).rows[2].broken, true);
+});
+
+test('hint: a broken check beside a real failure — the fixer gets only the real one', () => {
+  const v = verdictOf(addRound(newLedger(ROWS), { commit: 'c1', files: T1, outcomes: [ok('R1'), bad('R2'), brokenOut('R3')] }));
+  const h = hintText(v, { owner: 'Lead', branch: BRANCH });
+  assert.match(h, /Then each of these commands must exit 0:\n- `check R2`\nFix the program, never these tests\.\nNext: call Lead again with this hint as it is\./);
+  assert.match(h, /## For the user\nR3 was not checked: /);
+  assert.doesNotMatch(h.split('## To fix')[1], /PIPESTATUS/);
+});
+
+test('ledger: a broken check corrected in a later round is a pass, not changed-after-fail', () => {
+  let l = newLedger(ROWS.slice(2));
+  l = addRound(l, { commit: 'c1', files: T1, outcomes: [brokenOut('R3')] });
+  l = addRound(l, { commit: 'c1', files: T1, outcomes: [ok('R3', 'make test')] });
+  assert.equal(verdictOf(l).rows[0].status, 'pass');
+  assert.equal(verdictOf(l).verdict, 'done');
+});
+
+// 2026-12-25, tmp1: the chat cut "## The original request" from the hint and wrote sections of its own.
+test('hintWithoutRequest: a hint whose request section is gone — not a plain task, not a whole hint', () => {
+  const v = notDone();
+  const whole = hintText(v, { owner: 'Coder Solo', branch: BRANCH, request: 'Close two gaps.' });
+  assert.equal(hintWithoutRequest(whole), false);
+  const cut = `${whole.slice(0, whole.indexOf(REQUEST_HEADING))}## IMPORTANT CONTEXT FROM THE PROJECT OWNER\n1. master is clean.\n\n## WHAT YOU MUST DO\nMake it pass.`;
+  assert.equal(hintWithoutRequest(cut), true);
+  assert.equal(hintWithoutRequest(`Here is the Tester's hint, verbatim: ${cut}`), true, 'with words put before it');
+  assert.equal(hintWithoutRequest('NOT DONE — 1 check did not pass.\n- R8: `sh t8` must exit 0'), true, 'the short form (open.js hintOf)');
+  assert.equal(hintWithoutRequest("NO VERDICT — nothing was checked: Coder Solo's work is neither accepted nor rejected.\nWhy: x"), true);
+  assert.equal(hintWithoutRequest('Build nc. It is not done until F5 copies.'), false);
+  assert.equal(hintWithoutRequest(''), false);
+});
+
+// 2026-12-25, tmp1: a timed-out check, changed and passing, is a pass the caller is told about.
+test('after-timeout: a caution on DONE, a line in the hint on NOT DONE, a word in the report and the summary', () => {
+  const slow = (row) => ({ row, command: `check ${row}`, status: 'fail', exitCode: 124, timedOut: true, why: 'timed out after 60 s', output: '' });
+  let l = newLedger(ROWS);
+  l = addRound(l, { commit: 'c1', files: T1, outcomes: [ok('R1'), slow('R2'), ok('R3')] });
+  l = addRound(l, { commit: 'c2', files: T2, outcomes: [ok('R1'), ok('R2'), ok('R3')] });
+  const v = verdictOf(l);
+  assert.equal(v.verdict, 'done');
+  const c = checkResult(v, { owner: 'Coder Solo' });
+  assert.equal(c.hint, null);
+  assert.equal(c.caution, 'Passed after a check that ran out of time was changed (the time limit stopped it, no expectation failed): R2. If the program can hang or be slow there, the changed check may no longer show it. Say so to the user.');
+  assert.deepEqual(c.rows[1].flags, ['after-timeout']);
+  assert.match(reportMarkdown(v), /\| R2 \|[^\n]*\| pass \(after-timeout\) \|/);
+  assert.match(checkSummary(c).text, /^DONE · 3 of 3 requirements pass · 1 passed after a timed-out check was changed \(R2\)$/);
+  // NOT DONE for another reason: the fixer is not sent after R2, and the line is there
+  const w = verdictOf(addRound(l, { commit: 'c2', files: T2, outcomes: [ok('R1'), ok('R2'), bad('R3')] }));
+  const h = hintText(w, { owner: 'Coder Solo' });
+  assert.match(h, /^NOT DONE — 1 of 3 checks did not pass\./);
+  assert.match(h, /\n\nPassed after a check that ran out of time was changed \(the time limit stopped it, no expectation failed\): R2\. If the program can hang/);
+  assert.match(h, /must exit 0:\n- `check R3`\nFix the program/);
+  assert.doesNotMatch(h, /For the user|check R2/);
+});
+
+// 2026-12-25, tmp1: `python3 -m pytest …` with no pytest, then the same tests run with python3 — R1 and R3
+// passed and were reported as "passed only after the Tester changed its test" (NOT DONE, 0 of 4).
+test('a check whose runner was missing, then run another way: a pass — and the hint names the reason when it stays broken', () => {
+  const why = 'the check\'s own runner is not installed here: python has no module "pytest" — this says nothing about the program';
+  const noRunner = (row) => ({ row, command: `python3 -m pytest t.py::test_${row} -xvs`, status: 'fail', exitCode: 1, output: '/usr/bin/python3: No module named pytest', why, broken: true });
+  let l = newLedger(ROWS);
+  l = addRound(l, { commit: 'c1', files: T1, outcomes: [noRunner('R1'), noRunner('R2'), noRunner('R3')] });
+  const stuck = hintText(verdictOf(l), { owner: 'Coder Solo', branch: BRANCH, request: 'x' });
+  assert.match(stuck, /R1, R2, R3 were not checked: their check commands are broken by themselves \(the reason is with each above\)\./);
+  assert.match(stuck, /not installed here/);
+  l = addRound(l, { commit: 'c2', files: { 't.py': 'changed' }, outcomes: [ok('R1', 'python3 t.py R1'), ok('R2', 'python3 t.py R2'), ok('R3', 'python3 t.py R3')] });
+  const v = verdictOf(l);
+  assert.deepEqual(v.rows.map(r => r.status), ['pass', 'pass', 'pass']);
+  assert.equal(v.verdict, 'done');
 });

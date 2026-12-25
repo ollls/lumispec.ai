@@ -337,8 +337,11 @@ with it ticked). After that agent answers, the Tester checks its work:
    passing counts as not passed — and is your call: the chat shows you the change and asks which is
    right, instead of sending an agent after it. A requirement that already passed before the change is flagged — on DONE too, the chat is told which, so you hear of a check that may test nothing new.
 4. **The verdict, by the app:** **DONE** only when every requirement passes; anything else is **NOT
-   DONE**. **No verdict** only when nothing could be checked (no git repository, uncommitted changes
-   in the project, no workspace) — with why.
+   DONE**. **No verdict** only when nothing could be checked (uncommitted changes in the project
+   folder, no workspace) — with why, and with a hint for the chat: tell you the reason, then call
+   the agent again with the original request, which the hint carries. A checked agent in a project
+   with no commit yet (or no git repository) is not started at all: the chat is told to ask you
+   for the first commit.
 
 What follows:
 

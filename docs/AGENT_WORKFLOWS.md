@@ -81,8 +81,11 @@ In order:
    - **NOT DONE**: the chain stops. The caller gets the verdict and the **hint** (failing commands,
      the branch with the Tester's tests, the original request). The check stays **open** for the
      project.
-   - **No verdict** (nothing could be checked: not a repository, uncommitted changes, the Tester's
-     model refused before every requirement had a check): the chain stops too.
+   - **No verdict** (nothing could be checked: uncommitted changes in the project folder, the
+     Tester's model refused before every requirement had a check): the chain stops too. The caller
+     gets a hint: the reason, "call X again with this hint as it is" once it is cleared, and the
+     original request. A project with no commit (or no repository) never gets this far: X is not
+     started.
 4. **Closing** (on DONE, if set). The Closer settles the Tester's tests (keeps what adds coverage,
    wires it in, removes the rest, including tests from earlier checks a fixer merged) and documents
    the build. Then the app deletes the Tester's branches for X. If the Closer fails, the branches are
@@ -123,7 +126,8 @@ After instead of for the chat.
 | Before fails or answers nothing | nothing | "‹Before› did not finish", X did not run |
 | X fails | nothing | X's error |
 | Tester: NOT DONE | nothing (no Closing, no After) | the verdict and the hint; the check stays open |
-| Tester: no verdict | nothing | why nothing could be judged |
+| Checked X, project has no commit | nothing — X does not start | why, and that the first commit is the user's |
+| Tester: no verdict | nothing | why nothing could be judged, and a hint carrying the original request |
 | Closer fails | After still runs | the closing failure; the Tester's branch is kept |
 | After fails | — | X's answer, and After's failure |
 | After answers nothing, *Replace* off | — | X's answer (accepted) |

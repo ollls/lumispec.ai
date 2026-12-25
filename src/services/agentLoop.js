@@ -60,6 +60,9 @@ const MAX_REPAIR_ROUNDS = 3;
 const MAX_SAME_TOOL_REPEATS = 3;
 const MAX_PARALLEL_TOOLS = 4;
 export const STALE_COPY_MIN_CHARS = 2000;
+// A copy is out of date once the changes made to its file since add up to this share of it. Below
+// that it is still nearly all right, and the agent knows its own edits (2026-12-25, shrinkStaleCopies).
+export const STALE_COPY_SHARE = 0.3;
 export const ROOM_TRIM_AT = 0.65;     // share of the window at which reads of unchanged files are cut for room
 const ROOM_KEEP_READS = 3;            // the newest reads stay whole   // a file's copy in the history worth replacing once it is out of date
 const CTX_WIND_DOWN = 0.8;
@@ -489,12 +492,25 @@ export async function runAgent(agentDef, task, opts = {}) {
   // makes the server read the prompt again from there, once. 2026-12-12 (mdcheck run 22): a local test
   // Coder wrote a 24K-char test file (~7K tokens), then wrote it whole again, and reached the
   // wind-down at 34K of 43,776 tokens with the second version uncommitted.
+  //
+  // Not after a small edit (2026-12-25, tmp1): the Closer made four edits of a few lines each to an
+  // 8.6K-char docs/nc.md; each cut every earlier read of it to "read it again", and it read the file
+  // again in slices after each one — 13 reads, a third of its 40 rounds, at 15% of its window. A
+  // copy goes only once the text written to its file since (the call's string arguments but the
+  // path: a whole body, or an edit's old and new text) adds up to STALE_COPY_SHARE of the copy.
   function shrinkStaleCopies(calls, uses, parts, assistantAt) {
     const ok = (i) => { try { const r = JSON.parse(uses[i]?.result); return !(r?.error || r?.denied); } catch { return true; } };
-    const changed = new Set();
-    calls.forEach((tc, i) => { const w = filesOf(tc.name, tc.arguments).writes; if (w && ok(i)) changed.add(w); });
+    const changed = new Map();   // path → chars written to it this round
+    calls.forEach((tc, i) => {
+      const w = filesOf(tc.name, tc.arguments).writes;
+      if (!w || !ok(i)) return;
+      const chars = Object.values(tc.arguments || {}).filter(v => typeof v === 'string' && v !== w).reduce((n, v) => n + v.length, 0);
+      changed.set(w, (changed.get(w) || 0) + chars);
+    });
     for (const c of copies) {
       if (c.done || !changed.has(c.path)) continue;
+      c.drift = (c.drift || 0) + changed.get(c.path);
+      if (c.drift < c.chars * STALE_COPY_SHARE) continue;
       const m = messages[c.msg];
       if (typeof m?.content !== 'string') continue;
       const note = c.kind === 'write'
