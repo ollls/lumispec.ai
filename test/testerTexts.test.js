@@ -52,6 +52,6 @@ test('texts', () => {
   const c = closerContract();
   assert.match(c, /\n- A test that itself runs the project's whole test command \(make test, npm test\) is never wired into that command — it would run itself: leave it out; the suite is that check already\.\n/);
   assert.match(c, /\n- Then run the whole suite once, with source_test\. [^\n]*If source_test ran no test, or has no command, run the project's own test command once with agent_source_run and say which — never move or rename files, or change the build file, so that a runner finds them\.\n/);
-  assert.match(c, /\n- The suite passed and source_git "status" is clean: that is checked\. Do not check it again — go on, and answer\.\n/);
+  assert.match(c, /\n- The suite passed and source_git "status" is clean: that is checked\. Do not check it again — go on, and answer\. Notes and docs you write afterwards change no test: commit them and answer, without another suite run\.\n/);
   assert.ok(c.indexOf('is never wired into') > c.indexOf('wire what stays into') && c.indexOf('is never wired into') < c.indexOf('run the whole suite once'), 'between settling the branch and running the suite');
 });

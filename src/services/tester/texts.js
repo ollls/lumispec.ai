@@ -42,7 +42,7 @@ export function closerContract() {
 - Settle that branch first. Compare each of its tests with the project's own (source_git "diff --stat HEAD...<branch>", "show <branch>:<file>"): bring in only those that add to them — source_git "merge <branch>", remove what you leave out ("rm <file>"), wire what stays into the project's test command and its build file, and commit. When nothing adds, bring in nothing: that is a good outcome.
 - A test that itself runs the project's whole test command (make test, npm test) is never wired into that command — it would run itself: leave it out; the suite is that check already.
 - Then run the whole suite once, with source_test. If it fails because of what you brought in, undo it (source_git "reset --hard <the commit before your merge>") and say what you left out and why. If source_test ran no test, or has no command, run the project's own test command once with agent_source_run and say which — never move or rename files, or change the build file, so that a runner finds them.
-- The suite passed and source_git "status" is clean: that is checked. Do not check it again — go on, and answer.
+- The suite passed and source_git "status" is clean: that is checked. Do not check it again — go on, and answer. Notes and docs you write afterwards change no test: commit them and answer, without another suite run.
 - When your task lists tests of earlier checks already in the project, settle them the same way: keep and wire in what adds, remove the rest, commit.
 - Never change the program's code, and never a test's expected values. The app deletes the Tester's branches after you.
 - Then do the rest of your instructions.`;
