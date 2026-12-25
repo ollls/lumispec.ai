@@ -45,8 +45,10 @@ test('runTimeline: time order, who called whom, briefs, tests, commits, refusals
   assert.equal(by('Coder', 'end').at, at(60));
   assert.equal(by('Lead', 'running').text, 'Lead still running: round 25, 30 tool calls');
   const text = timelineText(e).split('\n');
-  assert.equal(text[0], '17:00:00 ▶ Lead started (called by the chat): Build a KV store.');
-  assert.equal(text[2], '17:00:15   · Coder · test make test → failed (exit 2): FAIL test_accept: timeout');
+  assert.equal(text[0], '── 2026-12-14 (UTC) ──');
+  assert.equal(text[1], '17:00:00Z ▶ Lead started (called by the chat): Build a KV store.');
+  assert.equal(text[3], '17:00:15Z   · Coder · test make test → failed (exit 2): FAIL test_accept: timeout');
+  assert.equal(text.length, e.length + 1);
 });
 
 test('a result the run record cut at 4,000 characters is still read: a long passing test is not "failed"', () => {
@@ -75,7 +77,7 @@ test('GET /api/agents/timeline: the conversation\'s runs over the days since it 
     assert.equal(r.conversation.title, 'KV');
     assert.equal(r.runs, 3);
     assert.equal(r.entries.length, 12);
-    assert.match(r.text, /^17:00:00 ▶ Lead started/);
+    assert.match(r.text, /^── 2026-12-14 \(UTC\) ──\n17:00:00Z ▶ Lead started/);
     assert.equal((await fetch(`${base}/timeline`)).status, 400);
   } finally { server.close(); }
 });
@@ -106,4 +108,13 @@ test('a long run keeps each dropped result\'s facts: the timeline still tells pa
   assert.equal(none.find(x => x.kind === 'test').text, 'test → result not kept');
   assert.equal(briefOf('not json at all'), undefined);
   _resetRunsForTests();
+});
+
+// 2026-12-24, tmp1: bare HH:MM:SS was read as local time, and a run past midnight UTC as a jump back.
+test('timelineText: every time says it is UTC, and each day starts with its date', () => {
+  const run = (id, startedAt) => ({ id, agent: 'Coder Solo', startedAt, status: 'done', ended: 'answer', rounds: 1, toolCalls: 0, durationMs: 1000, task: 'x', events: [] });
+  const text = timelineText(runTimeline([run('b', '2026-12-25T03:47:32.000Z'), run('a', '2026-12-24T22:22:19.000Z')])).split('\n');
+  assert.deepEqual(text.map(l => l.slice(0, 23).trimEnd()), ['── 2026-12-24 (UTC) ──', '22:22:19Z ▶ Coder Solo', '22:22:20Z ■ Coder Solo', '── 2026-12-25 (UTC) ──', '03:47:32Z ▶ Coder Solo', '03:47:33Z ■ Coder Solo']);
+  assert.ok(text.filter(l => !l.startsWith('──')).every(l => /^\d\d:\d\d:\d\dZ /.test(l)), 'the last lines alone still say UTC');
+  assert.equal(timelineText([]), '');
 });

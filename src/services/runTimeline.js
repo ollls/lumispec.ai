@@ -14,7 +14,8 @@
 const BRIEF_CHARS = 300;
 const oneLine = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 const clip = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
-const hms = (iso) => String(iso).slice(11, 19);
+const hms = (iso) => `${String(iso).slice(11, 19)}Z`;
+const dayOf = (iso) => String(iso).slice(0, 10);
 
 /**
  * A tool result as the run record keeps it. A long one is cut at 4,000 characters ("… [N chars]") and
@@ -118,7 +119,21 @@ export function runTimeline(runs = []) {
 
 const MARK = { start: '▶', test: '·', commit: '·', refused: '!', timeout: '!', brought: '·', end: '■', running: '…' };
 
-/** The timeline as plain text, one line per entry, indented by depth (times UTC). Pure. */
+/**
+ * The timeline as plain text, one line per entry, indented by depth. Times are UTC and say so on
+ * every line (`22:22:20Z`), and a line `── 2026-12-25 (UTC) ──` starts each day. Pure.
+ * Why (2026-12-24, tmp1): the times were bare `HH:MM:SS`. The Supervisor, told the logs are UTC but
+ * reading the last 40 lines beside git's `-0500` commit times, took "22:22:20" for local time and
+ * reported the last run five hours late; and a run that went past midnight UTC (22:22 → 03:47) read
+ * as a jump back in time. The mark is on each line because readers take the end of the text (`tail`).
+ * The page shows the entries in the browser's local time instead (agents-panel.js).
+ */
 export function timelineText(entries = []) {
-  return entries.map(e => `${hms(e.at)} ${'  '.repeat(e.depth)}${MARK[e.kind] || '·'} ${e.kind === 'start' || e.kind === 'end' || e.kind === 'running' ? '' : `${e.agent} · `}${e.text}`).join('\n');
+  const out = [];
+  let day = null;
+  for (const e of entries) {
+    if (dayOf(e.at) !== day) { day = dayOf(e.at); out.push(`── ${day} (UTC) ──`); }
+    out.push(`${hms(e.at)} ${'  '.repeat(e.depth)}${MARK[e.kind] || '·'} ${e.kind === 'start' || e.kind === 'end' || e.kind === 'running' ? '' : `${e.agent} · `}${e.text}`);
+  }
+  return out.join('\n');
 }
