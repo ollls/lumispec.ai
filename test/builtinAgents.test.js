@@ -493,9 +493,9 @@ test('Coder and Lead: a fault in a file the Coder does not own is reported, not 
   assert.match(lead, /\n- A Coder that reports a fault in a file it does not own [^\n]* has given you your next call: send that file's fault to one Coder with the test, what the code does and what the requirement says\. Read "what was done" in every answer for it, not only "left open"\.\n- A retry after a Coder ran out of rounds:/);
   assert.doesNotMatch(BUILTINS['coder-solo'].defaults.prompt, /Nor a test's input/, 'Coder Solo owns every file: nothing of another part to report');
   for (const [kind, now, re] of [['coder', coder, /Nor a test's input/], ['lead', lead, /A Coder that reports a fault/]]) {
-    const before = BUILTIN_PREVIOUS[kind].at(-1).prompt;
+    const before = BUILTIN_PREVIOUS[kind][0].prompt;
     assert.doesNotMatch(before, re);
-    assert.equal(before.split('\n').length, now.split('\n').length - 1, 'the 2.0.3 prompt: this one line less');
+    assert.equal(before.split('\n').length, now.split('\n').length - (kind === 'lead' ? 2 : 1), 'the 2.0.3 prompt: without the lines added since');
   }
   // an unchanged 2.0.3 Coder in a project is brought up to date; one the user changed is not
   const root = mkdtempSync(join(tmpdir(), 'ba-coder-'));
@@ -506,4 +506,16 @@ test('Coder and Lead: a fault in a file the Coder does not own is reported, not 
   updateAgent('coder', { prompt: 'My own Coder.' }, ENV, root);
   ensureBuiltinAgents(ENV, root);
   assert.equal(listAgents(ENV, root).find(a => a.id === 'coder').prompt, 'My own Coder.');
+});
+
+// 2026-12-25, test35: Lead, after Planner, took "write a spec, commit it" as its own job and built nothing.
+test('Lead: after Planner, the spec part of the task is done — it builds', async () => {
+  const { BUILTINS, BUILTIN_PREVIOUS } = await import('../src/services/builtinAgents.js');
+  const lead = BUILTINS.lead.defaults.prompt;
+  assert.match(lead, /\n- When Planner ran before you, your task opens with the words it was given \("write a spec", "commit your spec"\)\. That part is done: [^\n]* Yours is to build what the spec requires — never to check the spec, commit it again or report on it\.\n- Work already in the project counts/);
+  const prev = BUILTIN_PREVIOUS.lead.map(p => p.prompt);
+  assert.equal(prev.length, 2);
+  assert.ok(prev.every(p => p !== lead && !/When Planner ran before you/.test(p)), 'both earlier values lack the line');
+  assert.match(prev[1], /A Coder that reports a fault/, 'the value of this morning');
+  assert.doesNotMatch(prev[0], /A Coder that reports a fault/);
 });
