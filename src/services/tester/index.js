@@ -22,7 +22,7 @@ import { describeTools, executeTool } from '../../tools/index.js';
 import { resolveProvider, enabledProviderIds, closeWorkspace } from '../../workspaces/index.js';
 import { loadRows, declaredRows } from './rows.js';
 import { newLedger, addRound, finalRows, verdictOf } from './ledger.js';
-import { runChecks as runChecksDefault, DEFAULT_TIME_LIMIT_SEC, shProblem, shellFault } from './runChecks.js';
+import { runChecks as runChecksDefault, DEFAULT_TIME_LIMIT_SEC, shProblem, checkFault } from './runChecks.js';
 import { blindPolicy, blindExecute, readChangeSets, preexistingChanges, ownFolderProblem } from './blind.js';
 import { checkResult, reportMarkdown, closerTask, originalRequest, hintWithoutRequest } from './hint.js';
 import { testerPrompt, testerTask, testerToolDefs, DECLARE_TOOL, CHECKS_TOOL } from './prompt.js';
@@ -98,10 +98,10 @@ export function keptRows(record, request) {
 
 export function previousFailures(record) {
   if (!record?.ledger || record.verdict !== 'not-done') return { ids: null, checks: [], files: {} };
-  // Not the rows whose check was broken by itself (sh rejected a bash-only command, runChecks.js):
+  // Not the rows whose check was broken by itself (sh rejected a bash-only command, or its runner is not installed — runChecks.js):
   // run again as it was it fails the same way, for ever. Read from the stored output too, for a
   // check stored before `broken` was kept. Its requirement is judged anew by the kept rows.
-  const bad = finalRows(record.ledger).filter(r => !r.earlier && r.status !== 'pass' && r.command && !r.broken && !shellFault(r));
+  const bad = finalRows(record.ledger).filter(r => !r.earlier && r.status !== 'pass' && r.command && !r.broken && !checkFault(r));
   // Earlier failures that still failed in that check are carried on with their own files (open.js:
   // a project's open failures are run again until they pass, through every later check).
   // A row whose newer check failed too needs only that one.

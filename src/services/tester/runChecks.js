@@ -24,6 +24,12 @@
  *   `make test 2>&1 | tail -5; exit ${PIPESTATUS[0]}`; every test passed, sh printed "Bad
  *   substitution" (exit 2), the verdict was NOT DONE and Continue sent Coder Solo to "fix the program".
  *
+ * - The same for a check whose own runner is not on this machine (runnerFault()): `python3 -m pytest …`
+ *   with no pytest ("No module named pytest"), or a bare command sh did not find (exit 127). The
+ *   program was never asked. 2026-12-25, tmp1: all four first checks were `python3 -m pytest …`;
+ *   the Tester moved to `python3 test_requirements.py …`, R1 and R3 passed, and both were reported
+ *   as "passed only after the Tester changed its test" — NOT DONE 0 of 4, two false questions to the user.
+ *
  * → one outcome per check, in order: { row, command, status, exitCode?, timedOut?, output, why?, noTest?, broken?, ms }
  *   status: pass | fail | flaky | blocked (the guard refused it) | denied (the user said no).
  */
@@ -108,6 +114,36 @@ export function shellFault({ command, output } = {}) {
   return `the check's own command failed in sh: it uses bash-only syntax (${names.join(', ')}) — this says nothing about the program`;
 }
 
+// Test runners `python -m` starts that are not part of Python: a missing one is the machine's lack.
+// Any other module (`python3 -m mypkg`) may be what the work was to build — its absence is a finding.
+const PY_RUNNERS = ['pytest', 'nose', 'nose2', 'coverage', 'tox', 'behave', 'green', 'xdist', 'pytest_cov'];
+const reEsc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Why a failed run is the fault of the check's own runner, missing on this machine — else null:
+ * `python -m <runner>` answered "No module named <runner>", or sh did not find a bare command the
+ * check itself names (exit 127; a name with a slash — ./nc, bin/tool — is the project's, and its
+ * absence a finding). Pure.
+ */
+export function runnerFault({ command, output, exitCode } = {}) {
+  const cmd = String(command || ''), out = String(output || '');
+  const py = out.match(/^\S*python[\d.]*: No module named ([\w.]+)\s*$/m);
+  if (py) {
+    const mod = py[1].split('.')[0];
+    if (PY_RUNNERS.includes(mod) && new RegExp(`\\s-m\\s+${reEsc(mod)}\\b`).test(cmd)) return `the check's own runner is not installed here: python has no module "${mod}" — this says nothing about the program`;
+  }
+  if (exitCode == null || exitCode === 127) {
+    const sh = out.match(/^(?:\/bin\/)?(?:sh|dash|bash): (?:line )?\d+: ([^\s:/]+): (?:command )?not found\s*$/m);
+    if (sh && new RegExp(`(?:^|[\\s;&|(])${reEsc(sh[1])}(?:[\\s;&|)]|$)`).test(cmd)) return `the check's own command needs "${sh[1]}", which is not installed here — this says nothing about the program`;
+  }
+  return null;
+}
+
+/** Why a failed run is the check's own fault (shellFault() or runnerFault()) — else null. Pure. */
+export function checkFault(run = {}) {
+  return shellFault(run) || runnerFault(run);
+}
+
 /** The output kept for a check: stdout then stderr, the end kept when long. Pure. */
 export function checkOutput(stdout, stderr, max = OUTPUT_CHARS) {
   const both = [String(stdout || '').trimEnd(), String(stderr || '').trimEnd()].filter(Boolean).join('\n');
@@ -160,9 +196,9 @@ export async function runChecks(checks, { folder, context = {}, timeLimitSec = D
     let r = await exec(c.command, { cwd: folder, env, timeoutMs, runId });
     let status = r.exitCode === 0 && !r.timedOut ? 'pass' : 'fail';
     const none = status === 'pass' ? noTestRan(`${r.stdout || ''}\n${r.stderr || ''}`) : null;
-    const fault = status === 'fail' && !r.timedOut ? shellFault({ command: c.command, output: `${r.stdout || ''}\n${r.stderr || ''}` }) : null;
+    const fault = status === 'fail' && !r.timedOut ? checkFault({ command: c.command, output: `${r.stdout || ''}\n${r.stderr || ''}`, exitCode: r.exitCode }) : null;
     if (none) status = 'fail';   // not run again: running nothing twice says nothing new
-    else if (fault) { /* not run again either: sh rejects the same text the same way */ }
+    else if (fault) { /* not run again either: sh rejects the same text, and a missing runner is missing, the same way */ }
     else if (status === 'fail' && !r.timedOut) {
       const again = await exec(c.command, { cwd: folder, env, timeoutMs, runId });
       if (again.exitCode === 0 && !again.timedOut) status = 'flaky';

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, existsSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
-import { runChecks, exitReason, checkOutput, batchQuestion, noTestRan, bashOnly, shProblem, shellFault } from '../src/services/tester/runChecks.js';
+import { runChecks, exitReason, checkOutput, batchQuestion, noTestRan, bashOnly, shProblem, shellFault, runnerFault, checkFault } from '../src/services/tester/runChecks.js';
 import { writeFileSync } from 'fs';
 import { agentCommandCheck, agentOutsideWriteProblem, agentSudoProblem } from '../src/services/agentCommandGuard.js';
 
@@ -18,15 +18,19 @@ test('runChecks: exit 0 passes, anything else fails; 127 says why', async () => 
   const out = await runChecks([
     { row: 'R1', command: 'echo ok' },
     { row: 'R2', command: 'echo wrong >&2; exit 3' },
-    { row: 'R3', command: 'no_such_command_xyz' },
+    { row: 'R3', command: './no_such_program_xyz' },
+    { row: 'R4', command: 'no_such_command_xyz' },
   ], { folder, context: AUTO, guard });
-  assert.deepEqual(out.map(o => o.status), ['pass', 'fail', 'fail']);
+  assert.deepEqual(out.map(o => o.status), ['pass', 'fail', 'fail', 'fail']);
   assert.equal(out[0].output, 'ok');
   assert.equal(out[1].exitCode, 3);
   assert.equal(out[1].output, 'wrong', 'stderr is kept for the hint');
   assert.equal(out[1].why, undefined, 'a plain failure needs no reason: its output says it');
   assert.equal(out[2].exitCode, 127);
   assert.equal(out[2].why, 'command not found (exit 127)');
+  assert.equal(out[2].broken, undefined, 'a program of the project that is not there: a finding');
+  assert.match(out[3].why, /needs "no_such_command_xyz", which is not installed here/);
+  assert.equal(out[3].broken, true, 'a bare command the machine lacks: the check is broken by itself (2026-12-25)');
 });
 
 test('runChecks: a failure that passes when run again is flaky, not a pass', async () => {
@@ -255,4 +259,27 @@ test('runChecks: a check sh rejected is a fail marked broken, with its reason, a
   assert.match(out[0].why, /bash-only syntax/);
   assert.equal(out[0].output, DASH);
   assert.deepEqual(ran, [PIPE, 'make test', 'make test'], 'the broken one once; a plain failure twice (flaky?)');
+});
+
+// 2026-12-25, tmp1: four first checks were `python3 -m pytest …` on a machine with no pytest.
+const NOPYTEST = '/usr/bin/python3: No module named pytest';
+test('runnerFault: the check\'s own runner is missing — not the program, and not a module the work was to build', () => {
+  assert.match(runnerFault({ command: 'python3 -m pytest test_requirements.py::test_R1 -xvs', output: NOPYTEST, exitCode: 1 }), /^the check's own runner is not installed here: python has no module "pytest"/);
+  assert.equal(runnerFault({ command: 'python3 -m mypkg --selftest', output: '/usr/bin/python3: No module named mypkg', exitCode: 1 }), null, 'the project\'s own module: a finding');
+  assert.equal(runnerFault({ command: 'make test', output: NOPYTEST, exitCode: 2 }), null, 'from inside the project (a Makefile that calls pytest): a finding');
+  assert.equal(runnerFault({ command: 'python3 -m pytest t.py', output: 'ModuleNotFoundError: No module named \'nc\'\n1 failed', exitCode: 1 }), null, 'a test that imports a missing module ran');
+  assert.match(runnerFault({ command: 'pytest -q t.py', output: 'sh: 1: pytest: not found', exitCode: 127 }), /needs "pytest", which is not installed here/);
+  assert.match(runnerFault({ command: 'cd t && expect run.exp', output: '/bin/sh: 1: expect: not found', exitCode: 127 }), /needs "expect"/);
+  assert.equal(runnerFault({ command: './nc -V', output: 'sh: 1: ./nc: not found', exitCode: 127 }), null, 'the program itself is missing: a finding');
+  assert.equal(runnerFault({ command: 'make test', output: 'sh: 1: pytest: not found\nmake: *** [Makefile:3: test] Error 127', exitCode: 2 }), null, 'not this command\'s own word, not exit 127');
+  assert.match(checkFault({ command: PIPE, output: DASH }), /bash-only/);
+  assert.match(checkFault({ command: 'python3 -m pytest t.py', output: NOPYTEST }), /pytest/);
+});
+
+test('runChecks: a check whose runner is missing is a fail marked broken, and is not run again', async () => {
+  const ran = [];
+  const exec = async (cmd) => { ran.push(cmd); return { exitCode: 1, stdout: '', stderr: NOPYTEST + '\n', timedOut: false }; };
+  const out = await runChecks([{ row: 'R1', command: 'python3 -m pytest t.py::test_R1 -xvs' }], { folder: dir(), context: AUTO, guard: async () => ({ ok: true }), exec });
+  assert.deepEqual([out[0].status, out[0].broken, ran.length], ['fail', true, 1]);
+  assert.match(out[0].why, /not installed here/);
 });

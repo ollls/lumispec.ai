@@ -283,3 +283,19 @@ test('after-timeout: a caution on DONE, a line in the hint on NOT DONE, a word i
   assert.match(h, /must exit 0:\n- `check R3`\nFix the program/);
   assert.doesNotMatch(h, /For the user|check R2/);
 });
+
+// 2026-12-25, tmp1: `python3 -m pytest …` with no pytest, then the same tests run with python3 — R1 and R3
+// passed and were reported as "passed only after the Tester changed its test" (NOT DONE, 0 of 4).
+test('a check whose runner was missing, then run another way: a pass — and the hint names the reason when it stays broken', () => {
+  const why = 'the check\'s own runner is not installed here: python has no module "pytest" — this says nothing about the program';
+  const noRunner = (row) => ({ row, command: `python3 -m pytest t.py::test_${row} -xvs`, status: 'fail', exitCode: 1, output: '/usr/bin/python3: No module named pytest', why, broken: true });
+  let l = newLedger(ROWS);
+  l = addRound(l, { commit: 'c1', files: T1, outcomes: [noRunner('R1'), noRunner('R2'), noRunner('R3')] });
+  const stuck = hintText(verdictOf(l), { owner: 'Coder Solo', branch: BRANCH, request: 'x' });
+  assert.match(stuck, /R1, R2, R3 were not checked: their check commands are broken by themselves \(the reason is with each above\)\./);
+  assert.match(stuck, /not installed here/);
+  l = addRound(l, { commit: 'c2', files: { 't.py': 'changed' }, outcomes: [ok('R1', 'python3 t.py R1'), ok('R2', 'python3 t.py R2'), ok('R3', 'python3 t.py R3')] });
+  const v = verdictOf(l);
+  assert.deepEqual(v.rows.map(r => r.status), ['pass', 'pass', 'pass']);
+  assert.equal(v.verdict, 'done');
+});
