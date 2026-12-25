@@ -148,6 +148,51 @@ test('check: a re-check runs the previous failures again; DONE then hands the cl
   assert.deepEqual(ws.log.map(x => x.ok), [true, true]);
 });
 
+// 2026-12-25, tmp1: the earlier R2 check ran ./nc, which git ignores and the Tester had built by
+// hand; the fresh checkout the earlier checks run in had none, and a finished fix was NOT DONE.
+test('check: the earlier failures run with what was built in the Tester\'s folder (files git ignores)', async () => {
+  const { root } = project();
+  put(root, '.gitignore', 'bin/\ngreet.built\n'); git(root, 'add', '-A'); git(root, 'commit', '-qm', 'ignore build output');
+  const base = git(root, 'rev-parse', 'HEAD~1');
+  const store = createStore(mkdtempSync(join(tmpdir(), 'tester-store-')));
+  const ws = workspaces();
+  // Built by hand, no setup command. (Not from src/greet.sh: a command that reads the change is refused.)
+  const build = ['agent_source_run', { command: 'mkdir -p bin && echo built > bin/greet.o && echo built > greet.built' }];
+  const R2_BUILT = '[ -f bin/greet.o ] && [ -f greet.built ] || { echo "not built"; exit 2; }; out=$(sh src/greet.sh --shout bob); [ "$out" = "HELLO BOB" ]\n';
+  const steps = [build, ['source_write', { path: 'test/r1.sh', content: R1 }], ['source_write', { path: 'test/r2.sh', content: R2_BUILT }], ['tester_checks', CHECKS]];
+  const one = await check({ task: 'Spec: plans/shout.md', folder: root, base, owner: 'Coder Solo', context: { autorun: true },
+    deps: { runModel: scripted(steps, {}), execTool, prepare: ws.prepare, close: ws.close, store } });
+  assert.equal(one.check.verdict, 'not-done', 'R2: the program is wrong');
+  assert.equal(one.check.rows[1].exit, 1, 'built, and the program answered wrong — not "not built" (exit 2)');
+  assert.equal(git(root, 'status', '--porcelain'), '', 'nothing built reached the project');
+
+  const base2 = git(root, 'rev-parse', 'HEAD');
+  put(root, 'src/greet.sh', GREET_FIXED); git(root, 'commit', '-qam', 'fix shout');
+  const two = await check({ task: 'Spec: plans/shout.md', folder: root, base: base2, owner: 'Coder Solo', context: { autorun: true },
+    deps: { runModel: scripted(steps, {}), execTool, prepare: ws.prepare, close: ws.close, store } });
+  const { finalRows } = await import('../src/services/tester/ledger.js');
+  const earlier = finalRows(two.ledger).filter(x => x.earlier);
+  assert.deepEqual(earlier.map(x => [x.id, x.status]), [['R2', 'pass']], earlier[0]?.output);
+  assert.equal(two.check.verdict, 'done', two.check.hint || two.markdown);
+});
+
+test('bringBuilt: ignored files are copied, ignored folders linked, nothing the checkout has is replaced', async () => {
+  const { bringBuilt } = await import('../src/services/tester/index.js');
+  const { root } = project();
+  put(root, '.gitignore', 'nc\nbuild/\n*.o\n'); git(root, 'add', '-A'); git(root, 'commit', '-qm', 'ignore');
+  put(root, 'nc', 'binary'); put(root, 'build/a.o', 'obj'); put(root, 'src/x.o', 'obj'); put(root, 'notes.txt', 'untracked, not ignored');
+  const to = join(mkdtempSync(join(tmpdir(), 'tester-bring-')), 'w');
+  git(root, 'worktree', 'add', '-q', '--detach', to, 'HEAD');
+  put(to, 'src/x.o', 'the checkout\'s own');
+  const g = async (...a) => { try { return { ok: true, stdout: git(root, ...a) }; } catch (e) { return { ok: false, stdout: '', stderr: String(e) }; } };
+  assert.deepEqual((await bringBuilt(g, root, to)).sort(), ['build', 'nc']);
+  assert.equal(readFileSync(join(to, 'nc'), 'utf-8'), 'binary');
+  assert.equal(readFileSync(join(to, 'build/a.o'), 'utf-8'), 'obj');
+  assert.equal(readFileSync(join(to, 'src/x.o'), 'utf-8'), 'the checkout\'s own', 'never over what the checkout has');
+  assert.equal(existsSync(join(to, 'notes.txt')), false, 'only what git ignores');
+  git(root, 'worktree', 'remove', '--force', to);
+});
+
 // Live check 2026-12-18: the fixer did not merge the Tester's branch; a Coder wrote its own test
 // under the Tester's file name, and the re-check ran the earlier failure with the fixer's file — it
 // passed. The earlier checks now run with the Tester's own files put back.

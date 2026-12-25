@@ -14,7 +14,7 @@
  * (plugin-agents.js) calls this after a checked agent, with its own run record and approvals.
  */
 import { execFile } from 'child_process';
-import { mkdtempSync, mkdirSync, copyFileSync, rmSync, writeFileSync } from 'fs';
+import { mkdtempSync, mkdirSync, copyFileSync, rmSync, writeFileSync, existsSync, lstatSync, symlinkSync } from 'fs';
 import { join, dirname } from 'path';
 import { tmpdir } from 'os';
 import { runAgent } from '../agentLoop.js';
@@ -119,8 +119,14 @@ export function previousFailures(record) {
  * temporary checkout of the Tester's workspace. Live check 2026-12-18: the fixer did not merge the
  * Tester's branch but wrote its own test file under the Tester's name, and the earlier row ran the
  * fixer's test and passed. A file that cannot be put back leaves its checks not run (untested).
+ *
+ * The checkout also gets what the Tester's folder (`from`) holds that git ignores — what was built
+ * there this run (bringBuilt()). 2026-12-25, tmp1: the earlier R2 check ran `./nc --help`; the fresh
+ * checkout had no `nc` (ignored, built by the Tester by hand, no setup command given), the test died
+ * with FileNotFoundError and a finished fix was NOT DONE, while the same requirement's new check
+ * passed in the Tester's folder.
  */
-async function runEarlier(previous, git, runChecks, opts) {
+async function runEarlier(previous, git, runChecks, { from = null, ...opts }) {
   const notRun = (why) => previous.checks.map(c => ({ row: c.row, command: c.command, status: 'blocked', output: '', why, ms: 0 }));
   const tmp = mkdtempSync(join(tmpdir(), 'tester-earlier-'));
   const wt = join(tmp, 'w');
@@ -136,6 +142,7 @@ async function runEarlier(previous, git, runChecks, opts) {
         writeFileSync(join(wt, f), got.stdout);
       }
       if (gone.length) return notRun(`The Tester's earlier test files could not be put back (${gone.join(', ')}), so its earlier checks were not run.`);
+      if (from) await bringBuilt(git, from, wt);
       return await runChecks(previous.checks, { ...opts, folder: wt });
     } finally {
       await git('worktree', 'remove', '--force', wt);
@@ -143,6 +150,29 @@ async function runEarlier(previous, git, runChecks, opts) {
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
+}
+
+/**
+ * What git ignores in the Tester's folder `from` (build output: the program was built there, from
+ * the same commit, for this run's checks), brought into the checkout `to` of that commit — a file
+ * copied, a folder linked (it can be large: node_modules, target/). Never over something the checkout
+ * has. Best effort: an entry that cannot be brought is left out, and its check fails as it would have.
+ * `git`: the runner bound to `from`. → the entries brought.
+ */
+export async function bringBuilt(git, from, to) {
+  const ls = await git('ls-files', '--others', '--ignored', '--exclude-standard', '--directory');
+  const brought = [];
+  for (const entry of (ls.ok ? ls.stdout.split('\n') : []).map(s => s.trim()).filter(Boolean)) {
+    const rel = entry.replace(/\/$/, '');
+    const src = join(from, rel), dst = join(to, rel);
+    try {
+      if (existsSync(dst)) continue;
+      mkdirSync(dirname(dst), { recursive: true });
+      if (lstatSync(src).isDirectory()) symlinkSync(src, dst, 'dir'); else copyFileSync(src, dst);
+      brought.push(rel);
+    } catch { /* left out */ }
+  }
+  return brought;
 }
 
 /** The checks a tester_checks call gives, validated against the rows. → { checks, setup, unclear } | { error }. Pure. */
@@ -358,7 +388,7 @@ export async function check({ task, folder, base, owner = null, testCommand = ''
     }
 
     // The previous check's failures, run again as they were (decision 9): their commands with the Tester's files.
-    if (previous.checks.length) ledger = { ...ledger, earlier: await runEarlier(previous, git, d.runChecks, { context: toolCtx, timeLimitSec, runId, preApproved: approved }) };
+    if (previous.checks.length) ledger = { ...ledger, earlier: await runEarlier(previous, git, d.runChecks, { from: wsPath, context: toolCtx, timeLimitSec, runId, preApproved: approved }) };
 
     const v = verdictOf(ledger);
     const diffs = {};
