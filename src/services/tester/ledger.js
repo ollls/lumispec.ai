@@ -14,7 +14,9 @@
  *
  * The program does not change during the Tester's run, so a row that failed and later passes
  * passed because its test or its command changed — "changed-after-fail" (decision 1: NOT DONE). If
- * neither changed, the program's own behaviour varied: "flaky".
+ * neither changed, the program's own behaviour varied: "flaky". Not counted as such a failure: a
+ * check that ran no test, one sh rejected, and one that ran out of time (the pass then carries the
+ * flag `after-timeout`).
  */
 
 /** An empty ledger for these rows. */
@@ -48,8 +50,16 @@ function finalRow(row, ledger) {
   // A pass: did it fail before, in an earlier round? A check that ran no test (`noTest`) never
   // failed against the program: fixing it is fixing a broken check, not changing a failing test.
   // The same for a check whose command sh rejected (`broken`, runChecks.js shellFault()).
-  const fails = seen.filter(s => s.i < lastI && s.o.status === 'fail' && !s.o.noTest && !s.o.broken);
-  if (!fails.length) return { ...base, ...detail, status: 'pass' };
+  // And for one that ran out of time: the limit stopped it, no expectation failed, and what the
+  // Tester changed after it is usually the test's own length. 2026-12-25, tmp1: R4's test ran
+  // `make test` twice, passed the 60 s limit, was changed to run it once and passed — reported as
+  // "passed only after its test changed", NOT DONE, the user asked which test is right. But a
+  // time-out can also be the program hanging, and a changed test can step around that: the pass
+  // stands with the flag `after-timeout`, which the caller is told of (hint.js) — a caution, not a
+  // blocker. A real failure in any earlier round still makes the row changed-after-fail.
+  const fails = seen.filter(s => s.i < lastI && s.o.status === 'fail' && !s.o.noTest && !s.o.broken && !s.o.timedOut);
+  const slow = seen.some(s => s.i < lastI && s.o.status === 'fail' && s.o.timedOut);
+  if (!fails.length) return { ...base, ...detail, status: 'pass', flags: slow ? ['after-timeout'] : [] };
   const { i: failI, o: failed } = fails.at(-1);
   const files = changedFiles(ledger.rounds[failI].files, ledger.rounds[lastI].files);
   const commandChanged = failed.command !== last.command;

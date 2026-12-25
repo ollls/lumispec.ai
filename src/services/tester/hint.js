@@ -56,7 +56,8 @@ export function checkSummary(check = {}) {
   const earlierFailed = (check.rows || []).filter(r => r.earlier && r.result !== 'pass').length;
   const passed = own.filter(r => r.result === 'pass').length;
   const word = check.verdict === 'done' ? 'DONE' : check.verdict === 'not-done' ? 'NOT DONE' : 'no verdict';
-  const text = `${word}${own.length ? ` · ${passed} of ${own.length} requirement${own.length === 1 ? '' : 's'} pass` : ''}${earlierFailed ? ` · ${earlierFailed} earlier failure${earlierFailed === 1 ? '' : 's'} still failing` : ''}${before.length ? ` · ${before.length} also passed before the change (${before.join(', ')})` : ''}${check.why ? ` · ${check.why}` : ''}`;
+  const slow = check.verdict === 'done' ? afterTimeoutIds(own) : [];
+  const text = `${word}${own.length ? ` · ${passed} of ${own.length} requirement${own.length === 1 ? '' : 's'} pass` : ''}${earlierFailed ? ` · ${earlierFailed} earlier failure${earlierFailed === 1 ? '' : 's'} still failing` : ''}${before.length ? ` · ${before.length} also passed before the change (${before.join(', ')})` : ''}${slow.length ? ` · ${slow.length} passed after a timed-out check was changed (${slow.join(', ')})` : ''}${check.why ? ` · ${check.why}` : ''}`;
   return { verdict: check.verdict || 'no-verdict', passed, total: own.length, text };
 }
 
@@ -66,6 +67,21 @@ export function checkSummary(check = {}) {
  */
 function passedBeforeIds(rows) {
   return rows.filter(r => !r.earlier && (r.result ?? r.status) === 'pass' && r.flags?.includes('passes-before')).map(r => r.req ?? r.id);
+}
+
+/** The own rows that passed after an earlier round's check ran out of time (ledger.js: `after-timeout`). Pure. */
+function afterTimeoutIds(rows) {
+  return rows.filter(r => !r.earlier && (r.result ?? r.status) === 'pass' && r.flags?.includes('after-timeout')).map(r => r.req ?? r.id);
+}
+const afterTimeoutText = (ids) => `Passed after a check that ran out of time was changed (the time limit stopped it, no expectation failed): ${ids.join(', ')}. If the program can hang or be slow there, the changed check may no longer show it.`;
+
+/** On DONE: what the caller must pass on about rows that passed with a flag, or ''. Pure. */
+function doneCautions(rows) {
+  const before = passedBeforeIds(rows), slow = afterTimeoutIds(rows);
+  return [
+    before.length ? `Passed, but also on the project as it was before the change (they may check nothing new): ${before.join(', ')}. Say so to the user.` : '',
+    slow.length ? `${afterTimeoutText(slow)} Say so to the user.` : '',
+  ].filter(Boolean).join(' ');
 }
 
 /** The evidence block for one row in the hint. Pure. */
@@ -167,6 +183,7 @@ export function hintText(v, { owner = null, branch = null, unclear = [], diffs =
     const ids = flagged.filter(r => r.flags.includes('passes-before')).map(r => r.id);
     parts.push(`Passed, but also on the project as it was before the change (they may check nothing new): ${ids.join(', ')}.`);
   }
+  if (afterTimeoutIds(v.rows).length) parts.push(afterTimeoutText(afterTimeoutIds(v.rows)));
   if (unclear.length) parts.push(`## Questions for the user\n${unclear.map(q => `- ${q}`).join('\n')}`);
   // A row that passed only after the Tester changed its test is the user's question, not a fixer's
   // task (live check 2026-12-18: both such rows were the Tester's own broken tests, rightly repaired —
@@ -232,7 +249,7 @@ export function checkResult(v, { owner = null, branch = null, unclear = [], diff
     ...(branch ? { branch } : {}),
     // On DONE the flag is otherwise only a word in the rows: the caller is told in a sentence
     // (live check 2026-12-18: three loose rows passed with no program, and the chat's reply said nothing).
-    ...(v.verdict === 'done' && passedBeforeIds(v.rows).length ? { caution: `Passed, but also on the project as it was before the change (they may check nothing new): ${passedBeforeIds(v.rows).join(', ')}. Say so to the user.` } : {}),
+    ...(v.verdict === 'done' && doneCautions(v.rows) ? { caution: doneCautions(v.rows) } : {}),
     hint: hintText(v, { owner, branch, unclear, diffs, request }),
   };
 }

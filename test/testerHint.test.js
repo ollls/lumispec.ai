@@ -260,3 +260,26 @@ test('hintWithoutRequest: a hint whose request section is gone — not a plain t
   assert.equal(hintWithoutRequest('Build nc. It is not done until F5 copies.'), false);
   assert.equal(hintWithoutRequest(''), false);
 });
+
+// 2026-12-25, tmp1: a timed-out check, changed and passing, is a pass the caller is told about.
+test('after-timeout: a caution on DONE, a line in the hint on NOT DONE, a word in the report and the summary', () => {
+  const slow = (row) => ({ row, command: `check ${row}`, status: 'fail', exitCode: 124, timedOut: true, why: 'timed out after 60 s', output: '' });
+  let l = newLedger(ROWS);
+  l = addRound(l, { commit: 'c1', files: T1, outcomes: [ok('R1'), slow('R2'), ok('R3')] });
+  l = addRound(l, { commit: 'c2', files: T2, outcomes: [ok('R1'), ok('R2'), ok('R3')] });
+  const v = verdictOf(l);
+  assert.equal(v.verdict, 'done');
+  const c = checkResult(v, { owner: 'Coder Solo' });
+  assert.equal(c.hint, null);
+  assert.equal(c.caution, 'Passed after a check that ran out of time was changed (the time limit stopped it, no expectation failed): R2. If the program can hang or be slow there, the changed check may no longer show it. Say so to the user.');
+  assert.deepEqual(c.rows[1].flags, ['after-timeout']);
+  assert.match(reportMarkdown(v), /\| R2 \|[^\n]*\| pass \(after-timeout\) \|/);
+  assert.match(checkSummary(c).text, /^DONE · 3 of 3 requirements pass · 1 passed after a timed-out check was changed \(R2\)$/);
+  // NOT DONE for another reason: the fixer is not sent after R2, and the line is there
+  const w = verdictOf(addRound(l, { commit: 'c2', files: T2, outcomes: [ok('R1'), ok('R2'), bad('R3')] }));
+  const h = hintText(w, { owner: 'Coder Solo' });
+  assert.match(h, /^NOT DONE — 1 of 3 checks did not pass\./);
+  assert.match(h, /\n\nPassed after a check that ran out of time was changed \(the time limit stopped it, no expectation failed\): R2\. If the program can hang/);
+  assert.match(h, /must exit 0:\n- `check R3`\nFix the program/);
+  assert.doesNotMatch(h, /For the user|check R2/);
+});
