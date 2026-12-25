@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, existsSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
-import { runChecks, exitReason, checkOutput, batchQuestion, noTestRan } from '../src/services/tester/runChecks.js';
+import { runChecks, exitReason, checkOutput, batchQuestion, noTestRan, bashOnly, shProblem, shellFault } from '../src/services/tester/runChecks.js';
 import { writeFileSync } from 'fs';
 import { agentCommandCheck, agentOutsideWriteProblem, agentSudoProblem } from '../src/services/agentCommandGuard.js';
 
@@ -212,4 +212,47 @@ test('noTestRan: go, cargo, a zero count; other output leaves the pass alone; py
   assert.equal(noTestRan(''), null);
   assert.equal(noTestRan('ok 1 - R1 parses a.js files\n1..1\n# tests 1'), null, 'a test whose name mentions a file is a test');
   assert.equal(exitReason({ exitCode: 5 }, 60), 'exit 5 (pytest: no tests collected)');
+});
+
+// 2026-12-24, tmp1: R6's check was bash-only, ran under sh (dash), and the only failure of the check was the check.
+const PIPE = 'make test 2>&1 | tail -5; exit ${PIPESTATUS[0]}';
+const DASH = 't_R21 PASS\n/bin/sh: 1: Bad substitution';
+
+test('bashOnly: the constructs sh does not have, read outside single quotes only', () => {
+  assert.deepEqual(bashOnly(PIPE), ['${PIPESTATUS[…]}']);
+  assert.deepEqual(bashOnly('make test | tee log; test "${PIPESTATUS[0]}" -eq 0'), ['${PIPESTATUS[…]}'], 'expanded inside double quotes too');
+  assert.deepEqual(bashOnly('[[ -f out.txt ]] && grep -q ok out.txt'), ['[[ … ]]']);
+  assert.deepEqual(bashOnly('./nc --help; if [[ $? -eq 0 ]]; then exit 1; fi'), ['[[ … ]]']);
+  assert.deepEqual(bashOnly('diff <(./prog a) <(./prog b)'), ['process substitution <( … )']);
+  assert.deepEqual(bashOnly('grep -q x <<< "$(./prog)"'), ['a here-string <<<']);
+  assert.deepEqual(bashOnly('set -eo pipefail; make test | tail -5'), ['set -o pipefail']);
+  for (const fine of [
+    'make test', 'python3 -m unittest t.T.test_r1 -v 2>&1', '[ -f a ] && test -s a', 'node --test --test-name-pattern "R3" t.js',
+    "bash -c 'make test | tail -5; exit ${PIPESTATUS[0]}'", 'bash -c "set -o pipefail; [[ -f a ]]"' /* inside quotes: bash reads it */,
+    `python3 -c 'm = [[ 1 ]]; print(m)'`, 'python3 -c "print(1 <(2))"', `awk 'BEGIN { if (1 <(2)) exit 0 }'`, 'echo "\\${PIPESTATUS[0]}"',
+  ]) assert.deepEqual(bashOnly(fine), [], fine);
+});
+
+test('shProblem: names each row and what to do; null when every command is plain sh', () => {
+  assert.equal(shProblem([{ row: 'R1', command: 'make test' }]), null);
+  const m = shProblem([{ row: 'R1', command: 'make test' }, { row: 'R6', command: PIPE }, { row: 'setup', command: '[[ -x nc ]] || make' }]);
+  assert.match(m, /^Check commands run with sh, not bash\. R6 uses \$\{PIPESTATUS\[…\]\}; setup uses \[\[ … \]\]: bash only/);
+  assert.match(m, /Nothing was run\. Rewrite them: .*bash -c '…'\. Then call tester_checks again\.$/);
+});
+
+test('shellFault: only a bash-only command that sh rejected — the same error from inside the project is a finding', () => {
+  assert.match(shellFault({ command: PIPE, output: DASH }), /^the check's own command failed in sh: it uses bash-only syntax \(\$\{PIPESTATUS\[…\]\}\)/);
+  assert.match(shellFault({ command: '[[ -f a ]]', output: 'sh: 1: [[: not found' }), /\[\[ … \]\]/);
+  assert.equal(shellFault({ command: 'make test', output: DASH }), null, 'a Makefile recipe with a bashism: the project\'s fault');
+  assert.equal(shellFault({ command: PIPE, output: 't_R3 FAIL\nmake: *** [Makefile:12: test] Error 1' }), null, 'where sh is bash the command works: a real failure');
+});
+
+test('runChecks: a check sh rejected is a fail marked broken, with its reason, and is not run again', async () => {
+  const ran = [];
+  const exec = async (cmd) => { ran.push(cmd); return cmd === PIPE ? { exitCode: 2, stdout: 't_R21 PASS\n', stderr: '/bin/sh: 1: Bad substitution\n', timedOut: false } : { exitCode: 1, stdout: '', stderr: '/bin/sh: 1: Bad substitution\n', timedOut: false }; };
+  const out = await runChecks([{ row: 'R6', command: PIPE }, { row: 'R7', command: 'make test' }], { folder: dir(), context: AUTO, guard: async () => ({ ok: true }), exec });
+  assert.deepEqual(out.map(o => [o.status, o.broken]), [['fail', true], ['fail', undefined]]);
+  assert.match(out[0].why, /bash-only syntax/);
+  assert.equal(out[0].output, DASH);
+  assert.deepEqual(ran, [PIPE, 'make test', 'make test'], 'the broken one once; a plain failure twice (flaky?)');
 });

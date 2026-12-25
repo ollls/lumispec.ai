@@ -117,10 +117,22 @@ export function failingOf(record) {
   return finalRows(record.ledger).filter(r => r.status !== 'pass').map(r => ({ req: r.id, ...(r.command ? { command: r.command } : {}), ...(r.earlier ? { earlier: true } : {}) }));
 }
 
+/**
+ * Is the open check the user's to settle, with nothing for an agent to fix? When every row that did
+ * not pass either passed only after its test changed, or had a check broken by itself (hint.js: both
+ * hints say "do not send an agent"). 2026-12-24, tmp1: such a hint was still sent by Continue under
+ * "call Coder Solo again with this hint as it is", and the chat did. Pure.
+ */
+export function forUserOnly(record) {
+  if (!record?.ledger) return false;
+  const bad = finalRows(record.ledger).filter(r => r.status !== 'pass');
+  return bad.length > 0 && bad.every(r => r.status === 'changed-after-fail' || r.broken);
+}
+
 /** What the panel and the API show of an open check. Pure. */
 export function openSummary(record) {
   if (!record) return null;
-  return { owner: record.owner || null, at: record.at || null, failing: failingOf(record), branch: record.branch || null, request: record.request || null };
+  return { owner: record.owner || null, at: record.at || null, failing: failingOf(record), branch: record.branch || null, request: record.request || null, ...(forUserOnly(record) ? { forUser: true } : {}) };
 }
 
 const ids = (record) => [...new Set(failingOf(record).map(f => f.req))].join(', ');
@@ -138,6 +150,7 @@ export function hintOf(record) {
 
 /** The chat message the Continue button sends. Pure. */
 export function continueMessage(record) {
+  if (forUserOnly(record)) return `The open check in this project has nothing for an agent to fix: do not call ${record.owner}. Tell me what it needs from me, from the hint below.\n\n${hintOf(record)}`;
   return `Continue the open check in this project: call ${record.owner} again with this hint as it is.\n\n${hintOf(record)}`;
 }
 
@@ -147,5 +160,6 @@ export function continueMessage(record) {
  */
 export function openNote(record) {
   if (!record?.owner) return '';
+  if (forUserOnly(record)) return `## Open check in this project\n${record.owner}'s last check by the Tester is NOT DONE (${ids(record) || 'see the hint'}), with nothing for an agent to fix. When the user asks to continue, or to finish or fix the open work, do not call ${record.owner}: tell the user what the hint asks of them.\n\n${hintOf(record)}`;
   return `## Open check in this project\n${record.owner}'s last check by the Tester is NOT DONE (${ids(record) || 'see the hint'})${record.branch ? `; its tests are on branch ${record.branch}, not in the project` : ''}. When the user asks to continue, or to finish or fix the open work, call ${record.owner} with this hint as it is — do not look for the work yourself:\n\n${hintOf(record)}`;
 }

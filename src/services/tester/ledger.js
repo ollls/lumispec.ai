@@ -43,11 +43,12 @@ function finalRow(row, ledger) {
   const { i: lastI, o: last } = seen.at(-1);
   const detail = { command: last.command, exitCode: last.exitCode, output: last.output, round: lastI + 1, ...(last.timedOut ? { timedOut: true } : {}) };
   if (NOT_RUN.has(last.status)) return { ...base, ...detail, status: 'untested', why: last.why || 'Its check was not run.' };
-  if (last.status === 'fail') return { ...base, ...detail, status: 'fail', ...(last.why ? { why: last.why } : {}) };
+  if (last.status === 'fail') return { ...base, ...detail, status: 'fail', ...(last.why ? { why: last.why } : {}), ...(last.broken ? { broken: true } : {}) };
   if (last.status === 'flaky') return { ...base, ...detail, status: 'flaky', why: 'It failed, then passed when run again at once.' };
   // A pass: did it fail before, in an earlier round? A check that ran no test (`noTest`) never
   // failed against the program: fixing it is fixing a broken check, not changing a failing test.
-  const fails = seen.filter(s => s.i < lastI && s.o.status === 'fail' && !s.o.noTest);
+  // The same for a check whose command sh rejected (`broken`, runChecks.js shellFault()).
+  const fails = seen.filter(s => s.i < lastI && s.o.status === 'fail' && !s.o.noTest && !s.o.broken);
   if (!fails.length) return { ...base, ...detail, status: 'pass' };
   const { i: failI, o: failed } = fails.at(-1);
   const files = changedFiles(ledger.rounds[failI].files, ledger.rounds[lastI].files);
@@ -86,7 +87,7 @@ export function finalRows(ledger) {
     id: o.row, earlier: true, title: `${o.row}, earlier check`, text: '', flags: [],
     command: o.command, exitCode: o.exitCode, output: o.output,
     status: NOT_RUN.has(o.status) ? 'untested' : o.status === 'pass' ? 'pass' : o.status === 'flaky' ? 'flaky' : 'fail',
-    ...(o.why ? { why: o.why } : {}),
+    ...(o.why ? { why: o.why } : {}), ...(o.broken ? { broken: true } : {}),
   }));
   return [...rows, ...earlier];
 }

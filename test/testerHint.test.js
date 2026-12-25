@@ -216,3 +216,33 @@ test('hint: carries the original request at the end; a hint made from a hint car
   assert.equal(hintText(v, { owner: 'X' }).includes(REQUEST_HEADING), false, 'no request, no section');
   assert.equal(checkResult(v, { owner: 'X', request }).hint, hintText(v, { owner: 'X', request }));
 });
+
+// 2026-12-24, tmp1: the one failing row was the Tester's bash-only command under sh; the hint sent a fixer after it.
+const brokenOut = (row) => ({ row, command: 'make test 2>&1 | tail -5; exit ${PIPESTATUS[0]}', status: 'fail', exitCode: 2, output: 't_R21 PASS\n/bin/sh: 1: Bad substitution', why: "the check's own command failed in sh: it uses bash-only syntax (${PIPESTATUS[…]}) — this says nothing about the program", broken: true });
+
+test('hint: a row whose check is broken by itself is the user\'s, not a fixer\'s — no "To fix", no next call', () => {
+  const v = verdictOf(addRound(newLedger(ROWS), { commit: 'c1', files: T1, outcomes: [ok('R1'), ok('R2'), brokenOut('R3')] }));
+  assert.equal(v.verdict, 'not-done', 'not checked is not passed');
+  const h = hintText(v, { owner: 'Coder Solo', branch: BRANCH, request: 'Close two gaps.' });
+  assert.match(h, /### R3 — JSON problems capped\nCheck: `make test 2>&1 \| tail -5; exit \$\{PIPESTATUS\[0\]\}` → exit 2 \(the check's own command failed in sh[^\n]*\)\n```\nt_R21 PASS\n\/bin\/sh: 1: Bad substitution\n```\nThe check is broken by itself: the requirement was not checked, and nothing here shows the program wrong\./);
+  assert.match(h, /## For the user\nEvery other check passed\. R3 was not checked: its check command is broken by itself \(bash-only syntax, run with sh\)\. Do not send an agent to fix it, and change nothing in the project for it: tell the user\./);
+  assert.doesNotMatch(h, /## To fix|must exit 0|Next: call|Merge branch/);
+  assert.match(h, /## The original request[^\n]*\nClose two gaps\.$/);
+  assert.equal(checkResult(v, { owner: 'Coder Solo' }).rows[2].broken, true);
+});
+
+test('hint: a broken check beside a real failure — the fixer gets only the real one', () => {
+  const v = verdictOf(addRound(newLedger(ROWS), { commit: 'c1', files: T1, outcomes: [ok('R1'), bad('R2'), brokenOut('R3')] }));
+  const h = hintText(v, { owner: 'Lead', branch: BRANCH });
+  assert.match(h, /Then each of these commands must exit 0:\n- `check R2`\nFix the program, never these tests\.\nNext: call Lead again with this hint as it is\./);
+  assert.match(h, /## For the user\nR3 was not checked: /);
+  assert.doesNotMatch(h.split('## To fix')[1], /PIPESTATUS/);
+});
+
+test('ledger: a broken check corrected in a later round is a pass, not changed-after-fail', () => {
+  let l = newLedger(ROWS.slice(2));
+  l = addRound(l, { commit: 'c1', files: T1, outcomes: [brokenOut('R3')] });
+  l = addRound(l, { commit: 'c1', files: T1, outcomes: [ok('R3', 'make test')] });
+  assert.equal(verdictOf(l).rows[0].status, 'pass');
+  assert.equal(verdictOf(l).verdict, 'done');
+});
