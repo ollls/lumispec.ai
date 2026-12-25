@@ -24,7 +24,7 @@ import { loadRows, declaredRows } from './rows.js';
 import { newLedger, addRound, finalRows, verdictOf } from './ledger.js';
 import { runChecks as runChecksDefault, DEFAULT_TIME_LIMIT_SEC, shProblem, checkFault } from './runChecks.js';
 import { blindPolicy, blindExecute, readChangeSets, preexistingChanges, ownFolderProblem } from './blind.js';
-import { checkResult, reportMarkdown, closerTask, originalRequest, hintWithoutRequest } from './hint.js';
+import { checkResult, reportMarkdown, closerTask, originalRequest, hintWithoutRequest, userWords } from './hint.js';
 import { testerPrompt, testerTask, testerToolDefs, DECLARE_TOOL, CHECKS_TOOL } from './prompt.js';
 import { createStore } from './store.js';
 import { projectIdOf, openCheck, testerWorkspaceId, withBranch } from './open.js';
@@ -207,7 +207,7 @@ export function parseChecks(args = {}, rows) {
  * runChecks.
  * → { check, markdown, closerTask, branch, files, answer, run, ledger }.
  */
-export async function check({ task, folder, base, owner = null, testCommand = '', model, settings = {}, context = {}, signal, onEvent, deps = {} }) {
+export async function check({ task, folder, base, owner = null, testCommand = '', userMessage = null, model, settings = {}, context = {}, signal, onEvent, deps = {} }) {
   const d = { runModel: runAgent, describe: describeTools, execTool: executeTool, prepare: prepareWorkspace, close: closeWorkspace, git: gitRun, store: createStore(), runChecks: runChecksDefault, ...deps };
   const timeLimitSec = settings.timeLimitSec ?? DEFAULT_TIME_LIMIT_SEC;
   const runId = context.runId ?? null;
@@ -350,7 +350,10 @@ export async function check({ task, folder, base, owner = null, testCommand = ''
       maxRounds: settings.rounds ?? DEFAULT_ROUNDS, resultChars: 4000, tellLimits: true, think: false,
       project: wsPath, testCommand, stopMode: 'unattended',
     };
-    const taskText = testerTask({ task: request, owner, rows: fixedRows ? loaded.rows : null, spec: loaded.spec || null, kept: loaded.source === 'previous', declareWhy: declare ? loaded.why : null });
+    // The user's own message beside the chat's wording of it (hint.js userWords()). A repeat call
+    // — Continue, the hint as the task — has no such message: the one stored with this request is used.
+    const said = userWords(userMessage, request) || (stored?.userMessage && requestOf(stored) === request ? stored.userMessage : null);
+    const taskText = testerTask({ task: request, owner, said, rows: fixedRows ? loaded.rows : null, spec: loaded.spec || null, kept: loaded.source === 'previous', declareWhy: declare ? loaded.why : null });
     const out = await d.runModel(def, taskText, { context: { ...context, projectDir: wsPath, testCommand }, model, signal, onEvent, describe, execute });
     if (signal?.aborted) { await discard(); return noVerdict('The check was stopped.', { answer: out?.text || '' }, { hint: false }); }
     // The Tester's model refused (its safety filter) before every requirement had a check: the
@@ -411,6 +414,7 @@ export async function check({ task, folder, base, owner = null, testCommand = ''
     const stillFailing = (ledger.earlier || []).filter(o => o.status !== 'pass' && o.status !== 'flaky' && !o.broken).map(o => ({ row: o.row, command: o.command }));
     d.store.save(folder, owner, {
       at: new Date().toISOString(), verdict: v.verdict, ledger, request, project, branch, hint: result.hint || null,
+      ...(said ? { userMessage: said } : {}),
       ...(stillFailing.length ? { carried: { checks: stillFailing, files: previous.files } } : {}),
     });
     return {

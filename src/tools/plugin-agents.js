@@ -555,6 +555,15 @@ async function runStaged(agent, task, context, d, opts) {
  * after it. Mutates `result`: `check` (verdict, rows, hint…), `closing`. → true when the chain goes
  * on (DONE: its After runs), false when it stops (NOT DONE, no verdict).
  */
+/** The text of the conversation's newest user message that the page shows — the one this turn answers. Pure. */
+export function lastUserText(conv) {
+  const m = [...(conv?.messages || [])].reverse().find(x => x?.role === 'user' && !x.hidden);
+  if (!m) return null;
+  const c = m.content;
+  const text = typeof c === 'string' ? c : Array.isArray(c) ? c.map(p => (typeof p === 'string' ? p : p?.text || '')).join('\n') : c?.text || '';
+  return text.trim() || null;
+}
+
 async function checkAndClose(agent, task, x, result, base, context, d, { path, label, stageCtx, all }) {
   const tag = `Agent "${label} → ${TESTER_NAME}"`;
   const settings = d.tester.settings();
@@ -567,6 +576,7 @@ async function checkAndClose(agent, task, x, result, base, context, d, { path, l
   try {
     r = await d.tester.check({
       task, folder: x.folder, base, owner: agent.name, testCommand: x.testCommand, model, settings,
+      userMessage: lastUserText(d.conversation(context.conversationId)),   // the user's own words, beside the chat's task (tester/hint.js userWords())
       context: { conversationId: context.conversationId ?? null, session: context.session ?? null, autorun: !!context.autorun, confirmFn, rootConfirmFn: ask, runId: record?.id ?? null, agentPath: [...path, TESTER_NAME], agentLabel: `${label} → ${TESTER_NAME}`, chatModel: context.chatModel || context.model, unattended: context.unattended },
       signal: turn.signal,
       onEvent: (e) => d.track.recordEvent(record, e),

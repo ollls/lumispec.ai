@@ -144,6 +144,25 @@ export function hintWithoutRequest(task) {
   return /NOT DONE — \d+ (?:of \d+ )?checks? did not pass\.|NO VERDICT — nothing was checked: /.test(text);
 }
 
+/**
+ * The user's own message, when it is worth showing the Tester beside the request — else null.
+ * The request the Tester checks is the task the chat wrote for the agent: its wording of what the
+ * user asked. 2026-12-25, test34: the user wrote "--json … levels with no lines left out"; the chat's
+ * task said "Levels with no matching lines are NOT left out — every one of the four keys is always
+ * present"; the builder built that, the Tester passed it, and nobody had the user's words.
+ * Not a Continue message or a hint (the chat's own text, sent for the user), not a few words
+ * ("continue", "do Tier 1": they point at something else), not when the task already is the message.
+ * Cut at 6,000 characters. Pure.
+ */
+export function userWords(message, request = '') {
+  const text = String(message ?? '').trim();
+  if (text.length < 60) return null;
+  if (/NOT DONE — \d+ |NO VERDICT — nothing was checked: /.test(text) || text.includes(REQUEST_HEADING)) return null;
+  const flat = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
+  if (flat(request).includes(flat(text))) return null;
+  return text.length > 6000 ? `${text.slice(0, 6000)}\n[… cut here: ${text.length - 6000} more characters]` : text;
+}
+
 const requestPart = (request) => (request && String(request).trim() ? `${REQUEST_HEADING} (what was asked — the checks are against it)\n${String(request).trim()}` : null);
 
 /**

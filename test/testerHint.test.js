@@ -299,3 +299,18 @@ test('a check whose runner was missing, then run another way: a pass — and the
   assert.deepEqual(v.rows.map(r => r.status), ['pass', 'pass', 'pass']);
   assert.equal(v.verdict, 'done');
 });
+
+test('userWords: the user\'s message when it says more than the task — not a Continue text, a few words, or the task itself', async () => {
+  const { userWords } = await import('../src/services/tester/hint.js');
+  const U = 'Build logsum. 2. --json prints the same counts as one JSON object, levels with no lines left out.';
+  assert.equal(userWords(U, 'Build logsum. 2. Levels with no matching lines are NOT left out.'), U);
+  assert.equal(userWords(`  ${U}\n`, ''), U);
+  assert.equal(userWords('continue', 'x'), null);
+  assert.equal(userWords('do Tier 1', 'x'), null);
+  assert.equal(userWords(U, `Build it as asked:\n\n${U.replace(/ /g, '\n')}`), null, 'the task holds the message word for word');
+  assert.equal(userWords(`Continue the open check in this project: call Coder Solo again with this hint as it is.\n\nNOT DONE — 2 of 6 checks did not pass.\n- R2 …`, 'x'), null);
+  assert.equal(userWords(`Please go on. ${REQUEST_HEADING} (what was asked — the checks are against it)\nBuild nc with frames and a status line.`, 'x'), null);
+  assert.equal(userWords(null, 'x'), null);
+  const long = userWords('y'.repeat(7000), '');
+  assert.match(long, /^y{6000}\n\[… cut here: 1000 more characters\]$/);
+});

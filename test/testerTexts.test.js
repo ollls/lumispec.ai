@@ -66,3 +66,20 @@ test('testerTask: with a spec, the request comes first', async () => {
   assert.doesNotMatch(testerTask({ task: 'x', owner: 'Lead', rows, kept: true }), /The request comes first/, 'no spec: the rows are the request');
   assert.doesNotMatch(testerTask({ task: 'x', owner: 'Lead' }), /The request comes first/);
 });
+
+test('testerTask: the user\'s own words, after the request and before the spec rule', async () => {
+  const { testerTask } = await import('../src/services/tester/prompt.js');
+  const rows = [{ id: 'R1', title: 'Plain output mode', text: 'Plain output mode' }];
+  const t = testerTask({ task: 'Build logsum, all four keys always.', owner: 'Lead', rows, spec: 'plans/logsum.md', said: 'Build logsum, levels with no lines left out.' });
+  assert.match(t, /## The request Lead was given\nBuild logsum, all four keys always\.\n\n## What the user wrote\nBuild logsum, levels with no lines left out\.\n\nThe request above is the chat's wording of this message, and Lead worked from that wording\. Compare the two before you test\. Where the request says something else than the user wrote — a requirement changed, added, dropped or turned around — the user's words stand: test what the user wrote, so that work built to the changed wording fails that row, and name the difference in "unclear"\. Where the user's words can be read two ways, test the reading the request took and name the other reading in "unclear": that is the user's to settle\.\n\n## The request comes first\n/);
+  assert.doesNotMatch(testerTask({ task: 'x', owner: 'Lead', rows }), /What the user wrote/);
+});
+
+test('lastUserText: the newest user message the page shows', async () => {
+  const { lastUserText } = await import('../src/tools/plugin-agents.js');
+  assert.equal(lastUserText({ messages: [{ role: 'user', content: 'first' }, { role: 'assistant', content: 'a' }, { role: 'user', content: ' second ' }, { role: 'assistant', content: '' }] }), 'second');
+  assert.equal(lastUserText({ messages: [{ role: 'user', content: 'shown' }, { role: 'user', content: 'init', hidden: true }] }), 'shown');
+  assert.equal(lastUserText({ messages: [{ role: 'user', content: [{ type: 'text', text: 'with a picture' }, { type: 'image' }] }] }), 'with a picture');
+  assert.equal(lastUserText({ messages: [{ role: 'user', content: { text: 'object form' } }] }), 'object form');
+  assert.equal(lastUserText(null), null);
+});

@@ -520,3 +520,28 @@ test('check: the project\'s open failures run again when another agent is checke
   assert.equal(lead2.check.verdict, 'done');
   assert.equal(store.load(root, 'Lead').carried, undefined);
 });
+
+// 2026-12-25, test34: the chat's task turned the user's "levels with no lines left out" around; the Tester had only the task.
+test('check: the Tester is given the user\'s own message beside the chat\'s task, and has it again on a repeat call', async () => {
+  const { root, base } = project();
+  const ws = workspaces();
+  const store = createStore(mkdtempSync(join(tmpdir(), 'tester-store-')));
+  const honest = [['source_write', { path: 'test/r1.sh', content: R1 }], ['source_write', { path: 'test/r2.sh', content: R2 }], ['tester_checks', CHECKS]];
+  const USER = 'Add --shout to greet: it prints the greeting in capitals, and nothing else changes. The spec is plans/shout.md.';
+  const seen = {};
+  const one = await check({ task: 'Add --shout. Spec: plans/shout.md', userMessage: USER, folder: root, base, owner: 'Coder Solo', context: { autorun: true },
+    deps: { runModel: scripted(honest, seen), execTool, prepare: ws.prepare, close: ws.close, store } });
+  assert.match(seen.task, /## The request Coder Solo was given\nAdd --shout\. Spec: plans\/shout\.md\n\n## What the user wrote\nAdd --shout to greet: it prints the greeting in capitals, and nothing else changes\. The spec is plans\/shout\.md\.\n\nThe request above is the chat's wording of this message, and Coder Solo worked from that wording\./);
+  assert.equal(store.load(root, 'Coder Solo').userMessage, USER, 'kept with the check');
+  // Continue: the user's message now is the chat's Continue text — the stored one is used
+  const again = {};
+  await check({ task: one.check.hint, userMessage: `Continue the open check in this project: call Coder Solo again with this hint as it is.\n\n${one.check.hint}`, folder: root, base, owner: 'Coder Solo', context: { autorun: true },
+    deps: { runModel: scripted([['tester_checks', CHECKS]], again), execTool, prepare: ws.prepare, close: ws.close, store } });
+  assert.match(again.task, /## What the user wrote\nAdd --shout to greet:/);
+  assert.doesNotMatch(again.task, /Continue the open check/);
+  // another request: the stored message is not carried over; a few words are not shown
+  const other = {};
+  await check({ task: 'Add --whisper. Spec: plans/shout.md', userMessage: 'do the next one', folder: root, base, owner: 'Coder Solo', context: { autorun: true },
+    deps: { runModel: scripted([['tester_checks', CHECKS]], other), execTool, prepare: ws.prepare, close: ws.close, store } });
+  assert.doesNotMatch(other.task, /What the user wrote/);
+});
