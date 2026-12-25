@@ -8,6 +8,7 @@
  *                               first a { type: 'snapshot', runs } of the runs in progress
  *   GET    /api/agents/runs     recent runs, newest first (?conversation=ID, ?running=1)
  *   GET    /api/agents/runs/:runId  one run with its events and clipped tool results
+ *   POST   /api/agents/claims  { answers: [{ i, text, agentCalled }] } → what they claim that no record backs
  *   GET    /api/agents/timeline?conversation=ID  its agent runs as one timeline (#20): { entries, text }
  *   POST   /api/agents/draft    run the Agent designer on { description } → an unsaved draft
  *                               (services/agentDesigner.js); nothing is stored but the run record
@@ -45,6 +46,7 @@ import config from '../config.js';
 import { registeredProviders, enabledProviderIds, projectReadiness, prepareProjectFolder, projectFileAge } from '../workspaces/index.js';
 import { createStore as createTesterStore } from '../services/tester/store.js';
 import { openCheck, openSummary, continueMessage, projectIdSync, withBranch } from '../services/tester/open.js';
+import { checkAnswers, claimLines } from '../services/answerClaims.js';
 /**
  * The workspace providers for the editor's "Each run" select — every provider a workspace plugin
  * has registered, with the plugin offering it and whether it may be used now.
@@ -183,6 +185,15 @@ export function createAgentRouter(opts = {}) {
   router.get('/open', (_req, res) => {
     const rec = currentOpen();
     res.json({ open: rec ? { ...openSummary(rec), message: continueMessage(rec) } : null });
+  });
+  // What stored answers claim that the records do not back (services/answerClaims.js): a commit id
+  // that is no commit in the project, "<Agent> did the work" in a turn with no agent call. The page
+  // asks for the answers it shows and draws the lines under them (public/js/agent-runs.js).
+  router.post('/claims', async (req, res) => {
+    const answers = Array.isArray(req.body?.answers) ? req.body.answers : [];
+    ensureAppAgents();
+    const found = await checkAnswers(answers, { folder: project(), names: everyAgent().map(a => a.name).concat('Tester') });
+    res.json({ answers: found.map(f => ({ ...f, lines: claimLines(f) })) });
   });
   // Dismiss: the user drops the open check. The record stays, marked; the report branch is not touched.
   router.post('/open/dismiss', (_req, res) => {

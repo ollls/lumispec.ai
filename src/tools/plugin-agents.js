@@ -205,6 +205,7 @@ Agents are assistants you can hand one task to with the "agent" tool: {"name": "
 ${agentsOnly ? AGENTS_ONLY_LINE : '- Call one only when the task fits its description; answer simple questions yourself.'}
 - The agent sees ONLY the task you write — not this conversation, not the user's files or earlier results. Put everything it needs into "task": the question, names, figures, constraints, and what to return.
 - Its answer comes back as the tool result. Check it like any tool result before you rely on it, and say that the agent did the work.
+- An agent has worked only when its result is above, in this turn. When the user asks for work an agent should do, call it; never answer as if it had run — no "done", no commit id, no test result, no verdict that is not in a tool result of this turn.
 - Several agents may run in one round when their tasks are independent.
 ${folder ? folderLine(folder, isRepo) + '\n' : ''}${lines.join('\n')}`;
 }

@@ -50,6 +50,7 @@ src/
     agentDesigner.js       # App agent "designer": Draft from description — default agent, task, answer parsing and checks (pure, tested)
     builtinAgents.js       # Built-in agents = templates (Coder, Planner, Tester, Coder Solo, Lead): defaults, hints, links, builtinChanges() — pure
     agents.js              # Agents (docs/dev/AGENTS_DESIGN.md), the store — the current project's .lumispec/agents/<id>.md (app agents: data/agents/), validateAgent(), setupProjectAgents(), retireAppWideAgents(), runnableAgent() → runAgent()
+    answerClaims.js        # what a chat answer claims that no record backs: a commit id that is no commit, "<Agent> did the work" with no agent call (POST /api/agents/claims; drawn under the answer)
     agentRuns.js           # Agents step 5b: a record per agent run (rounds, waits, tokens, tool calls with outcomes and timing), live event bus, logs/agent-runs_YYYY-MM-DD.jsonl
     browserBridge.js       # WebSocket endpoint /ws/browser for the Chrome extension (search/fetch requests, heartbeat, token)
     pdfToMarkdown.js       # Books: runs scripts/pdf_to_md.py (PyMuPDF) with page progress

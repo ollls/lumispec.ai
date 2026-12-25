@@ -260,10 +260,54 @@
     return -1;
   }
 
+  /**
+   * The stored answers worth asking the app about (POST /api/agents/claims): those that name a commit
+   * id in backticks, or say an agent did the work in a turn that called none. → [{ i, text, agentCalled }]. Pure.
+   */
+  function claimCandidates(messages) {
+    const out = [];
+    (messages || []).forEach((m, i) => {
+      if (m.role !== 'assistant') return;
+      const text = typeof m.content === 'string' ? m.content : (m.content && m.content.text) || '';
+      const tu = typeof m.content === 'object' && m.content ? m.content.toolUses : null;
+      const agentCalled = Array.isArray(tu) && tu.some(t => t.name === 'agent');
+      if (/`[0-9a-f]{7,40}`/.test(text) || (!agentCalled && /\b(did|done|finished|completed)\b[^.\n]{0,30}\b(work|job|task)\b/i.test(text))) out.push({ i, text, agentCalled });
+    });
+    return out;
+  }
+
+  let claimToken = 0;
+  /** Under each stored answer: what it claims that no record backs (2026-12-25: a made-up agent report). */
+  async function drawClaims(messages) {
+    if (typeof document === 'undefined') return;
+    const ask = claimCandidates(messages);
+    if (!ask.length) return;
+    const token = ++claimToken;
+    let found = [];
+    try {
+      const res = await fetch('/api/agents/claims', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ answers: ask }) });
+      found = res.ok ? (await res.json()).answers || [] : [];
+    } catch { return; }
+    if (token !== claimToken) return;
+    for (const f of found) {
+      const wrapper = document.querySelector(`#response-area [data-msg-index="${f.i}"]`);
+      const bubble = wrapper?.querySelector(':scope > div');
+      if (!bubble || bubble.querySelector('.agent-claims') || !f.lines?.length) continue;
+      const box = document.createElement('div');
+      box.className = 'agent-claims';
+      box.style.cssText = `margin:8px 0 2px;padding:6px 10px;border-left:2px solid ${TONE.warn};background:rgba(245,158,11,0.08);border-radius:4px;font-size:12px;line-height:1.55;color:${TONE.warn};white-space:pre-wrap;`;
+      for (const l of f.lines) { const d = document.createElement('div'); d.textContent = l; box.appendChild(d); }
+      const row = bubble.lastElementChild;
+      if (row && row.querySelector('button') && !row.querySelector('span, p, pre')) bubble.insertBefore(box, row);
+      else bubble.appendChild(box);
+    }
+  }
+
   let summaryToken = 0;
   /** Draws the summary under each stored answer that called an agent (app.js renderMessages). */
   async function drawSummaries(convId, messages) {
     if (!convId || typeof document === 'undefined') return;
+    drawClaims(messages);   // by itself: also for a conversation where no agent was ever called
     const turns = [];
     messages.forEach((m, i) => {
       const tu = typeof m.content === 'object' ? m.content?.toolUses : null;
@@ -345,7 +389,7 @@
     }
   }
 
-  const api = { continueTurn, reduce, lines, fmt, running, summaryText, summaryRows, runsOfTurn, summaryHead, noTestNote, drawSummaries, redraw };
+  const api = { claimCandidates, continueTurn, reduce, lines, fmt, running, summaryText, summaryRows, runsOfTurn, summaryHead, noTestNote, drawSummaries, redraw };
   if (typeof window !== 'undefined') {
     window.AgentRuns = api;
     if (typeof document !== 'undefined' && !window.__agentRunsNoConnect) connect();
