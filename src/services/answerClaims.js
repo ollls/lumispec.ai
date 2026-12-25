@@ -62,6 +62,32 @@ export async function checkAnswers(answers, { folder, names = [], has } = {}) {
   return out;
 }
 
+/**
+ * The objection to a final answer of the chat, before it is shown (the agents plugin's answerCheck;
+ * tools/index.js checkAnswer()) — else null. Only for a turn that called no agent: the answer says
+ * an agent did the work, or names a commit id that is no commit in the project while speaking of an
+ * agent. `names`: the agents the chat is offered; `agentCalled`: the turn used the agent tool.
+ * → { reason, message } | null.
+ */
+export async function answerObjection(content, { names = [], agentCalled = false, folder = '', has } = {}) {
+  if (agentCalled || !names.length) return null;
+  const agents = agentWorkClaims(content, names);
+  const t = String(content || '');
+  const speaksOfAgent = names.some(n => new RegExp(`\\b${esc(n)}\\b`, 'i').test(t));
+  const unknown = folder && speaksOfAgent ? await unknownCommits(commitIdsIn(t), folder, has ? { has } : {}) : [];
+  if (!agents.length && !unknown.length) return null;
+  const what = [
+    agents.length ? `you wrote that ${agents.join(' and ')} did the work, but no agent was called in this turn` : '',
+    unknown.length ? `${unknown.map(c => `\`${c}\``).join(', ')} ${unknown.length === 1 ? 'is not a commit' : 'are not commits'} in the project` : '',
+  ].filter(Boolean).join('; and ');
+  return {
+    reason: agents.length ? 'agent-not-called' : 'unknown-commit',
+    message: `STOP — ${what}. Nothing in your answer that an agent is said to have done has happened: no code was changed, no test was run, nothing was committed. `
+      + 'If the user asked for that work, call the agent tool now with the whole task. If you do not call it, answer again and say plainly that the work has NOT been done. '
+      + 'Never give a commit id, a test result or a verdict that is not in a tool result of this turn.',
+  };
+}
+
 /** The warning lines for one checked answer. Pure. */
 export function claimLines({ unknownCommits: ids = [], agents = [] } = {}) {
   const lines = [];

@@ -10,6 +10,7 @@ export {
   capToolCalls,
   droppedCallsNote,
   executeTool,
+  checkAnswer,
   requestConfirmation,
   confirmPayload,
   resolveConfirmation,

@@ -35,6 +35,7 @@ import config from '../config.js';
 import { agentsNoteFor } from '../services/projectAgents.js';
 import { projectTest } from './plugin-source.js';
 import { existsSync } from 'fs';
+import { answerObjection } from '../services/answerClaims.js';
 import { join, dirname, resolve as resolvePath } from 'path';
 // Workspaces come from whichever workspace plugins registered providers (src/workspaces/index.js):
 // the agent's "Each run" setting names one (or auto), the registry finds it.
@@ -317,6 +318,16 @@ export default {
       + (only ? (n ? ' · Agents only' : ' · Agents only is on, but with no agent offered the chat keeps its tools') : '')
       + exclusiveConflictNote(only && n > 0, isToolGroupEnabled('books') && booksOnlyOn());
     return { ok: off.every(a => !a.enabled), text };
+  },
+
+  // The chat's final answer, before it is shown (tools/index.js checkAnswer()): an answer that
+  // reports agent work in a turn that called no agent goes back to the model once, with what is
+  // wrong (services/answerClaims.js answerObjection()). 2026-12-25, tmp1: "do Tier 1" was answered
+  // with a made-up report — Coder Solo, a Tester verdict, commit a1b2c3d — and no tool call.
+  answerCheck: (content, { toolUses = [] } = {}) => {
+    const offered = offeredAgents();
+    if (!offered.length) return null;   // nothing to call: the prompt already says so
+    return answerObjection(content, { names: offered.map(a => a.name).concat(TESTER_NAME), agentCalled: toolUses.some(t => t.name === 'agent'), folder: config.sourceDir || '' });
   },
 
   promptTail: () => {

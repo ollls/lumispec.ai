@@ -5,7 +5,7 @@ import slots from '../services/slots.js';
 import { clientFor } from '../services/models/index.js';
 import { modelImageParts } from '../services/toolImages.js';
 import { fitToolResultsToContext, trimOldToolResults } from '../services/toolResultLimits.js';
-import { getSystemPrompt, getDatetimeStamp, parseToolCalls, detectArgFixes, capToolCalls, droppedCallsNote, executeTool, requestConfirmation, confirmPayload, resolveConfirmation, cancelConfirmation, isToolGroupEnabled, getTaskmasterPrompt } from '../services/tools.js';
+import { getSystemPrompt, getDatetimeStamp, parseToolCalls, detectArgFixes, capToolCalls, droppedCallsNote, executeTool, checkAnswer, requestConfirmation, confirmPayload, resolveConfirmation, cancelConfirmation, isToolGroupEnabled, getTaskmasterPrompt } from '../services/tools.js';
 import { getTemplateByName } from '../services/templates.js';
 import { expandTemplateTags, TEMPLATE_TAG_RE } from '../services/templateExpansion.js';
 import config from '../config.js';
@@ -345,6 +345,7 @@ router.post('/:id/messages', async (req, res) => {
     const MAX_REPAIR_ROUNDS = 3;
     let repairRounds = 0;           // consecutive repair rounds; reset by any executed tool round
     let placeholderRepaired = false; // one retry per turn for an answer that echoes the applet placeholder
+    let answerObjected = false;      // one retry per turn for an answer a plugin objects to (checkAnswer)
     let forcedAnswerPrompt = 'You have used all available tool rounds. Now provide your best answer using the information you have gathered so far. Do NOT call any tools.';
     // Context budget. Every round appends its tool results to llmMessages, so a long tool run
     // walks the prompt into the slot's context wall. llama-server does NOT error there: it
@@ -713,6 +714,19 @@ router.post('/:id/messages', async (req, res) => {
           llmMessages.push(asAssistant(result.content, result.reasoning));
           llmMessages.push({ role: 'user', content: APPLET_PLACEHOLDER_REPAIR });
           continue;
+        }
+        // A plugin's objection to the answer (tools/index.js checkAnswer()): its message goes back
+        // to the model, once per turn — the loop does not know which plugin or why.
+        if (!answerObjected && round < MAX_TOOL_ROUNDS - 1) {
+          const objection = await checkAnswer(result.content, { toolUses, conversationId: conv.id, session: conv.session || null });
+          if (objection) {
+            answerObjected = true;
+            console.warn(`[tool-loop] round ${round + 1}: the "${objection.group}" plugin objects to the answer (${objection.reason}) — sending its message back`);
+            logRoute('repair', `answer-check:${objection.reason}`);
+            llmMessages.push(asAssistant(result.content, result.reasoning));
+            llmMessages.push({ role: 'user', content: objection.message });
+            continue;
+          }
         }
         logRoute('end');
         finalContent = result.content;

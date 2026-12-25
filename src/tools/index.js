@@ -391,6 +391,9 @@ function registerPlugin(plugin) {
     // prompt. For content that changes between conversations or over time (Memories): whatever
     // changes there leaves the llama KV prefix before it valid.
     promptTail: typeof plugin.promptTail === 'function' ? plugin.promptTail : null,
+    // Optional (content, { toolUses, conversationId, session }) → { reason, message } | null,
+    // sync or async: the plugin's objection to the chat's final answer. See checkAnswer().
+    answerCheck: typeof plugin.answerCheck === 'function' ? plugin.answerCheck : null,
     // Offered even while another group is exclusive, like `core` (Memories).
     alwaysOffered: !!plugin.alwaysOffered,
   };
@@ -971,6 +974,32 @@ function toolOffered(toolName, exclusive) {
 
 export function isToolGroupEnabled(groupName) {
   return toolGroups[groupName] ? isGroupEnabled(toolGroups[groupName]) : false;
+}
+
+/**
+ * The enabled plugins' objection to a final answer of the chat, the first one found — else null.
+ * A plugin's `answerCheck(content, ctx)` returns { reason, message }: `reason` names it in the
+ * route log, `message` is sent to the model as the next user message, and the answer is not shown
+ * as final. `ctx.toolUses`: the turn's tool calls so far ([{ name, result }]). The chat loop asks
+ * once per turn and knows nothing of who objects or why (2026-12-25: the agents plugin, for an
+ * answer that reports agent work in a turn that called no agent). A check that throws objects to
+ * nothing. → { group, reason, message } | null.
+ */
+let answerCheckGroups = null;
+/** Tests: the groups checkAnswer() asks instead of the loaded plugins (null: the plugins again). */
+export function _answerChecksForTests(groups) { answerCheckGroups = groups; }
+
+export async function checkAnswer(content, ctx = {}, groups = answerCheckGroups || toolGroups) {
+  for (const [name, g] of Object.entries(groups)) {
+    if (!g.answerCheck || !isGroupEnabled(g)) continue;
+    try {
+      const o = await g.answerCheck(String(content ?? ''), ctx);
+      if (o && typeof o.message === 'string' && o.message.trim()) return { group: name, reason: String(o.reason || name), message: o.message };
+    } catch (err) {
+      console.warn(`[tools] answerCheck of "${name}" failed: ${err?.message || err}`);
+    }
+  }
+  return null;
 }
 
 // ── Plugin status helpers ───────────────────────────
