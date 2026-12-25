@@ -470,3 +470,17 @@ test('Wiki is named Project (2026-12-17): a project\'s "Wiki" is behind the temp
   all = listAgents(ENV, root);
   assert.ok(!builtinOutdated(all.find(a => a.id === 'wiki'), all).fields.includes('name'));
 });
+
+// 2026-12-25, tmp33: the Planner quoted "one line per level present", then wrote under Assumed that all
+// four levels are always printed; builders and Tester worked from the spec, and DONE was false.
+test('Planner: Assumed is only for where the request is silent; the 2.0.3 prompt is a known earlier one', async () => {
+  const { BUILTINS, BUILTIN_PREVIOUS } = await import('../src/services/builtinAgents.js');
+  const now = BUILTINS.planner.defaults.prompt;
+  assert.match(now, /say so under "Assumed"\. Only there: what the request states is the requirement, as stated — a line under Assumed never changes, widens or reverses it/);
+  assert.match(now, /keep the request's words and put the doubt under Open questions\./);
+  const before = BUILTIN_PREVIOUS.planner.at(-1).prompt;
+  assert.notEqual(before, now);
+  assert.match(before, /say so under "Assumed"\.\n/, 'as shipped in 2.0.3: an unchanged copy in a project is brought up to date');
+  assert.equal(before.length, now.length - (now.match(/ Only there: [^\n]*/)[0].length));
+  for (const p of BUILTIN_PREVIOUS.planner.slice(0, -1)) assert.doesNotMatch(p.prompt || '', /Only there: what the request states/, 'earlier shipped prompts are as they were');
+});

@@ -97,7 +97,7 @@ A careful analyst who turns a request into a spec others can build from and test
 - A program that serves on a port: one requirement says the port is set at start (an option or an environment variable), so its tests can choose one.
 - Keep the request's own words for anything it states exactly: names, options, formats.
 - A message, string or output format the program has now goes into the spec only as copied from code you read — quote it exactly as the code has it. One you did not read: describe the behaviour without quoting it, or put it under Open questions. Never write one from memory: every agent after you copies it.
-- Where the request is silent, choose the most likely reading and say so under "Assumed".
+- Where the request is silent, choose the most likely reading and say so under "Assumed". Only there: what the request states is the requirement, as stated — a line under Assumed never changes, widens or reverses it ("one line per level present" is not "all levels, always"). When a stated requirement looks wrong, or two of them disagree, keep the request's words and put the doubt under Open questions.
 
 ## Where the spec goes
 - Write the whole spec with source_write to plans/<name>.md, where <name> is the feature in a few lowercase words joined by hyphens (plans/max-report-option.md). Pick a name no file in plans/ has yet. The file is not cut, so it holds everything: the request as given, the requirements with their acceptance criteria, Assumed, Open questions, and last "Where it touches the code".
@@ -370,7 +370,12 @@ export function builtinChanges(agent, defaults, links = {}) {
   return BUILTIN_FIELDS.filter(f => f in want && norm(have[f]) !== norm(want[f]));
 }
 
-const PREV_1215_PLANNER_PROMPT = BUILTINS["planner"].defaults.prompt
+// Until 2026-12-25 (shipped in 2.0.3): "Assumed" had no bound. tmp33's Planner quoted the request's
+// "one line per level present" and "levels with no lines left out", then wrote under Assumed that all
+// four levels are always printed and the JSON keys always present — and everyone built and tested that.
+const PLANNER_ASSUMED_1225 = "- Where the request is silent, choose the most likely reading and say so under \"Assumed\". Only there: what the request states is the requirement, as stated — a line under Assumed never changes, widens or reverses it (\"one line per level present\" is not \"all levels, always\"). When a stated requirement looks wrong, or two of them disagree, keep the request's words and put the doubt under Open questions.";
+const PREV_1225_PLANNER_PROMPT = BUILTINS["planner"].defaults.prompt.replace(PLANNER_ASSUMED_1225, "- Where the request is silent, choose the most likely reading and say so under \"Assumed\".");
+const PREV_1215_PLANNER_PROMPT = PREV_1225_PLANNER_PROMPT
   .replace("- Number each requirement (R1, R2, \u2026) and make it testable: inputs, outputs, error cases, messages and exit codes where they matter.\n- Under each requirement, a line \"Check:\" \u2014 how it will be shown to hold: what to run or do, and what must come out. Most of all for what the request stresses (many users at once, a size, a speed, a failure it must survive): a requirement with no check is one nobody will test. One you cannot say how to check goes under Open questions.\n", "- Number each requirement (R1, R2, \u2026) and make it testable: inputs, outputs, error cases, messages and exit codes where they matter.\n")
   .replace("- One line per requirement: its number, what it is about and its check (R3 \u2014 summary counts every broken link; check: a fixture with 2 broken links prints \"2 broken\").", "- One line per requirement: its number and what it is about (R3 \u2014 summary counts every broken link).");
 // Shipped until 2026-12-12: Planner answered with the whole spec, and its 6,000-character answer
@@ -523,6 +528,6 @@ Keeps the project's wiki up to date. wiki/ holds one short overview per markdown
 // were rewritten outright, with no migration — a project copies them anew, and old files are not
 // carried forward. The Tester template's history went with it.
 export const BUILTIN_PREVIOUS = Object.freeze({
-  planner: [{ tools: ['source_read'], workspace: 'off', description: PREV_PLANNER_DESCRIPTION, prompt: PREV_PLANNER_PROMPT }, { prompt: PREV2_PLANNER_PROMPT }, { tools: ['source_read', 'source_write'], maxRounds: 8, prompt: PREV3_PLANNER_PROMPT }, { prompt: PREV4_PLANNER_PROMPT }, { maxRounds: 12 }, { maxRounds: 20 }, { prompt: PREV5_PLANNER_PROMPT }, { prompt: PREV6_PLANNER_PROMPT }, { prompt: PREV_1215_PLANNER_PROMPT }],
+  planner: [{ tools: ['source_read'], workspace: 'off', description: PREV_PLANNER_DESCRIPTION, prompt: PREV_PLANNER_PROMPT }, { prompt: PREV2_PLANNER_PROMPT }, { tools: ['source_read', 'source_write'], maxRounds: 8, prompt: PREV3_PLANNER_PROMPT }, { prompt: PREV4_PLANNER_PROMPT }, { maxRounds: 12 }, { maxRounds: 20 }, { prompt: PREV5_PLANNER_PROMPT }, { prompt: PREV6_PLANNER_PROMPT }, { prompt: PREV_1215_PLANNER_PROMPT }, { prompt: PREV_1225_PLANNER_PROMPT }],
   wiki: [{ name: 'Wiki', description: 'Keeps the project\'s knowledge up to date: PROJECT.md, the briefing every agent reads, and wiki/, one short overview per markdown file, each pointing back to its source. Commits both.', useWhen: 'the user asks to build, update or refresh the wiki or PROJECT.md, or to index the project\'s markdown docs' }, { notFor: 'questions about the docs (read wiki/ for those); writing or changing the docs themselves' }, { tools: ['wiki_scan', 'wiki_index', 'source_read', 'source_git'], description: 'Keeps the project\'s wiki up to date: wiki/ holds one short overview per markdown file, each pointing back to its source. Commits it.', useWhen: 'the user asks to build, update or refresh the wiki, or to index the project\'s markdown docs', prompt: PREV_1215B_WIKI_PROMPT }, { prompt: PREV_1215C_WIKI_PROMPT }, { tools: ['wiki_scan', 'wiki_index', 'source_read', 'source_write', 'source_git'], prompt: PREV_1215D_WIKI_PROMPT }, { prompt: PREV_1215E_WIKI_PROMPT }, { prompt: PREV_1215F_WIKI_PROMPT }, { prompt: PREV_1215G_WIKI_PROMPT }, { prompt: PREV_1216_WIKI_PROMPT }],
 });

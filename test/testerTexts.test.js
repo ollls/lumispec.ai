@@ -55,3 +55,14 @@ test('texts', () => {
   assert.match(c, /\n- The suite passed and source_git "status" is clean: that is checked\. Do not check it again — go on, and answer\. Notes and docs you write afterwards change no test: commit them and answer, without another suite run\.\n/);
   assert.ok(c.indexOf('is never wired into') > c.indexOf('wire what stays into') && c.indexOf('is never wired into') < c.indexOf('run the whole suite once'), 'between settling the branch and running the suite');
 });
+
+// 2026-12-25, tmp33: a spec's "Assumed" reversed two requirements; the Tester passed all eight against the spec.
+test('testerTask: with a spec, the request comes first', async () => {
+  const { testerTask } = await import('../src/services/tester/prompt.js');
+  const rows = [{ id: 'R1', title: 'Plain output mode', text: 'Plain output mode' }];
+  const withSpec = testerTask({ task: 'Build logsum. 1. one line per level present', owner: 'Lead', rows, spec: 'plans/logsum.md' });
+  assert.match(withSpec, /## The request Lead was given\nBuild logsum\. 1\. one line per level present\n\n## The request comes first\nplans\/logsum\.md was written from the request above/);
+  assert.match(withSpec, /Where the spec — a requirement, or a line under "Assumed" — says something else than the request states \(more, less, or the opposite\), the request stands: test what the request says, so that work built to the spec fails that row, and name the difference in "unclear"\. Where the request is silent, the spec stands\.$/);
+  assert.doesNotMatch(testerTask({ task: 'x', owner: 'Lead', rows, kept: true }), /The request comes first/, 'no spec: the rows are the request');
+  assert.doesNotMatch(testerTask({ task: 'x', owner: 'Lead' }), /The request comes first/);
+});

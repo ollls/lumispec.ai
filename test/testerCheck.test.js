@@ -425,7 +425,7 @@ test('check: a repeat call with the hint as its task is checked against the requ
   const seen = {};
   const two = await check({ task: one.check.hint, folder: root, base, owner: 'Coder Solo', context: { autorun: true },
     deps: { runModel: scripted([['tester_checks', CHECKS]], seen), execTool, prepare: ws.prepare, close: ws.close, store } });
-  assert.match(seen.task, /## The request Coder Solo was given\nAdd --shout\. Spec: plans\/shout\.md$/, 'the Tester is given the request, not the failures');
+  assert.match(seen.task, /## The request Coder Solo was given\nAdd --shout\. Spec: plans\/shout\.md\n\n## The request comes first\nplans\/shout\.md was written from the request above/, 'the Tester is given the request, not the failures');
   assert.doesNotMatch(seen.task, /NOT DONE/);
   assert.match(seen.task, /R1 — Usage/, 'rows still come from the spec the request names');
   assert.equal(two.check.hint.split('## The original request').length, 2, 'the next hint carries the request once');

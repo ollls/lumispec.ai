@@ -66,5 +66,11 @@ export function testerTask({ task, owner = null, rows = null, spec = null, kept 
     parts.push(`## The requirements\n${declareWhy ? `${declareWhy} ` : ''}First declare them with ${DECLARE_TOOL}: the numbered list of what the request asks, each testable.`);
   }
   parts.push(`## The request ${owner || 'the builder'} was given\n${String(task || '').trim()}`);
+  // A spec is an agent's reading of the request, and the builders worked from it: where it says
+  // something else, only the Tester still holds the user's words (2026-12-25, tmp33: the spec's
+  // "Assumed" reversed two requirements, and the check passed all eight against the spec).
+  if (rows?.length && spec) {
+    parts.push(`## The request comes first\n${spec} was written from the request above — often by an agent, as its reading of it. Compare each row with the request's own words before you test it. Where the spec — a requirement, or a line under "Assumed" — says something else than the request states (more, less, or the opposite), the request stands: test what the request says, so that work built to the spec fails that row, and name the difference in "unclear". Where the request is silent, the spec stands.`);
+  }
   return parts.join('\n\n');
 }
