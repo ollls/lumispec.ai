@@ -106,3 +106,12 @@ test('specReadings: the assumptions that quote the user\'s own words', async () 
   assert.deepEqual(specReadings('## Requirements\n### R1 — x', USER), [], 'no Assumed section');
   assert.equal(specReadings('**Assumed:**\n- “levels with no lines left out” means every key.\n', USER).length, 1, 'bold heading, curly quotes');
 });
+
+// 2026-12-25, test38: Assumed 1 began with a quoted word; the pairs shifted and the phrase after it was missed.
+test('specReadings: a short quoted word before the phrase does not hide it', async () => {
+  const { specReadings } = await import('../src/services/tester/rows.js');
+  const USER = '3. `--min <L>` counts only words of at least L letters, short words not included in the total.';
+  const SPEC = '## Assumed\n\n1. **"Letters" in `--min` includes digits and apostrophes.** The request says `--min <L>` counts words of "at least L letters" but defines a word as containing letters, digits, or apostrophes.\n2. **Case folding is to lowercase.** This is the most natural reading of "counting ignores case."\n';
+  const r = specReadings(SPEC, USER + ' A word is a run of letters; counting ignores case.');
+  assert.deepEqual(r.map(x => x.quote), ['at least L letters'], 'three words ("counting ignores case") stay out');
+});

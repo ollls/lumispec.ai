@@ -119,7 +119,10 @@ export function specReadings(markdown, words) {
   const out = [];
   for (const item of items) {
     const text = item.replace(/\*\*/g, '').replace(/\s+/g, ' ').trim();
-    const quote = [...text.matchAll(/["“]([^"“”]{8,200})["”]/g)].map(m => m[1].trim().replace(/[.,;:]$/, ''))
+    // Straight quotes pair in order (1st with 2nd, 3rd with 4th): a short quoted word before the
+    // phrase must not shift the pairs (2026-12-25, test38: '"Letters" in --min … "at least L letters"').
+    const quoted = [...text.split('"').filter((_, i) => i % 2 === 1), ...[...text.matchAll(/“([^“”]+)”/g)].map(m => m[1])];
+    const quote = quoted.map(q => q.trim().replace(/[.,;:]$/, '')).filter(q => q.length >= 8 && q.length <= 200)
       .find(q => q.split(/\s+/).length >= 4 && hay.includes(flat(q)));
     if (quote) out.push({ quote, text: text.length > 400 ? text.slice(0, 400).trimEnd() + '…' : text });
   }
