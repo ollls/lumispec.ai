@@ -45,7 +45,7 @@ import { isUnattended } from '../services/runFlags.js';
 import { check as testerCheck, TESTER_NAME, DEFAULT_ROUNDS as TESTER_ROUNDS } from '../services/tester/index.js';
 import { DEFAULT_TIME_LIMIT_SEC } from '../services/tester/runChecks.js';
 import { checkedCallerNote } from '../services/tester/texts.js';
-import { checkSummary } from '../services/tester/hint.js';
+import { checkSummary, notesMarkdown, notesObjection } from '../services/tester/hint.js';
 import { execFile } from 'child_process';
 import { stopRunGroups, stopWorktreeProcesses, describeStopped } from '../services/leftovers.js';
 import conversations from '../services/conversations.js';
@@ -329,6 +329,9 @@ export default {
   answerCheck: (content, { toolUses = [] } = {}) => {
     const offered = offeredAgents();
     if (!offered.length) return null;   // nothing to call: the prompt already says so
+    // An answer that leaves out the questions and cautions of a check of this turn (tester/hint.js).
+    const notes = notesObjection(content, toolUses.filter(t => t.name === 'agent').map(t => t.result));
+    if (notes) return notes;
     return answerObjection(content, { names: offered.map(a => a.name).concat(TESTER_NAME), agentCalled: toolUses.some(t => t.name === 'agent'), folder: config.sourceDir || '' });
   },
 
@@ -605,7 +608,8 @@ async function checkAndClose(agent, task, x, result, base, context, d, { path, l
     result.unfinished = u.unfinished;
     if (u.caution) result.check.caution = [result.check.caution, u.caution].filter(Boolean).join(' ');
   }
-  result._markdown = `${result._markdown}\n\n${r.markdown}`;
+  // With what the check leaves for the user, on the page by code (tester/hint.js notesMarkdown()).
+  result._markdown = [result._markdown, r.markdown, notesMarkdown(result.check, { label: TESTER_NAME })].filter(Boolean).join('\n\n');
   if (r.check.verdict !== 'done') return false;
 
   const C = closingOf(agent, all);

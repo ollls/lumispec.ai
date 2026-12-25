@@ -47,6 +47,70 @@ export function reportMarkdown(v, { label = 'Tester' } = {}) {
 }
 
 /**
+ * What a check leaves for the user, apart from its verdict: its questions (`unclear`) and, on DONE,
+ * its cautions — as the items the user must get. From the caller's `check` object. → [string]. Pure.
+ */
+export function notesForUser(check = {}) {
+  const questions = (check.unclear || []).map(q => String(q).trim()).filter(Boolean);
+  const caution = String(check.caution || '').split('Questions for the user —')[0];
+  const cautions = caution.split(/\s*Say so to the user\.\s*/).map(s => s.trim()).filter(Boolean);
+  return [...cautions, ...questions];
+}
+
+/**
+ * The same, for the page, under the Tester's report: the chat's answer is asked to pass these on,
+ * and does not always. 2026-12-25, test36: DONE with a question for the user (empty lines: the spec
+ * says skipped, the program ignores them) and "R6 also passed before the change" — the chat's answer
+ * had neither, and nothing else on the page did. '' when there is nothing. Pure.
+ */
+export function notesMarkdown(check = {}, { label = 'Tester' } = {}) {
+  const notes = notesForUser(check);
+  return notes.length ? `**${label} — for you**\n${notes.map(n => `- ${n.replace(/\n+/g, ' ')}`).join('\n')}` : '';
+}
+
+const NOTE_STOP = new Set(['that', 'this', 'with', 'were', 'when', 'what', 'which', 'user', 'them', 'they', 'their', 'there', 'also', 'from', 'have', 'does', 'only', 'after', 'before', 'tester', 'passed', 'check', 'checks', 'project', 'work', 'change', 'changed']);
+const noteWords = (s) => [...new Set((String(s).toLowerCase().match(/[a-z][a-z0-9-]{3,}|\br\d+\b/g) || []).filter(w => !NOTE_STOP.has(w)))];
+
+/**
+ * The notes an answer leaves out: one counts as passed on when the answer has at least 4 in 10 of
+ * its words (four letters or more, and requirement ids) — a paraphrase passes, silence does not. Pure.
+ */
+export function droppedNotes(answer, notes = []) {
+  const has = new Set(noteWords(answer));
+  return notes.filter(n => { const w = noteWords(n); return w.length >= 3 && w.filter(x => has.has(x)).length / w.length < 0.4; });
+}
+
+/** The `check` objects inside the agent results of a turn (JSON strings or objects, nested stages too). Pure. */
+export function checksIn(results = []) {
+  const out = [];
+  const walk = (o, depth) => {
+    if (!o || typeof o !== 'object' || depth > 4) return;
+    if (o.check && typeof o.check === 'object' && o.check.verdict) out.push(o.check);
+    for (const k of ['after', 'before', 'replaced', 'closing']) walk(o[k], depth + 1);
+  };
+  for (const r of results) {
+    let o = r;
+    if (typeof r === 'string') { try { o = JSON.parse(r); } catch { o = null; } }
+    walk(o, 0);
+  }
+  return out;
+}
+
+/**
+ * The objection to an answer that leaves out what a check of this turn left for the user, or null.
+ * → { reason, message } (tools/index.js checkAnswer(): sent back to the model once). Pure.
+ */
+export function notesObjection(answer, results = []) {
+  const notes = [...new Set(checksIn(results).flatMap(c => notesForUser(c)))];
+  const dropped = droppedNotes(answer, notes);
+  if (!dropped.length) return null;
+  return {
+    reason: 'tester-notes-dropped',
+    message: `Your answer leaves out what the Tester left for the user. Give your answer again, as it is, and add a section "From the Tester" with each of these — a question word for word, as a question to the user:\n${dropped.map(n => `- ${n}`).join('\n')}`,
+  };
+}
+
+/**
  * The verdict in one line, from the caller's `check` object (checkResult()): for the run record and
  * the page — the live block, the turn summary, the Runs tab. → { verdict, passed, total, text }. Pure.
  */
