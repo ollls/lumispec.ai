@@ -55,8 +55,10 @@ function eventEntry(e) {
   if (e.name === 'source_test') {
     if (r?.error) return { kind: 'test', text: `test could not run: ${clip(oneLine(r.error), 160)}` };
     const passed = r?.passed ?? (r?.exitCode === 0);
-    const how = passed ? 'passed' : `failed${r?.exitCode != null ? ` (exit ${r.exitCode})` : ''}`;
-    const line = passed ? '' : testLine(`${r?.stdout || ''}\n${r?.stderr || ''}`);
+    // `unchanged`: the last result handed back, nothing was run (testRerun.js). Said, so that two
+    // such lines are not read as two failing runs (2026-12-25, tmp1: "failed" twice, one second apart).
+    const how = (passed ? 'passed' : `failed${r?.exitCode != null ? ` (exit ${r.exitCode})` : ''}`) + (r?.unchanged ? ', not run again (nothing changed in the folder)' : '');
+    const line = passed || r?.unchanged ? '' : testLine(`${r?.stdout || ''}\n${r?.stderr || ''}`);
     return { kind: 'test', text: `test ${r?.command || e.args?.path || ''} → ${how}${line ? `: ${line}` : ''}`.replace(/\s+→/, ' →') };
   }
   if (e.name === 'source_git' && /^commit\b/.test(cmd) && r && !r.error && r.exitCode === 0) {

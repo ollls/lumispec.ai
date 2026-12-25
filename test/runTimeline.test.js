@@ -118,3 +118,17 @@ test('timelineText: every time says it is UTC, and each day starts with its date
   assert.ok(text.filter(l => !l.startsWith('──')).every(l => /^\d\d:\d\d:\d\dZ /.test(l)), 'the last lines alone still say UTC');
   assert.equal(timelineText([]), '');
 });
+
+// 2026-12-25, tmp1: "test make test → failed" twice, one second apart — the second was the remembered result.
+test('a source_test answered from memory is said to be no run', () => {
+  const ev = (t, result) => ({ type: 'tool_use', t, name: 'source_test', args: {}, result: JSON.stringify(result) });
+  const e = runTimeline([{ id: 'r', agent: 'Closer', startedAt: '2026-12-25T05:41:14.000Z', status: 'done', ended: 'answer', durationMs: 9000, events: [
+    ev(1000, { command: 'make test', exitCode: 2, passed: false, stdout: 't_R9 PASS', stderr: 'AssertionError: No green SGR' }),
+    ev(2000, { command: 'make test', exitCode: 2, passed: false, stdout: 't_R9 PASS', stderr: 'AssertionError: No green SGR', unchanged: true }),
+    ev(3000, { command: 'make test', exitCode: 0, passed: true, stdout: 'ok', unchanged: true }),
+  ] }]);
+  const texts = e.filter(x => x.kind === 'test').map(x => x.text);
+  assert.match(texts[0], /^test make test → failed \(exit 2\): /);
+  assert.equal(texts[1], 'test make test → failed (exit 2), not run again (nothing changed in the folder)');
+  assert.equal(texts[2], 'test make test → passed, not run again (nothing changed in the folder)');
+});

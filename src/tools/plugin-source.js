@@ -166,6 +166,7 @@ const fileEditLocks = new Map();
 // An agent's last source_test per run + folder + command, to answer an identical call on an
 // unchanged folder without running it (services/testRerun.js). Agents only: the chat is unchanged.
 const testMemo = createTestMemo();
+const testMemoPrefix = (context, root) => `${context.runId ?? context.agent}\0${root}\0`;
 
 /**
  * `.models` holds the API keys and where each may be sent (`sentTo`): an edit through the tools —
@@ -943,7 +944,7 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
           command = one.command;
           if (one.whole) note = `"${testFile.trim()}" is a folder: the whole suite was run. "path" takes one test file.`;
         }
-        const memoKey = context?.agent ? `${context.runId ?? context.agent}\0${sourceRoot}\0${command}` : null;
+        const memoKey = context?.agent ? `${testMemoPrefix(context, sourceRoot)}${command}` : null;
         if (memoKey && again !== true) {
           const last = testMemo.unchanged(memoKey, await workspaceFingerprint(sourceRoot));
           if (last) return unchangedResult(last);
@@ -984,7 +985,10 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
       execute: async (args, context) => {
         if (!context?.agent) return { error: 'agent_source_run is for agents only; in the chat use source_run.' };
         { const lp = agentLumispecCommandProblem(String(args?.command || ''), context); if (lp) return { error: lp }; }
-        return plugin.tools.source_run.execute(args, context);
+        // What a command changes outside the folder (a /tmp file removed, a process stopped) the
+        // fingerprint cannot see: a failed source_test is run again after one (testRerun.js).
+        try { return await plugin.tools.source_run.execute(args, context); }
+        finally { const root = projectRoot(context); if (root) testMemo.forgetFailures(testMemoPrefix(context, resolve(root))); }
       },
     },
   },

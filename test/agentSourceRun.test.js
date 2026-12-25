@@ -2,7 +2,7 @@
 // source_test { path }: one test file instead of the whole suite.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import config from '../src/config.js';
@@ -201,4 +201,34 @@ test('agent_source_run refuses a broad kill before running anything; the chat\'s
   assert.ok(!existsSync(join(root, 'ran.txt')), 'nothing ran');
   const ok = JSON.parse(await executeTool('agent_source_run', { command: 'sleep 30 & PID=$!; kill $PID; echo stopped' }, agentCtx(root)));
   assert.match(ok.stdout, /stopped/);
+});
+
+// 2026-12-25, tmp1: the Closer's suite failed on a test that keeps files under /tmp; it removed them
+// with a command and called source_test again — the old failure came back in 10 ms.
+test('source_test in an agent run: a failure is run again after a shell command of the agent; a pass is not', async () => {
+  const root = temp('asr-memo-fail-');
+  const out = temp('asr-memo-out-');   // outside the folder: the fingerprint does not see it
+  const { execFileSync } = await import('node:child_process');
+  const git = (...a) => execFileSync('git', a, { cwd: root, stdio: 'pipe' });
+  const flag = join(out, 'stale');
+  writeFileSync(flag, 'x');
+  writeFileSync(join(root, 'package.json'), JSON.stringify({ scripts: { test: `echo run >> runs.log && test ! -e ${flag}` } }));
+  writeFileSync(join(root, '.gitignore'), 'runs.log\n');
+  git('init', '-q'); git('config', 'user.email', 't@t'); git('config', 'user.name', 't');
+  git('add', '-A'); git('commit', '-qm', 'one');
+  const runs = () => readFileSync(join(root, 'runs.log'), 'utf-8').trim().split('\n').length;
+  const ctx = agentCtx(root, { runId: 'run-f', autorun: true });
+  const st = () => plugin.tools.source_test.execute({}, ctx);
+
+  assert.equal((await st()).passed, false);
+  const same = await st();
+  assert.deepEqual([same.unchanged, same.passed, runs()], [true, false, 1], 'nothing happened in between: not run again');
+  assert.match(same.note, /After a shell command of yours it is run again by itself/);
+  rmSync(flag);
+  const cmd = await plugin.tools.agent_source_run.execute({ command: 'true' }, ctx);
+  assert.equal(cmd.exitCode, 0, JSON.stringify(cmd));
+  const after = await st();
+  assert.deepEqual([after.unchanged, after.passed, runs()], [undefined, true, 2], 'run again after the command — and it passes');
+  await plugin.tools.agent_source_run.execute({ command: 'true' }, ctx);
+  assert.deepEqual([(await st()).unchanged, runs()], [true, 2], 'a pass stays remembered across commands');
 });

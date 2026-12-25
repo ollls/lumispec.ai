@@ -86,3 +86,19 @@ test('the unchanged result: the last result, marked, with a note that says why, 
   assert.equal(fail.stderr, 'c\nd\nmake: *** Error 2');
   assert.match(fail.note, /would fail the same way: change the code first/);
 });
+
+// 2026-12-25, tmp1: the Closer removed a failing test's /tmp files with a command; source_test gave the old failure back.
+test('the memo: a shell command drops the run\'s remembered failures, never its passes', () => {
+  const memo = createTestMemo();
+  const fail = { command: 'make test', exitCode: 2, passed: false, stdout: '', stderr: 'x' };
+  const pass = { command: 'make lint', exitCode: 0, passed: true, stdout: 'ok', stderr: '' };
+  memo.remember('run1\0/p\0make test', 'F', fail);
+  memo.remember('run1\0/p\0make lint', 'F', pass);
+  memo.remember('run2\0/p\0make test', 'F', fail);
+  memo.forgetFailures('run1\0/p\0');
+  assert.equal(memo.unchanged('run1\0/p\0make test', 'F'), null, 'run again');
+  assert.equal(memo.unchanged('run1\0/p\0make lint', 'F').result, pass, 'a pass is kept');
+  assert.equal(memo.unchanged('run2\0/p\0make test', 'F').result, fail, 'another run\'s is not touched');
+  assert.match(unchangedResult({ at: 0, result: fail }, '09:15:02').note, /After a shell command of yours it is run again by itself\.$/);
+  assert.doesNotMatch(unchangedResult({ at: 0, result: pass }, '09:15:02').note, /by itself/);
+});

@@ -12,6 +12,13 @@
 // the loop's own write tracking (agentLoop noteChange) sees only the source tools. Ignored files
 // (build output behind a .gitignore) do not count; neither does anything outside the folder, hence
 // `again`. Not a git repo → no fingerprint → always run.
+//
+// A remembered FAILURE is dropped when the agent runs a shell command afterwards (forgetFailures();
+// 2026-12-25, tmp1): the Closer's `make test` failed on a test that keeps its files under /tmp, the
+// Closer removed them with a command and called source_test again — and got the old failure back in
+// 10 ms, because nothing in the folder had changed. A command is the one way an agent changes what
+// lies outside its folder, so after one the failure is run again. A pass is kept: "to be sure" reruns
+// were the reason for all this.
 import { execFile } from 'node:child_process';
 import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -59,6 +66,10 @@ export function createTestMemo(max = MAX_ENTRIES) {
       memo.set(key, { fingerprint, result, at });
       while (memo.size > max) memo.delete(memo.keys().next().value);
     },
+    /** Drops the remembered failures whose key starts with `prefix` (run + folder): a command ran since. */
+    forgetFailures(prefix) {
+      for (const [k, m] of memo) if (k.startsWith(prefix) && !m.result?.passed) memo.delete(k);
+    },
     get size() { return memo.size; },
   };
 }
@@ -80,6 +91,6 @@ export function unchangedResult(m, time = new Date(m.at).toLocaleTimeString('en-
     stdout: lastLines(stdout, 5),
     ...(lastLines(stderr, 3) ? { stderr: lastLines(stderr, 3) } : {}),
     unchanged: true,
-    note: `Not run again: nothing in the folder changed since this ran at ${time} (same commit, same changed and new files). Its output is in your earlier source_test result; its last lines are in stdout here. ${what} If something outside the folder changed (a process you stopped, a tool you installed), call source_test with "again": true.`,
+    note: `Not run again: nothing in the folder changed since this ran at ${time} (same commit, same changed and new files). Its output is in your earlier source_test result; its last lines are in stdout here. ${what} If something outside the folder changed (a process you stopped, a tool you installed), call source_test with "again": true.${m.result.passed ? '' : ' After a shell command of yours it is run again by itself.'}`,
   };
 }
