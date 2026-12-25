@@ -13,6 +13,14 @@ Connect any [llama.cpp](https://github.com/ggerganov/llama.cpp)-compatible model
 
 ---
 
+## 🆕 What's new in 2.0.4
+
+A second fix release for **autonomous agents** (see [Two ways to build](#-two-ways-to-build-with-you-or-autonomous)), from end-to-end runs of the whole coding team.
+
+- **Your words reach every agent.** Your message goes into the agent's task word for word, beside the chat's wording of it, and the Tester checks against what you wrote. A spec's *Assumed* cannot override what the request states.
+- **Questions and cautions reach you.** The Tester's questions and cautions are listed on the page under its report, and a spec's own reading of your words becomes a question to you.
+- **Fewer false verdicts, less wasted work.** Dropping `set -e` from a check script no longer blocks DONE, Lead builds straight after the Planner, and a Coder does not bend a test around another part's fault.
+
 ## 🆕 What's new in 2.0.3
 
 A fix release for **autonomous agents** (see [Two ways to build](#-two-ways-to-build-with-you-or-autonomous)), from end-to-end runs of the coding team.
