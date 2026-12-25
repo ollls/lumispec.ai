@@ -60,7 +60,7 @@ src/
     memory.js              # Memories storage (data/memory/<slug>.md), color visibility, the "## Memories" prompt block (sync, pure parts tested)
     llamaGuard.js          # recognises commands / scripts / Python that would stop llama-server (pure parts tested)
     projects.js            # Project button state: data/projects.json — the current folder (restored at startup) and a test command per folder; testFor() picks set → SOURCE_TEST (.env folder) → detected
-    testCommand.js         # detectTestCommand(dir): npm / pytest or unittest / cargo / go / make, worked out from the folder (pure parts tested)
+    testCommand.js         # detectTestCommand(dir): npm / make test / pytest or unittest / cargo / go, worked out from the folder (pure parts tested)
     runFlags.js            # Flags of a turn the loops do not carry (Unattended): noteRunFlags middleware on the two turn routes, isUnattended(conversationId)
     shellRun.js            # runShell(): tool commands in their own process group, timeout ends the whole tree
     agentCommandGuard.js   # what an agent's shell command may not do (git branches, cd out, writes outside its folder, sudo, kills by name, .lumispec writes) and what always asks (llama-server stop, mailbox): agentCommandCheck(), shared by source_run and the Tester's checks (tested)

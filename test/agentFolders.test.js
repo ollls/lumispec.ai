@@ -30,6 +30,15 @@ test('the test command comes from the folder: npm, pytest or unittest, cargo, go
   assert.equal(detectTestCommand(temp({ 'Cargo.toml': '' })), 'cargo test');
   assert.equal(detectTestCommand(temp({ 'go.mod': 'module x' })), 'go test ./...');
   assert.equal(detectTestCommand(temp({ Makefile: 'build:\n\tcc x.c\ntest: build\n\t./x\n' })), 'make test');
+  // 2026-12-25, tmp1: a C program tested by `make test`, with a Python script driving its PTY tests —
+  // the test_*.py name won, and unittest found no test in it. What the project declares comes first.
+  const nc = temp({ Makefile: 'all: nc\ntest: nc test_nc\n\t./test_nc\n\tpython3 test_tester_frames.py t_R1\n', 'nc.c': '', 'test_tester_frames.py': 'def t_R1(): pass\n' });
+  assert.equal(detectTestCommand(nc, no), 'make test');
+  assert.equal(detectTestCommand(nc, yes), 'make test', 'pytest installed changes nothing');
+  assert.equal(detectTestCommand(temp({ Makefile: 'test:\n\tcargo test --all\n', 'Cargo.toml': '' })), 'make test');
+  assert.equal(detectTestCommand(temp({ Makefile: 'test:\n\tx\n', 'package.json': '{"scripts":{"test":"node --test"}}' })), 'npm test', 'two declarations: npm first, as before');
+  assert.equal(detectTestCommand(temp({ makefile: 'test::\n\t./x\n' })), 'make test');
+  assert.equal(detectTestCommand(temp({ Makefile: 'test := 1\ntests:\n\t./x\nbuild: test.o\n', 'test_x.py': '' }), no), 'python3 -m unittest discover -v', 'a variable, another target, a prerequisite: no test target');
   const empty = temp();
   assert.equal(detectTestCommand(empty), null);
   assert.match(noTestCommandMessage(empty), /No test command for .*source_run.*python3 -m unittest/);

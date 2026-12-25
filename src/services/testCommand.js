@@ -1,11 +1,20 @@
 /**
  * The test command of a project folder, worked out from what is in it — so an agent (or the chat)
  * runs the right tests whichever project is open, with no command stored anywhere. Order:
- * npm (package.json with a real "test" script) → Python (pytest when installed, else unittest) →
- * Rust → Go → a Makefile "test" target. Nothing found → null, and the caller says so.
+ * what the project itself declares — npm (package.json with a real "test" script), then a Makefile
+ * "test" target — and only then what the files suggest: Python (pytest when installed, else
+ * unittest) → Rust → Go. Nothing found → null, and the caller says so.
  *
  * Why (2026-12-12): Lead carried `npm test` for mdcheck; asked for a Python fractal in another
  * folder, the team had no way to run its tests, and Tester wrote JavaScript tests for Python code.
+ *
+ * Why the Makefile comes before the guesses (2026-12-25, tmp1 — it came last): a C program whose
+ * suite is `make test` (unit tests plus PTY tests driven by a Python script, test_tester_frames.py)
+ * was given `python3 -m unittest discover -v` because test_*.py files exist. That script holds no
+ * unittest case, so the agents' test check said "NO TESTS RAN" (exit 5) for a day; then the Tester's
+ * own files came in — two of them call `make test` — and every source_test ran the whole suite
+ * twice, 110 s of the 120 s limit. A test target is the project saying how its tests run; a file
+ * name is a guess.
  */
 import { existsSync, readFileSync, readdirSync } from 'fs';
 import { join } from 'path';
@@ -26,6 +35,11 @@ export function looksLikePythonTests(dir) {
   return ['tests', 'test'].some(d => list(join(dir, d)).some(isPyTest));
 }
 
+/** True when the folder's makefile (the names make itself looks for) has a `test` target — not a variable `test := …`. */
+export function hasMakeTest(dir) {
+  return ['GNUmakefile', 'makefile', 'Makefile'].some(f => /^test[ \t]*::?(?!=)/m.test(read(dir, f)));
+}
+
 /**
  * The command for `dir`, or null. `hasPytest()` says whether pytest can be imported in the tools'
  * Python environment (asked only for a Python project). Pure apart from reading the folder.
@@ -39,13 +53,13 @@ export function detectTestCommand(dir, { hasPytest = () => false } = {}) {
       if (test && !NPM_PLACEHOLDER.test(test)) return 'npm test';
     } catch {}
   }
+  if (hasMakeTest(dir)) return 'make test';
   if (looksLikePythonTests(dir)) {
     if (hasPytest()) return 'python3 -m pytest -q';
     return list(join(dir, 'tests')).some(isPyTest) ? 'python3 -m unittest discover -s tests -v' : 'python3 -m unittest discover -v';
   }
   if (existsSync(join(dir, 'Cargo.toml'))) return 'cargo test';
   if (existsSync(join(dir, 'go.mod'))) return 'go test ./...';
-  if (/^test\s*:/m.test(read(dir, 'Makefile'))) return 'make test';
   return null;
 }
 
@@ -62,7 +76,7 @@ export function pytestAvailable(env = process.env) {
 
 /** What source_test answers when no command is set and none can be worked out. */
 export function noTestCommandMessage(dir) {
-  return `No test command for ${dir}: it has no package.json test script, Python tests (test_*.py, pytest.ini, pyproject.toml), Cargo.toml, go.mod or Makefile "test" target. `
+  return `No test command for ${dir}: it has no package.json test script, Makefile "test" target, Python tests (test_*.py, pytest.ini, pyproject.toml), Cargo.toml or go.mod. `
     + 'Run the tests with source_run using the standard runner of the project\'s language (for example "python3 -m unittest -v" or "python3 -m pytest", "node --test"), and say which one you used. '
     + 'Tell the user too: no test command is set for this project, and they can set one on the Project button.';
 }
