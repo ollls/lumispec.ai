@@ -28,7 +28,7 @@ export function testerToolDefs({ declare = false } = {}) {
     parameters: {
       checks: 'array of {"req": "R1", "command": "…"} — one per requirement; the command exits 0 only when that requirement holds',
       setup: 'string (optional: a command run first, e.g. a build; if it fails, no check runs)',
-      unclear: 'array of strings (optional: questions about what was asked, for the user)',
+      unclear: 'array of strings (optional: questions about what was asked, for the user — never something the program does differently from a requirement: that is a check that fails)',
     },
   });
   return defs.map(d => ({ ...d, line: `- ${d.name}: ${d.description}` }));

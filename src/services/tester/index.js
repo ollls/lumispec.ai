@@ -176,6 +176,22 @@ export async function bringBuilt(git, from, to) {
   return brought;
 }
 
+const FINDING_SUBJECT = /\b(implementation|program|code|tool|cli|binary|app|output|behaviou?r)\b/i;
+const FINDING_CONTRAST = /\b(but|whereas|instead|however|does not|doesn't|did not|didn't|ignores?|silently|fails? to|never|rather than|not counted)\b/i;
+
+/**
+ * The "unclear" items that read as a finding — the program does something else than a requirement
+ * says — not as a question about what was asked. 2026-12-25, test36: "the spec assumes empty lines
+ * are malformed/skipped, but the implementation silently ignores them" went to "unclear", and R4,
+ * whose check had no empty line, passed: DONE with the Tester's own words against it. A wording
+ * heuristic: the caller asks once, and a real question is sent again as it is. Pure.
+ */
+export function findingsIn(unclear = []) {
+  return (unclear || []).filter(q => FINDING_SUBJECT.test(q) && FINDING_CONTRAST.test(q));
+}
+
+export const findingsError = (items) => `"unclear" is for questions about what was asked. ${items.length === 1 ? 'This one says' : 'These say'} the program does something else than a requirement states:\n${items.map(q => `- ${q}`).join('\n')}\nThat is a failing check, not a question: add a case for it to that requirement's test, so that its row fails, and send the checks again. A line under "Assumed" in the spec is a requirement where the request is silent. If it is a question after all — neither the request nor the spec says which is right — send the same call again as it is.`;
+
 /** The checks a tester_checks call gives, validated against the rows. → { checks, setup, unclear } | { error }. Pure. */
 export function parseChecks(args = {}, rows, { needUnclear = false } = {}) {
   const ids = new Set(rows.map(r => r.id));
@@ -270,6 +286,7 @@ export async function check({ task, folder, base, owner = null, testCommand = ''
     let last = null;              // { checks, setup }: the latest call's
     let unclear = [];
     let askedUnclear = false;
+    let askedFindings = false;
     // The user's own message beside the chat's wording of it (hint.js userWords()). A repeat call
     // — Continue, the hint as the task — has no such message: the one stored with this request is used.
     const said = userWords(userMessage, request) || (stored?.userMessage && requestOf(stored) === request ? stored.userMessage : null);
@@ -328,6 +345,9 @@ export async function check({ task, folder, base, owner = null, testCommand = ''
       if (needUnclear) askedUnclear = true;
       const p = parseChecks(args, ledger.rows, { needUnclear });
       if (p.error) return JSON.stringify({ error: p.error });
+      // A finding filed as a question (findingsIn()): asked once to make it a check that fails.
+      const findings = askedFindings ? [] : findingsIn(p.unclear);
+      if (findings.length) { askedFindings = true; return JSON.stringify({ error: findingsError(findings) }); }
       // Its own folder's path in its files or commands: refused before anything runs or counts.
       const named = (await git('grep', '-l', '--untracked', '-F', '-e', wsPath)).stdout.split('\n').map(s => s.trim()).filter(f => f && !policy.existing.has(f));
       const own = ownFolderProblem(wsPath, { files: named, commands: [p.setup, ...p.checks.map(c => c.command)] });

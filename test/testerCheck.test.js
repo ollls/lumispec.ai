@@ -576,3 +576,25 @@ test('checkResult: on DONE the questions for the user are in the caution', async
   assert.equal(checkResult({ verdict: 'done', rows }, { owner: 'Lead', request: 'x' }).caution, undefined);
   assert.equal(checkResult({ verdict: 'done', rows }, { owner: 'Lead', request: 'x', unclear: ['Which one?'] }).caution, 'Questions for the user — ask them with your answer, as they are: • Which one?');
 });
+
+// 2026-12-25, test36: "the spec assumes empty lines are skipped, but the implementation silently ignores them" was filed under "unclear"; R4 passed.
+test('check: a finding filed as a question is sent back once, to become a check that fails', async () => {
+  const { findingsIn, findingsError } = await import('../src/services/tester/index.js');
+  const F = "Empty lines: the spec assumes empty lines are malformed/skipped, but the implementation silently ignores them (not counted as skipped).";
+  const Q = 'Should a --help flag be supported? The request does not mention it.';
+  assert.deepEqual(findingsIn([F, Q]), [F]);
+  assert.deepEqual(findingsIn(['Is "left out" meant as omitted, or as never omitted?', 'Which usage text is wanted?']), []);
+  assert.deepEqual(findingsIn(null), []);
+  assert.match(findingsError([F]), /^"unclear" is for questions about what was asked\. This one says the program does something else than a requirement states:\n- Empty lines: [^\n]*\nThat is a failing check, not a question: add a case for it to that requirement's test, so that its row fails, and send the checks again\./);
+
+  const { root, base } = project();
+  const ws = workspaces();
+  const store = createStore(mkdtempSync(join(tmpdir(), 'tester-store-')));
+  const seen = {};
+  const withFinding = { ...CHECKS, unclear: [F] };
+  const steps = [['source_write', { path: 'test/r1.sh', content: R1 }], ['source_write', { path: 'test/r2.sh', content: R2 }], ['tester_checks', withFinding], ['tester_checks', withFinding]];
+  const r = await check({ task: 'Add --shout. Spec: plans/shout.md', folder: root, base, owner: 'Coder Solo', context: { autorun: true },
+    deps: { runModel: scripted(steps, seen), execTool, prepare: ws.prepare, close: ws.close, store } });
+  assert.equal(store.load(root, 'Coder Solo').ledger.rounds.length, 1, 'the first call was sent back, the same call again ran: asked once');
+  assert.deepEqual(r.check.unclear, [F], 'kept as the question the Tester says it is');
+});
