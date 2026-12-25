@@ -7,7 +7,7 @@ import { renderTemplateFile } from '../services/templateExpansion.js';
 import { getPythonEnv, toolEnv } from '../services/pythonEnv.js';
 import { summarizeTree, readSlice, clipOutput, OUTPUT_MAX_CHARS, STDERR_MAX_CHARS } from '../services/toolResultLimits.js';
 import { runShell } from '../services/shellRun.js';
-import { detectTestCommand, pytestAvailable, noTestCommandMessage } from '../services/testCommand.js';
+import { detectTestCommand, pytestAvailable, noTestCommandMessage, noTestNote } from '../services/testCommand.js';
 import { saveCurrent, testFor } from '../services/projects.js';
 import { isSecretFile, isModelsFile, redactSecretFile, redactionNote, grepRedacted } from '../services/secretFiles.js';
 import { fixPythonBooleans, tagLineCount, extractAddedLines, detectUncitedClaims, validateCitations, isToolGroupEnabled } from './index.js';
@@ -960,6 +960,9 @@ CRITICAL RULE: When asked to modify code, IMMEDIATELY use source_edit or source_
           stderr: clipOutput((stderr || '') + (timedOut ? `\n[source_test] killed: exceeded ${config.toolTimeoutSec}s timeout` : ''), STDERR_MAX_CHARS),
           ...(note ? { note } : {}),
         };
+        // A command that ran no test (testCommand.js noTestNote()): said in words, and never a pass.
+        const none = timedOut ? null : noTestNote(command, { exitCode, stdout, stderr });
+        if (none) { result.passed = false; result.noTestRan = true; result.note = [result.note, none].filter(Boolean).join(' '); }
         // A run cut by the timeout proves nothing about the code: it is never answered from memory.
         if (memoKey) testMemo.remember(memoKey, timedOut ? null : await workspaceFingerprint(sourceRoot), result);
         return result;

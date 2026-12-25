@@ -74,6 +74,24 @@ export function pytestAvailable(env = process.env) {
   return pytestCache.get(key);
 }
 
+/**
+ * The note on a source_test result whose command ran no test at all — else null. Python only, where
+ * it happens by itself: unittest's "NO TESTS RAN" (exit 5 since 3.12; "Ran 0 tests … OK", exit 0,
+ * before), pytest's exit 5. 2026-12-25, tmp1: "python3 -m unittest discover -v → exit 5" came back
+ * as a plain failure, and the Closer moved a test file to tests/ and back, and re-ran the call, to
+ * make the runner find something. Pure.
+ */
+export function noTestNote(command, { exitCode, stdout = '', stderr = '' } = {}) {
+  const out = `${stdout}\n${stderr}`;
+  const python = /\b(unittest|pytest)\b/.test(String(command || ''));
+  const none = (python && exitCode === 5) || /^NO TESTS RAN\s*$/m.test(out) || (python && /^Ran 0 tests\b/m.test(out));
+  if (!none) return null;
+  return 'No test ran: this command found no test here, so it says nothing about the code — it is not a failing test. '
+    + 'If the project\'s tests run another way (a build target, a script), run that once with the run tool and say which command you used. '
+    + 'Do not move or rename files, or change the build file, so that this command finds them. '
+    + 'Tell the user: the test command for this project can be set on the Project button.';
+}
+
 /** What source_test answers when no command is set and none can be worked out. */
 export function noTestCommandMessage(dir) {
   return `No test command for ${dir}: it has no package.json test script, Makefile "test" target, Python tests (test_*.py, pytest.ini, pyproject.toml), Cargo.toml or go.mod. `

@@ -53,6 +53,26 @@ test('source_test: the agent\'s own command first, else the folder\'s', async ()
   assert.equal(testCommandOf({ projectDir: temp({ 'package.json': '{"scripts":{"test":"node --test"}}' }) }), 'npm test');
 });
 
+// 2026-12-25, tmp1: "unittest discover → exit 5" read as a failing suite; the Closer moved files about to please it.
+test('source_test: a command that ran no test says so, and is never a pass', async () => {
+  const { noTestNote } = await import('../src/services/testCommand.js');
+  assert.match(noTestNote('python3 -m unittest discover -v', { exitCode: 5, stderr: '\n----------------------------------------------------------------------\nRan 0 tests in 0.000s\n\nNO TESTS RAN\n' }), /^No test ran: this command found no test here.*not a failing test.*Do not move or rename files.*Project button\.$/);
+  assert.ok(noTestNote('python3 -m unittest discover -v', { exitCode: 0, stderr: 'Ran 0 tests in 0.000s\n\nOK\n' }), 'before Python 3.12: exit 0');
+  assert.ok(noTestNote('python3 -m pytest -q', { exitCode: 5, stdout: 'no tests ran in 0.01s\n' }));
+  assert.equal(noTestNote('python3 -m unittest discover -v', { exitCode: 1, stderr: 'Ran 3 tests in 0.1s\n\nFAILED (failures=1)\n' }), null);
+  assert.equal(noTestNote('python3 -m unittest discover -v', { exitCode: 0, stderr: 'Ran 3 tests in 0.1s\n\nOK\n' }), null);
+  assert.equal(noTestNote('make test', { exitCode: 5, stdout: 'make: *** [Makefile:3: test] Error 5\n' }), null, 'exit 5 means this only for the Python runners');
+  assert.equal(noTestNote('npm test', { exitCode: 0, stdout: 'Ran 0 tests\n' }), null);
+
+  const { default: plugin } = await import('../src/tools/plugin-source.js');
+  const dir = temp({ 'test_frames.py': 'def t_R1(): pass\n' });   // a script named like a test, with no test case in it
+  const r = await plugin.tools.source_test.execute({}, { projectDir: dir, testCommand: 'python3 -m unittest discover -v' });
+  assert.deepEqual([r.passed, r.noTestRan], [false, true]);
+  assert.match(r.note, /^No test ran: /);
+  const ok = await plugin.tools.source_test.execute({}, { projectDir: dir, testCommand: 'true' });
+  assert.deepEqual([ok.passed, ok.noTestRan, ok.note], [true, undefined, undefined]);
+});
+
 test('the chat is told its folder, and when it is no git repository', () => {
   const repo = temp({ '.git/HEAD': 'ref: refs/heads/main\n', 'src/a.js': '' });
   assert.equal(inGitRepo(join(repo, 'src')), true, 'a folder inside a repository counts');

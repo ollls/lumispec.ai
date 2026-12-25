@@ -48,4 +48,10 @@ test('texts', () => {
   assert.match(checkedSection(), /^\n\n## The Tester checks your work\n- /);
   assert.match(closerContract(), /Settle that branch first\./);
   assert.match(closerContract(), /Never change the program's code, and never a test's expected values\./);
+  // 2026-12-25, tmp1: both Closers that never answered had finished, then lost their rounds on the suite.
+  const c = closerContract();
+  assert.match(c, /\n- A test that itself runs the project's whole test command \(make test, npm test\) is never wired into that command — it would run itself: leave it out; the suite is that check already\.\n/);
+  assert.match(c, /\n- Then run the whole suite once, with source_test\. [^\n]*If source_test ran no test, or has no command, run the project's own test command once with agent_source_run and say which — never move or rename files, or change the build file, so that a runner finds them\.\n/);
+  assert.match(c, /\n- The suite passed and source_git "status" is clean: that is checked\. Do not check it again — go on, and answer\.\n/);
+  assert.ok(c.indexOf('is never wired into') > c.indexOf('wire what stays into') && c.indexOf('is never wired into') < c.indexOf('run the whole suite once'), 'between settling the branch and running the suite');
 });
