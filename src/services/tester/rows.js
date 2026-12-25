@@ -97,6 +97,39 @@ export function declaredRows(input) {
 }
 
 /**
+ * The readings a spec took of the user's own words: the items under its "Assumed" heading that
+ * quote, in double quotes, four words or more that stand in `words` (the request, the user's
+ * message). An assumption where the request is silent quotes nothing of it; one that quotes it says
+ * what the writer took a stated requirement to mean — the user's to confirm. 2026-12-25, test35:
+ * Assumed 1 read "levels with no lines left out" as "all four levels are always included"; the work
+ * was built and checked to that, DONE, and the user was never asked. → [{ quote, text }]. Pure.
+ */
+export function specReadings(markdown, words) {
+  const lines = String(markdown ?? '').split('\n');
+  const start = lines.findIndex(l => /^#{1,6}\s*Assumed\b/i.test(l) || /^\*\*Assumed:?\*\*:?\s*$/i.test(l.trim()));
+  if (start < 0) return [];
+  const items = [];
+  for (const l of lines.slice(start + 1)) {
+    if (/^#{1,6}\s/.test(l) || /^---+\s*$/.test(l)) break;
+    if (/^\s*(?:[-*+]|\d+[.)])\s+/.test(l)) items.push(l.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, ''));
+    else if (l.trim() && items.length) items[items.length - 1] += ' ' + l.trim();
+  }
+  const flat = (s) => String(s ?? '').toLowerCase().replace(/[`*_]/g, '').replace(/\s+/g, ' ').trim();
+  const hay = flat(words);
+  const out = [];
+  for (const item of items) {
+    const text = item.replace(/\*\*/g, '').replace(/\s+/g, ' ').trim();
+    const quote = [...text.matchAll(/["“]([^"“”]{8,200})["”]/g)].map(m => m[1].trim().replace(/[.,;:]$/, ''))
+      .find(q => q.split(/\s+/).length >= 4 && hay.includes(flat(q)));
+    if (quote) out.push({ quote, text: text.length > 400 ? text.slice(0, 400).trimEnd() + '…' : text });
+  }
+  return out;
+}
+
+/** A reading, as a question for the user. Pure. */
+export const readingQuestion = (r, spec) => `You wrote "${r.quote}". ${spec || 'The spec'} took that to mean — ${r.text} The work was built and checked to that reading: is it the one you meant?`;
+
+/**
  * The rows for a check, from the spec the task names. → { source: 'spec', spec, rows }
  * | { source: 'declare', why } (the model must declare them: no spec, or none numbered)
  * | { source: 'declare', why, specError } (named but unreadable — it still declares, and the report says so).

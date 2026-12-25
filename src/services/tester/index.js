@@ -14,13 +14,13 @@
  * (plugin-agents.js) calls this after a checked agent, with its own run record and approvals.
  */
 import { execFile } from 'child_process';
-import { mkdtempSync, mkdirSync, copyFileSync, rmSync, writeFileSync, existsSync, lstatSync, symlinkSync } from 'fs';
+import { readFileSync, mkdtempSync, mkdirSync, copyFileSync, rmSync, writeFileSync, existsSync, lstatSync, symlinkSync } from 'fs';
 import { join, dirname } from 'path';
 import { tmpdir } from 'os';
 import { runAgent } from '../agentLoop.js';
 import { describeTools, executeTool } from '../../tools/index.js';
 import { resolveProvider, enabledProviderIds, closeWorkspace } from '../../workspaces/index.js';
-import { loadRows, declaredRows } from './rows.js';
+import { loadRows, declaredRows, specReadings, readingQuestion } from './rows.js';
 import { newLedger, addRound, finalRows, verdictOf, optionChangeOnly } from './ledger.js';
 import { runChecks as runChecksDefault, DEFAULT_TIME_LIMIT_SEC, shProblem, checkFault } from './runChecks.js';
 import { blindPolicy, blindExecute, readChangeSets, preexistingChanges, ownFolderProblem } from './blind.js';
@@ -176,7 +176,7 @@ export async function bringBuilt(git, from, to) {
 }
 
 /** The checks a tester_checks call gives, validated against the rows. → { checks, setup, unclear } | { error }. Pure. */
-export function parseChecks(args = {}, rows) {
+export function parseChecks(args = {}, rows, { needUnclear = false } = {}) {
   const ids = new Set(rows.map(r => r.id));
   // The shapes models send (live check 2026-12-18): the list, a map {"R1": "cmd"}, either as a JSON string.
   let given = args.checks;
@@ -194,6 +194,9 @@ export function parseChecks(args = {}, rows) {
     byRow.set(req, command);   // a row named twice: the last one counts
   }
   const checks = rows.filter(r => byRow.has(r.id)).map(r => ({ row: r.id, command: byRow.get(r.id) }));
+  // With the user's own message beside the request, "unclear" is asked for by name — an empty list
+  // when there is nothing: left optional it was never given (2026-12-25, test35: 9 checks, no "unclear").
+  if (needUnclear && !Array.isArray(args.unclear)) return { error: 'Give "unclear" as well: each place where the request, or the spec, says something else than the user wrote, or takes one reading of words of theirs that can be read two ways — one string each, for the user. Give [] when there is none. Then send the same checks again.' };
   const setup = String(args.setup ?? '').trim() || null;
   const unclear = Array.isArray(args.unclear) ? args.unclear.map(q => String(q).trim()).filter(Boolean) : null;
   return { checks, setup, unclear };
@@ -265,6 +268,10 @@ export async function check({ task, folder, base, owner = null, testCommand = ''
     let rowsFixed = fixedRows;
     let last = null;              // { checks, setup }: the latest call's
     let unclear = [];
+    let askedUnclear = false;
+    // The user's own message beside the chat's wording of it (hint.js userWords()). A repeat call
+    // — Continue, the hint as the task — has no such message: the one stored with this request is used.
+    const said = userWords(userMessage, request) || (stored?.userMessage && requestOf(stored) === request ? stored.userMessage : null);
     const approved = new Set();   // commands the user approved this run (runChecks preApproved)
     let round = 0;
 
@@ -315,7 +322,10 @@ export async function check({ task, folder, base, owner = null, testCommand = ''
         return JSON.stringify({ declared: dr.rows.map(r => `${r.id} — ${r.title}`) });
       }
       if (!ledger.rows.length) return JSON.stringify({ error: `Declare the requirements first with ${DECLARE_TOOL}.` });
-      const p = parseChecks(args, ledger.rows);
+      // Asked once: a model that still leaves "unclear" out is not held up for it.
+      const needUnclear = !!said && !askedUnclear && !Array.isArray(args?.unclear);
+      if (needUnclear) askedUnclear = true;
+      const p = parseChecks(args, ledger.rows, { needUnclear });
       if (p.error) return JSON.stringify({ error: p.error });
       // Its own folder's path in its files or commands: refused before anything runs or counts.
       const named = (await git('grep', '-l', '--untracked', '-F', '-e', wsPath)).stdout.split('\n').map(s => s.trim()).filter(f => f && !policy.existing.has(f));
@@ -350,9 +360,6 @@ export async function check({ task, folder, base, owner = null, testCommand = ''
       maxRounds: settings.rounds ?? DEFAULT_ROUNDS, resultChars: 4000, tellLimits: true, think: false,
       project: wsPath, testCommand, stopMode: 'unattended',
     };
-    // The user's own message beside the chat's wording of it (hint.js userWords()). A repeat call
-    // — Continue, the hint as the task — has no such message: the one stored with this request is used.
-    const said = userWords(userMessage, request) || (stored?.userMessage && requestOf(stored) === request ? stored.userMessage : null);
     const taskText = testerTask({ task: request, owner, said, rows: fixedRows ? loaded.rows : null, spec: loaded.spec || null, kept: loaded.source === 'previous', declareWhy: declare ? loaded.why : null });
     const out = await d.runModel(def, taskText, { context: { ...context, projectDir: wsPath, testCommand }, model, signal, onEvent, describe, execute });
     if (signal?.aborted) { await discard(); return noVerdict('The check was stopped.', { answer: out?.text || '' }, { hint: false }); }
@@ -417,6 +424,14 @@ export async function check({ task, folder, base, owner = null, testCommand = ''
     const brought = await d.close({ folder, workspace: ws, ok: true, leftovers: true, agentName: TESTER_NAME, reportOnly: true }).catch(err => ({ error: err?.message || String(err) }));
     const branch = brought?.keptBranch || null;
     const files = brought?.files || [];
+    // The readings the spec took of the user's own words (rows.js specReadings()): questions for the
+    // user whatever the model said — read from the spec by code.
+    if (loaded.spec) {
+      let specText = '';
+      try { specText = readFileSync(join(folder, loaded.spec), 'utf-8'); } catch { /* no spec text: no readings */ }
+      const asked = unclear.join('\n').toLowerCase();
+      for (const r of specReadings(specText, `${said || ''}\n${request}`)) if (!asked.includes(r.quote.toLowerCase())) unclear.push(readingQuestion(r, loaded.spec));
+    }
     const result = checkResult(v, { owner, branch, unclear, diffs, spec: loaded.spec || null, rowsWhy: declare ? loaded.why : null, request });
     // Still failing earlier checks are carried on, so the project's next check runs them again too.
     const stillFailing = (ledger.earlier || []).filter(o => o.status !== 'pass' && o.status !== 'flaky' && !o.broken).map(o => ({ row: o.row, command: o.command }));

@@ -87,3 +87,22 @@ test('loadRows: from the spec the task names, else the model declares them, sayi
   assert.deepEqual(loadRows({ task: 'Spec: plans/loose.md', folder }), { source: 'declare', why: 'The spec plans/loose.md has no numbered requirements (R1, R2, …).', spec: 'plans/loose.md' });
   assert.equal(loadRows({ task: 'Spec: plans/../../etc.md', folder }).specError, true, 'outside the project');
 });
+
+// 2026-12-25, test35: the spec read "levels with no lines left out" as "all four keys always"; DONE, nobody asked the user.
+test('specReadings: the assumptions that quote the user\'s own words', async () => {
+  const { specReadings, readingQuestion } = await import('../src/services/tester/rows.js');
+  const USER = '2. `--json` prints the same counts as one JSON object, levels with no lines left out. 5. No arguments prints a usage line to stderr.';
+  const SPEC = ['# Spec', '## Requirements', '### R1 — x', '', '## Assumed', '',
+    '1. **"levels with no lines left out"** in requirement 2 is interpreted as "all four levels are always included as keys',
+    '   in the JSON output, even when their count is zero."', '',
+    '2. **The usage message text** is `usage: logsum <file>`. The request says "a usage line" without the exact text.',
+    '3. **`--since` and `--json` can be combined.** The request does not forbid it.', '', '---', '', '## Open questions', '- "levels with no lines left out" again, outside Assumed'].join('\n');
+  const r = specReadings(SPEC, USER);
+  assert.equal(r.length, 1, 'one: the short quote and the unquoted ones are assumptions where the request is silent');
+  assert.equal(r[0].quote, 'levels with no lines left out');
+  assert.match(r[0].text, /^"levels with no lines left out" in requirement 2 is interpreted as "all four levels are always included as keys in the JSON output, even when their count is zero\."$/);
+  assert.match(readingQuestion(r[0], 'plans/logsum.md'), /^You wrote "levels with no lines left out"\. plans\/logsum\.md took that to mean — .* The work was built and checked to that reading: is it the one you meant\?$/);
+  assert.deepEqual(specReadings(SPEC, 'something else entirely was asked here'), [], 'not the user\'s words');
+  assert.deepEqual(specReadings('## Requirements\n### R1 — x', USER), [], 'no Assumed section');
+  assert.equal(specReadings('**Assumed:**\n- “levels with no lines left out” means every key.\n', USER).length, 1, 'bold heading, curly quotes');
+});

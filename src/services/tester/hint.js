@@ -275,7 +275,8 @@ export function checkResult(v, { owner = null, branch = null, unclear = [], diff
     ...(branch ? { branch } : {}),
     // On DONE the flag is otherwise only a word in the rows: the caller is told in a sentence
     // (live check 2026-12-18: three loose rows passed with no program, and the chat's reply said nothing).
-    ...(v.verdict === 'done' && doneCautions(v.rows) ? { caution: doneCautions(v.rows) } : {}),
+    // On DONE there is no hint to carry the questions: the caller is told to ask them.
+    ...(v.verdict === 'done' && (doneCautions(v.rows) || unclear.length) ? { caution: [doneCautions(v.rows), unclear.length ? `Questions for the user — ask them with your answer, as they are: ${unclear.map(q => `• ${q}`).join(' ')}` : ''].filter(Boolean).join(' ') } : {}),
     hint: hintText(v, { owner, branch, unclear, diffs, request }),
   };
 }

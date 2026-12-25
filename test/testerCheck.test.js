@@ -545,3 +545,34 @@ test('check: the Tester is given the user\'s own message beside the chat\'s task
     deps: { runModel: scripted([['tester_checks', CHECKS]], other), execTool, prepare: ws.prepare, close: ws.close, store } });
   assert.doesNotMatch(other.task, /What the user wrote/);
 });
+
+// 2026-12-25, test35: the Tester gave nine checks and no "unclear"; the spec's own reading of the user's words reached nobody.
+test('check: "unclear" is asked for once when the user\'s message is shown, and a spec\'s reading of the user\'s words is a question whatever the model says', async () => {
+  const { parseChecks } = await import('../src/services/tester/index.js');
+  const rows = [{ id: 'R1' }];
+  assert.match(parseChecks({ checks: [{ req: 'R1', command: 'true' }] }, rows, { needUnclear: true }).error, /^Give "unclear" as well: .* Give \[\] when there is none\. Then send the same checks again\.$/);
+  assert.deepEqual(parseChecks({ checks: [{ req: 'R1', command: 'true' }], unclear: [] }, rows, { needUnclear: true }).unclear, []);
+  assert.equal(parseChecks({ checks: [{ req: 'R1', command: 'true' }] }, rows).error, undefined, 'not asked without the user\'s message');
+
+  const { root, base } = project();
+  put(root, 'plans/shout.md', readFileSync(join(root, 'plans/shout.md'), 'utf-8') + '\n## Assumed\n\n1. "prints the greeting in capitals" is read as: letters only, digits and signs stay.\n2. No colour.\n');
+  git(root, 'add', '-A'); git(root, 'commit', '-q', '-m', 'assumed');
+  const ws = workspaces();
+  const store = createStore(mkdtempSync(join(tmpdir(), 'tester-store-')));
+  const USER = 'Add --shout to greet: it prints the greeting in capitals, and nothing else changes. The spec is plans/shout.md.';
+  const seen = {};
+  const steps = [['source_write', { path: 'test/r1.sh', content: R1 }], ['source_write', { path: 'test/r2.sh', content: R2 }], ['tester_checks', CHECKS], ['tester_checks', CHECKS]];
+  const r = await check({ task: 'Add --shout. Spec: plans/shout.md', userMessage: USER, folder: root, base, owner: 'Coder Solo', context: { autorun: true },
+    deps: { runModel: scripted(steps, seen), execTool, prepare: ws.prepare, close: ws.close, store } });
+  assert.equal(store.load(root, 'Coder Solo').ledger.rounds.length, 1, 'the first call was sent back for "unclear", the second ran');
+  assert.equal(r.check.unclear.length, 1);
+  assert.match(r.check.unclear[0], /^You wrote "prints the greeting in capitals"\. plans\/shout\.md took that to mean — "prints the greeting in capitals" is read as: letters only, digits and signs stay\. The work was built and checked to that reading: is it the one you meant\?$/);
+  assert.match(r.check.hint, /## Questions for the user\n- You wrote "prints the greeting in capitals"/);
+});
+
+test('checkResult: on DONE the questions for the user are in the caution', async () => {
+  const { checkResult } = await import('../src/services/tester/hint.js');
+  const rows = [{ id: 'R1', title: 'a', text: 'a', status: 'pass', flags: [], command: 'true', exitCode: 0, output: '' }];
+  assert.equal(checkResult({ verdict: 'done', rows }, { owner: 'Lead', request: 'x' }).caution, undefined);
+  assert.equal(checkResult({ verdict: 'done', rows }, { owner: 'Lead', request: 'x', unclear: ['Which one?'] }).caution, 'Questions for the user — ask them with your answer, as they are: • Which one?');
+});
