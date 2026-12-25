@@ -45,10 +45,11 @@ import { isUnattended } from '../services/runFlags.js';
 import { check as testerCheck, TESTER_NAME, DEFAULT_ROUNDS as TESTER_ROUNDS } from '../services/tester/index.js';
 import { DEFAULT_TIME_LIMIT_SEC } from '../services/tester/runChecks.js';
 import { checkedCallerNote } from '../services/tester/texts.js';
-import { checkSummary } from '../services/tester/hint.js';
+import { checkSummary, notesMarkdown, notesObjection } from '../services/tester/hint.js';
 import { execFile } from 'child_process';
 import { stopRunGroups, stopWorktreeProcesses, describeStopped } from '../services/leftovers.js';
 import conversations from '../services/conversations.js';
+import { withUserMessage } from '../services/userMessage.js';
 import { createFollowUpCounter, turnKeyOf, followUpsOf, DEFAULT_FOLLOW_UPS, FOLLOW_UPS_RANGE } from '../services/followUpLimit.js';
 import { createStore as createTesterStore } from '../services/tester/store.js';
 import { openCheck, openNote, projectIdSync, withBranch } from '../services/tester/open.js';
@@ -205,6 +206,7 @@ export function agentsSection(agents, models = [], { folder = '', isRepo = true,
 Agents are assistants you can hand one task to with the "agent" tool: {"name": "<agent>", "task": "<the task>"}.
 ${agentsOnly ? AGENTS_ONLY_LINE : '- Call one only when the task fits its description; answer simple questions yourself.'}
 - The agent sees ONLY the task you write — not this conversation, not the user's files or earlier results. Put everything it needs into "task": the question, names, figures, constraints, and what to return.
+- The app adds the user's message of this turn to the task, word for word. Never restate its requirements in your own words — a reworded requirement is a changed one, and a phrase you read one way the user may have meant the other. Write what the message does not say: which part is this agent's, what earlier results it needs, what to return.
 - Its answer comes back as the tool result. Check it like any tool result before you rely on it, and say that the agent did the work.
 - An agent has worked only when its result is above, in this turn. When the user asks for work an agent should do, call it; never answer as if it had run — no "done", no commit id, no test result, no verdict that is not in a tool result of this turn.
 - Several agents may run in one round when their tasks are independent.
@@ -327,6 +329,9 @@ export default {
   answerCheck: (content, { toolUses = [] } = {}) => {
     const offered = offeredAgents();
     if (!offered.length) return null;   // nothing to call: the prompt already says so
+    // An answer that leaves out the questions and cautions of a check of this turn (tester/hint.js).
+    const notes = notesObjection(content, toolUses.filter(t => t.name === 'agent').map(t => t.result));
+    if (notes) return notes;
     return answerObjection(content, { names: offered.map(a => a.name).concat(TESTER_NAME), agentCalled: toolUses.some(t => t.name === 'agent'), folder: config.sourceDir || '' });
   },
 
@@ -371,7 +376,7 @@ export async function runAgentTool(args, context = {}, deps = {}) {
   // above it, and small models drop the inner one (seen 2026-12-10, Qwen4-35B-A3B IQ2_XXS as a
   // coordinator: three calls with "task" only). Keys that can only mean the agent are accepted.
   const name = String(args.name ?? args.agent ?? args.member ?? args.to ?? '').trim();
-  const task = String(args.task ?? '').trim();
+  let task = String(args.task ?? '').trim();
   const offeredNames = () => (team ? team.names : d.list().filter(a => !unavailableReason(a)).map(a => a.name));
   const who = team ? 'Your team' : 'Available';
   if (!name) {
@@ -399,6 +404,8 @@ export async function runAgentTool(args, context = {}, deps = {}) {
     const turn = turnKeyOf(d.conversation(context.conversationId));
     const admitted = d.followUps.admit(turn, context, d.followUpLimit());
     if (!admitted.ok) return { error: admitted.error };
+    // The chat's wording of the request, and the user's own beside it (services/userMessage.js).
+    task = withUserMessage(task, lastUserText(d.conversation(context.conversationId)));
   }
 
   // The turn's Unattended switch (services/runFlags.js), read once at the chat's call and passed
@@ -555,6 +562,15 @@ async function runStaged(agent, task, context, d, opts) {
  * after it. Mutates `result`: `check` (verdict, rows, hint…), `closing`. → true when the chain goes
  * on (DONE: its After runs), false when it stops (NOT DONE, no verdict).
  */
+/** The text of the conversation's newest user message that the page shows — the one this turn answers. Pure. */
+export function lastUserText(conv) {
+  const m = [...(conv?.messages || [])].reverse().find(x => x?.role === 'user' && !x.hidden);
+  if (!m) return null;
+  const c = m.content;
+  const text = typeof c === 'string' ? c : Array.isArray(c) ? c.map(p => (typeof p === 'string' ? p : p?.text || '')).join('\n') : c?.text || '';
+  return text.trim() || null;
+}
+
 async function checkAndClose(agent, task, x, result, base, context, d, { path, label, stageCtx, all }) {
   const tag = `Agent "${label} → ${TESTER_NAME}"`;
   const settings = d.tester.settings();
@@ -567,6 +583,7 @@ async function checkAndClose(agent, task, x, result, base, context, d, { path, l
   try {
     r = await d.tester.check({
       task, folder: x.folder, base, owner: agent.name, testCommand: x.testCommand, model, settings,
+      userMessage: lastUserText(d.conversation(context.conversationId)),   // the user's own words, beside the chat's task (tester/hint.js userWords())
       context: { conversationId: context.conversationId ?? null, session: context.session ?? null, autorun: !!context.autorun, confirmFn, rootConfirmFn: ask, runId: record?.id ?? null, agentPath: [...path, TESTER_NAME], agentLabel: `${label} → ${TESTER_NAME}`, chatModel: context.chatModel || context.model, unattended: context.unattended },
       signal: turn.signal,
       onEvent: (e) => d.track.recordEvent(record, e),
@@ -591,7 +608,8 @@ async function checkAndClose(agent, task, x, result, base, context, d, { path, l
     result.unfinished = u.unfinished;
     if (u.caution) result.check.caution = [result.check.caution, u.caution].filter(Boolean).join(' ');
   }
-  result._markdown = `${result._markdown}\n\n${r.markdown}`;
+  // With what the check leaves for the user, on the page by code (tester/hint.js notesMarkdown()).
+  result._markdown = [result._markdown, r.markdown, notesMarkdown(result.check, { label: TESTER_NAME })].filter(Boolean).join('\n\n');
   if (r.check.verdict !== 'done') return false;
 
   const C = closingOf(agent, all);

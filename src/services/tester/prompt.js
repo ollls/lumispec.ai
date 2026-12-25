@@ -28,7 +28,7 @@ export function testerToolDefs({ declare = false } = {}) {
     parameters: {
       checks: 'array of {"req": "R1", "command": "…"} — one per requirement; the command exits 0 only when that requirement holds',
       setup: 'string (optional: a command run first, e.g. a build; if it fails, no check runs)',
-      unclear: 'array of strings (optional: questions about what was asked, for the user)',
+      unclear: 'array of strings (optional: questions about what was asked, for the user — never something the program does differently from a requirement: that is a check that fails)',
     },
   });
   return defs.map(d => ({ ...d, line: `- ${d.name}: ${d.description}` }));
@@ -47,7 +47,7 @@ The Tester: you check that a change does what was asked — from the requirement
 - Your folder is temporary: its tests are run again later in another folder. In test files and check commands, name the program and your files relative to the test file or the folder the command runs in — never by your folder's absolute path.
 - A test that starts a server takes its port from $LUMISPEC_PORT_BASE (up to $LUMISPEC_PORT_COUNT ports from it) when it is set — never a fixed number alone.
 - A check that cannot reach what it checks — the program does not start, a connection is refused, a file is missing — fails, naming why. Never return early or skip quietly.
-- Give one check command per requirement to ${CHECKS_TOOL}: it must exit 0 only when that requirement holds — a test filter (--test-name-pattern "R3", -k R3) or a script for that requirement. A command that cannot isolate one requirement may check several. Each command runs with a ${timeLimitSec}-second limit, in sh, not bash: no \${PIPESTATUS}, [[ ]] or <( ) — and never pipe a test run into tail, head or grep: the pipe hides its exit code, and the app already keeps the end of the output.
+- Give one check command per requirement to ${CHECKS_TOOL}: it must exit 0 only when that requirement holds — a test filter (--test-name-pattern "R3", -k R3) or a script for that requirement. A command that cannot isolate one requirement may check several. Each command runs with a ${timeLimitSec}-second limit, in sh, not bash: no \${PIPESTATUS}, [[ ]] or <( ) — and never pipe a test run into tail, head or grep: the pipe hides its exit code, and the app already keeps the end of the output. No "set -e" in a script that runs the program where it must exit non-zero: the script would stop on that very exit.
 - A check that fails is a finding. Never change its expected values, its setup or its data so that it passes — the app records every change made to a test after it failed, and such a requirement does not count as passed. Fix a test only when it is broken by itself (a typo, a wrong path), then call ${CHECKS_TOOL} again.
 - Fixing the program is not your job, and neither is finding why it fails.
 - With a few rounds left, call ${CHECKS_TOOL} with what you have: a requirement without a check is reported untested.
@@ -57,7 +57,7 @@ One or two lines: what you checked, and anything the requirements leave unclear 
 }
 
 /** The task the Tester gets: the checked agent's task, and the rows (or how to declare them). Pure. */
-export function testerTask({ task, owner = null, rows = null, spec = null, kept = false, declareWhy = null }) {
+export function testerTask({ task, owner = null, rows = null, spec = null, kept = false, declareWhy = null, said = null, inRequest = false }) {
   const who = owner ? `${owner} has finished the request below; its work is in your folder.` : 'The work for the request below is in your folder.';
   const parts = [`${who} Check it against what was asked.`];
   if (rows?.length) {
@@ -66,5 +66,20 @@ export function testerTask({ task, owner = null, rows = null, spec = null, kept 
     parts.push(`## The requirements\n${declareWhy ? `${declareWhy} ` : ''}First declare them with ${DECLARE_TOOL}: the numbered list of what the request asks, each testable.`);
   }
   parts.push(`## The request ${owner || 'the builder'} was given\n${String(task || '').trim()}`);
+  // The request is the chat's wording of the user's message (hint.js userWords()): the one place
+  // the user's own words still are, when the chat changed one on the way (2026-12-25, test34).
+  if (said) {
+    parts.push(`## What the user wrote\n${said}\n\nThe request above is the chat's wording of this message, and ${owner || 'the builder'} worked from that wording. Compare the two before you test. Where the request says something else than the user wrote — a requirement changed, added, dropped or turned around — the user's words stand: test what the user wrote, so that work built to the changed wording fails that row, and name the difference in "unclear". Where the user's words can be read two ways, test the reading the request took and name the other reading in "unclear": that is the user's to settle. ${CHECKS_TOOL} asks for "unclear" by name: one string per difference or second reading, [] when there is none.`);
+  }
+  // Or the request carries the message itself (services/userMessage.js: added to the task by code).
+  if (!said && inRequest) {
+    parts.push(`## The user's words stand\nThe request above ends with the user's own message, word for word; what stands before it is the chat's wording of that message, and ${owner || 'the builder'} had both. Compare the two before you test. Where the chat's wording says something else than the user wrote — a requirement changed, added, dropped or turned around — the user's words stand: test what the user wrote, so that work built to the changed wording fails that row, and name the difference in "unclear". Where the user's words can be read two ways, test the reading the chat's wording took and name the other reading in "unclear": that is the user's to settle. ${CHECKS_TOOL} asks for "unclear" by name: one string per difference or second reading, [] when there is none.`);
+  }
+  // A spec is an agent's reading of the request, and the builders worked from it: where it says
+  // something else, only the Tester still holds the user's words (2026-12-25, tmp33: the spec's
+  // "Assumed" reversed two requirements, and the check passed all eight against the spec).
+  if (rows?.length && spec) {
+    parts.push(`## The request comes first\n${spec} was written from the request above — often by an agent, as its reading of it. Compare each row with the request's own words before you test it. Where the spec — a requirement, or a line under "Assumed" — says something else than the request states (more, less, or the opposite), the request stands: test what the request says, so that work built to the spec fails that row, and name the difference in "unclear". Where the request is silent, the spec stands.`);
+  }
   return parts.join('\n\n');
 }

@@ -470,3 +470,67 @@ test('Wiki is named Project (2026-12-17): a project\'s "Wiki" is behind the temp
   all = listAgents(ENV, root);
   assert.ok(!builtinOutdated(all.find(a => a.id === 'wiki'), all).fields.includes('name'));
 });
+
+// 2026-12-25, tmp33: the Planner quoted "one line per level present", then wrote under Assumed that all
+// four levels are always printed; builders and Tester worked from the spec, and DONE was false.
+test('Planner: Assumed is only for where the request is silent; the 2.0.3 prompt is a known earlier one', async () => {
+  const { BUILTINS, BUILTIN_PREVIOUS } = await import('../src/services/builtinAgents.js');
+  const now = BUILTINS.planner.defaults.prompt;
+  assert.match(now, /say so under "Assumed"\. Only there: what the request states is the requirement, as stated — a line under Assumed never changes, widens or reverses it/);
+  assert.match(now, /keep the request's words and put the doubt under Open questions\./);
+  const before = BUILTIN_PREVIOUS.planner.at(-3).prompt;   // the last two: this prompt without the re-check step, and with its first wording
+  assert.notEqual(before, now);
+  assert.match(before, /say so under "Assumed"\.\n/, 'as shipped in 2.0.3: an unchanged copy in a project is brought up to date');
+  assert.equal(before.length, now.length - (now.match(/ Only there: [^\n]*/)[0].length) - (now.match(/- Before you commit, check the file for a correction left standing[^\n]*\n/)[0].length));
+  for (const p of BUILTIN_PREVIOUS.planner.slice(0, -3)) assert.doesNotMatch(p.prompt || '', /Only there: what the request states/, 'earlier shipped prompts are as they were');
+});
+
+// 2026-12-25, tmp33: a Coder that owned only the test file trimmed its fixtures around a program bug.
+test('Coder and Lead: a fault in a file the Coder does not own is reported, not stepped around; 2.0.3 copies move on', async () => {
+  const { BUILTINS, BUILTIN_PREVIOUS } = await import('../src/services/builtinAgents.js');
+  const coder = BUILTINS.coder.defaults.prompt, lead = BUILTINS.lead.defaults.prompt;
+  assert.match(coder, /\n- Nor a test's input: when a test of yours fails because a file you do not own does something your task does not say [^\n]* Keep the test as the task states it, commit it failing, and report it as left open: the file, what it does, what the task says, the test that shows it\. A fault a test steps around is a fault nobody fixes\.\n/);
+  assert.match(lead, /\n- A Coder that reports a fault in a file it does not own [^\n]* has given you your next call: send that file's fault to one Coder with the test, what the code does and what the requirement says\. Read "what was done" in every answer for it, not only "left open"\.\n- A retry after a Coder ran out of rounds:/);
+  assert.doesNotMatch(BUILTINS['coder-solo'].defaults.prompt, /Nor a test's input/, 'Coder Solo owns every file: nothing of another part to report');
+  for (const [kind, now, re] of [['coder', coder, /Nor a test's input/], ['lead', lead, /A Coder that reports a fault/]]) {
+    const before = BUILTIN_PREVIOUS[kind][0].prompt;
+    assert.doesNotMatch(before, re);
+    assert.equal(before.split('\n').length, now.split('\n').length - (kind === 'lead' ? 2 : 1), 'the 2.0.3 prompt: without the lines added since');
+  }
+  // an unchanged 2.0.3 Coder in a project is brought up to date; one the user changed is not
+  const root = mkdtempSync(join(tmpdir(), 'ba-coder-'));
+  ensureBuiltinAgents(ENV, root);
+  updateAgent('coder', { prompt: BUILTIN_PREVIOUS.coder.at(-1).prompt }, ENV, root);
+  ensureBuiltinAgents(ENV, root);
+  assert.equal(listAgents(ENV, root).find(a => a.id === 'coder').prompt, coder);
+  updateAgent('coder', { prompt: 'My own Coder.' }, ENV, root);
+  ensureBuiltinAgents(ENV, root);
+  assert.equal(listAgents(ENV, root).find(a => a.id === 'coder').prompt, 'My own Coder.');
+});
+
+// 2026-12-25, test35: Lead, after Planner, took "write a spec, commit it" as its own job and built nothing.
+test('Lead: after Planner, the spec part of the task is done — it builds', async () => {
+  const { BUILTINS, BUILTIN_PREVIOUS } = await import('../src/services/builtinAgents.js');
+  const lead = BUILTINS.lead.defaults.prompt;
+  assert.match(lead, /\n- When Planner ran before you, your task opens with the words it was given \("write a spec", "commit your spec"\)\. That part is done: [^\n]* Yours is to build what the spec requires — never to check the spec, commit it again or report on it\.\n- Work already in the project counts/);
+  const prev = BUILTIN_PREVIOUS.lead.map(p => p.prompt);
+  assert.equal(prev.length, 2);
+  assert.ok(prev.every(p => p !== lead && !/When Planner ran before you/.test(p)), 'both earlier values lack the line');
+  assert.match(prev[1], /A Coder that reports a fault/, 'the value of this morning');
+  assert.doesNotMatch(prev[0], /A Coder that reports a fault/);
+});
+
+// 2026-12-25, test38: a check's expected output, then "actually … Let me re-check" and a second output, both in the spec.
+test('Planner: a step that looks for a correction left standing; earlier copies move on', async () => {
+  const { BUILTINS, BUILTIN_PREVIOUS } = await import('../src/services/builtinAgents.js');
+  const p = BUILTINS.planner.defaults.prompt;
+  assert.match(p, /second thoughts \("actually", "wait", "final assumption"\) into the file: [^\n]*\n- Before you commit, check the file for a correction left standing: source_read \{"action": "grep", "pattern": "actually\|let me\|re-check\|wait,\|second thought\|correction", "path": "plans\/<name>\.md"\} \(grep is an action of source_read: there is no other tool for it\)\. [^\n]* Rewrite the passage so that only the final version stands: one example, one expected output, one rule\.\n/);
+  assert.ok(BUILTINS.planner.defaults.tools.includes('source_read'), 'it has the tool the step names');
+  const prev = BUILTIN_PREVIOUS.planner.map(x => x.prompt).filter(Boolean);
+  assert.ok(prev.every(x => x !== p));
+  assert.match(prev.at(-1), /source_read grep it for "actually/, 'the first wording, pushed the same day: read as a tool source_grep (test39)');
+  const last = prev.at(-2);
+  assert.doesNotMatch(last, /a correction left standing/);
+  assert.equal(last.split('\n').length, p.split('\n').length - 1, 'this morning\'s prompt: this one line less');
+  assert.match(last, /Only there: what the request states is the requirement/);
+});

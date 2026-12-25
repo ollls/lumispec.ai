@@ -14,17 +14,18 @@
  * (plugin-agents.js) calls this after a checked agent, with its own run record and approvals.
  */
 import { execFile } from 'child_process';
-import { mkdtempSync, mkdirSync, copyFileSync, rmSync, writeFileSync, existsSync, lstatSync, symlinkSync } from 'fs';
+import { readFileSync, mkdtempSync, mkdirSync, copyFileSync, rmSync, writeFileSync, existsSync, lstatSync, symlinkSync } from 'fs';
 import { join, dirname } from 'path';
 import { tmpdir } from 'os';
 import { runAgent } from '../agentLoop.js';
 import { describeTools, executeTool } from '../../tools/index.js';
 import { resolveProvider, enabledProviderIds, closeWorkspace } from '../../workspaces/index.js';
-import { loadRows, declaredRows } from './rows.js';
-import { newLedger, addRound, finalRows, verdictOf } from './ledger.js';
+import { loadRows, declaredRows, specReadings, readingQuestion } from './rows.js';
+import { newLedger, addRound, finalRows, verdictOf, optionChangeOnly } from './ledger.js';
 import { runChecks as runChecksDefault, DEFAULT_TIME_LIMIT_SEC, shProblem, checkFault } from './runChecks.js';
 import { blindPolicy, blindExecute, readChangeSets, preexistingChanges, ownFolderProblem } from './blind.js';
-import { checkResult, reportMarkdown, closerTask, originalRequest, hintWithoutRequest } from './hint.js';
+import { checkResult, reportMarkdown, closerTask, originalRequest, hintWithoutRequest, userWords } from './hint.js';
+import { hasUserMessage } from '../userMessage.js';
 import { testerPrompt, testerTask, testerToolDefs, DECLARE_TOOL, CHECKS_TOOL } from './prompt.js';
 import { createStore } from './store.js';
 import { projectIdOf, openCheck, testerWorkspaceId, withBranch } from './open.js';
@@ -175,8 +176,24 @@ export async function bringBuilt(git, from, to) {
   return brought;
 }
 
+const FINDING_SUBJECT = /\b(implementation|program|code|tool|cli|binary|app|output|behaviou?r)\b/i;
+const FINDING_CONTRAST = /\b(but|whereas|instead|however|does not|doesn't|did not|didn't|ignores?|silently|fails? to|never|rather than|not counted)\b/i;
+
+/**
+ * The "unclear" items that read as a finding — the program does something else than a requirement
+ * says — not as a question about what was asked. 2026-12-25, test36: "the spec assumes empty lines
+ * are malformed/skipped, but the implementation silently ignores them" went to "unclear", and R4,
+ * whose check had no empty line, passed: DONE with the Tester's own words against it. A wording
+ * heuristic: the caller asks once, and a real question is sent again as it is. Pure.
+ */
+export function findingsIn(unclear = []) {
+  return (unclear || []).filter(q => FINDING_SUBJECT.test(q) && FINDING_CONTRAST.test(q));
+}
+
+export const findingsError = (items) => `"unclear" is for questions about what was asked. ${items.length === 1 ? 'This one says' : 'These say'} the program does something else than a requirement states:\n${items.map(q => `- ${q}`).join('\n')}\nThat is a failing check, not a question: add a case for it to that requirement's test, so that its row fails, and send the checks again. A line under "Assumed" in the spec is a requirement where the request is silent. If it is a question after all — neither the request nor the spec says which is right — send the same call again as it is.`;
+
 /** The checks a tester_checks call gives, validated against the rows. → { checks, setup, unclear } | { error }. Pure. */
-export function parseChecks(args = {}, rows) {
+export function parseChecks(args = {}, rows, { needUnclear = false } = {}) {
   const ids = new Set(rows.map(r => r.id));
   // The shapes models send (live check 2026-12-18): the list, a map {"R1": "cmd"}, either as a JSON string.
   let given = args.checks;
@@ -194,6 +211,9 @@ export function parseChecks(args = {}, rows) {
     byRow.set(req, command);   // a row named twice: the last one counts
   }
   const checks = rows.filter(r => byRow.has(r.id)).map(r => ({ row: r.id, command: byRow.get(r.id) }));
+  // With the user's own message beside the request, "unclear" is asked for by name — an empty list
+  // when there is nothing: left optional it was never given (2026-12-25, test35: 9 checks, no "unclear").
+  if (needUnclear && !Array.isArray(args.unclear)) return { error: 'Give "unclear" as well: each place where the request, or the spec, says something else than the user wrote, or takes one reading of words of theirs that can be read two ways — one string each, for the user. Give [] when there is none. Then send the same checks again.' };
   const setup = String(args.setup ?? '').trim() || null;
   const unclear = Array.isArray(args.unclear) ? args.unclear.map(q => String(q).trim()).filter(Boolean) : null;
   return { checks, setup, unclear };
@@ -207,7 +227,7 @@ export function parseChecks(args = {}, rows) {
  * runChecks.
  * → { check, markdown, closerTask, branch, files, answer, run, ledger }.
  */
-export async function check({ task, folder, base, owner = null, testCommand = '', model, settings = {}, context = {}, signal, onEvent, deps = {} }) {
+export async function check({ task, folder, base, owner = null, testCommand = '', userMessage = null, model, settings = {}, context = {}, signal, onEvent, deps = {} }) {
   const d = { runModel: runAgent, describe: describeTools, execTool: executeTool, prepare: prepareWorkspace, close: closeWorkspace, git: gitRun, store: createStore(), runChecks: runChecksDefault, ...deps };
   const timeLimitSec = settings.timeLimitSec ?? DEFAULT_TIME_LIMIT_SEC;
   const runId = context.runId ?? null;
@@ -265,6 +285,11 @@ export async function check({ task, folder, base, owner = null, testCommand = ''
     let rowsFixed = fixedRows;
     let last = null;              // { checks, setup }: the latest call's
     let unclear = [];
+    let askedUnclear = false;
+    let askedFindings = false;
+    // The user's own message beside the chat's wording of it (hint.js userWords()). A repeat call
+    // — Continue, the hint as the task — has no such message: the one stored with this request is used.
+    const said = userWords(userMessage, request) || (stored?.userMessage && requestOf(stored) === request ? stored.userMessage : null);
     const approved = new Set();   // commands the user approved this run (runChecks preApproved)
     let round = 0;
 
@@ -315,8 +340,14 @@ export async function check({ task, folder, base, owner = null, testCommand = ''
         return JSON.stringify({ declared: dr.rows.map(r => `${r.id} — ${r.title}`) });
       }
       if (!ledger.rows.length) return JSON.stringify({ error: `Declare the requirements first with ${DECLARE_TOOL}.` });
-      const p = parseChecks(args, ledger.rows);
+      // Asked once: a model that still leaves "unclear" out is not held up for it.
+      const needUnclear = (!!said || hasUserMessage(request)) && !askedUnclear && !Array.isArray(args?.unclear);
+      if (needUnclear) askedUnclear = true;
+      const p = parseChecks(args, ledger.rows, { needUnclear });
       if (p.error) return JSON.stringify({ error: p.error });
+      // A finding filed as a question (findingsIn()): asked once to make it a check that fails.
+      const findings = askedFindings ? [] : findingsIn(p.unclear);
+      if (findings.length) { askedFindings = true; return JSON.stringify({ error: findingsError(findings) }); }
       // Its own folder's path in its files or commands: refused before anything runs or counts.
       const named = (await git('grep', '-l', '--untracked', '-F', '-e', wsPath)).stdout.split('\n').map(s => s.trim()).filter(f => f && !policy.existing.has(f));
       const own = ownFolderProblem(wsPath, { files: named, commands: [p.setup, ...p.checks.map(c => c.command)] });
@@ -350,7 +381,7 @@ export async function check({ task, folder, base, owner = null, testCommand = ''
       maxRounds: settings.rounds ?? DEFAULT_ROUNDS, resultChars: 4000, tellLimits: true, think: false,
       project: wsPath, testCommand, stopMode: 'unattended',
     };
-    const taskText = testerTask({ task: request, owner, rows: fixedRows ? loaded.rows : null, spec: loaded.spec || null, kept: loaded.source === 'previous', declareWhy: declare ? loaded.why : null });
+    const taskText = testerTask({ task: request, owner, said, inRequest: hasUserMessage(request), rows: fixedRows ? loaded.rows : null, spec: loaded.spec || null, kept: loaded.source === 'previous', declareWhy: declare ? loaded.why : null });
     const out = await d.runModel(def, taskText, { context: { ...context, projectDir: wsPath, testCommand }, model, signal, onEvent, describe, execute });
     if (signal?.aborted) { await discard(); return noVerdict('The check was stopped.', { answer: out?.text || '' }, { hint: false }); }
     // The Tester's model refused (its safety filter) before every requirement had a check: the
@@ -390,12 +421,20 @@ export async function check({ task, folder, base, owner = null, testCommand = ''
     // The previous check's failures, run again as they were (decision 9): their commands with the Tester's files.
     if (previous.checks.length) ledger = { ...ledger, earlier: await runEarlier(previous, git, d.runChecks, { from: wsPath, context: toolCtx, timeLimitSec, runId, preApproved: approved }) };
 
-    const v = verdictOf(ledger);
+    let v = verdictOf(ledger);
     const diffs = {};
     for (const r of v.rows) {
       if (r.status !== 'changed-after-fail' || !r.changed?.fromCommit || !r.changed.files?.length) continue;
       const df = await git('diff', r.changed.fromCommit, r.changed.toCommit, '--', ...r.changed.files);
       if (df.ok) diffs[r.id] = df.stdout;
+    }
+    // A change to shell option lines only (`set -e`) is not a changed expectation: the rows are
+    // judged again with that known (ledger.js finalRow: the pass stands when the test can still fail).
+    const optionsOnly = Object.keys(diffs).filter(id => optionChangeOnly(diffs[id]));
+    if (optionsOnly.length) {
+      ledger = { ...ledger, optionsOnly };
+      v = verdictOf(ledger);
+      for (const id of optionsOnly) if (v.rows.find(r => r.id === id)?.status === 'pass') delete diffs[id];
     }
 
     // On DONE: the files earlier checks of this work left in the project (a fixer merged their
@@ -406,11 +445,20 @@ export async function check({ task, folder, base, owner = null, testCommand = ''
     const brought = await d.close({ folder, workspace: ws, ok: true, leftovers: true, agentName: TESTER_NAME, reportOnly: true }).catch(err => ({ error: err?.message || String(err) }));
     const branch = brought?.keptBranch || null;
     const files = brought?.files || [];
+    // The readings the spec took of the user's own words (rows.js specReadings()): questions for the
+    // user whatever the model said — read from the spec by code.
+    if (loaded.spec) {
+      let specText = '';
+      try { specText = readFileSync(join(folder, loaded.spec), 'utf-8'); } catch { /* no spec text: no readings */ }
+      const asked = unclear.join('\n').toLowerCase();
+      for (const r of specReadings(specText, `${said || ''}\n${request}`)) if (!asked.includes(r.quote.toLowerCase())) unclear.push(readingQuestion(r, loaded.spec));
+    }
     const result = checkResult(v, { owner, branch, unclear, diffs, spec: loaded.spec || null, rowsWhy: declare ? loaded.why : null, request });
     // Still failing earlier checks are carried on, so the project's next check runs them again too.
     const stillFailing = (ledger.earlier || []).filter(o => o.status !== 'pass' && o.status !== 'flaky' && !o.broken).map(o => ({ row: o.row, command: o.command }));
     d.store.save(folder, owner, {
       at: new Date().toISOString(), verdict: v.verdict, ledger, request, project, branch, hint: result.hint || null,
+      ...(said ? { userMessage: said } : {}),
       ...(stillFailing.length ? { carried: { checks: stillFailing, files: previous.files } } : {}),
     });
     return {

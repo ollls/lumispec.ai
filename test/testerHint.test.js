@@ -299,3 +299,51 @@ test('a check whose runner was missing, then run another way: a pass — and the
   assert.deepEqual(v.rows.map(r => r.status), ['pass', 'pass', 'pass']);
   assert.equal(v.verdict, 'done');
 });
+
+test('userWords: the user\'s message when it says more than the task — not a Continue text, a few words, or the task itself', async () => {
+  const { userWords } = await import('../src/services/tester/hint.js');
+  const U = 'Build logsum. 2. --json prints the same counts as one JSON object, levels with no lines left out.';
+  assert.equal(userWords(U, 'Build logsum. 2. Levels with no matching lines are NOT left out.'), U);
+  assert.equal(userWords(`  ${U}\n`, ''), U);
+  assert.equal(userWords('continue', 'x'), null);
+  assert.equal(userWords('do Tier 1', 'x'), null);
+  assert.equal(userWords(U, `Build it as asked:\n\n${U.replace(/ /g, '\n')}`), null, 'the task holds the message word for word');
+  assert.equal(userWords(`Continue the open check in this project: call Coder Solo again with this hint as it is.\n\nNOT DONE — 2 of 6 checks did not pass.\n- R2 …`, 'x'), null);
+  assert.equal(userWords(`Please go on. ${REQUEST_HEADING} (what was asked — the checks are against it)\nBuild nc with frames and a status line.`, 'x'), null);
+  assert.equal(userWords(null, 'x'), null);
+  const long = userWords('y'.repeat(7000), '');
+  assert.match(long, /^y{6000}\n\[… cut here: 1000 more characters\]$/);
+});
+
+test('after-options: a caution on DONE and a line in the hint on NOT DONE', () => {
+  const rows = [{ id: 'R1', title: 'a', text: 'a', status: 'pass', flags: ['after-options'], command: 'sh t.sh', exitCode: 0, output: '' }];
+  const c = checkResult({ verdict: 'done', rows }, { owner: 'Lead', request: 'x' });
+  assert.match(c.caution, /Passed after the Tester changed only a shell option line of its test \(such as `set -e`[^)]*\): R1\. No expectation was changed, and the changed test still fails on the project as it was before the work\. Say so to the user\./);
+  const nd = checkResult({ verdict: 'not-done', rows: [...rows, { id: 'R2', title: 'b', text: 'b', status: 'fail', flags: [], command: 'sh u.sh', exitCode: 1, output: 'no' }] }, { owner: 'Lead', request: 'x' });
+  assert.match(nd.hint, /Passed after the Tester changed only a shell option line of its test[^\n]*: R1\./);
+});
+
+// 2026-12-25, test36: DONE with a question for the user and a caution; the chat's answer had neither.
+test('notes for the user: on the page under the report, and an objection to an answer that leaves them out', async () => {
+  const { notesForUser, notesMarkdown, droppedNotes, checksIn, notesObjection } = await import('../src/services/tester/hint.js');
+  const Q = 'Empty lines: the spec assumes empty lines are malformed and skipped, but the implementation silently ignores them. Should blank lines appear in the skipped count?';
+  const rows = [{ id: 'R6', title: 'stdin', text: 'stdin', status: 'pass', flags: ['passes-before'], command: 'sh r6.sh', exitCode: 0, output: '' }];
+  const done = checkResult({ verdict: 'done', rows }, { owner: 'Lead', request: 'x', unclear: [Q] });
+  assert.deepEqual(notesForUser(done), ['Passed, but also on the project as it was before the change (they may check nothing new): R6.', Q], 'the caution without its instruction to the chat, the question once');
+  assert.equal(notesMarkdown(done), `**Tester — for you**\n- Passed, but also on the project as it was before the change (they may check nothing new): R6.\n- ${Q}`);
+  assert.equal(notesMarkdown(checkResult({ verdict: 'done', rows: [{ ...rows[0], flags: [] }] }, { owner: 'Lead', request: 'x' })), '');
+  assert.deepEqual(notesForUser(checkResult({ verdict: 'not-done', rows: [{ ...rows[0], status: 'fail', flags: [] }] }, { owner: 'Lead', request: 'x', unclear: [Q] })), [Q], 'on NOT DONE: the questions');
+
+  const silent = 'DONE — 8 of 8 requirements pass. npm test: 20 pass. Everything is committed.';
+  assert.deepEqual(droppedNotes(silent, [Q]), [Q]);
+  assert.deepEqual(droppedNotes(silent + ' One question from the Tester: the spec treats empty lines as skipped but the implementation ignores them — should blank lines count as skipped?', [Q]), [], 'a paraphrase passes');
+  // the check sits on the agent result, also under a later stage
+  const results = [JSON.stringify({ agent: 'Planner', answer: 'a', check: done, after: { agent: 'Project' } }), 'not json', JSON.stringify({ agent: 'Coder Solo', answer: 'b' })];
+  assert.equal(checksIn(results).length, 1);
+  assert.equal(checksIn([{ agent: 'A', after: { agent: 'B', check: done } }]).length, 1);
+  const o = notesObjection(silent, results);
+  assert.equal(o.reason, 'tester-notes-dropped');
+  assert.match(o.message, /^Your answer leaves out what the Tester left for the user\. Give your answer again, as it is, and add a section "From the Tester" with each of these — a question word for word, as a question to the user:\n- Empty lines: /);
+  assert.equal(notesObjection(silent + ' ' + Q, results), null);
+  assert.equal(notesObjection(silent, [JSON.stringify({ agent: 'A', answer: 'b' })]), null, 'no check, no notes');
+});

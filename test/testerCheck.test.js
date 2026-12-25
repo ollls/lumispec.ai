@@ -425,7 +425,7 @@ test('check: a repeat call with the hint as its task is checked against the requ
   const seen = {};
   const two = await check({ task: one.check.hint, folder: root, base, owner: 'Coder Solo', context: { autorun: true },
     deps: { runModel: scripted([['tester_checks', CHECKS]], seen), execTool, prepare: ws.prepare, close: ws.close, store } });
-  assert.match(seen.task, /## The request Coder Solo was given\nAdd --shout\. Spec: plans\/shout\.md$/, 'the Tester is given the request, not the failures');
+  assert.match(seen.task, /## The request Coder Solo was given\nAdd --shout\. Spec: plans\/shout\.md\n\n## The request comes first\nplans\/shout\.md was written from the request above/, 'the Tester is given the request, not the failures');
   assert.doesNotMatch(seen.task, /NOT DONE/);
   assert.match(seen.task, /R1 — Usage/, 'rows still come from the spec the request names');
   assert.equal(two.check.hint.split('## The original request').length, 2, 'the next hint carries the request once');
@@ -519,4 +519,82 @@ test('check: the project\'s open failures run again when another agent is checke
   assert.deepEqual(finalRows(lead2.ledger).filter(r => r.earlier).map(r => [r.id, r.status]), [['R2', 'pass']]);
   assert.equal(lead2.check.verdict, 'done');
   assert.equal(store.load(root, 'Lead').carried, undefined);
+});
+
+// 2026-12-25, test34: the chat's task turned the user's "levels with no lines left out" around; the Tester had only the task.
+test('check: the Tester is given the user\'s own message beside the chat\'s task, and has it again on a repeat call', async () => {
+  const { root, base } = project();
+  const ws = workspaces();
+  const store = createStore(mkdtempSync(join(tmpdir(), 'tester-store-')));
+  const honest = [['source_write', { path: 'test/r1.sh', content: R1 }], ['source_write', { path: 'test/r2.sh', content: R2 }], ['tester_checks', CHECKS]];
+  const USER = 'Add --shout to greet: it prints the greeting in capitals, and nothing else changes. The spec is plans/shout.md.';
+  const seen = {};
+  const one = await check({ task: 'Add --shout. Spec: plans/shout.md', userMessage: USER, folder: root, base, owner: 'Coder Solo', context: { autorun: true },
+    deps: { runModel: scripted(honest, seen), execTool, prepare: ws.prepare, close: ws.close, store } });
+  assert.match(seen.task, /## The request Coder Solo was given\nAdd --shout\. Spec: plans\/shout\.md\n\n## What the user wrote\nAdd --shout to greet: it prints the greeting in capitals, and nothing else changes\. The spec is plans\/shout\.md\.\n\nThe request above is the chat's wording of this message, and Coder Solo worked from that wording\./);
+  assert.equal(store.load(root, 'Coder Solo').userMessage, USER, 'kept with the check');
+  // Continue: the user's message now is the chat's Continue text — the stored one is used
+  const again = {};
+  await check({ task: one.check.hint, userMessage: `Continue the open check in this project: call Coder Solo again with this hint as it is.\n\n${one.check.hint}`, folder: root, base, owner: 'Coder Solo', context: { autorun: true },
+    deps: { runModel: scripted([['tester_checks', CHECKS]], again), execTool, prepare: ws.prepare, close: ws.close, store } });
+  assert.match(again.task, /## What the user wrote\nAdd --shout to greet:/);
+  assert.doesNotMatch(again.task, /Continue the open check/);
+  // another request: the stored message is not carried over; a few words are not shown
+  const other = {};
+  await check({ task: 'Add --whisper. Spec: plans/shout.md', userMessage: 'do the next one', folder: root, base, owner: 'Coder Solo', context: { autorun: true },
+    deps: { runModel: scripted([['tester_checks', CHECKS]], other), execTool, prepare: ws.prepare, close: ws.close, store } });
+  assert.doesNotMatch(other.task, /What the user wrote/);
+});
+
+// 2026-12-25, test35: the Tester gave nine checks and no "unclear"; the spec's own reading of the user's words reached nobody.
+test('check: "unclear" is asked for once when the user\'s message is shown, and a spec\'s reading of the user\'s words is a question whatever the model says', async () => {
+  const { parseChecks } = await import('../src/services/tester/index.js');
+  const rows = [{ id: 'R1' }];
+  assert.match(parseChecks({ checks: [{ req: 'R1', command: 'true' }] }, rows, { needUnclear: true }).error, /^Give "unclear" as well: .* Give \[\] when there is none\. Then send the same checks again\.$/);
+  assert.deepEqual(parseChecks({ checks: [{ req: 'R1', command: 'true' }], unclear: [] }, rows, { needUnclear: true }).unclear, []);
+  assert.equal(parseChecks({ checks: [{ req: 'R1', command: 'true' }] }, rows).error, undefined, 'not asked without the user\'s message');
+
+  const { root, base } = project();
+  put(root, 'plans/shout.md', readFileSync(join(root, 'plans/shout.md'), 'utf-8') + '\n## Assumed\n\n1. "prints the greeting in capitals" is read as: letters only, digits and signs stay.\n2. No colour.\n');
+  git(root, 'add', '-A'); git(root, 'commit', '-q', '-m', 'assumed');
+  const ws = workspaces();
+  const store = createStore(mkdtempSync(join(tmpdir(), 'tester-store-')));
+  const USER = 'Add --shout to greet: it prints the greeting in capitals, and nothing else changes. The spec is plans/shout.md.';
+  const seen = {};
+  const steps = [['source_write', { path: 'test/r1.sh', content: R1 }], ['source_write', { path: 'test/r2.sh', content: R2 }], ['tester_checks', CHECKS], ['tester_checks', CHECKS]];
+  const r = await check({ task: 'Add --shout. Spec: plans/shout.md', userMessage: USER, folder: root, base, owner: 'Coder Solo', context: { autorun: true },
+    deps: { runModel: scripted(steps, seen), execTool, prepare: ws.prepare, close: ws.close, store } });
+  assert.equal(store.load(root, 'Coder Solo').ledger.rounds.length, 1, 'the first call was sent back for "unclear", the second ran');
+  assert.equal(r.check.unclear.length, 1);
+  assert.match(r.check.unclear[0], /^You wrote "prints the greeting in capitals"\. plans\/shout\.md took that to mean — "prints the greeting in capitals" is read as: letters only, digits and signs stay\. The work was built and checked to that reading: is it the one you meant\?$/);
+  assert.match(r.check.hint, /## Questions for the user\n- You wrote "prints the greeting in capitals"/);
+});
+
+test('checkResult: on DONE the questions for the user are in the caution', async () => {
+  const { checkResult } = await import('../src/services/tester/hint.js');
+  const rows = [{ id: 'R1', title: 'a', text: 'a', status: 'pass', flags: [], command: 'true', exitCode: 0, output: '' }];
+  assert.equal(checkResult({ verdict: 'done', rows }, { owner: 'Lead', request: 'x' }).caution, undefined);
+  assert.equal(checkResult({ verdict: 'done', rows }, { owner: 'Lead', request: 'x', unclear: ['Which one?'] }).caution, 'Questions for the user — ask them with your answer, as they are: • Which one?');
+});
+
+// 2026-12-25, test36: "the spec assumes empty lines are skipped, but the implementation silently ignores them" was filed under "unclear"; R4 passed.
+test('check: a finding filed as a question is sent back once, to become a check that fails', async () => {
+  const { findingsIn, findingsError } = await import('../src/services/tester/index.js');
+  const F = "Empty lines: the spec assumes empty lines are malformed/skipped, but the implementation silently ignores them (not counted as skipped).";
+  const Q = 'Should a --help flag be supported? The request does not mention it.';
+  assert.deepEqual(findingsIn([F, Q]), [F]);
+  assert.deepEqual(findingsIn(['Is "left out" meant as omitted, or as never omitted?', 'Which usage text is wanted?']), []);
+  assert.deepEqual(findingsIn(null), []);
+  assert.match(findingsError([F]), /^"unclear" is for questions about what was asked\. This one says the program does something else than a requirement states:\n- Empty lines: [^\n]*\nThat is a failing check, not a question: add a case for it to that requirement's test, so that its row fails, and send the checks again\./);
+
+  const { root, base } = project();
+  const ws = workspaces();
+  const store = createStore(mkdtempSync(join(tmpdir(), 'tester-store-')));
+  const seen = {};
+  const withFinding = { ...CHECKS, unclear: [F] };
+  const steps = [['source_write', { path: 'test/r1.sh', content: R1 }], ['source_write', { path: 'test/r2.sh', content: R2 }], ['tester_checks', withFinding], ['tester_checks', withFinding]];
+  const r = await check({ task: 'Add --shout. Spec: plans/shout.md', folder: root, base, owner: 'Coder Solo', context: { autorun: true },
+    deps: { runModel: scripted(steps, seen), execTool, prepare: ws.prepare, close: ws.close, store } });
+  assert.equal(store.load(root, 'Coder Solo').ledger.rounds.length, 1, 'the first call was sent back, the same call again ran: asked once');
+  assert.deepEqual(r.check.unclear, [F], 'kept as the question the Tester says it is');
 });

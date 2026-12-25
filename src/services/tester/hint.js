@@ -47,6 +47,70 @@ export function reportMarkdown(v, { label = 'Tester' } = {}) {
 }
 
 /**
+ * What a check leaves for the user, apart from its verdict: its questions (`unclear`) and, on DONE,
+ * its cautions — as the items the user must get. From the caller's `check` object. → [string]. Pure.
+ */
+export function notesForUser(check = {}) {
+  const questions = (check.unclear || []).map(q => String(q).trim()).filter(Boolean);
+  const caution = String(check.caution || '').split('Questions for the user —')[0];
+  const cautions = caution.split(/\s*Say so to the user\.\s*/).map(s => s.trim()).filter(Boolean);
+  return [...cautions, ...questions];
+}
+
+/**
+ * The same, for the page, under the Tester's report: the chat's answer is asked to pass these on,
+ * and does not always. 2026-12-25, test36: DONE with a question for the user (empty lines: the spec
+ * says skipped, the program ignores them) and "R6 also passed before the change" — the chat's answer
+ * had neither, and nothing else on the page did. '' when there is nothing. Pure.
+ */
+export function notesMarkdown(check = {}, { label = 'Tester' } = {}) {
+  const notes = notesForUser(check);
+  return notes.length ? `**${label} — for you**\n${notes.map(n => `- ${n.replace(/\n+/g, ' ')}`).join('\n')}` : '';
+}
+
+const NOTE_STOP = new Set(['that', 'this', 'with', 'were', 'when', 'what', 'which', 'user', 'them', 'they', 'their', 'there', 'also', 'from', 'have', 'does', 'only', 'after', 'before', 'tester', 'passed', 'check', 'checks', 'project', 'work', 'change', 'changed']);
+const noteWords = (s) => [...new Set((String(s).toLowerCase().match(/[a-z][a-z0-9-]{3,}|\br\d+\b/g) || []).filter(w => !NOTE_STOP.has(w)))];
+
+/**
+ * The notes an answer leaves out: one counts as passed on when the answer has at least 4 in 10 of
+ * its words (four letters or more, and requirement ids) — a paraphrase passes, silence does not. Pure.
+ */
+export function droppedNotes(answer, notes = []) {
+  const has = new Set(noteWords(answer));
+  return notes.filter(n => { const w = noteWords(n); return w.length >= 3 && w.filter(x => has.has(x)).length / w.length < 0.4; });
+}
+
+/** The `check` objects inside the agent results of a turn (JSON strings or objects, nested stages too). Pure. */
+export function checksIn(results = []) {
+  const out = [];
+  const walk = (o, depth) => {
+    if (!o || typeof o !== 'object' || depth > 4) return;
+    if (o.check && typeof o.check === 'object' && o.check.verdict) out.push(o.check);
+    for (const k of ['after', 'before', 'replaced', 'closing']) walk(o[k], depth + 1);
+  };
+  for (const r of results) {
+    let o = r;
+    if (typeof r === 'string') { try { o = JSON.parse(r); } catch { o = null; } }
+    walk(o, 0);
+  }
+  return out;
+}
+
+/**
+ * The objection to an answer that leaves out what a check of this turn left for the user, or null.
+ * → { reason, message } (tools/index.js checkAnswer(): sent back to the model once). Pure.
+ */
+export function notesObjection(answer, results = []) {
+  const notes = [...new Set(checksIn(results).flatMap(c => notesForUser(c)))];
+  const dropped = droppedNotes(answer, notes);
+  if (!dropped.length) return null;
+  return {
+    reason: 'tester-notes-dropped',
+    message: `Your answer leaves out what the Tester left for the user. Give your answer again, as it is, and add a section "From the Tester" with each of these — a question word for word, as a question to the user:\n${dropped.map(n => `- ${n}`).join('\n')}`,
+  };
+}
+
+/**
  * The verdict in one line, from the caller's `check` object (checkResult()): for the run record and
  * the page — the live block, the turn summary, the Runs tab. → { verdict, passed, total, text }. Pure.
  */
@@ -73,14 +137,20 @@ function passedBeforeIds(rows) {
 function afterTimeoutIds(rows) {
   return rows.filter(r => !r.earlier && (r.result ?? r.status) === 'pass' && r.flags?.includes('after-timeout')).map(r => r.req ?? r.id);
 }
+/** The own rows that passed after only shell option lines of their test changed (ledger.js: `after-options`). Pure. */
+function afterOptionsIds(rows) {
+  return rows.filter(r => !r.earlier && (r.result ?? r.status) === 'pass' && r.flags?.includes('after-options')).map(r => r.req ?? r.id);
+}
+const afterOptionsText = (ids) => `Passed after the Tester changed only a shell option line of its test (such as \`set -e\`, which stops a script at the first non-zero exit — also one the requirement asks for): ${ids.join(', ')}. No expectation was changed, and the changed test still fails on the project as it was before the work.`;
 const afterTimeoutText = (ids) => `Passed after a check that ran out of time was changed (the time limit stopped it, no expectation failed): ${ids.join(', ')}. If the program can hang or be slow there, the changed check may no longer show it.`;
 
 /** On DONE: what the caller must pass on about rows that passed with a flag, or ''. Pure. */
 function doneCautions(rows) {
-  const before = passedBeforeIds(rows), slow = afterTimeoutIds(rows);
+  const before = passedBeforeIds(rows), slow = afterTimeoutIds(rows), opts = afterOptionsIds(rows);
   return [
     before.length ? `Passed, but also on the project as it was before the change (they may check nothing new): ${before.join(', ')}. Say so to the user.` : '',
     slow.length ? `${afterTimeoutText(slow)} Say so to the user.` : '',
+    opts.length ? `${afterOptionsText(opts)} Say so to the user.` : '',
   ].filter(Boolean).join(' ');
 }
 
@@ -144,6 +214,25 @@ export function hintWithoutRequest(task) {
   return /NOT DONE — \d+ (?:of \d+ )?checks? did not pass\.|NO VERDICT — nothing was checked: /.test(text);
 }
 
+/**
+ * The user's own message, when it is worth showing the Tester beside the request — else null.
+ * The request the Tester checks is the task the chat wrote for the agent: its wording of what the
+ * user asked. 2026-12-25, test34: the user wrote "--json … levels with no lines left out"; the chat's
+ * task said "Levels with no matching lines are NOT left out — every one of the four keys is always
+ * present"; the builder built that, the Tester passed it, and nobody had the user's words.
+ * Not a Continue message or a hint (the chat's own text, sent for the user), not a few words
+ * ("continue", "do Tier 1": they point at something else), not when the task already is the message.
+ * Cut at 6,000 characters. Pure.
+ */
+export function userWords(message, request = '') {
+  const text = String(message ?? '').trim();
+  if (text.length < 60) return null;
+  if (/NOT DONE — \d+ |NO VERDICT — nothing was checked: /.test(text) || text.includes(REQUEST_HEADING)) return null;
+  const flat = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
+  if (flat(request).includes(flat(text))) return null;
+  return text.length > 6000 ? `${text.slice(0, 6000)}\n[… cut here: ${text.length - 6000} more characters]` : text;
+}
+
 const requestPart = (request) => (request && String(request).trim() ? `${REQUEST_HEADING} (what was asked — the checks are against it)\n${String(request).trim()}` : null);
 
 /**
@@ -184,6 +273,7 @@ export function hintText(v, { owner = null, branch = null, unclear = [], diffs =
     parts.push(`Passed, but also on the project as it was before the change (they may check nothing new): ${ids.join(', ')}.`);
   }
   if (afterTimeoutIds(v.rows).length) parts.push(afterTimeoutText(afterTimeoutIds(v.rows)));
+  if (afterOptionsIds(v.rows).length) parts.push(afterOptionsText(afterOptionsIds(v.rows)));
   if (unclear.length) parts.push(`## Questions for the user\n${unclear.map(q => `- ${q}`).join('\n')}`);
   // A row that passed only after the Tester changed its test is the user's question, not a fixer's
   // task (live check 2026-12-18: both such rows were the Tester's own broken tests, rightly repaired —
@@ -249,7 +339,8 @@ export function checkResult(v, { owner = null, branch = null, unclear = [], diff
     ...(branch ? { branch } : {}),
     // On DONE the flag is otherwise only a word in the rows: the caller is told in a sentence
     // (live check 2026-12-18: three loose rows passed with no program, and the chat's reply said nothing).
-    ...(v.verdict === 'done' && doneCautions(v.rows) ? { caution: doneCautions(v.rows) } : {}),
+    // On DONE there is no hint to carry the questions: the caller is told to ask them.
+    ...(v.verdict === 'done' && (doneCautions(v.rows) || unclear.length) ? { caution: [doneCautions(v.rows), unclear.length ? `Questions for the user — ask them with your answer, as they are: ${unclear.map(q => `• ${q}`).join(' ')}` : ''].filter(Boolean).join(' ') } : {}),
     hint: hintText(v, { owner, branch, unclear, diffs, request }),
   };
 }

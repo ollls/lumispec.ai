@@ -34,6 +34,17 @@ export function changedFiles(a = {}, b = {}) {
   return [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(p => a[p] !== b[p]).sort();
 }
 
+/**
+ * True when a diff of test files changes nothing but shell option lines (`set -e`, `set -eu`,
+ * `set -o pipefail`, `set +e`): how a script stops, not what it expects. Pure.
+ */
+export function optionChangeOnly(diff) {
+  const changed = String(diff ?? '').split('\n')
+    .filter(l => /^[+-]/.test(l) && !/^(\+\+\+|---)( |$)/.test(l))
+    .map(l => l.slice(1).trim()).filter(Boolean);
+  return changed.length > 0 && changed.every(l => /^set(\s+[-+][a-zA-Z]*o\s+[a-z]+|\s+[-+][a-zA-Z]+)+\s*;?$/.test(l));
+}
+
 const NOT_RUN = new Set(['blocked', 'denied']);
 
 /** One row's final state from the rounds. Pure. */
@@ -65,6 +76,17 @@ function finalRow(row, ledger) {
   const commandChanged = failed.command !== last.command;
   if (!files.length && !commandChanged) {
     return { ...base, ...detail, status: 'flaky', why: `It failed in round ${failI + 1} and passed in round ${lastI + 1} with nothing changed in its test or command.` };
+  }
+  // The change was to shell option lines only (ledger.optionsOnly, from the diff — index.js):
+  // 2026-12-25, test35: R3 and R5 ran the program where it must exit 2 and 1, under `set -e`, which
+  // stopped each script right there; the Tester dropped `set -e`, both passed, and the verdict was
+  // NOT DONE with two questions for the user about a change that touched no expectation. But a
+  // script of bare assertions leans on `set -e`, and without it passes whatever the program does:
+  // so the pass stands only when the changed test still fails on the project as it was before the
+  // work (ledger.before) — it can fail — and with the flag `after-options`, a caution (hint.js).
+  if (files.length && !commandChanged && ledger.optionsOnly?.includes(row.id)) {
+    const b = (ledger.before || []).find(o => o.row === row.id && o.command === last.command);
+    if (b?.status === 'fail' && !b.broken && !b.noTest) return { ...base, ...detail, status: 'pass', flags: ['after-options'] };
   }
   return {
     ...base, ...detail, status: 'changed-after-fail',

@@ -165,3 +165,29 @@ test('a check that ran out of time, then its test changed and passing → pass w
   // a plain pass carries no flag
   assert.deepEqual(verdictOf(addRound(newLedger(ROWS.slice(0, 1)), { commit: 'c1', files: T1, outcomes: [ok('R1')] })).rows[0].flags, []);
 });
+
+// 2026-12-25, test35: R3 and R5 ran the program where it must exit non-zero under `set -e`; the
+// Tester dropped the line, both passed — NOT DONE, two questions about a change to no expectation.
+test('a test whose only change is a shell option line → pass with the flag after-options, when it still fails before the work', async () => {
+  const { optionChangeOnly } = await import('../src/services/tester/ledger.js');
+  const D = 'diff --git a/t/r3.sh b/t/r3.sh\nindex 504e28c..1646672 100644\n--- a/t/r3.sh\n+++ b/t/r3.sh\n@@ -1,6 +1,5 @@\n #!/bin/sh\n-set -e\n \n DIR=x\n';
+  assert.equal(optionChangeOnly(D), true);
+  assert.equal(optionChangeOnly(D.replace('-set -e', '-set -euo pipefail\n+set +e')), true);
+  assert.equal(optionChangeOnly(D + '-[ "$OUT" = "ERROR 2" ]\n'), false, 'an expectation went too');
+  assert.equal(optionChangeOnly(D.replace('-set -e', '-set -e\n+exit 0')), false);
+  assert.equal(optionChangeOnly('diff --git a/x b/x\n--- a/x\n+++ b/x\n'), false, 'no changed line');
+  assert.equal(optionChangeOnly(''), false);
+
+  let l = newLedger(ROWS.slice(0, 1));
+  l = addRound(l, { commit: 'c1', files: T1, outcomes: [bad('R1')] });
+  l = addRound(l, { commit: 'c2', files: T2, outcomes: [ok('R1')] });
+  assert.equal(verdictOf(l).rows[0].status, 'changed-after-fail', 'not known to be options only');
+  const cmd = verdictOf(l).rows[0].command;
+  const failsBefore = { ...l, optionsOnly: ['R1'], before: [{ ...bad('R1'), command: cmd }] };
+  const v = verdictOf(failsBefore);
+  assert.deepEqual([v.rows[0].status, v.rows[0].flags, v.verdict], ['pass', ['after-options'], 'done']);
+  // a script of bare assertions passes whatever the program does once set -e is gone: it passes before the work too
+  assert.equal(verdictOf({ ...l, optionsOnly: ['R1'], before: [{ ...ok('R1'), command: cmd }] }).rows[0].status, 'changed-after-fail');
+  assert.equal(verdictOf({ ...l, optionsOnly: ['R1'] }).rows[0].status, 'changed-after-fail', 'no run before the work: not known');
+  assert.equal(verdictOf({ ...failsBefore, optionsOnly: ['R2'] }).rows[0].status, 'changed-after-fail', 'another row\'s');
+});
