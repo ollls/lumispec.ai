@@ -484,3 +484,26 @@ test('Planner: Assumed is only for where the request is silent; the 2.0.3 prompt
   assert.equal(before.length, now.length - (now.match(/ Only there: [^\n]*/)[0].length));
   for (const p of BUILTIN_PREVIOUS.planner.slice(0, -1)) assert.doesNotMatch(p.prompt || '', /Only there: what the request states/, 'earlier shipped prompts are as they were');
 });
+
+// 2026-12-25, tmp33: a Coder that owned only the test file trimmed its fixtures around a program bug.
+test('Coder and Lead: a fault in a file the Coder does not own is reported, not stepped around; 2.0.3 copies move on', async () => {
+  const { BUILTINS, BUILTIN_PREVIOUS } = await import('../src/services/builtinAgents.js');
+  const coder = BUILTINS.coder.defaults.prompt, lead = BUILTINS.lead.defaults.prompt;
+  assert.match(coder, /\n- Nor a test's input: when a test of yours fails because a file you do not own does something your task does not say [^\n]* Keep the test as the task states it, commit it failing, and report it as left open: the file, what it does, what the task says, the test that shows it\. A fault a test steps around is a fault nobody fixes\.\n/);
+  assert.match(lead, /\n- A Coder that reports a fault in a file it does not own [^\n]* has given you your next call: send that file's fault to one Coder with the test, what the code does and what the requirement says\. Read "what was done" in every answer for it, not only "left open"\.\n- A retry after a Coder ran out of rounds:/);
+  assert.doesNotMatch(BUILTINS['coder-solo'].defaults.prompt, /Nor a test's input/, 'Coder Solo owns every file: nothing of another part to report');
+  for (const [kind, now, re] of [['coder', coder, /Nor a test's input/], ['lead', lead, /A Coder that reports a fault/]]) {
+    const before = BUILTIN_PREVIOUS[kind].at(-1).prompt;
+    assert.doesNotMatch(before, re);
+    assert.equal(before.split('\n').length, now.split('\n').length - 1, 'the 2.0.3 prompt: this one line less');
+  }
+  // an unchanged 2.0.3 Coder in a project is brought up to date; one the user changed is not
+  const root = mkdtempSync(join(tmpdir(), 'ba-coder-'));
+  ensureBuiltinAgents(ENV, root);
+  updateAgent('coder', { prompt: BUILTIN_PREVIOUS.coder.at(-1).prompt }, ENV, root);
+  ensureBuiltinAgents(ENV, root);
+  assert.equal(listAgents(ENV, root).find(a => a.id === 'coder').prompt, coder);
+  updateAgent('coder', { prompt: 'My own Coder.' }, ENV, root);
+  ensureBuiltinAgents(ENV, root);
+  assert.equal(listAgents(ENV, root).find(a => a.id === 'coder').prompt, 'My own Coder.');
+});
