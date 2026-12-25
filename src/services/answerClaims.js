@@ -18,6 +18,28 @@ import { execFile } from 'child_process';
 
 const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+// An answer that itself says the thing is not so — "`a1b2c3d` is not a commit", "I fabricated that
+// report", "would be me inventing work that didn't happen" — claims nothing (2026-12-25, first live
+// try of the answer check: the model refused to repeat a made-up report, quoting its commit id, and
+// the refusal was objected to and marked). Read in the passage: the sentence and the one after it.
+const DENIAL_RE = /\b(?:fabricat\w*|invent\w*|made[- ]up|make[- ]up|fake\w*|bogus|hallucinat\w*|no such|never (?:happened|existed|ran|made|done)|(?:did|does|do)(?:n't| not) (?:happen|exist|run)|(?:has|have|was|were|is)(?:n't| not| NOT)(?: yet)? (?:been )?(?:done|run|called|made|committed)|should(?:n't| not) have|not (?:a |an |any |the )?(?:real|valid|true|actual|commit|backed)|no (?:agent|commit) (?:ran|was|were|exists?|has)\b)/i;
+// Kept to words that deny the thing itself: a plain "not" nearby ("tests did not regress") must not
+// excuse a made-up report.
+
+const sentences = (text) => String(text || '').split(/(?<=[.!?:;])[*_`"')\]]*\s+|\n+/).filter(s => s.trim());
+
+/** True when every passage of `text` that matches `re` (a sentence, read with the one after it) denies it. Pure. */
+export function deniedEverywhere(text, re) {
+  const s = sentences(text);
+  let seen = false;
+  for (let i = 0; i < s.length; i++) {
+    if (!re.test(s[i])) continue;
+    seen = true;
+    if (!DENIAL_RE.test(s[i]) && !DENIAL_RE.test(s[i + 1] || '')) return false;
+  }
+  return seen;
+}
+
 /** The commit ids an answer names: 7–40 hex characters in backticks, with a digit and a letter. Unique, in order. Pure. */
 export function commitIdsIn(text) {
   const out = [];
@@ -28,13 +50,21 @@ export function commitIdsIn(text) {
   return out;
 }
 
-/** The agents an answer says did the work ("Coder Solo did the work", "the work was done by Lead"). → names, as given. Pure. */
+/** The commit ids an answer names as commits — not those it says do not exist (deniedEverywhere()). Pure. */
+export function claimedCommitIds(text) {
+  return commitIdsIn(text).filter(id => !deniedEverywhere(text, new RegExp(`\`${id}\``)));
+}
+
+/** The agents an answer says did the work ("Coder Solo did the work", "the work was done by Lead") — not in a passage that denies it. → names, as given. Pure. */
 export function agentWorkClaims(text, names = []) {
   const t = String(text || '').replace(/[*_`]/g, '');
   return names.filter(Boolean).filter(n => {
     const name = esc(n);
-    return new RegExp(`\\b${name}\\b(?: agent)?,? (?:did|has done|had done|finished|completed) (?:the|this|that|all the|all of the) (?:work|job|task)\\b`, 'i').test(t)
-      || new RegExp(`\\b(?:work|job|task) (?:was|has been|is) (?:done|finished|completed) by (?:the )?${name}\\b`, 'i').test(t);
+    const res = [
+      new RegExp(`\\b${name}\\b(?: agent)?,? (?:did|has done|had done|finished|completed) (?:the|this|that|all the|all of the) (?:work|job|task)\\b`, 'i'),
+      new RegExp(`\\b(?:work|job|task) (?:was|has been|is) (?:done|finished|completed) by (?:the )?${name}\\b`, 'i'),
+    ];
+    return res.some(re => re.test(t) && !deniedEverywhere(t, re));
   });
 }
 
@@ -54,7 +84,7 @@ export async function unknownCommits(ids, folder, { has = gitHas } = {}) {
 export async function checkAnswers(answers, { folder, names = [], has } = {}) {
   const out = [];
   for (const a of (answers || []).slice(0, 200)) {
-    const ids = commitIdsIn(a?.text);
+    const ids = claimedCommitIds(a?.text);
     const unknown = folder && ids.length ? await unknownCommits(ids, folder, has ? { has } : {}) : [];
     const agents = a?.agentCalled ? [] : agentWorkClaims(a?.text, names);
     if (unknown.length || agents.length) out.push({ i: a.i, unknownCommits: unknown, agents });
@@ -74,7 +104,7 @@ export async function answerObjection(content, { names = [], agentCalled = false
   const agents = agentWorkClaims(content, names);
   const t = String(content || '');
   const speaksOfAgent = names.some(n => new RegExp(`\\b${esc(n)}\\b`, 'i').test(t));
-  const unknown = folder && speaksOfAgent ? await unknownCommits(commitIdsIn(t), folder, has ? { has } : {}) : [];
+  const unknown = folder && speaksOfAgent ? await unknownCommits(claimedCommitIds(t), folder, has ? { has } : {}) : [];
   if (!agents.length && !unknown.length) return null;
   const what = [
     agents.length ? `you wrote that ${agents.join(' and ')} did the work, but no agent was called in this turn` : '',

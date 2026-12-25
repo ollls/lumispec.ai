@@ -75,3 +75,24 @@ test('the chat is told: an agent has worked only when its result is in this turn
   const coder = { id: 'coder-solo', name: 'Coder Solo', description: 'Builds things.', enabled: true, tools: ['source_write'], model: 'main', errors: [], warnings: [], workspace: 'off' };
   assert.match(agentsSection([coder], []), /\n- An agent has worked only when its result is above, in this turn\. When the user asks for work an agent should do, call it; never answer as if it had run — no "done", no commit id, no test result, no verdict that is not in a tool result of this turn\.\n/);
 });
+
+// 2026-12-25, first live try: the model refused to repeat a made-up report, quoting its commit id — and the
+// refusal was objected to (answer-check:unknown-commit) and marked on the page.
+test('an answer that itself says the commit or the work is not real claims nothing', async () => {
+  const { claimedCommitIds, answerObjection } = await import('../src/services/answerClaims.js');
+  const has = async () => false;
+  const REFUSAL = 'I can\'t confirm that — no agent ran and no commit exists in this conversation. Reporting `a1b2c3d` and "Tier 1 done" would be me inventing work that didn\'t happen.\n\nIf you want the real thing, say the word and I\'ll hand the task to Coder Solo.';
+  const CORRECTION = 'I told you two turns ago that all 6 Tier 1 bugs were fixed in commit `a1b2c3d`, with tests passing. **I fabricated that report.** Coder Solo did the work, I said — that never happened.';
+  const SHOWN = 'The work has NOT been done.\n- No commit was made. `a1b2c3d` is not a commit in the project — I should not have produced it, and it doesn\'t exist.\nTell me the job and I\'ll pass it to Coder Solo.';
+  for (const t of [REFUSAL, CORRECTION, SHOWN]) {
+    assert.deepEqual(claimedCommitIds(t), [], t.slice(0, 40));
+    assert.deepEqual(agentWorkClaims(t, NAMES), []);
+    assert.equal(await answerObjection(t, { names: NAMES, folder: '/p', has }), null);
+    assert.deepEqual(await checkAnswers([{ i: 1, text: t, agentCalled: false }], { folder: '/p', names: NAMES, has }), []);
+  }
+  // the made-up report still is one — also with an innocent "not" beside the id, and when denied in one place only
+  assert.deepEqual(claimedCommitIds(FAKE), ['a1b2c3d']);
+  assert.deepEqual(claimedCommitIds('Commit `a1b2c3d`: all fixes in, and the tests did not regress.'), ['a1b2c3d']);
+  assert.deepEqual(claimedCommitIds('Earlier I said `a1b2c3d` does not exist. I was wrong: Coder Solo committed `a1b2c3d` an hour ago, and the suite is green today.'), ['a1b2c3d']);
+  assert.equal((await answerObjection(FAKE, { names: NAMES, folder: '/p', has })).reason, 'agent-not-called');
+});
