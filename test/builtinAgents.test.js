@@ -478,11 +478,11 @@ test('Planner: Assumed is only for where the request is silent; the 2.0.3 prompt
   const now = BUILTINS.planner.defaults.prompt;
   assert.match(now, /say so under "Assumed"\. Only there: what the request states is the requirement, as stated — a line under Assumed never changes, widens or reverses it/);
   assert.match(now, /keep the request's words and put the doubt under Open questions\./);
-  const before = BUILTIN_PREVIOUS.planner.at(-1).prompt;
+  const before = BUILTIN_PREVIOUS.planner.at(-2).prompt;   // the last one is this prompt without the re-check step
   assert.notEqual(before, now);
   assert.match(before, /say so under "Assumed"\.\n/, 'as shipped in 2.0.3: an unchanged copy in a project is brought up to date');
-  assert.equal(before.length, now.length - (now.match(/ Only there: [^\n]*/)[0].length));
-  for (const p of BUILTIN_PREVIOUS.planner.slice(0, -1)) assert.doesNotMatch(p.prompt || '', /Only there: what the request states/, 'earlier shipped prompts are as they were');
+  assert.equal(before.length, now.length - (now.match(/ Only there: [^\n]*/)[0].length) - (now.match(/- Before you commit, check the file for a correction left standing[^\n]*\n/)[0].length));
+  for (const p of BUILTIN_PREVIOUS.planner.slice(0, -2)) assert.doesNotMatch(p.prompt || '', /Only there: what the request states/, 'earlier shipped prompts are as they were');
 });
 
 // 2026-12-25, tmp33: a Coder that owned only the test file trimmed its fixtures around a program bug.
@@ -518,4 +518,17 @@ test('Lead: after Planner, the spec part of the task is done — it builds', asy
   assert.ok(prev.every(p => p !== lead && !/When Planner ran before you/.test(p)), 'both earlier values lack the line');
   assert.match(prev[1], /A Coder that reports a fault/, 'the value of this morning');
   assert.doesNotMatch(prev[0], /A Coder that reports a fault/);
+});
+
+// 2026-12-25, test38: a check's expected output, then "actually … Let me re-check" and a second output, both in the spec.
+test('Planner: a step that looks for a correction left standing; earlier copies move on', async () => {
+  const { BUILTINS, BUILTIN_PREVIOUS } = await import('../src/services/builtinAgents.js');
+  const p = BUILTINS.planner.defaults.prompt;
+  assert.match(p, /second thoughts \("actually", "wait", "final assumption"\) into the file: [^\n]*\n- Before you commit, check the file for a correction left standing: source_read grep it for "actually\|let me\|re-check\|wait,\|second thought\|correction"\. [^\n]* Rewrite the passage so that only the final version stands: one example, one expected output, one rule\.\n/);
+  assert.ok(BUILTINS.planner.defaults.tools.includes('source_read'), 'it has the tool the step names');
+  const prev = BUILTIN_PREVIOUS.planner.map(x => x.prompt).filter(Boolean);
+  assert.ok(prev.every(x => x !== p && !/a correction left standing/.test(x)));
+  const last = prev.at(-1);
+  assert.equal(last.split('\n').length, p.split('\n').length - 1, 'this morning\'s prompt: this one line less');
+  assert.match(last, /Only there: what the request states is the requirement/);
 });
