@@ -6,11 +6,9 @@ src/public/css/output.css
 # Model entries and their API keys (src/services/models/store.js): never committed
 .models
 .models.tmp-*
+# Live data is never committed: prompts, templates, sessions and tasks start as copies of defaults/
+# (src/services/dataDefaults.js), so using the app does not change a tracked file.
 data/*
-!data/prompts.json
-!data/templates.json
-!data/sessions.json
-!data/tasks.json
 !data/TASK_PIPELINE.md
 !data/TASKMASTER.md
 logs/

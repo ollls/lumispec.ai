@@ -82,6 +82,7 @@ src/
     logScrub.js            # console wrapper: stored API keys masked in every log line
     frontmatter.js         # parseFrontmatter / enforceFrontmatterFields, shared by wiki and Books
     obsidian.js            # Obsidian export: vault registry lookup, pure renderNote(), atomic exportConversation()
+    dataDefaults.js        # seedDataDefaults(): a data/ file missing at startup is copied from defaults/ (never replaced) — pure, tested
     prompts.js             # Prompt library persistence (data/prompts.json)
     sessions.js            # Session prompts persistence (data/sessions.json), upsert by color
     etrade.js              # E*TRADE OAuth 1.0a client + API wrapper
@@ -101,7 +102,8 @@ src/
   public/css/              # Tailwind input/output
   public/lib/chart.min.js  # Chart.js v4 static bundle (served at /lib/chart.min.js)
 extension/                 # Lumispec Browser Search Chrome extension (MV3, load unpacked) — see extension/README.md
-data/                      # Runtime data dir: saved files, prompts.json, sessions.json, tasks.json (served at /files/)
+defaults/                  # Shipped starting content: prompts.json, templates.json, sessions.json, tasks.json — copied into data/ at startup when missing (services/dataDefaults.js)
+data/                      # Runtime data dir, gitignored but for TASK_PIPELINE.md / TASKMASTER.md: saved files, prompts.json, templates.json, sessions.json, tasks.json (served at /files/)
   plugins.json             # Plugin enable/disable config (auto-created on first toggle, gitignored)
   pinned/                  # Pinned conversation JSON files (<id>.json)
   agents/                  # The app agents only (the Agent designer), one markdown file each; a project's own agents are in <project>/.lumispec/agents/ (frontmatter: name, description, useWhen, notFor, model, tools, maxRounds, resultChars, tellLimits, think, enabled, team?, offeredTo?, workspace?, before?, after?, app?, builtin?, created, updated; body = its prompt); gitignored

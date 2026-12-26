@@ -31,12 +31,19 @@ import { loadPlugins } from './services/tools.js';
 import { clientFor, openModelStore, scrubKeys } from './services/models/index.js';
 import { installLogScrub } from './services/logScrub.js';
 import { localGuard, isLoopbackName } from './services/localGuard.js';
+import { seedDataDefaults } from './services/dataDefaults.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
 // No API key in the terminal or a saved log, whatever prints it (services/logScrub.js).
 installLogScrub(scrubKeys);
+
+// Prompts, templates, sessions and tasks start as copies of defaults/ (services/dataDefaults.js).
+{
+  const seeded = seedDataDefaults();
+  if (seeded.length) console.log(`[data] started ${seeded.map(n => `data/${n}`).join(', ')} from defaults/`);
+}
 
 // The models and their keys: `.models` (the Models menu), or — on the first start after the update
 // — the LLAMA_* / CLAUDE_* / LLM_BACKEND lines of .env, moved there once. Before anything answers.
