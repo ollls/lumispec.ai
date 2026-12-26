@@ -9,9 +9,17 @@
 
 Connect any [llama.cpp](https://github.com/ggerganov/llama.cpp)-compatible model — or Claude — and get a full chat UI with web search, Python, code editing, interactive visualizations, a task pipeline and agents. It runs on your hardware: no telemetry, no per-token bill unless you choose Claude.
 
-**Latest: [v2.0.3](releases/2.0.3.md)** · [v2.0.2](releases/2.0.2.md) · [v2.0.1](releases/2.0.1.md) · [v2.0.0](releases/2.0.0.md) · [All versions](CHANGELOG.md)
+**Latest: [v2.0.5](releases/2.0.5.md)** · [v2.0.4](releases/2.0.4.md) · [v2.0.3](releases/2.0.3.md) · [v2.0.2](releases/2.0.2.md) · [v2.0.1](releases/2.0.1.md) · [v2.0.0](releases/2.0.0.md) · [All versions](CHANGELOG.md)
 
 ---
+
+## 🆕 What's new in 2.0.5
+
+A small fix release for **autonomous agents** (see [Two ways to build](#-two-ways-to-build-with-you-or-autonomous)), from the first run of the coding team on Lumispec's own repository.
+
+- **An agent's commit can no longer break `node_modules`.** The `node_modules` link of an agent's working copy, when the agent commits it, is taken out before its work is merged; merged, it used to replace the project's `node_modules` with a link to itself.
+- **A checked agent does not start on uncommitted changes.** The Tester gives no verdict on a project with anything uncommitted; you are now told before the run, with the files, instead of after it.
+- **Using the app no longer changes tracked files.** Prompts, templates, sessions and tasks start as copies of `defaults/` and are no longer in git. **Upgrading:** copy them aside before `git pull` — see [Upgrade](releases/2.0.5.md#upgrade).
 
 ## 🆕 What's new in 2.0.4
 
