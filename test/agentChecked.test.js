@@ -2,7 +2,7 @@
 // sealed role", build step 8): plugin-agents.js runStaged → checkAndClose, with a fake Tester service.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { runAgentTool, noBaseReason, unfinishedAfterCheck } from '../src/tools/plugin-agents.js';
+import { runAgentTool, noBaseReason, uncommittedReason, porcelainPaths, unfinishedAfterCheck } from '../src/tools/plugin-agents.js';
 import config from '../src/config.js';
 
 const MODELS = [{ id: 'main', label: 'Main', configured: true }];
@@ -130,6 +130,37 @@ test('unfinishedAfterCheck', () => {
   assert.equal(unfinishedAfterCheck(note, 'done', 'Coder').unfinished, 'Coder ran out of rounds before finishing: only what it had committed was brought into the project (3 files); 1 file it had not committed was dropped. The Tester\'s checks pass on what is in the project, so nothing is known to be left.');
   assert.equal(unfinishedAfterCheck(note, 'not-done', 'Coder').unfinished, 'Coder ran out of rounds before finishing: only what it had committed was brought into the project (3 files); 1 file it had not committed was dropped. What is left is in the Tester\'s hint.');
   assert.deepEqual(unfinishedAfterCheck(note, 'no-verdict', 'Coder'), { unfinished: note }, 'nothing was judged: the note stays');
+});
+
+// 2026-12-26, cli: Lead ran 13 minutes, then the check gave no verdict over data/sessions.json — a
+// file changed before the run. The Tester's rule is now told before anything runs.
+test('checked, the project has uncommitted changes: nothing runs; an agent that is not checked runs as before', async () => {
+  const agents = agentsOf([['Planner', { offeredTo: 'team' }], ['Wiki', { offeredTo: 'team' }], ['Lead', { checked: true, before: 'planner', after: 'wiki' }], ['Plain', {}]]);
+  const h = harness(agents);
+  h.deps.tester.uncommitted = async () => ['data/sessions.json'];
+  const r = await runAgentTool({ name: 'Lead', task: 'Write the spec.' }, h.context, h.deps);
+  assert.deepEqual(h.calls, [], 'no run at all');
+  assert.match(r.error, /^Agent "Lead" did not run: it is checked by the Tester, and the Tester checks committed work — .* has changes that are not committed \(data\/sessions\.json\).*Then call Lead again with the same task\.$/);
+  assert.equal(r.check, undefined);
+  assert.deepEqual(h.started.map(s => s.agent), ['Lead'], 'a run record says why');
+  const plain = await runAgentTool({ name: 'Plain', task: 't' }, h.context, h.deps);
+  assert.equal(plain.error, undefined);
+  assert.deepEqual(h.calls.map(c => c.name), ['Plain']);
+});
+
+test('checked, a clean project: the run and the check go on', async () => {
+  const h = harness(agentsOf([['Lead', { checked: true }]]));
+  h.deps.tester.uncommitted = async () => [];
+  await runAgentTool({ name: 'Lead', task: 't' }, h.context, h.deps);
+  assert.deepEqual(h.calls.map(c => c.name).slice(0, 2), ['Lead', 'Tester (check)']);
+});
+
+test('uncommittedReason and porcelainPaths', () => {
+  assert.deepEqual(porcelainPaths(' M data/sessions.json\n?? cli/\nA  new.js\n'), ['data/sessions.json', 'cli/', 'new.js']);
+  assert.deepEqual(porcelainPaths(''), []);
+  const why = uncommittedReason('Lead', '/p', ['a', 'b', 'c', 'd', 'e', 'f', 'g']);
+  assert.match(why, /\/p has changes that are not committed \(a, b, c, d, e, and 2 more\), so the check could give no verdict on anything Lead did\./);
+  assert.match(why, /git add and git commit to keep them, git stash to set them aside, or a line in \.gitignore for build output\. Then call Lead again with the same task\.$/);
 });
 
 test('noBaseReason: a repository with no commit, and a folder that is none', () => {

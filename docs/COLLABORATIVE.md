@@ -27,7 +27,9 @@ the same way.
   *Why (2026-12-19):* runs runb03 to nc001 started with `.lumispec/` uncommitted, and every Tester
   check gave *no verdict*.
 - **Start a checked agent on a clean project**: no uncommitted changes. The Tester compares the
-  work with the commit it started from. *Why:* uncommitted changes give *no verdict*.
+  work with the commit it started from. *Why:* uncommitted changes give *no verdict*. Since
+  2026-12-26 a checked agent is not started while the project has any: the call comes back at once
+  with the files, instead of after the whole run.
 - **Make the first commit before the first checked run.** *Why (2026-12-24):* in a repository with
   no commit the Tester has nothing to compare with; the app now refuses to start a checked agent
   there, and says so.

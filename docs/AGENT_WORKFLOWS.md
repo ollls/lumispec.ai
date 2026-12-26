@@ -85,7 +85,8 @@ In order:
      Tester's model refused before every requirement had a check): the chain stops too. The caller
      gets a hint: the reason, "call X again with this hint as it is" once it is cleared, and the
      original request. A project with no commit (or no repository) never gets this far: X is not
-     started.
+     started. Nor does one that already has uncommitted changes when X is called (2026-12-26): the
+     call comes back at once with the files.
 4. **Closing** (on DONE, if set). The Closer settles the Tester's tests (keeps what adds coverage,
    wires it in, removes the rest, including tests from earlier checks a fixer merged) and documents
    the build. Then the app deletes the Tester's branches for X. If the Closer fails, the branches are

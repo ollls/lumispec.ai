@@ -164,6 +164,22 @@ export function noBaseReason(name, folder, isRepo) {
   return `it is checked by the Tester, and the Tester tells its work apart by the commit the project was on when it started — ${isRepo ? `the git repository in ${where} has no commit yet` : `${where} is not a git repository`}. The first commit is the user's to make: tell them — the Agents panel does it ("${isRepo ? 'Commit it for me' : 'Prepare the project'}"), or in a terminal in that folder: ${isRepo ? '' : 'git init, then '}git add and git commit. Then call ${name} again with the same task.`;
 }
 
+/**
+ * Why a checked agent does not run in a project with uncommitted changes: the Tester checks
+ * committed work and gives no verdict while anything in the project folder is uncommitted — said
+ * here before the run, not after it. Whether to commit, stash or ignore them is the user's. Pure.
+ */
+export function uncommittedReason(name, folder, files = []) {
+  const where = folder || 'the project folder';
+  const shown = files.slice(0, 5).join(', ') + (files.length > 5 ? `, and ${files.length - 5} more` : '');
+  return `it is checked by the Tester, and the Tester checks committed work — ${where} has changes that are not committed (${shown}), so the check could give no verdict on anything ${name} did. What to do with them is the user's to decide: tell them — in a terminal in that folder: git add and git commit to keep them, git stash to set them aside, or a line in .gitignore for build output. Then call ${name} again with the same task.`;
+}
+
+/** The paths `git status --porcelain` lists (changed, staged, untracked; not ignored). Pure. */
+export function porcelainPaths(out) {
+  return String(out || '').split('\n').filter(Boolean).map(l => l.slice(3));
+}
+
 /** True when `dir` is inside a git repository (a `.git` folder or file in it or a folder above). */
 export function inGitRepo(dir) {
   let d = dir ? resolvePath(dir) : '';
@@ -440,6 +456,8 @@ function toolDeps(deps) {
     tester: {
       check: testerCheck,
       head: (folder) => new Promise(res => execFile('git', ['rev-parse', 'HEAD'], { cwd: folder || undefined }, (err, out) => res(err ? null : String(out).trim() || null))),
+      // What the Tester's own check would refuse over (services/tester/index.js check()), asked before the run.
+      uncommitted: (folder) => new Promise(res => execFile('git', ['status', '--porcelain'], { cwd: folder || undefined }, (err, out) => res(err ? [] : porcelainPaths(out)))),
       settings: () => testerSettingsOf(cache.cfg, env().models),
     },
     ...deps,
@@ -493,6 +511,18 @@ async function runStaged(agent, task, context, d, opts) {
   const checkFrom = def.project || context.projectDir || config.sourceDir || '';
   if (agent.checked && !(await d.tester.head(checkFrom))) {
     const why = noBaseReason(agent.name, checkFrom, inGitRepo(checkFrom));
+    const record = d.track.startRun({ id: runId, conversationId: context.conversationId ?? null, agent: agent.name, model: d.resolveModel(def, context), task, parentRunId: opts.parentRunId ?? null, stage: opts.stage ?? null, stageOf: opts.stageOf ?? null });
+    await d.track.finishRun(record, { text: '', toolUses: [], rounds: 0, ended: 'error', error: `Did not run: ${why}` });
+    return { error: `${tag} did not run: ${why}`, agent: agent.name, runId: record?.id ?? null, _markdown: `**${tag}** · did not run: ${why}` };
+  }
+
+  // Checked by Tester, and the project has uncommitted changes: the check refuses those too, and
+  // also only after the whole run (2026-12-26, cli: Lead worked 13 minutes on a spec, then the check
+  // gave no verdict in 6 ms over data/sessions.json, changed before the run began). The check keeps
+  // its own test: it then catches what became uncommitted during the run.
+  const uncommitted = agent.checked && typeof d.tester.uncommitted === 'function' ? await d.tester.uncommitted(checkFrom) : [];
+  if (uncommitted.length) {
+    const why = uncommittedReason(agent.name, checkFrom, uncommitted);
     const record = d.track.startRun({ id: runId, conversationId: context.conversationId ?? null, agent: agent.name, model: d.resolveModel(def, context), task, parentRunId: opts.parentRunId ?? null, stage: opts.stage ?? null, stageOf: opts.stageOf ?? null });
     await d.track.finishRun(record, { text: '', toolUses: [], rounds: 0, ended: 'error', error: `Did not run: ${why}` });
     return { error: `${tag} did not run: ${why}`, agent: agent.name, runId: record?.id ?? null, _markdown: `**${tag}** · did not run: ${why}` };
