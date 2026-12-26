@@ -3,7 +3,7 @@
 // workspaces, docs/dev/AGENTS_DESIGN.md "Decision 2026-12-11").
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, mkdirSync } from 'fs';
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, mkdirSync, lstatSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, basename, dirname } from 'path';
 import { execFileSync } from 'child_process';
@@ -527,6 +527,39 @@ test('compiled files the agent added are left out before the merge, however they
   assert.match(out.compiledLeftOut, /^Left out 2 compiled files it had added: .*\. Build output does not go into the project: add a \.gitignore/);
   assert.deepEqual(out.project.changed.sort(), ['logo.png', 'test.c', 'vendored.bin']);
   assert.match(events.at(-1).text, /Compiled files left out: /);
+});
+
+// 2026-12-26 (cli): a Coder's `git add -A` committed its workspace's node_modules link; merged, git
+// put the link where the project's ignored node_modules directory was — a link to itself (ELOOP).
+test('the node_modules link an agent committed is left out before the merge; the project keeps its node_modules', async () => {
+  const r = repo();
+  commitIn(r, '.gitignore', 'node_modules/\n', 'ignore');
+  mkdirSync(join(r, 'node_modules', 'dep'), { recursive: true });
+  writeFileSync(join(r, 'node_modules', 'dep', 'index.js'), 'x\n');
+  const out = await runAgentTool({ name: 'Coder', task: 't' }, { projectDir: r }, realDeps(async (def) => {
+    assert.ok(lstatSync(join(def.project, 'node_modules')).isSymbolicLink(), 'the workspace has the link');
+    writeFileSync(join(def.project, 'b.txt'), 'b\n');
+    git(def.project, 'add', '-A'); git(def.project, 'commit', '-qm', 'work');
+    assert.match(git(def.project, 'ls-files'), /^node_modules$/m, 'the agent did commit the link');
+  }));
+  assert.equal(out.error, undefined);
+  assert.ok(lstatSync(join(r, 'node_modules')).isDirectory(), 'still the directory');
+  assert.equal(readFileSync(join(r, 'node_modules', 'dep', 'index.js'), 'utf-8'), 'x\n');
+  assert.deepEqual(git(r, 'ls-files').trim().split('\n').sort(), ['.gitignore', 'a.txt', 'b.txt']);
+  assert.deepEqual(out.project.changed, ['b.txt']);
+  assert.equal(worktrees(r), 1);
+});
+
+test('a run that committed only the node_modules link brings nothing in', async () => {
+  const r = repo();
+  commitIn(r, '.gitignore', 'node_modules/\n', 'ignore');
+  mkdirSync(join(r, 'node_modules'));
+  const out = await runAgentTool({ name: 'Coder', task: 't' }, { projectDir: r }, realDeps(async (def) => { git(def.project, 'add', '-A'); }));
+  assert.equal(out.error, undefined);
+  assert.equal(out.project, undefined);
+  assert.ok(lstatSync(join(r, 'node_modules')).isDirectory());
+  assert.equal(git(r, 'log', '--format=%s').trim().split('\n')[0], 'ignore', 'nothing merged');
+  assert.deepEqual(branches(r), ['main']);
 });
 
 test('a run that added only compiled files brings nothing in', async () => {

@@ -220,6 +220,18 @@ export async function closeWorkspace({ folder, workspace, ok, leftovers = true, 
     // brought test programs into master. However they were committed — the leftovers commit above, the
     // agent's own source_git or shell — they all pass here. A report branch too (2026-12-14): it is
     // merged later by whoever brings its tests in (Closer, or a fix's Coder), and runb01's held binaries.
+    // The workspace's node_modules link, when the agent's own `git add -A` committed it, stays out
+    // too (2026-12-26): merged, it replaced the project's node_modules with a link to itself.
+    let linkOut = false;
+    if (now?.unmerged && typeof provider.leaveOutLink === 'function') {
+      const ll = await provider.leaveOutLink({ folder, workspace: now });
+      if (ll.error) {
+        await provider.discard({ folder, workspace: now, keepBranch: true });
+        return { applied: false, keptBranch: now.label, error: `The node_modules link could not be left out of ${agentName}'s work (${ll.error}); nothing was applied.${keptCommitsText(now.unmerged, now.label)}` };
+      }
+      linkOut = !!ll.left;
+      if (linkOut) now = (await provider.list({ folder })).find(w => w.name === workspace.name);
+    }
     let compiled = [];
     if (now?.unmerged && typeof provider.leaveOutCompiled === 'function') {
       const lo = await provider.leaveOutCompiled({ folder, workspace: now });
@@ -236,7 +248,7 @@ export async function closeWorkspace({ folder, workspace, ok, leftovers = true, 
       return { applied: false, nothing: true, ...(reportOnly ? { reportOnly: true } : {}), ...(dropped ? { dropped } : {}) };
     }
     const d = await provider.diff({ folder, workspace: now });
-    if (compiled.length && !(d.names || []).length) {   // it added nothing but compiled files
+    if ((compiled.length || linkOut) && !(d.names || []).length) {   // it added nothing but compiled files (or the link)
       await provider.discard({ folder, workspace: now });
       return withCompiled({ applied: false, nothing: true, ...(dropped ? { dropped } : {}) });
     }

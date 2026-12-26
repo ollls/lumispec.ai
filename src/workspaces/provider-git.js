@@ -309,6 +309,26 @@ export function createGitProvider({ run = sh } = {}) {
     },
 
     /**
+     * Before a merge (2026-12-26): the node_modules link `prepare` made, when the branch holds it,
+     * is taken out of git in one more commit. The app's own commit never adds it, but an agent's
+     * `git add -A` does ("node_modules/" in a .gitignore matches a directory, not a link), and a
+     * merge then puts the link where the project's ignored node_modules directory is: a link to
+     * itself, and nothing in the project runs. A node_modules the project itself tracks is left.
+     * → { left: boolean } | { error }
+     */
+    async leaveOutLink({ folder, workspace: w }) {
+      const root = await top(folder);
+      const mine = await run(w.path, ['ls-tree', 'HEAD', '--', 'node_modules']);
+      if (!mine.ok || !/^120000 /.test(mine.stdout)) return { left: false };
+      const theirs = await run(root, ['ls-tree', 'HEAD', '--', 'node_modules']);
+      if (theirs.stdout.trim()) return { left: false };
+      const rm = await run(w.path, ['rm', '-q', '--cached', '--', 'node_modules']);
+      if (!rm.ok) return { error: `git rm failed: ${lastLine(rm.stderr)}` };
+      const c = await run(w.path, ['commit', '-q', '-m', 'Leave out the node_modules link']);
+      return c.ok ? { left: true } : { error: `git commit failed: ${lastLine(c.stderr)}` };
+    },
+
+    /**
      * Before a merge (#5): files the branch adds that are compiled programs or object files
      * (services/compiledFiles.js, by header) are taken out of git in one more commit — they stay on
      * disk in the workspace, which is removed. Changed files the project already tracks are left.
